@@ -241,6 +241,7 @@ export class OpenTerminalTool {
 
 **Shell:** ${session.shell}
 **Working Directory:** ${formatWorkingDirectoryForDisplay(session.workingDirectory)}
+**Path Hint:** File paths resolve relative to this working directory. Prefer \`p1_file_write\`/\`p1_file_update\` for file edits.
 **Created:** ${session.createdAt.toISOString()}
 **Execution Mode:** ${session.executionMode}
 

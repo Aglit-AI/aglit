@@ -177,7 +177,10 @@ export class SystemToolsProvider {
     );
     // Todo tools
     this.addTodosTool = new AddTodosTool(this.sessionTodoService);
-    this.markTodoDoneTool = new MarkTodoDoneTool(this.sessionTodoService);
+    this.markTodoDoneTool = new MarkTodoDoneTool(
+      this.sessionTodoService,
+      this.chatHistoryService
+    );
     this.viewTodosTool = new ViewTodosTool(this.sessionTodoService);
 
     // Builder tools

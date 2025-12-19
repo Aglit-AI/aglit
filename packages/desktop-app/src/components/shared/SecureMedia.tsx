@@ -7,7 +7,7 @@
  *
  * These components handle the async signing transparently.
  */
-import { ImgHTMLAttributes, VideoHTMLAttributes, useEffect, useRef, useState } from 'react';
+import { ImgHTMLAttributes, VideoHTMLAttributes, memo, useEffect, useRef, useState } from 'react';
 
 import {
   getApiUrl,
@@ -22,14 +22,17 @@ import {
   type EncryptedPayloadEnvelope,
 } from '../../utils/requestEncryption';
 
+// Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
+const SECURE_ASSET_CACHE_LIMIT = 100;
+const secureAssetDataUrlCache = new Map<string, string>();
+const inflightSecureAssetFetches = new Map<string, Promise<string>>();
+const URL_FALLBACK_BASE = 'http://aglit.local';
+
 /**
  * Check if a URL needs secure fetching (is a remote session asset URL).
  */
 function urlNeedsSecureFetch(url: string): boolean {
   if (!url) return false;
-
-  const sessionId = getRemoteSessionId();
-  if (!sessionId) return false;
 
   // Check if this is a session asset or API URL that needs signing
   return (
@@ -38,150 +41,254 @@ function urlNeedsSecureFetch(url: string): boolean {
 }
 
 /**
+ * Compute a cache key for a session asset from its URL or explicit assetId.
+ * - Prefer explicit assetId (if provided)
+ * - Otherwise, use ?assetId=... / ?asset_id=... / ?id=...
+ * - Fallback to the /session-assets/... path (ignoring cache busters)
+ */
+function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): string | undefined {
+  if (typeof explicitAssetId === 'string' && explicitAssetId.trim().length > 0) {
+    return explicitAssetId.trim();
+  }
+  if (!url || typeof url !== 'string') {
+    return undefined;
+  }
+
+  try {
+    const base =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : URL_FALLBACK_BASE;
+    const parsed = new URL(url, base);
+    const paramKeys = ['assetId', 'asset_id', 'id'];
+    for (const key of paramKeys) {
+      const value = parsed.searchParams.get(key);
+      if (value && value.trim().length > 0) {
+        return value.trim();
+      }
+    }
+    let pathname = parsed.pathname || '';
+    // Strip remote-access prefixes to stabilize the cache key
+    pathname = pathname.replace(/^\/remote-access\/(public|user)\//, '/');
+    const sessionIndex = pathname.indexOf('/session-assets/');
+    if (sessionIndex >= 0) {
+      pathname = pathname.slice(sessionIndex);
+    }
+    return pathname || parsed.href;
+  } catch {
+    const fallback = url.split('?')[0];
+    return fallback || url;
+  }
+}
+
+function getCachedAssetDataUrl(cacheKey?: string): string | undefined {
+  if (!cacheKey) {
+    return undefined;
+  }
+  const cached = secureAssetDataUrlCache.get(cacheKey);
+  if (cached !== undefined) {
+    // Refresh recency for simple LRU behavior
+    secureAssetDataUrlCache.delete(cacheKey);
+    secureAssetDataUrlCache.set(cacheKey, cached);
+  }
+  return cached;
+}
+
+function setCachedAssetDataUrl(cacheKey: string | undefined, dataUrl: string) {
+  if (!cacheKey) {
+    return;
+  }
+  if (secureAssetDataUrlCache.has(cacheKey)) {
+    secureAssetDataUrlCache.delete(cacheKey);
+  }
+  secureAssetDataUrlCache.set(cacheKey, dataUrl);
+  if (secureAssetDataUrlCache.size > SECURE_ASSET_CACHE_LIMIT) {
+    const oldestKey = secureAssetDataUrlCache.keys().next().value as string | undefined;
+    if (oldestKey) {
+      secureAssetDataUrlCache.delete(oldestKey);
+    }
+  }
+}
+
+/**
  * Fetch an image/video URL with signed headers and return a data URL.
  * Uses data URLs instead of blob URLs for better iOS WKWebView compatibility.
  * This uses the same signing mechanism as API requests.
  */
-async function fetchWithSignedHeaders(url: string): Promise<string> {
+async function fetchWithSignedHeaders(
+  url: string,
+  options?: { assetId?: string }
+): Promise<string> {
   const sessionId = getRemoteSessionId();
   const sessionToken = getRemoteSessionToken();
+  const cacheKey = getAssetCacheKey(url, options?.assetId);
+  const enableCache = urlNeedsSecureFetch(url) && !!cacheKey;
 
-  // Build the full URL
-  const baseUrl = url.startsWith('http') ? url : getApiUrl(url);
-  const addCacheBuster = (target: string) =>
-    `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
-  const needsCacheBuster = baseUrl.includes('/session-assets/');
-
-  // Small helper for retrying transient 202 asset responses (e.g., live stream promotion)
-  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-  const maxRetries = 5;
-  const baseDelayMs = 300;
-
-  // Build headers - start with OAuth Authorization header
-  const authHeaders = getRemoteUserAuthHeaders();
-  const headers: Record<string, string> = { ...authHeaders };
-
-  // Add session token if available
-  if (sessionToken) {
-    headers['X-Aglit-Remote-Session'] = sessionToken;
-  }
-
-  // Add signing headers if we have a session ID
-  if (sessionId) {
-    try {
-      // Sign with empty body for GET requests
-      const signingHeaders = await getSigningHeaders(sessionId, {});
-      if (signingHeaders) {
-        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-      } else {
-        // This is the key diagnostic - if null, signing key was not found
-        console.warn(
-          '[SecureMedia] getSigningHeaders returned null - no signing key for session:',
-          sessionId
-        );
-      }
-    } catch (error) {
-      console.warn('[SecureMedia] Failed to get signing headers:', error);
+  if (enableCache && cacheKey) {
+    const cached = getCachedAssetDataUrl(cacheKey);
+    if (cached) {
+      return cached;
     }
-    headers['X-Aglit-Encrypted'] = '1';
+    const inflight = inflightSecureAssetFetches.get(cacheKey);
+    if (inflight) {
+      return inflight;
+    }
   }
 
-  let finalResponse: Response | null = null;
-  let lastUrlUsed = baseUrl;
+  const fetchPromise = (async () => {
+    // Build the full URL
+    const baseUrl = url.startsWith('http') ? url : getApiUrl(url);
+    const addCacheBuster = (target: string) =>
+      `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
+    const needsCacheBuster = baseUrl.includes('/session-assets/');
 
-  for (let cacheAttempt = 0; cacheAttempt < 2; cacheAttempt++) {
-    const targetUrl = cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
-    lastUrlUsed = targetUrl;
+    // Small helper for retrying transient 202 asset responses (e.g., live stream promotion)
+    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    const maxRetries = 5;
+    const baseDelayMs = 300;
 
-    let attempt = 0;
-    let response: Response | null = null;
+    // Build headers - start with OAuth Authorization header
+    const authHeaders = getRemoteUserAuthHeaders();
+    const headers: Record<string, string> = { ...authHeaders };
 
-    // Fetch with signed headers, retrying on 202 (asset still preparing)
-    while (attempt === 0 || (response && response.status === 202 && attempt < maxRetries)) {
-      if (attempt > 0) {
-        await sleep(baseDelayMs * attempt);
+    // Add session token if available
+    if (sessionToken) {
+      headers['X-Aglit-Remote-Session'] = sessionToken;
+    }
+
+    // Add signing headers if we have a session ID
+    if (sessionId) {
+      try {
+        // Sign with empty body for GET requests
+        const signingHeaders = await getSigningHeaders(sessionId, {});
+        if (signingHeaders) {
+          headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+          headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+        } else {
+          // This is the key diagnostic - if null, signing key was not found
+          console.warn(
+            '[SecureMedia] getSigningHeaders returned null - no signing key for session:',
+            sessionId
+          );
+        }
+      } catch (error) {
+        console.warn('[SecureMedia] Failed to get signing headers:', error);
+      }
+      headers['X-Aglit-Encrypted'] = '1';
+    }
+
+    let finalResponse: Response | null = null;
+    let lastUrlUsed = baseUrl;
+
+    for (let cacheAttempt = 0; cacheAttempt < 2; cacheAttempt++) {
+      const targetUrl = cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
+      lastUrlUsed = targetUrl;
+
+      let attempt = 0;
+      let response: Response | null = null;
+
+      // Fetch with signed headers, retrying on 202 (asset still preparing)
+      while (attempt === 0 || (response && response.status === 202 && attempt < maxRetries)) {
+        if (attempt > 0) {
+          await sleep(baseDelayMs * attempt);
+        }
+
+        response = await fetch(targetUrl, {
+          method: 'GET',
+          headers,
+          credentials: 'include',
+        });
+
+        if (response.status !== 202) {
+          break;
+        }
+
+        attempt += 1;
       }
 
-      response = await fetch(targetUrl, {
-        method: 'GET',
-        headers,
-        credentials: 'include',
-      });
-
-      if (response.status !== 202) {
+      if (response && response.ok) {
+        finalResponse = response;
+        lastUrlUsed = targetUrl;
         break;
       }
 
-      attempt += 1;
-    }
+      // If first attempt failed and cache busting is available, try once more with cache buster
+      if (cacheAttempt === 0 && needsCacheBuster) {
+        continue;
+      }
 
-    if (response && response.ok) {
       finalResponse = response;
       lastUrlUsed = targetUrl;
       break;
     }
 
-    // If first attempt failed and cache busting is available, try once more with cache buster
-    if (cacheAttempt === 0 && needsCacheBuster) {
-      continue;
+    if (!finalResponse) {
+      console.error('[SecureMedia] Fetch failed: no response received', { url: lastUrlUsed });
+      throw new Error('Failed to fetch: no response received');
     }
 
-    finalResponse = response;
-    lastUrlUsed = targetUrl;
-    break;
-  }
-
-  if (!finalResponse) {
-    console.error('[SecureMedia] Fetch failed: no response received', { url: lastUrlUsed });
-    throw new Error('Failed to fetch: no response received');
-  }
-
-  if (!finalResponse.ok) {
-    const responseText = await finalResponse.text().catch(() => '(could not read body)');
-    console.error('[SecureMedia] Fetch failed:', {
-      status: finalResponse.status,
-      url: lastUrlUsed,
-      hasSessionToken: !!sessionToken,
-      hasSigningHeaders: !!headers['x-aglit-request-signature'],
-      responseBody: responseText.slice(0, 500),
-    });
-    throw new Error(`Failed to fetch: ${finalResponse.status} ${finalResponse.statusText}`);
-  }
-
-  const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
-  const contentType = finalResponse.headers.get('content-type') || '';
-  if (encryptedHeader) {
-    console.debug('[SecureMedia] Detected encrypted media via header:', {
-      url,
-      contentType,
-    });
-    if (!sessionId) {
-      throw new Error('Session encryption key missing for secure media response');
+    if (!finalResponse.ok) {
+      const responseText = await finalResponse.text().catch(() => '(could not read body)');
+      console.error('[SecureMedia] Fetch failed:', {
+        status: finalResponse.status,
+        url: lastUrlUsed,
+        hasSessionToken: !!sessionToken,
+        hasSigningHeaders: !!headers['x-aglit-request-signature'],
+        responseBody: responseText.slice(0, 500),
+      });
+      throw new Error(`Failed to fetch: ${finalResponse.status} ${finalResponse.statusText}`);
     }
-    const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
-    if (!isEncryptedEnvelope(envelope)) {
-      throw new Error('Encrypted media payload malformed');
-    }
-    return await decryptBinaryEnvelope(sessionId, envelope, lastUrlUsed);
-  }
 
-  if (contentType.includes('application/json')) {
-    try {
-      const clone = finalResponse.clone();
-      const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
-      if (sessionId && isEncryptedEnvelope(envelope)) {
-        console.debug('[SecureMedia] Decrypting media based on JSON payload:', { url });
-        return await decryptBinaryEnvelope(sessionId, envelope, lastUrlUsed);
+    const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
+    const contentType = finalResponse.headers.get('content-type') || '';
+    if (encryptedHeader) {
+      console.debug('[SecureMedia] Detected encrypted media via header:', {
+        url,
+        contentType,
+      });
+      if (!sessionId) {
+        throw new Error('Session encryption key missing for secure media response');
       }
-    } catch (parseError) {
-      console.warn('[SecureMedia] JSON parse failed while probing encrypted media:', parseError);
+      const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
+      if (!isEncryptedEnvelope(envelope)) {
+        throw new Error('Encrypted media payload malformed');
+      }
+      return await decryptBinaryEnvelope(sessionId, envelope, lastUrlUsed);
     }
+
+    if (contentType.includes('application/json')) {
+      try {
+        const clone = finalResponse.clone();
+        const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
+        if (sessionId && isEncryptedEnvelope(envelope)) {
+          console.debug('[SecureMedia] Decrypting media based on JSON payload:', { url });
+          return await decryptBinaryEnvelope(sessionId, envelope, lastUrlUsed);
+        }
+      } catch (parseError) {
+        console.warn('[SecureMedia] JSON parse failed while probing encrypted media:', parseError);
+      }
+    }
+
+    console.debug('[SecureMedia] Treating media response as plaintext blob:', { url, contentType });
+    const blob = await finalResponse.blob();
+    return await blobToDataUrl(blob);
+  })();
+
+  if (enableCache && cacheKey) {
+    inflightSecureAssetFetches.set(cacheKey, fetchPromise);
   }
 
-  console.debug('[SecureMedia] Treating media response as plaintext blob:', { url, contentType });
-  const blob = await finalResponse.blob();
-  return blobToDataUrl(blob);
+  try {
+    const dataUrl = await fetchPromise;
+    if (enableCache && cacheKey) {
+      setCachedAssetDataUrl(cacheKey, dataUrl);
+    }
+    return dataUrl;
+  } finally {
+    if (enableCache && cacheKey) {
+      inflightSecureAssetFetches.delete(cacheKey);
+    }
+  }
 }
 
 /**
@@ -423,6 +530,8 @@ async function decryptTextEnvelope(
 export interface SecureImageProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> {
   /** The image source URL to sign and load */
   src: string | undefined;
+  /** Optional stable asset identifier to key the cache */
+  assetId?: string;
   /** Optional fallback to show while signing/loading */
   fallback?: React.ReactNode;
   /** Optional callback when the signed URL is ready */
@@ -435,8 +544,9 @@ export interface SecureImageProps extends Omit<ImgHTMLAttributes<HTMLImageElemen
  * Use this instead of <img> for any images loaded from the API in remote chat mode.
  * In non-remote mode, it behaves exactly like a regular <img> tag.
  */
-export function SecureImage({
+export const SecureImage = memo(function SecureImage({
   src,
+  assetId,
   fallback,
   onSignedUrlReady,
   alt = '',
@@ -446,6 +556,7 @@ export function SecureImage({
   const [isLoading, setIsLoading] = useState(true);
   const mountedRef = useRef(true);
   const currentUrlRef = useRef<string | undefined>(undefined);
+  const currentAssetKeyRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -462,24 +573,40 @@ export function SecureImage({
       return;
     }
 
-    // Skip if this is the same URL we just fetched
-    if (src === currentUrlRef.current && dataSrc) {
+    const cacheKey = getAssetCacheKey(src, assetId);
+    const isSameAsset = cacheKey && cacheKey === currentAssetKeyRef.current;
+    if (dataSrc && isSameAsset) {
+      currentUrlRef.current = src;
+      currentAssetKeyRef.current = cacheKey;
       return;
     }
 
+    const needsSecureFetch = urlNeedsSecureFetch(src);
+    currentUrlRef.current = src;
+    currentAssetKeyRef.current = cacheKey;
+
+    // If we already have a cached data URL for this asset, reuse it immediately
+    if (needsSecureFetch && cacheKey) {
+      const cached = getCachedAssetDataUrl(cacheKey);
+      if (cached) {
+        setDataSrc(cached);
+        setIsLoading(false);
+        onSignedUrlReady?.(cached);
+        return;
+      }
+    }
+
     // Check if URL needs secure fetching
-    if (!urlNeedsSecureFetch(src)) {
+    if (!needsSecureFetch) {
       setDataSrc(src);
       setIsLoading(false);
-      currentUrlRef.current = src;
       onSignedUrlReady?.(src);
       return;
     }
 
     setIsLoading(true);
-    currentUrlRef.current = src;
 
-    fetchWithSignedHeaders(src)
+    fetchWithSignedHeaders(src, { assetId: cacheKey })
       .then(dataUrl => {
         if (mountedRef.current && currentUrlRef.current === src) {
           setDataSrc(dataUrl);
@@ -496,7 +623,7 @@ export function SecureImage({
           setIsLoading(false);
         }
       });
-  }, [src, onSignedUrlReady]);
+  }, [src, assetId, onSignedUrlReady]);
 
   if (isLoading) {
     return fallback ? <>{fallback}</> : null;
@@ -507,7 +634,7 @@ export function SecureImage({
   }
 
   return <img src={dataSrc} alt={alt} {...props} />;
-}
+});
 
 // ============================================================================
 // SecureVideo
@@ -528,7 +655,12 @@ export interface SecureVideoProps extends Omit<VideoHTMLAttributes<HTMLVideoElem
  * Use this instead of <video> for any videos loaded from the API in remote chat mode.
  * In non-remote mode, it behaves exactly like a regular <video> tag.
  */
-export function SecureVideo({ src, fallback, onSignedUrlReady, ...props }: SecureVideoProps) {
+export const SecureVideo = memo(function SecureVideo({
+  src,
+  fallback,
+  onSignedUrlReady,
+  ...props
+}: SecureVideoProps) {
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
   const mountedRef = useRef(true);
@@ -591,7 +723,7 @@ export function SecureVideo({ src, fallback, onSignedUrlReady, ...props }: Secur
   }
 
   return <video src={dataSrc} {...props} />;
-}
+});
 
 // ============================================================================
 // SecureSource (for use inside <video> with multiple sources)
@@ -608,7 +740,7 @@ export interface SecureSourceProps {
  * A source element that automatically signs URLs for remote session requests.
  * Use this inside <video> elements that need multiple source formats.
  */
-export function SecureSource({ src, type }: SecureSourceProps) {
+export const SecureSource = memo(function SecureSource({ src, type }: SecureSourceProps) {
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
   const mountedRef = useRef(true);
   const currentUrlRef = useRef<string | undefined>(undefined);
@@ -658,7 +790,7 @@ export function SecureSource({ src, type }: SecureSourceProps) {
   }
 
   return <source src={dataSrc} type={type} />;
-}
+});
 
 // ============================================================================
 // useSignedUrl hook (for custom use cases)

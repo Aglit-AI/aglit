@@ -118,12 +118,17 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     this.ensureMacPlatform();
     await this.prewarm();
     try {
-      await this.runSwift(buildKeyPressStatements(keyCode, modifiers), 2000);
+      // Swift compilation can take 3-5 seconds on first run, use longer timeout
+      const result = await this.runSwift(buildKeyPressStatements(keyCode, modifiers), 8000);
+      if (!result.includes('OK')) {
+        throw new Error(`sendKey did not complete successfully: ${result}`);
+      }
     } catch (error) {
       console.error(
         `❌ [MacOSDesktopAutomation] sendKey failed (keyCode: ${keyCode}):`,
         error
       );
+      throw error; // Re-throw so the caller knows it failed
     }
   }
 
@@ -1987,15 +1992,26 @@ function buildKeyPressStatements(
   return [
     `let keyCode: CGKeyCode = ${keyCode}`,
     `let flags: CGEventFlags = CGEventFlags(rawValue: ${flags})`,
-    'if let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true) {',
-    '  keyDown.flags = flags',
-    '  keyDown.post(tap: CGEventTapLocation.cghidEventTap)',
+    // Check if we have accessibility permissions first
+    'let trusted = AXIsProcessTrusted()',
+    'if !trusted {',
+    '  fputs("ERROR: Accessibility permissions not granted\\n", stderr)',
+    '  exit(1)',
     '}',
+    'guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true) else {',
+    '  fputs("ERROR: Failed to create key down event\\n", stderr)',
+    '  exit(1)',
+    '}',
+    'keyDown.flags = flags',
+    'keyDown.post(tap: CGEventTapLocation.cghidEventTap)',
     'usleep(50000)', // 50ms delay between down and up
-    'if let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) {',
-    '  keyUp.flags = flags',
-    '  keyUp.post(tap: CGEventTapLocation.cghidEventTap)',
+    'guard let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) else {',
+    '  fputs("ERROR: Failed to create key up event\\n", stderr)',
+    '  exit(1)',
     '}',
+    'keyUp.flags = flags',
+    'keyUp.post(tap: CGEventTapLocation.cghidEventTap)',
+    'print("OK")',
   ];
 }
 

@@ -43,6 +43,7 @@ import {
 } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
 import {
@@ -3109,10 +3110,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const dockStreamsAvailable = visibleStreams.length > 0;
   const hasMinimizedStreams = minimizedStreams.length > 0;
 
+  const sessionStatusKey = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
+  const sessionEnded = useSessionStreamingStore(state =>
+    sessionStatusKey ? Boolean(state.endedSessions[sessionStatusKey]) : false
+  );
+
   // Stop button should match the recent conversations panel - use SSE session state directly.
   // Also show immediately when a stream is in-flight (loading) even before SSE hydration.
   const stopAvailable =
-    isChatActive || loading || hydratingSession || stopLatchActive || Boolean(pendingToolApproval);
+    !sessionEnded &&
+    (isChatActive || loading || hydratingSession || stopLatchActive || Boolean(pendingToolApproval));
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -3172,23 +3179,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const viewportHeight = viewportSize.height;
   const isLandscapeLayout =
     viewportWidth > viewportHeight && viewportHeight > 0 && viewportHeight < 820;
-  const isWidthConstrained = viewportWidth > 0 && viewportWidth < 900;
-  const isVeryWideViewport = viewportWidth >= 1500;
-  const isComfortablyWide = viewportWidth >= 1100;
-  const isHeightConstrained = viewportHeight > 0 && viewportHeight < 860;
-
-  // Don't hide dock when tool dialog opens - this causes layout reflow that messes with scroll position
-  const showInlineDock = dockStreamsAvailable;
-  // Placement is driven by viewport affordances instead of layout presets:
-  // - Short height → move dock to the side to preserve vertical space
-  // - Very wide → side dock to better match desktop UI
-  // - Width constrained → keep dock on top to avoid squishing chat
+  const isHeightTight = viewportHeight > 0 && viewportHeight < 860;
+  // Side dock only when very wide, or when height is tight and we still have moderate width.
   const showSideDock =
-    showInlineDock &&
-    (isComfortablyWide || isVeryWideViewport || (isHeightConstrained && !isWidthConstrained));
+    dockStreamsAvailable && (viewportWidth >= 1400 || (isHeightTight && viewportWidth >= 1100));
   const showDesktopFloatingDock = showSideDock && isDesktopLayout;
   const showPublicFloatingDock = showSideDock && isPublicLayout;
-  const showTopLiveStreamDock = showInlineLiveStreamDock && showInlineDock && !showSideDock;
+  const showTopLiveStreamDock = showInlineLiveStreamDock && dockStreamsAvailable && !showSideDock;
 
   const sendDisabled = !canSend;
 
@@ -4232,41 +4229,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       {showDesktopFloatingDock && !isToolDialogOpen
         ? ReactDOM.createPortal(
-            <>
-              <div className="pointer-events-none fixed bottom-4 left-0 right-0 z-[100000] flex justify-center px-4 lg:hidden">
-                <div className="pointer-events-auto w-full max-w-5xl">
-                  <LiveStreamDock
-                    streams={dockStreams}
-                    placement="bottom"
-                    onOpenStream={handleOpenLiveStream}
-                    onMinimizeStream={handleMinimizeStream}
-                    onCloseStream={handleCloseStream}
-                    className="w-full"
-                    forceVisible
-                    hideUserActionsFromAgent={hideUserActionsFromAgent}
-                  />
-                </div>
+            <div
+              className="pointer-events-none fixed right-12 sm:right-16 bottom-12 z-[100000] hidden lg:flex"
+              style={{ top: '36px' }}
+            >
+              <div className="pointer-events-auto flex">
+                <LiveStreamDock
+                  streams={dockStreams}
+                  placement="side"
+                  onOpenStream={handleOpenLiveStream}
+                  onMinimizeStream={handleMinimizeStream}
+                  onCloseStream={handleCloseStream}
+                  className="flex w-[384px]"
+                  stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
+                  forceVisible
+                  hideUserActionsFromAgent={hideUserActionsFromAgent}
+                />
               </div>
-
-              <div
-                className="pointer-events-none fixed right-12 sm:right-16 bottom-12 z-[100000] hidden lg:flex"
-                style={{ top: '36px' }}
-              >
-                <div className="pointer-events-auto flex">
-                  <LiveStreamDock
-                    streams={dockStreams}
-                    placement="side"
-                    onOpenStream={handleOpenLiveStream}
-                    onMinimizeStream={handleMinimizeStream}
-                    onCloseStream={handleCloseStream}
-                    className="flex w-[384px]"
-                    stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
-                    forceVisible
-                    hideUserActionsFromAgent={hideUserActionsFromAgent}
-                  />
-                </div>
-              </div>
-            </>,
+            </div>,
             document.body
           )
         : null}

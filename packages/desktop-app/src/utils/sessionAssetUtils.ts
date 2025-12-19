@@ -1,3 +1,8 @@
+import {
+  REMOTE_ACCESS_PUBLIC_API_PREFIX,
+  REMOTE_ACCESS_USER_API_PREFIX,
+} from '@aglit-ai/types';
+
 import { API_CONFIG, ensureRemoteAgentContext, getApiUrl } from '../config/api';
 
 const SESSION_ASSET_SCHEME = 'aglit-ai://session/';
@@ -5,10 +10,25 @@ const SHARED_ASSET_PREFIX = '~/.aglit-ai/';
 
 const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `/${value}`);
 
-const isRemoteChatMode = (): boolean => {
-  if (typeof window === 'undefined') return false;
+const getRemoteChatMode = (): 'public' | 'user' | null => {
+  if (typeof window === 'undefined') return null;
   const chatMode = (window as any).__CHAT_MODE__;
-  return chatMode === 'public' || chatMode === 'user';
+  if (chatMode === 'public') return 'public';
+  if (chatMode === 'user') return 'user';
+  return null;
+};
+
+const isRemoteChatMode = (): boolean => getRemoteChatMode() !== null;
+
+const getRemoteChatAssetPrefix = (): string => {
+  const mode = getRemoteChatMode();
+  if (mode === 'public') {
+    return REMOTE_ACCESS_PUBLIC_API_PREFIX;
+  }
+  if (mode === 'user') {
+    return REMOTE_ACCESS_USER_API_PREFIX;
+  }
+  return '';
 };
 
 const buildFromSegments = (segments: string[]): string | undefined => {
@@ -25,8 +45,7 @@ const buildFromSegments = (segments: string[]): string | undefined => {
   const encodedSession = encodeURIComponent(sessionId);
   const encodedRest = rest.map(part => encodeURIComponent(part)).join('/');
 
-  // In remote chat mode, prepend the API prefix
-  const prefix = isRemoteChatMode() ? '/remote-access/user/api' : '';
+  const prefix = isRemoteChatMode() ? getRemoteChatAssetPrefix() : '';
   const basePath = `${prefix}/session-assets/${encodedAgent}/${encodedSession}`;
 
   return encodedRest ? `${basePath}/${encodedRest}` : basePath;
@@ -35,8 +54,8 @@ const buildFromSegments = (segments: string[]): string | undefined => {
 const normalizeCandidate = (candidate: string): string => {
   // Handle already-prefixed remote access paths
   if (
-    candidate.startsWith('/remote-access/public/api/session-assets/') ||
-    candidate.startsWith('/remote-access/user/api/session-assets/')
+    candidate.startsWith(`${REMOTE_ACCESS_PUBLIC_API_PREFIX}/session-assets/`) ||
+    candidate.startsWith(`${REMOTE_ACCESS_USER_API_PREFIX}/session-assets/`)
   ) {
     return candidate;
   }
@@ -48,7 +67,10 @@ const normalizeCandidate = (candidate: string): string => {
   // Add remote chat prefix if needed
   if (candidate.startsWith('/session-assets/')) {
     if (isRemoteChatMode()) {
-      return `/remote-access/user/api${candidate}`;
+      const prefix = getRemoteChatAssetPrefix();
+      if (prefix) {
+        return `${prefix}${candidate}`;
+      }
     }
     return candidate;
   }
@@ -95,8 +117,8 @@ export function buildSessionAssetUrl(candidate: string | null | undefined): stri
   if (
     normalized.startsWith('/session-assets/') ||
     normalized.startsWith('/api/session-assets/') ||
-    normalized.startsWith('/remote-access/public/api/session-assets/') ||
-    normalized.startsWith('/remote-access/user/api/session-assets/')
+    normalized.startsWith(`${REMOTE_ACCESS_PUBLIC_API_PREFIX}/session-assets/`) ||
+    normalized.startsWith(`${REMOTE_ACCESS_USER_API_PREFIX}/session-assets/`)
   ) {
     return normalized;
   }
@@ -157,8 +179,8 @@ const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
   const startsWithSessionAsset =
     path.startsWith('/session-assets/') ||
     path.startsWith('/api/session-assets/') ||
-    path.startsWith('/remote-access/public/api/session-assets/') ||
-    path.startsWith('/remote-access/user/api/session-assets/');
+    path.startsWith(`${REMOTE_ACCESS_PUBLIC_API_PREFIX}/session-assets/`) ||
+    path.startsWith(`${REMOTE_ACCESS_USER_API_PREFIX}/session-assets/`);
   if (!startsWithSessionAsset) {
     return false;
   }

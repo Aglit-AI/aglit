@@ -511,6 +511,7 @@ export class AgentManagementService {
   async initializeAsync(): Promise<void> {
     verboseLog('🔄 [AgentManagement] Starting initialization...');
     await this.loadAgentsFromDisk();
+    await this.ensureSystemAgentUpToDate();
     verboseLog(
       `📂 [AgentManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
     );
@@ -682,6 +683,38 @@ export class AgentManagementService {
       });
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to load agents from storage:', error);
+    }
+  }
+
+  /**
+   * Ensure the packaged system agent (root-agent) is refreshed when its version increases.
+   * This prevents stale local copies from ignoring prompt/example changes after app updates.
+   */
+  private async ensureSystemAgentUpToDate(): Promise<void> {
+    const defaultRootAgent = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
+    if (!defaultRootAgent) {
+      return;
+    }
+
+    const storedRootAgent = this.userCreatedAgents.get(ROOT_AGENT_ID);
+
+    // If missing locally, seed from packaged defaults
+    if (!storedRootAgent) {
+      this.userCreatedAgents.set(ROOT_AGENT_ID, defaultRootAgent);
+      await this.saveAgentsToDisk();
+      console.log('🪄 [AgentManagement] Seeded packaged root-agent (was missing locally)');
+      return;
+    }
+
+    const storedVersion = storedRootAgent.version ?? 1;
+    const packagedVersion = defaultRootAgent.version ?? 1;
+
+    if (storedVersion < packagedVersion) {
+      this.userCreatedAgents.set(ROOT_AGENT_ID, defaultRootAgent);
+      await this.saveAgentsToDisk();
+      console.log(
+        `🪄 [AgentManagement] Refreshed root-agent from packaged defaults (v${storedVersion} -> v${packagedVersion})`
+      );
     }
   }
 

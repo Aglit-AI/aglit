@@ -31,7 +31,15 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
             {todoId}
           </code>
         </div>
-        {proofViaTool && (
+        {args.toolExecutionId && (
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-slate-500">Tool execution:</span>
+            <code className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">
+              {String(args.toolExecutionId)}
+            </code>
+          </div>
+        )}
+        {proofViaTool && !args.toolExecutionId && (
           <div className="flex items-center gap-2 text-sm">
             <span className="text-slate-500">Proof tool:</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">

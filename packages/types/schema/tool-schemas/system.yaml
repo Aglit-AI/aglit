@@ -55,9 +55,9 @@ p1_system_mark_todo_done:
       todoId:
         type: string
         description: ID of the todo to mark done
-      proofViaTool:
-        type: object
-        description: Reference to tool execution as proof
+      toolExecutionId:
+        type: string
+        description: Tool execution ID (executionId/tool_use_id). Backend derives proof automatically.
       cancelledType:
         type: string
         enum: [not_possible, no_longer_needed, blocked, error, other]
@@ -70,7 +70,7 @@ p1_system_mark_todo_done:
         description: Additional notes about completion
       windowId:
         type: string
-        description: "IMPORTANT: Window ID from the tool execution result._meta.windowId. This is REQUIRED for push notifications to include visual proof images. Without it, notifications will not show screenshots. Extract this from any tool result that captures visuals (desktop_view, screenshot, navigate, etc)."
+        description: "Optional: window/stream ID override. Normally derived automatically from tool metadata."
     required: [todoId]
   outputSchema:
     type: object

@@ -72,6 +72,8 @@ final class FrameCollector: NSObject, SCStreamOutput {
     private var timeoutTask: DispatchWorkItem?
     private let queue = DispatchQueue(label: "ai.aglit.screen-capture-helper.frames")
     private let timeoutMs: Int
+    // Reuse CIContext so we avoid paying GPU pipeline warmup cost on the first frame
+    private let ciContext = CIContext(options: nil)
 
     init(timeoutMs: Int) {
         self.timeoutMs = timeoutMs
@@ -105,10 +107,9 @@ final class FrameCollector: NSObject, SCStreamOutput {
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
 
         let ciImage = CIImage(cvPixelBuffer: imageBuffer)
-        let context = CIContext(options: nil)
         let rect = CGRect(origin: .zero, size: ciImage.extent.size)
 
-        guard let cgImage = context.createCGImage(ciImage, from: rect) else {
+        guard let cgImage = ciContext.createCGImage(ciImage, from: rect) else {
             continuation.resume(throwing: HelperError.captureFailed("Failed to convert frame to CGImage"))
             self.continuation = nil
             return
