@@ -19,8 +19,10 @@ import type {
   SessionMessageAttachment,
   SessionPausedAction,
   SessionTodoItem,
+  ToolId,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
+import { isValidToolId } from '@aglit-ai/types';
 import { REMOTE_ACCESS_ROUTES, sanitizeBugReports } from '@aglit-ai/types';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
@@ -122,6 +124,12 @@ const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgen
     : undefined;
   // Extract provider settings
   const inputProviderSettings = (input as AgentConfig).providerSettings;
+  const rawToolIds = Array.isArray((input as AgentConfig).toolIds)
+    ? (input as AgentConfig).toolIds
+    : undefined;
+  const toolIds = rawToolIds
+    ? rawToolIds.filter((id): id is ToolId => typeof id === 'string' && isValidToolId(id))
+    : undefined;
   return {
     id: input.id,
     name: input.name,
@@ -130,6 +138,7 @@ const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgen
     picture: resolvedPicture,
     examplePhrases: input.examplePhrases ?? [],
     version: typeof input.version === 'number' ? input.version : null,
+    toolIds,
     securityConfig,
     providerSettings: inputProviderSettings,
   };

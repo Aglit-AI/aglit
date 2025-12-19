@@ -433,6 +433,68 @@ p1_system_list_tool_names:
         description: Number of tools
     required: [tools]
 
+p1_system_get_system_prompt:
+  displayName: Get System Prompt
+  description: Return the current agent system prompt.
+  inputSchema:
+    type: object
+    properties: {}
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      prompt:
+        type: string
+        description: Full system prompt text
+    required: [prompt]
+
+p1_system_copy_assistant_response:
+  displayName: Copy Assistant Response
+  description: Copy the last assistant response to the clipboard.
+  inputSchema:
+    type: object
+    properties: {}
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the response was copied
+    required: [success]
+
+p1_system_copy_user_message:
+  displayName: Copy User Message
+  description: Copy the last user message to the clipboard.
+  inputSchema:
+    type: object
+    properties: {}
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the message was copied
+    required: [success]
+
+p1_system_view_live_streams:
+  displayName: View Live Streams
+  description: List active live streams and their latest frames for the current session.
+  inputSchema:
+    type: object
+    properties: {}
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      streams:
+        type: array
+        items:
+          type: object
+        description: Live stream entries with metadata
+    required: [streams]
+
 p1_system_list_agents:
   displayName: List Agents
   description: List available agents.

@@ -2,24 +2,9 @@ import { beforeAll, afterAll, beforeEach, afterEach, describe, expect, it, jest 
 import * as os from 'os';
 import * as path from 'path';
 import { promises as fs } from 'fs';
-import { container } from 'tsyringe';
+import { BrowserSelectFileTool } from '../../../../packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/select-file';
 
-// Mock the container.resolve before importing the tool
-jest.mock('tsyringe', () => {
-  const mockBrowserService = {
-    executeJavaScript: jest.fn(),
-  };
-
-  return {
-    container: {
-      resolve: jest.fn(() => mockBrowserService),
-    },
-  };
-});
-
-import { DesktopSelectFileTool } from '../../../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/select-file';
-
-describe('DesktopSelectFileTool', () => {
+describe('BrowserSelectFileTool', () => {
   const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
   let tempDir: string;
   let tempFile: string;
@@ -38,9 +23,9 @@ describe('DesktopSelectFileTool', () => {
   });
 
   beforeEach(async () => {
-    // Get the mock browser service from the container mock
-    mockBrowserService = (container.resolve as jest.Mock)();
-    mockBrowserService.executeJavaScript.mockClear();
+    mockBrowserService = {
+      executeJavaScript: jest.fn(),
+    };
 
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'select-file-tool-'));
     tempFile = path.join(tempDir, 'upload.txt');
@@ -52,7 +37,7 @@ describe('DesktopSelectFileTool', () => {
   });
 
   it('validates that filePath is required', async () => {
-    const tool = new DesktopSelectFileTool();
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
     const result = await tool.execute({
       windowId: 'test-window',
@@ -64,7 +49,7 @@ describe('DesktopSelectFileTool', () => {
   });
 
   it('validates that windowId is required', async () => {
-    const tool = new DesktopSelectFileTool();
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
     const result = await tool.execute({
       filePath: tempFile,
@@ -76,7 +61,7 @@ describe('DesktopSelectFileTool', () => {
   });
 
   it('validates that filePath must be absolute', async () => {
-    const tool = new DesktopSelectFileTool();
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
     const result = await tool.execute({
       filePath: 'relative/path/file.txt',
@@ -89,7 +74,7 @@ describe('DesktopSelectFileTool', () => {
   });
 
   it('returns error when file does not exist', async () => {
-    const tool = new DesktopSelectFileTool();
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
     const result = await tool.execute({
       filePath: '/nonexistent/path/file.txt',
@@ -102,7 +87,7 @@ describe('DesktopSelectFileTool', () => {
   });
 
   it('executes JavaScript with correct parameters when file exists', async () => {
-    const tool = new DesktopSelectFileTool();
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
     // Mock successful JavaScript execution
     mockBrowserService.executeJavaScript.mockResolvedValue({
@@ -137,7 +122,7 @@ describe('DesktopSelectFileTool', () => {
   });
 
   it('uses custom selector when provided', async () => {
-    const tool = new DesktopSelectFileTool();
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
     mockBrowserService.executeJavaScript.mockResolvedValue({
       success: true,
@@ -163,7 +148,7 @@ describe('DesktopSelectFileTool', () => {
   });
 
   it('handles JavaScript execution failure', async () => {
-    const tool = new DesktopSelectFileTool();
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
 
     mockBrowserService.executeJavaScript.mockResolvedValue({
       success: false,

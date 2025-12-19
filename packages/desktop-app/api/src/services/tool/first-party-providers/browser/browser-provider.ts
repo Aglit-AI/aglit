@@ -33,6 +33,7 @@ import { OpenTabTool } from './tools/open-tab';
 import { CloseTabTool } from './tools/close-tab';
 import { SwitchTabTool } from './tools/switch-tab';
 import { ViewBrowserLogsTool } from './tools/view-logs';
+import { BrowserSelectFileTool } from './tools/select-file';
 import { GlobalToolLock } from '../desktop/utils/app-focus-lock';
 
 @singleton()
@@ -95,6 +96,7 @@ export class BrowserProvider {
       ElectronLogsTool,
       BrowserDownloadTool,
       BrowserCheckDownloadProgressTool,
+      BrowserSelectFileTool,
     ]);
 
     console.log(

@@ -393,6 +393,39 @@ p1_browser_view_logs:
         description: Current page number
     required: [logs]
 
+p1_browser_select_file:
+  displayName: Upload File to Input
+  description: Inject a local file into an <input type="file"> using JavaScript. Use this to attach files to upload controls without opening the native picker.
+  inputSchema:
+    type: object
+    properties:
+      filePath:
+        type: string
+        description: Absolute path to the file to upload
+      selector:
+        type: string
+        description: CSS selector for the file input (defaults to input[type="file"])
+      windowId:
+        type: string
+        description: Browser window ID to target
+    required: [filePath, windowId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the file was injected
+      fileName:
+        type: string
+        description: Uploaded file name
+      fileSize:
+        type: integer
+        description: Uploaded file size (bytes)
+      fileType:
+        type: string
+        description: MIME type of the uploaded file
+    required: [success]
+
 p1_browser_open_electron:
   displayName: Open Electron
   description: Open an Electron app entrypoint and optionally start a live browser stream for it.

@@ -9,7 +9,6 @@ import {
   Camera,
   CheckCircle2,
   Crosshair,
-  FileCheck,
   Focus,
   Layout,
   List,
@@ -369,21 +368,6 @@ export const DesktopSelectMenuResponse = memo(({ args, isError }: ToolResponsePr
   );
 });
 DesktopSelectMenuResponse.displayName = 'DesktopSelectMenuResponse';
-
-// p1_desktop_select_file
-export const DesktopSelectFileResponse = memo(({ args, isError }: ToolResponseProps) => {
-  const filePath = (args.filePath || args.fileName) as string | undefined;
-  return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <FileCheck size={16} />}
-        <span className="font-medium">{isError ? 'File Selection Failed' : 'File Selected'}</span>
-      </div>
-      {filePath && <div className="text-xs text-slate-400 break-all">{filePath}</div>}
-    </div>
-  );
-});
-DesktopSelectFileResponse.displayName = 'DesktopSelectFileResponse';
 
 // p1_desktop_set_bounds
 export const DesktopSetBoundsResponse = memo(({ args, isError }: ToolResponseProps) => {

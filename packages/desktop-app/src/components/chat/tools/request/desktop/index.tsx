@@ -8,7 +8,6 @@ import {
   ArrowDownUp,
   Camera,
   Crosshair,
-  FileCheck,
   Focus,
   Layout,
   List,
@@ -310,26 +309,6 @@ export const DesktopSelectMenuRequest = memo(({ args }: ToolRequestProps) => {
   );
 });
 DesktopSelectMenuRequest.displayName = 'DesktopSelectMenuRequest';
-
-// p1_desktop_select_file
-export const DesktopSelectFileRequest = memo(({ args }: ToolRequestProps) => {
-  const filePath = args.filePath as string | undefined;
-  const fileName = args.fileName as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
-        <FileCheck size={14} />
-        <span className="font-medium text-sm">Select File</span>
-      </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {(filePath || fileName) && (
-        <div className="text-xs text-slate-400 break-all">{filePath || fileName}</div>
-      )}
-    </div>
-  );
-});
-DesktopSelectFileRequest.displayName = 'DesktopSelectFileRequest';
 
 // p1_desktop_set_bounds
 export const DesktopSetBoundsRequest = memo(({ args }: ToolRequestProps) => {

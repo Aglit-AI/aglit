@@ -4,6 +4,7 @@ import { memo } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  FileCheck,
   Cpu,
   Download,
   FileText,
@@ -119,6 +120,34 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
   );
 });
 BrowserListTabsResponse.displayName = 'BrowserListTabsResponse';
+
+// p1_browser_select_file
+export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const filePath = (args.filePath || args.fileName) as string | undefined;
+  const fileName = (_meta?.fileName as string) || (args.fileName as string) || undefined;
+  const fileType = (_meta?.fileType as string) || undefined;
+  const summary = fileName || filePath;
+
+  return (
+    <div className="space-y-2">
+      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={16} /> : <FileCheck size={16} />}
+        <span className="font-medium">
+          {isError ? 'Upload Failed' : 'File Uploaded to Input'}
+        </span>
+      </div>
+      {summary && <div className="text-xs text-slate-400 break-all">{summary}</div>}
+      {fileType && <div className="text-xs text-slate-500">{fileType}</div>}
+      {!isError && (
+        <div className="text-xs text-slate-500">
+          Injected via JavaScript (bypasses native picker). Use this to attach files to upload
+          inputs.
+        </div>
+      )}
+    </div>
+  );
+});
+BrowserSelectFileResponse.displayName = 'BrowserSelectFileResponse';
 
 // p1_browser_open_tab - reuse BrowserNavigateResponse
 export { BrowserNavigateResponse as BrowserOpenTabResponse } from './BrowserNavigateResponse';

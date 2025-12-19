@@ -565,6 +565,36 @@ h6 {
   }
 }
 
+@keyframes chat-dialog-wave {
+  0% {
+    transform: rotate(0deg) translateX(0) translateY(0);
+  }
+  15% {
+    transform: rotate(3deg) translateX(6px) translateY(-6px);
+  }
+  30% {
+    transform: rotate(-3deg) translateX(-6px) translateY(6px);
+  }
+  45% {
+    transform: rotate(2.5deg) translateX(4px) translateY(-4px);
+  }
+  60% {
+    transform: rotate(-2deg) translateX(-4px) translateY(4px);
+  }
+  75% {
+    transform: rotate(1.25deg) translateX(2px) translateY(-2px);
+  }
+  100% {
+    transform: rotate(0deg) translateX(0) translateY(0);
+  }
+}
+
+/* Triggered when a user message includes "67" */
+.chat-dialog-wave {
+  animation: chat-dialog-wave 3.6s ease-in-out;
+  transform-origin: 50% 50%;
+}
+
 /* Button shine animation */
 @keyframes shine-horizontal {
   0% {

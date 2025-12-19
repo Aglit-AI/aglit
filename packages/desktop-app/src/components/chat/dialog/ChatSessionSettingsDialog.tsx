@@ -144,6 +144,8 @@ interface ChatSessionSettingsDialogProps {
   onNavigateToBrowserProfile?: (profileId: string) => void;
   /** Callback to navigate to a terminal profile page */
   onNavigateToTerminalProfile?: (profileId: string) => void;
+  /** Callback when a tool row is clicked */
+  onToolClick?: (toolId: string) => void;
 }
 
 export function ChatSessionSettingsDialog({
@@ -172,6 +174,7 @@ export function ChatSessionSettingsDialog({
   deleteDisabled = false,
   onNavigateToBrowserProfile: _onNavigateToBrowserProfile,
   onNavigateToTerminalProfile: _onNavigateToTerminalProfile,
+  onToolClick,
 }: ChatSessionSettingsDialogProps) {
   // Suppress unused variable warnings - these may be used in future iterations
   void _onNavigateToBrowserProfile;
@@ -508,7 +511,11 @@ export function ChatSessionSettingsDialog({
 
   const renderToolsTab = () => (
     <div className="space-y-2 text-sm text-slate-200">
-      <ToolSummaryList tools={toolSummary} filterInternal />
+      <ToolSummaryList
+        tools={toolSummary}
+        filterInternal
+        onToolClick={tool => onToolClick?.(tool.name)}
+      />
     </div>
   );
 

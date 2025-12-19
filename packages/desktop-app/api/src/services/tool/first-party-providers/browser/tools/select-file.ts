@@ -1,52 +1,49 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as path from 'path';
 import { promises as fs } from 'fs';
-import { container } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import mime from 'mime';
 
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { BaseBrowserTool, BrowserToolRunResult } from '../../browser/base-browser-tool';
-import { DESKTOP_CATEGORIES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
 /**
- * Sets a file on an input element using the DataTransfer API.
- * This bypasses the native file picker by programmatically creating a File object
- * and setting it on the input element.
+ * Upload a file to an <input type="file"> by injecting it with JavaScript.
+ * This bypasses the native picker and works for most browser upload controls.
  */
-export class DesktopSelectFileTool extends BaseBrowserTool {
-  constructor(_desktopService?: any, _securityService?: any) {
-    // Resolve BrowserService from container since DesktopProvider passes DesktopService
-    const browserService = container.resolve<BrowserService>('BrowserService');
+@singleton()
+export class BrowserSelectFileTool extends BaseBrowserTool {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
   get id(): string {
-    return 'p1_desktop_select_file';
+    return 'p1_browser_select_file';
   }
 
   get name(): string {
-    return 'p1_desktop_select_file';
+    return 'p1_browser_select_file';
   }
 
   get displayName(): string {
-    return 'Set File on Input';
+    return 'Upload File to Input';
   }
 
   get description(): string {
-    return `Set a file on an <input type="file"> element using JavaScript. This bypasses the native file picker dialog by programmatically setting the file. The file content is loaded into memory and injected into the page.`;
+    return `Upload a file to a web form by injecting it into an <input type="file"> using JavaScript. This bypasses the native file picker dialog—use it to attach files to various upload inputs.`;
   }
 
   get shortDescription(): string {
-    return 'Set a file on a file input element';
+    return 'Upload a file to a browser file input';
   }
 
   get categories(): string[] {
-    return [...DESKTOP_CATEGORIES, 'Files', 'Browser'];
+    return ['Browser', 'Files'];
   }
 
   get providerId(): string {
-    return 'desktop';
+    return 'browser';
   }
 
   get autoExecute(): boolean {
@@ -99,7 +96,7 @@ export class DesktopSelectFileTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     const filePath = args.filePath.trim();
-    const selector = (args.selector?.trim() || 'input[type="file"]');
+    const selector = args.selector?.trim() || 'input[type="file"]';
     const windowId = this.getBrowserId(args, context);
     const agentId = this.resolveAgentId(args, context);
 
@@ -172,7 +169,9 @@ export class DesktopSelectFileTool extends BaseBrowserTool {
 
     // Execute the JavaScript in the browser
     console.log(
-      `📂 [SelectFile] Injecting file "${fileName}" (${this.formatFileSize(fileStats.size)}) into ${selector}`
+      `📂 [SelectFile] Injecting file "${fileName}" (${this.formatFileSize(
+        fileStats.size
+      )}) into ${selector}`
     );
 
     const jsResult = await this.browserService.executeJavaScript(windowId, jsCode);
@@ -184,7 +183,13 @@ export class DesktopSelectFileTool extends BaseBrowserTool {
     }
 
     // Parse the result from the injected script
-    let parsedResult: { success: boolean; fileName?: string; fileSize?: number; fileType?: string; error?: string };
+    let parsedResult: {
+      success: boolean;
+      fileName?: string;
+      fileSize?: number;
+      fileType?: string;
+      error?: string;
+    };
     try {
       const returnValue = jsResult.returnValue;
       if (typeof returnValue === 'string') {
@@ -195,9 +200,7 @@ export class DesktopSelectFileTool extends BaseBrowserTool {
         return this.errorResult('Unexpected response from file injection script.');
       }
     } catch (parseError) {
-      return this.errorResult(
-        `Failed to parse injection result: ${jsResult.returnValue}`
-      );
+      return this.errorResult(`Failed to parse injection result: ${jsResult.returnValue}`);
     }
 
     if (!parsedResult.success) {

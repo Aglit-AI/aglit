@@ -1,5 +1,5 @@
 /**
- * E2E tests for Desktop Select File Tool (p1_desktop_select_file)
+ * E2E tests for Browser Select File Tool (p1_browser_select_file)
  *
  * Tests setting files on input elements using the DataTransfer API.
  * Uses https://the-internet.herokuapp.com/upload as a test target.
@@ -39,7 +39,7 @@ const TEST_TOOL_IDS = [
   'p1_desktop_close',
   'p1_desktop_view',
   'p1_desktop_click',
-  'p1_desktop_select_file',
+  'p1_browser_select_file',
   'p1_browser_navigate',
   'p1_browser_execute_javascript',
   'p1_desktop_screenshot',
@@ -181,7 +181,7 @@ function extractWindowId(rawResult: any): string | null {
   return null;
 }
 
-describe('Desktop Select File Tool (p1_desktop_select_file) E2E', () => {
+describe('Browser Select File Tool (p1_browser_select_file) E2E', () => {
   let serverAvailable = false;
   let agentCreated = false;
 
@@ -258,7 +258,7 @@ describe('Desktop Select File Tool (p1_desktop_select_file) E2E', () => {
     console.log('   Step 3: Setting file on input element using DataTransfer API...');
     const selectResult = await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_desktop_select_file',
+      'p1_browser_select_file',
       {
         filePath: TEST_FILE_PATH,
         windowId: windowId || 'test-window', // Tool will fail with better error if windowId is wrong
@@ -333,7 +333,7 @@ describe('Desktop Select File Tool (p1_desktop_select_file) E2E', () => {
     console.log('   Testing with non-existent file...');
     const selectResult = await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_desktop_select_file',
+      'p1_browser_select_file',
       {
         filePath: '/Users/nonexistent/fake-file.txt',
         windowId: 'test-window-123',
@@ -361,7 +361,7 @@ describe('Desktop Select File Tool (p1_desktop_select_file) E2E', () => {
     console.log('   Testing with missing windowId...');
     const selectResult = await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_desktop_select_file',
+      'p1_browser_select_file',
       {
         filePath: TEST_FILE_PATH,
         // windowId intentionally omitted
@@ -410,7 +410,7 @@ describe('Desktop Select File Tool (p1_desktop_select_file) E2E', () => {
     console.log('   Step 2: Testing with non-matching selector...');
     const selectResult = await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_desktop_select_file',
+      'p1_browser_select_file',
       {
         filePath: TEST_FILE_PATH,
         windowId: windowId,

@@ -288,3 +288,51 @@ p1_file_search:
         enum: [content, file]
         description: Whether content or file search was performed
     required: [matches]
+
+p1_asset_annotate_asset:
+  displayName: Annotate Asset
+  description: Add a labeled bounding box annotation to a session asset (image/PDF page).
+  inputSchema:
+    type: object
+    properties:
+      assetPath:
+        type: string
+        description: Absolute or session-assets path to the asset
+      label:
+        type: string
+        description: Annotation label
+      boundingBox:
+        type: object
+        properties:
+          topLeft:
+            type: object
+            properties:
+              x: { type: number }
+              y: { type: number }
+          topRight:
+            type: object
+            properties:
+              x: { type: number }
+              y: { type: number }
+          bottomRight:
+            type: object
+            properties:
+              x: { type: number }
+              y: { type: number }
+          bottomLeft:
+            type: object
+            properties:
+              x: { type: number }
+              y: { type: number }
+        required: [topLeft, topRight, bottomRight, bottomLeft]
+    required: [assetPath, label, boundingBox]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the annotation was applied
+      annotatedAssetPath:
+        type: string
+        description: Path to the annotated asset
+    required: [success]
