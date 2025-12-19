@@ -121,11 +121,17 @@ export function GeminiAutoSetupDialog({
   }, [terminalConfig, isOpen, terminalState]);
 
   useEffect(() => {
-    if (terminalState.status === 'ended') {
-      void checkGeminiCredentials();
-      onTerminalFinished?.();
+    if (!isOpen || terminalState.status !== 'ended') {
+      return;
     }
-  }, [terminalState.status, onTerminalFinished, checkGeminiCredentials]);
+
+    void (async () => {
+      const exists = await checkGeminiCredentials();
+      if (exists) {
+        onTerminalFinished?.();
+      }
+    })();
+  }, [isOpen, terminalState.status, onTerminalFinished, checkGeminiCredentials]);
 
   useEffect(() => {
     if (!isOpen || hasGeminiCredentials) {
@@ -144,9 +150,16 @@ export function GeminiAutoSetupDialog({
       setSaving(true);
       setErrorMessage(null);
 
+      // Nudge the CLI to re-open the OAuth page by simulating Enter.
+      if (terminalState.status !== 'ended') {
+        terminalState.sendInput?.('\r');
+      }
+
       const exists = await checkGeminiCredentials();
       if (!exists) {
-        setErrorMessage('Gemini credentials not detected yet (expected ~/.gemini). Complete login and try again.');
+        setErrorMessage(
+          'Gemini credentials not detected yet (expected ~/.gemini). Complete login and try again—this can take a few seconds while we open your browser for OAuth.'
+        );
         return;
       }
 
@@ -202,7 +215,7 @@ export function GeminiAutoSetupDialog({
     } finally {
       setSaving(false);
     }
-  }, [onTerminalFinished, checkGeminiCredentials]);
+  }, [onTerminalFinished, checkGeminiCredentials, terminalState.status, terminalState.sendInput]);
 
   return (
     <Dialog

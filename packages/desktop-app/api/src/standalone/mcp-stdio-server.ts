@@ -477,17 +477,9 @@ function setupMCPHandlers(server: Server) {
       });
 
       process.stderr.write(`✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId}\n`);
-      if (tools.length > 0) {
-        process.stderr.write(
-          `📝 [MCP Stdio] Sample tools: ${tools
-            .slice(0, 3)
-            .map((t: any) => t.name)
-            .join(', ')}\n`
-        );
-      }
 
       return {
-        tools: tools,
+        tools,
       };
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);

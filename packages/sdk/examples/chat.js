@@ -1,7 +1,15 @@
-const { createChat, baseUrl, agentId, makeSessionId, unwrapResult } = require('./shared');
+const {
+  createChat,
+  baseUrl,
+  agentId,
+  makeSessionId,
+  enableAutoApproveTools,
+  unwrapResult,
+} = require('./shared');
 
 async function runChatExample() {
   const sessionId = makeSessionId('chat');
+  await enableAutoApproveTools(sessionId);
 
   const response = await createChat({
     baseUrl,

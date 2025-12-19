@@ -1,5 +1,5 @@
 {
-  "name": "aglit-ai-sdk",
+  "name": "@aglit-ai/sdk",
   "version": "0.1.0",
   "description": "Aglit AI SDK helpers + OpenAPI-driven client generation entrypoints",
   "author": "Aglit AI <support@aglit.ai>",
@@ -21,8 +21,9 @@
     "test": "npm run test:examples",
     "generate:clients": "node scripts/generate-openapi-client.js",
     "generate:all": "node scripts/generate-all-clients.js",
+    "generate:languages": "node scripts/generate-clients.js",
     "test:examples": "node examples/run-all.js",
-    "deploy": "npm publish"
+    "deploy": "node scripts/deploy.js"
   },
   "dependencies": {
     "@aglit-ai/types": "workspace:*"
@@ -37,7 +38,7 @@
     "tool-builder",
     "automation"
   ],
-  "homepage": "https://github.com/Aglit-AI/monorepo/tree/main/packages/aglit-ai-sdk",
+  "homepage": "https://github.com/Aglit-AI/monorepo/tree/main/packages/sdk",
   "bugs": {
     "url": "https://github.com/Aglit-AI/monorepo/issues"
   },

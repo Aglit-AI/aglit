@@ -1,4 +1,4 @@
-# `aglit-ai-sdk`
+# `@aglit-ai/sdk`
 
 MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime. It bundles runtime helpers plus the OpenAPI sources used for generating clients in other languages.
 
@@ -9,17 +9,17 @@ MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime.
 
 > You must have the Aglit AI desktop app/API running locally (localhost). Set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL` as needed.
 
-## Install
+## Install (TypeScript/JavaScript)
 
 ```bash
-pnpm add aglit-ai-sdk
-# or: npm install aglit-ai-sdk
+pnpm add @aglit-ai/sdk
+# or: npm install @aglit-ai/sdk
 ```
 
 ## Quick start
 
 ```ts
-import { createDesktopClient, executeTool } from 'aglit-ai-sdk';
+import { createDesktopClient, executeTool } from '@aglit-ai/sdk';
 
 const SERVER_PORT = process.env.SERVER_PORT ?? '49117';
 const baseUrl = `http://127.0.0.1:${SERVER_PORT}`;
@@ -184,7 +184,7 @@ await executeTool({
 ### Create chat sessions via tool execution
 
 ```ts
-import { createChat } from 'aglit-ai-sdk';
+import { createChat } from '@aglit-ai/sdk';
 
 const { data } = await createChat({
   baseUrl,
@@ -200,8 +200,8 @@ const { data } = await createChat({
 Make sure the desktop app/API is running locally, then:
 
 ```bash
-pnpm --filter aglit-ai-sdk run build        # if you haven’t built yet
-pnpm --filter aglit-ai-sdk run test:examples
+pnpm --filter @aglit-ai/sdk run build        # if you haven’t built yet
+pnpm --filter @aglit-ai/sdk run test:examples
 ```
 
 Configure via environment:
@@ -225,18 +225,18 @@ The recommended approach is `openapi-generator` (supports many languages).
 This package includes a small helper that prints (and optionally runs) the right command:
 
 ```bash
-pnpm --filter aglit-ai-sdk run generate:clients -- --spec desktop --lang typescript-fetch --out ./generated/desktop-ts
-pnpm --filter aglit-ai-sdk run generate:clients -- --spec tools --lang python --out ./generated/tools-py
+pnpm --filter @aglit-ai/sdk run generate:clients -- --spec desktop --lang typescript-fetch --out ./generated/desktop-ts
+pnpm --filter @aglit-ai/sdk run generate:clients -- --spec tools --lang python --out ./generated/tools-py
 ```
 
-To generate a curated set of popular languages for both specs:
+To generate a curated set of popular languages for both specs (TypeScript, Python, Java, Rust, C++ scaffolds under `packages/sdk/*`):
 
 ```bash
 # Prints commands (safe)
-pnpm --filter aglit-ai-sdk run generate:all
+pnpm --filter @aglit-ai/sdk run generate:languages
 
 # Actually runs generators (requires Docker by default)
-pnpm --filter aglit-ai-sdk run generate:all -- --run
+pnpm --filter @aglit-ai/sdk run generate:languages -- --run
 ```
 
 Common generators you may want:

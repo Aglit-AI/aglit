@@ -398,52 +398,14 @@ export class GeminiAdapter implements ProviderAdapter {
     return apiSlug.length > 0 ? `aglit-${agentSlug}-${apiSlug}` : `aglit-${agentSlug}`;
   }
 
-  getProviderToolGuardrail(params: {
+  getProviderToolGuardrail(_params: {
     agentConfig?: AgentConfig | null;
     allowedToolIds?: string[];
     disableTools?: boolean;
   }): string | null {
-    if (params.disableTools) {
-      return null;
-    }
-
-    const explicitTools = Array.isArray(params.allowedToolIds) ? params.allowedToolIds : null;
-    const fallbackTools =
-      !explicitTools || explicitTools.length === 0
-        ? (Array.isArray(params.agentConfig?.toolIds) ? params.agentConfig!.toolIds : [])
-        : [];
-
-    const allTools = [...(explicitTools ?? []), ...fallbackTools];
-    const normalizedTools = Array.from(
-      new Set(
-        allTools
-          .map(tool => (typeof tool === 'string' ? tool.trim() : ''))
-          .filter((tool): tool is string => tool.length > 0)
-      )
-    );
-
-    const builtinExamples = ['read_file', 'python', 'bash', 'code_execution', 'web_search'];
-    let guardrail =
-      'Important: Gemini built-in helpers such as ' +
-      `${builtinExamples.join(', ')} are disabled in this environment and will fail. ` +
-      'Every action must go through the MCP tools explicitly exposed for this session. ' +
-      'CRITICAL: NEVER use commands like `run_shell_command`, `write_file`, or `manage_todos`. ONLY use MCP tools.';
-
-    if (normalizedTools.length > 0) {
-      guardrail += ` Available tools: ${normalizedTools.join(', ')}.`;
-    } else {
-      guardrail += ' Use only the MCP tools referenced in the current instructions.';
-    }
-
-    const hasTodoTools =
-      normalizedTools.includes('p1_system_add_todos') ||
-      normalizedTools.includes('p1_system_mark_todo_done');
-    if (hasTodoTools) {
-      guardrail +=
-        ' Manage todos exclusively through p1_system_add_todos / p1_system_mark_todo_done rather than any Gemini-native todo helpers.';
-    }
-
-    return guardrail;
+    // All provider-specific instructions should be consolidated in the system agent prompt.
+    // The adapter should not inject extra prompt content.
+    return null;
   }
 
   private truncatePrompt(prompt: string, maxChars: number = this.MAX_PROMPT_CHARS): string {
@@ -1035,6 +997,13 @@ export class GeminiAdapter implements ProviderAdapter {
       let settingsUpdated = false;
       if (serversChanged) {
         settings.mcpServers = nextServers;
+        settingsUpdated = true;
+      }
+
+      // Disable thinking mode - it causes 400 errors with models that don't support it
+      // (including gemini-2.5-pro and gemini-2.0-flash)
+      if (settings.thinking !== false) {
+        settings.thinking = false;
         settingsUpdated = true;
       }
 

@@ -312,46 +312,24 @@ export function createSystemRouter(
   const determineGeminiLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
     const evidencePaths: string[] = [];
 
-    // Check for environment variable
-    if (process.env.GEMINI_API_KEY) {
-      evidencePaths.push('Environment variable: GEMINI_API_KEY');
-      console.log('✅ [System] Found Gemini API key in environment');
-      return {
-        loggedIn: true,
-        evidencePaths,
-      };
-    }
+    const geminiConfigDir = process.env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini');
+    const oauthPath = path.join(geminiConfigDir, 'oauth_creds.json');
 
-    try {
-      const geminiCliPath = PathManager.getGeminiCliPath();
-      const nodeExecutable = PathManager.getNodeExecutablePath();
-      execFileSync(nodeExecutable, [geminiCliPath, '--version'], {
-        stdio: 'pipe',
-        env: {
-          PATH: process.env.PATH,
-          HOME: process.env.HOME,
-        },
-      });
-      evidencePaths.push(`Bundled CLI: ${geminiCliPath}`);
-      console.log(`✅ [System] Gemini CLI is available at ${geminiCliPath}`);
-      return {
-        loggedIn: true,
-        evidencePaths,
-      };
-    } catch (error) {
-      console.log(
-        'ℹ️ [System] Bundled Gemini CLI not available yet:',
-        error instanceof Error ? error.message : error
-      );
-    }
-
-    // Check if gemini CLI is available (availability check)
-    try {
-      execSync('gemini --version', { stdio: 'pipe' });
-      evidencePaths.push('CLI executable: gemini');
-      console.log('✅ [System] Gemini CLI is available');
-    } catch (error) {
-      console.log('ℹ️ [System] Gemini CLI not available');
+    if (fs.existsSync(oauthPath)) {
+      try {
+        const raw = fs.readFileSync(oauthPath, 'utf8');
+        const parsed = raw ? JSON.parse(raw) : null;
+        const tokenLike =
+          (parsed as any)?.refresh_token ||
+          (parsed as any)?.access_token ||
+          (parsed as any)?.token ||
+          (parsed as any)?.id_token;
+        if (tokenLike) {
+          evidencePaths.push(`oauth_creds.json in ${geminiConfigDir}`);
+        }
+      } catch (error) {
+        console.warn('⚠️ [System] Failed to parse Gemini oauth_creds.json during login check:', error);
+      }
     }
 
     return {
@@ -417,7 +395,7 @@ export function createSystemRouter(
     qwen: { loggedIn: boolean; evidencePaths: string[] };
   };
 
-  const CLI_STATUS_CACHE_TTL_MS = 30_000;
+  const CLI_STATUS_CACHE_TTL_MS = 0; // Always compute fresh CLI status to avoid stale auth detection
   let cliStatusCache: { timestamp: number; snapshot: CliStatusSnapshot } | null = null;
 
   const getCachedCliStatuses = (): CliStatusSnapshot => {
@@ -543,7 +521,27 @@ export function createSystemRouter(
   >(async (_req, res) => {
     try {
       const geminiConfigDir = process.env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini');
-      const exists = fs.existsSync(geminiConfigDir) && fs.statSync(geminiConfigDir).isDirectory();
+      const oauthPath = path.join(geminiConfigDir, 'oauth_creds.json');
+      let hasCredentialFile = false;
+
+      if (fs.existsSync(oauthPath)) {
+        try {
+          const raw = fs.readFileSync(oauthPath, 'utf8');
+          const parsed = raw ? JSON.parse(raw) : null;
+          if (parsed && typeof parsed === 'object') {
+            const tokenLike =
+              (parsed as any).refresh_token ||
+              (parsed as any).access_token ||
+              (parsed as any).token ||
+              (parsed as any).id_token;
+            hasCredentialFile = Boolean(tokenLike);
+          }
+        } catch (error) {
+          console.warn('⚠️ [System] Failed to parse Gemini oauth_creds.json:', error);
+        }
+      }
+
+      const exists = hasCredentialFile;
 
       res.json({
         success: true,

@@ -15,8 +15,8 @@ const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and o
 Use **p1_system_list_tools** to discover custom user tools (\`local\` provider) and third-party MCP tools (\`mcp\` provider).
 Execute discovered tools with **p1_system_execute_tool** or **p1_system_execute_tools** (parallel).
 
-## SDK (aglit-ai-sdk)
-Use the MIT npm package \`aglit-ai-sdk\` when generating tool or automation code. Prefer the bundled examples in \`packages/aglit-ai-sdk/examples\` and always include \`x_aglit_ai_tool_reason\` in every tool call.
+## SDK (@aglit-ai/sdk)
+Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation code. Prefer the bundled examples in \`packages/sdk/examples\` and always include \`x_aglit_ai_tool_reason\` in every tool call.
 - Terminal/shell tools: open with \`p1_terminal_open_terminal\`, then run commands via \`p1_terminal_type\` (include \`reason\` + \`x_aglit_ai_tool_reason\`).
 - Browser automations: \`p1_browser_navigate\` then \`p1_browser_execute_javascript\` in the same window with the same \`x_aglit_ai_tool_reason\`.
 - Desktop/App automations: use \`p1_app_execute_applescript\` (or related app tools) with a clear \`x_aglit_ai_tool_reason\`.
@@ -136,7 +136,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Use aglit-ai-sdk to call p1_terminal_run_command with x_aglit_ai_tool_reason and wrap it as a reusable tool template.',
+      'Use @aglit-ai/sdk to call p1_terminal_run_command with x_aglit_ai_tool_reason and wrap it as a reusable tool template.',
     tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
   },
   {
@@ -166,7 +166,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Generate browser automation code using aglit-ai-sdk examples: navigate then run p1_browser_execute_javascript with a reason.',
+      'Generate browser automation code using @aglit-ai/sdk examples: navigate then run p1_browser_execute_javascript with a reason.',
     tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {
@@ -193,7 +193,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Show how to drive macOS automations with aglit-ai-sdk using p1_app_execute_applescript and a clear x_aglit_ai_tool_reason.',
+      'Show how to drive macOS automations with @aglit-ai/sdk using p1_app_execute_applescript and a clear x_aglit_ai_tool_reason.',
     tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
   },
   {

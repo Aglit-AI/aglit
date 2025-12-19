@@ -122,7 +122,12 @@ const collectTsFiles = (dir) => {
     const resolvedPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...collectTsFiles(resolvedPath));
-    } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+    } else if (
+      entry.isFile() &&
+      entry.name.endsWith('.ts') &&
+      !entry.name.endsWith('.d.ts') &&
+      !entry.name.endsWith('.test.ts')
+    ) {
       files.push(resolvedPath);
     }
   });
@@ -278,7 +283,7 @@ const run = () => {
         return;
       }
       fs.watch(dir, { recursive: true }, (eventType, filename) => {
-        if (filename && filename.endsWith('.ts')) {
+        if (filename && filename.endsWith('.ts') && !filename.endsWith('.test.ts')) {
           console.log(`[agent-interface-sync] Provider changed: ${filename}`);
           debouncedSync();
         }

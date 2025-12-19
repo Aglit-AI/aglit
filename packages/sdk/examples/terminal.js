@@ -1,7 +1,15 @@
-const { executeTool, baseUrl, agentId, makeSessionId, unwrapResult } = require('./shared');
+const {
+  executeTool,
+  baseUrl,
+  agentId,
+  makeSessionId,
+  enableAutoApproveTools,
+  unwrapResult,
+} = require('./shared');
 
 async function runTerminalExample() {
   const sessionId = makeSessionId('terminal');
+  await enableAutoApproveTools(sessionId);
 
   const open = await executeTool({
     baseUrl,

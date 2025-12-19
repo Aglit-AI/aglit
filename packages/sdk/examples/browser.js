@@ -1,7 +1,15 @@
-const { executeTool, baseUrl, agentId, makeSessionId, unwrapResult } = require('./shared');
+const {
+  executeTool,
+  baseUrl,
+  agentId,
+  makeSessionId,
+  enableAutoApproveTools,
+  unwrapResult,
+} = require('./shared');
 
 async function runBrowserExample() {
   const sessionId = makeSessionId('browser');
+  await enableAutoApproveTools(sessionId);
 
   const nav = await executeTool({
     baseUrl,

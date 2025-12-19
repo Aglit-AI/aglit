@@ -398,6 +398,47 @@ const generateToolSchemas = () => {
   const providerSchemas = {};
   const allDefs = {}; // Collect all $defs from all files
 
+  /**
+   * Recursively resolves $ref references in a schema.
+   * Gemini's function calling API doesn't support $ref, so we must inline them.
+   */
+  const resolveRefs = (schema, defs, visited = new Set()) => {
+    if (!schema || typeof schema !== 'object') return schema;
+
+    // Handle $ref
+    if (schema.$ref) {
+      const refName = schema.$ref.split('/').pop();
+      if (visited.has(refName)) {
+        // Circular reference - return a simple object type to avoid infinite recursion
+        return { type: 'object', description: `(circular reference to ${refName})` };
+      }
+      if (defs[refName]) {
+        visited.add(refName);
+        const resolved = resolveRefs(defs[refName], defs, visited);
+        visited.delete(refName);
+        // Merge any additional properties from the $ref object (like description)
+        const { $ref, ...rest } = schema;
+        return { ...resolved, ...rest };
+      }
+      // Reference not found, return as-is but without $ref
+      const { $ref, ...rest } = schema;
+      return { type: 'object', ...rest };
+    }
+
+    // Handle arrays
+    if (Array.isArray(schema)) {
+      return schema.map(item => resolveRefs(item, defs, visited));
+    }
+
+    // Handle objects recursively
+    const result = {};
+    for (const [key, value] of Object.entries(schema)) {
+      if (key === '$defs') continue; // Skip definitions section
+      result[key] = resolveRefs(value, defs, visited);
+    }
+    return result;
+  };
+
   // First pass: collect all definitions
   for (const file of schemaFiles) {
     const filePath = path.join(toolSchemasDir, file);
@@ -426,8 +467,9 @@ const generateToolSchemas = () => {
         displayName: toolDef.displayName || toolId,
         description: toolDef.description || undefined,
         categories: toolDef.categories || undefined,
-        inputSchema: toolDef.inputSchema || null,
-        outputSchema: toolDef.outputSchema || null,
+        // Resolve $ref for Gemini compatibility (Gemini doesn't support $ref in function declarations)
+        inputSchema: toolDef.inputSchema ? resolveRefs(toolDef.inputSchema, allDefs) : null,
+        outputSchema: toolDef.outputSchema ? resolveRefs(toolDef.outputSchema, allDefs) : null,
         provider: providerName
       };
       providerSchemas[providerName][toolId] = allTools[toolId];

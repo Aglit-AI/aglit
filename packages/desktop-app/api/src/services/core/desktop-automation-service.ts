@@ -1882,9 +1882,10 @@ export class DesktopService {
         return null;
       }
       windowInfoForMetadata = windowInfo;
+      // Use JPEG at moderate quality to speed up single captures.
       await this.desktopCapturerService.captureWindowScreenshot(windowInfo, hostPath, {
-        format: 'png',
-        quality: 100,
+        format: 'jpeg',
+        quality: 80,
         allowFocus: false,
       });
     }
