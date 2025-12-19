@@ -12,6 +12,7 @@ import {
   Network,
   PlusCircle,
   RefreshCw,
+  Upload,
   XCircle,
 } from 'lucide-react';
 
@@ -77,6 +78,30 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
   );
 });
 BrowserListTabsRequest.displayName = 'BrowserListTabsRequest';
+
+// p1_browser_select_file
+export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
+  const filePath = args.filePath as string | undefined;
+  const selector = args.selector as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 text-blue-300">
+        <Upload size={14} />
+        <span className="font-medium text-sm">Upload File to Input</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {filePath && <div className="text-xs text-slate-400 break-all">{filePath}</div>}
+      <div className="text-xs text-slate-500">
+        {selector ? `Selector: ${selector}` : 'Targets <input type="file"> by default.'}
+      </div>
+      <div className="text-xs text-slate-400 italic">
+        Use this to attach files to upload fields without opening the native picker.
+      </div>
+    </div>
+  );
+});
+BrowserSelectFileRequest.displayName = 'BrowserSelectFileRequest';
 
 // p1_browser_open_tab
 export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {

@@ -1056,6 +1056,8 @@ const preferredModelRef = useRef<string | undefined>(undefined);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const setGlobalView = usePageStore(state => state.setCurrentView);
+  const storeToolIdToOpen = usePageStore(state => state.toolPageToolId);
+  const setStoreToolIdToOpen = usePageStore(state => state.setToolPageToolId);
   const toolSessionIdsRef = useRef<Record<string, string>>({});
   const quickCreateOverridesRef = useRef<{
     name?: string;
@@ -1280,6 +1282,16 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     setShowEnhanceChatDialog(true);
     consumeNavigation();
   }, [builderContextId, consumeNavigation, pendingNavigation, toolSessionContext]);
+
+  useEffect(() => {
+    const target = storeToolIdToOpen;
+    if (!target) {
+      return;
+    }
+    setSelectedToolId(target);
+    // Clear global request once applied to avoid re-triggering on next mount
+    setStoreToolIdToOpen(null);
+  }, [storeToolIdToOpen, setStoreToolIdToOpen]);
 
   useEffect(() => {
     if (!selectedToolId) {

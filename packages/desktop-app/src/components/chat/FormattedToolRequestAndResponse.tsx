@@ -52,6 +52,8 @@ import {
   BrowserNavigateWithNetworkLogsResponse,
   BrowserOpenElectronRequest,
   BrowserOpenElectronResponse,
+  BrowserSelectFileRequest,
+  BrowserSelectFileResponse,
   BrowserSwitchTabRequest,
   BrowserSwitchTabResponse,
   BrowserViewLogsRequest,
@@ -114,8 +116,6 @@ import {
   DesktopListOpenApplicationsResponse,
   DesktopMenuStructureRequest,
   DesktopMenuStructureResponse,
-  DesktopSelectFileRequest,
-  DesktopSelectFileResponse,
   DesktopSelectMenuRequest,
   DesktopSelectMenuResponse,
   DesktopSetBoundsRequest,
@@ -2031,10 +2031,10 @@ function FormattedToolRequestAndResponseComponent({
       }
       return <DesktopSelectMenuRequest args={args} />;
 
-    case 'p1_desktop_select_file':
+    case 'p1_browser_select_file':
       if (showResponse) {
         return (
-          <DesktopSelectFileResponse
+          <BrowserSelectFileResponse
             args={args}
             result={result}
             isError={execution.isError}
@@ -2042,7 +2042,7 @@ function FormattedToolRequestAndResponseComponent({
           />
         );
       }
-      return <DesktopSelectFileRequest args={args} />;
+      return <BrowserSelectFileRequest args={args} />;
 
     case 'p1_desktop_set_bounds':
       if (showResponse) {

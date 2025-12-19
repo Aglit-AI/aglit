@@ -21,7 +21,6 @@ import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { GetDisplaysTool } from './tools/get-displays';
 import { ListOpenApplicationsTool } from './tools/list-open-applications';
 import { MoveCursorTool } from './tools/move-cursor';
-import { DesktopSelectFileTool } from './tools/select-file';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 // Import unified desktop tools (formerly app-specific)
@@ -118,7 +117,6 @@ const DESKTOP_SURFACE_TOOL_IDS = new Set<string>([
   'p1_desktop_scroll',
   'p1_desktop_get_cursor_position',
   'p1_desktop_get_displays',
-  'p1_desktop_select_file',
   'p1_desktop_view_desktop',
   'p1_desktop_start_recording',
   'p1_desktop_stop_recording',
@@ -148,7 +146,6 @@ export class DesktopProvider {
       GetDisplaysTool,
       GetCursorPositionTool,
       ListOpenApplicationsTool,
-      DesktopSelectFileTool,
       StartRecordingTool,
       StopRecordingTool,
       DesktopClickTool,

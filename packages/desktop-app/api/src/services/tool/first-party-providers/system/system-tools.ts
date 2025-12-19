@@ -43,6 +43,7 @@ import {
 import { SessionTodoService } from '../../../chat/session-todo-service';
 import { SessionManager } from '../../../core/session-manager';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
+import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import { TaskService } from '../../../task/task-service';
 import {
@@ -79,6 +80,7 @@ import { UnpublishLocalAgentTool } from './tools/unpublish-local-agent-tool';
 import { UnpublishPublicChatTool } from './tools/unpublish-public-chat-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewChatTool } from './tools/view-chat-tool';
+import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { ViewTaskTool } from './tools/view-task-tool';
 import { ViewTodosTool } from './tools/view-todos';
 import { WaitTool } from './tools/wait-tool';
@@ -120,6 +122,7 @@ export class SystemToolsProvider {
   private addTodosTool: AddTodosTool;
   private markTodoDoneTool: MarkTodoDoneTool;
   private viewTodosTool: ViewTodosTool;
+  private viewLiveStreamsTool: ViewLiveStreamsTool;
 
   // Builder tools (for creating/managing agents, tools, tasks, chats)
   private createChatTool: CreateChatTool;
@@ -153,6 +156,7 @@ export class SystemToolsProvider {
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject(ChatOrchestratorService) private sessionOrchestrator: ChatOrchestratorService,
     @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService,
+    @inject(StreamStateRepository) private streamStateRepository: StreamStateRepository,
     @inject(TaskService) private readonly taskService: TaskService,
     @inject(ChatHistoryService) private readonly chatHistoryService: ChatHistoryService,
     @inject(SessionTodoService) private readonly sessionTodoService: SessionTodoService,
@@ -169,6 +173,7 @@ export class SystemToolsProvider {
     this.speakTool = new SpeakTool();
     this.waitTool = new WaitTool();
     this.viewChatTool = new ViewChatTool();
+    this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.updateSystemTool = new UpdateSystemTool();
     this.sendFollowUpChatTool = new SendFollowUpChatTool(
       this.agentService,
@@ -233,6 +238,7 @@ export class SystemToolsProvider {
       this.speakTool,
       this.waitTool,
       this.viewChatTool,
+      this.viewLiveStreamsTool,
       this.sendFollowUpChatTool,
       this.updateSystemTool,
     ].map(tool => this.toProviderTool(tool));

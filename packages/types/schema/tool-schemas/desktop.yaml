@@ -564,39 +564,6 @@ p1_desktop_select_menu:
         description: Path that was selected
     required: [success]
 
-p1_desktop_select_file:
-  displayName: Select File in Picker
-  description: Fill and confirm a native file picker dialog with a given file path/name.
-  inputSchema:
-    type: object
-    properties:
-      filePath:
-        type: string
-        description: Absolute path to the file
-      folderPath:
-        type: string
-        description: Folder containing the file
-      fileName:
-        type: string
-        description: Name of the file
-      applicationBundleId:
-        type: string
-        description: Bundle ID of app that spawned the dialog
-      confirmSelection:
-        type: boolean
-        description: Press Return after typing filename
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether file was selected
-      filePath:
-        type: string
-        description: Selected file path
-    required: [success]
-
 p1_desktop_set_bounds:
   displayName: Set Window Bounds
   description: Move and resize an application window to specific coordinates and dimensions.

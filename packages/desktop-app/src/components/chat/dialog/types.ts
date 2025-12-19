@@ -1,9 +1,10 @@
 import type {
   AgentConfig,
   AgentExamplePhrase,
-  SessionConversation,
   Provider,
   ProviderModelSettings,
+  SessionConversation,
+  ToolId,
 } from '@aglit-ai/types';
 
 export const ROOT_AGENT_ID = 'root-agent';
@@ -92,6 +93,7 @@ export type ChatAgentSummary = {
   picture?: string | null;
   examplePhrases?: AgentExamplePhrase[];
   version?: number | null;
+  toolIds?: ToolId[];
   /** Security config with profile IDs for browser, terminal, and desktop app */
   securityConfig?: {
     browserProfileId?: string;

@@ -23,6 +23,7 @@ import type {
   VisualFrame,
 } from '@aglit-ai/types';
 import {
+  ALWAYS_ENABLED_TOOL_IDS,
   deriveStreamTitle,
   normalizeProviderInput,
   providerDisplayLabel,
@@ -34,14 +35,15 @@ import { systemTools } from '../../../generated/tool-client';
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
+import { useAllTools } from '../../../hooks/useUser';
 import { useToast } from '../../../hooks/useToast';
+import { usePageStore } from '../../../stores/pageStore';
 import {
   deriveStreamTargetHints,
   findStreamForToolPreview,
   getStreamTitle,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
-import { usePageStore } from '../../../stores/pageStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
@@ -1361,6 +1363,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } = props;
   const isPublicLayout = layout === 'public';
 
+  const setCurrentView = usePageStore(state => state.setCurrentView);
+  const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
+
   const {
     message,
     setMessage,
@@ -1426,6 +1431,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
   const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
+  const [waveSignal, setWaveSignal] = useState(0);
+  const [isWaveActive, setIsWaveActive] = useState(false);
   // State for fetched full profile security data
   const [fetchedProfiles, setFetchedProfiles] = useState<{
     browserProfile?: ProfileSecurityData;
@@ -1433,12 +1440,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     desktopAppProfile?: ProfileSecurityData;
   }>({});
   const { error: showError } = useToast();
-  const setCurrentView = usePageStore(state => state.setCurrentView);
   const refreshSessionHistory = useSessionHistoryStore(state => state.loadRecentConversations);
   const sessionTitle = useMemo(
     () => currentSession?.title ?? initialSession?.title ?? 'Session',
     [currentSession?.title, initialSession?.title]
   );
+
+  useEffect(() => {
+    if (waveSignal === 0) {
+      return;
+    }
+    setIsWaveActive(true);
+    const timeoutId = window.setTimeout(() => setIsWaveActive(false), 3800);
+    return () => window.clearTimeout(timeoutId);
+  }, [waveSignal]);
 
   const sessionProfileIds = useMemo(() => {
     const profiles = currentSession?.sessionContext?.profiles;
@@ -1624,6 +1639,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [dismissedApprovalId, effectivePendingApprovalId]);
 
+  const { tools: allTools, getAllTools } = useAllTools();
+
+  useEffect(() => {
+    void getAllTools();
+  }, [getAllTools]);
+
+  const availableToolsById = useMemo(() => {
+    const map = new Map<string, any>();
+    allTools.forEach(tool => {
+      const id = typeof tool.id === 'string' && tool.id ? tool.id : tool.name;
+      if (typeof id === 'string' && id.trim().length > 0) {
+        map.set(id, tool);
+        // Add legacy alias for list_tools → list_tool_names
+        if (id === 'p1_system_list_tools') {
+          map.set('p1_system_list_tool_names', tool);
+        }
+      }
+    });
+    return map;
+  }, [allTools]);
+
   const timelineStreamResolver = useMemo(() => {
     if (!sessionIdForStreams) {
       return null;
@@ -1633,7 +1669,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const toolSummary = useMemo(() => {
     const executions = currentSession?.toolExecutions ?? [];
-    const toolData = new Map<
+
+    const executionStats = new Map<
       string,
       { name: string; displayName: string; icon: string | null; count: number }
     >();
@@ -1641,7 +1678,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     executions.forEach(exec => {
       const name = exec?.toolName ?? 'Unknown Tool';
 
-      // Extract displayName from various sources
       const metadata = exec?.metadata as Record<string, unknown> | undefined;
       const metadataDisplayName =
         typeof metadata?.displayName === 'string' && metadata.displayName.trim().length > 0
@@ -1653,24 +1689,60 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           : null;
       const displayName = metadataDisplayName ?? execDisplayName ?? name;
 
-      // Use shared utility to resolve icon
       const icon = resolveToolIcon(name, metadata, exec?.result);
 
-      const existing = toolData.get(name);
+      const existing = executionStats.get(name);
       if (existing) {
         existing.count += 1;
-        // Keep the first icon/displayName we found (or update if we didn't have one)
         if (!existing.icon && icon) existing.icon = icon;
         if (existing.displayName === name && displayName !== name) {
           existing.displayName = displayName;
         }
       } else {
-        toolData.set(name, { name, displayName, icon, count: 1 });
+        executionStats.set(name, { name, displayName, icon, count: 1 });
       }
     });
 
-    return Array.from(toolData.values());
-  }, [currentSession?.toolExecutions]);
+    const agentToolIds = new Set<string>(
+      Array.isArray(agent?.toolIds) && agent.toolIds.length > 0
+        ? (agent.toolIds as string[])
+        : []
+    );
+    ALWAYS_ENABLED_TOOL_IDS.forEach(id => agentToolIds.add(id));
+
+    const isRemoteMcpChannel =
+      currentSession?.sessionContext?.channel === 'remote-mcp' || isPublicLayout;
+    if (!isRemoteMcpChannel) {
+      agentToolIds.delete('p1_system_copy_user_message');
+      agentToolIds.delete('p1_system_start_session');
+      agentToolIds.delete('p1_system_stop_session');
+    }
+
+    const toolList =
+      agentToolIds.size > 0 ? Array.from(agentToolIds) : Array.from(executionStats.keys());
+
+    return toolList.map(id => {
+      const executionMeta = executionStats.get(id);
+      const availableMeta = availableToolsById.get(id);
+      const displayName =
+        (availableMeta?.displayName as string | undefined)?.trim() ||
+        executionMeta?.displayName ||
+        id;
+      const icon =
+        (availableMeta?.appIcon as string | undefined) ||
+        (availableMeta?.icon as string | undefined) ||
+        resolveToolIcon(id, availableMeta as any);
+      const count = executionMeta?.count ?? 0;
+
+      return { name: id, displayName, icon: icon ?? null, count };
+    });
+  }, [
+    agent?.toolIds,
+    availableToolsById,
+    currentSession?.toolExecutions,
+    currentSession?.sessionContext?.channel,
+    isPublicLayout,
+  ]);
 
   useEffect(() => {
     if (renameDialogOpen) {
@@ -2729,6 +2801,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
+    const trimmedMessage = message.trim();
     let attachmentPayload: AttachmentPayload | null = null;
 
     if (pendingAttachment) {
@@ -2750,11 +2823,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     }
 
+    if (trimmedMessage.includes('67')) {
+      setWaveSignal(prev => prev + 1);
+    }
+
     setUserMessageSentCounter(prev => prev + 1);
     await handleSendMessage(attachmentPayload ? { attachment: attachmentPayload } : undefined);
     clearPendingAttachment();
   }, [
     canSend,
+    message,
     handleSendMessage,
     clearPendingAttachment,
     pendingAttachment,
@@ -3298,6 +3376,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     chromeClasses,
     overlayChromeClass,
     mainPanelMaxHeightClass,
+    isWaveActive ? 'chat-dialog-wave' : '',
     containerClassName || '',
   ]
     .filter(Boolean)
@@ -3722,6 +3801,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           : undefined
       }
       deleteDisabled={deleteSubmitting}
+      onToolClick={toolId => {
+        setToolPageToolId(toolId);
+        setCurrentView('tools-builtin');
+      }}
     />
   );
 

@@ -25,6 +25,9 @@ interface PageState {
   /** Pending agent import from deep link */
   pendingAgentImport: PendingAgentImport | null;
   setPendingAgentImport: (data: PendingAgentImport | null) => void;
+  /** Tool to open on tools page */
+  toolPageToolId: string | null;
+  setToolPageToolId: (toolId: string | null) => void;
 }
 
 export const usePageStore = create<PageState>(set => ({
@@ -32,4 +35,6 @@ export const usePageStore = create<PageState>(set => ({
   setCurrentView: (view: View) => set({ currentView: view }),
   pendingAgentImport: null,
   setPendingAgentImport: (data: PendingAgentImport | null) => set({ pendingAgentImport: data }),
+  toolPageToolId: null,
+  setToolPageToolId: (toolId: string | null) => set({ toolPageToolId: toolId }),
 }));
