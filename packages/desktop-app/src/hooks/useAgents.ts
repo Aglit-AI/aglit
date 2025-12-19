@@ -88,6 +88,9 @@ export function useAgents() {
           window.location?.pathname ?? ''
         )),
     staleTime: 5 * 60 * 1000, // 5 minutes
+    // Avoid aggressive refetches; poll occasionally when list is empty
+    refetchInterval: data => (!data || (Array.isArray(data) && data.length === 0) ? 10_000 : false),
+    refetchOnWindowFocus: false,
   });
 }
 

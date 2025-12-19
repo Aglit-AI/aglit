@@ -61,7 +61,6 @@ export const DesktopViewResponse = memo(({ isError, _meta }: ToolResponseProps) 
             src={frameUrl}
             alt="Desktop view"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
-            loading="lazy"
           />
         </div>
       )}
@@ -90,7 +89,6 @@ export const DesktopClickResponse = memo(({ args, isError, _meta }: ToolResponse
             src={frameUrl}
             alt="Click location"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
-            loading="lazy"
           />
         </div>
       )}
@@ -118,7 +116,6 @@ export const DesktopTypeResponse = memo(({ args, isError, _meta }: ToolResponseP
             src={frameUrl}
             alt="Typing result"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
-            loading="lazy"
           />
         </div>
       )}
@@ -144,7 +141,6 @@ export const DesktopScrollResponse = memo(({ args, isError, _meta }: ToolRespons
             src={frameUrl}
             alt="Scroll location"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
-            loading="lazy"
           />
         </div>
       )}
@@ -172,7 +168,6 @@ export const DesktopOpenResponse = memo(({ args, isError, _meta }: ToolResponseP
             src={frameUrl}
             alt="App opened"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
-            loading="lazy"
           />
         </div>
       )}
@@ -213,7 +208,6 @@ export const DesktopScreenshotResponse = memo(({ isError, _meta }: ToolResponseP
             src={frameUrl}
             alt="Screenshot"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
-            loading="lazy"
           />
         </div>
       )}
@@ -244,7 +238,6 @@ export const DesktopDragResponse = memo(({ args, isError, _meta }: ToolResponseP
             src={frameUrl}
             alt="Drag result"
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
-            loading="lazy"
           />
         </div>
       )}

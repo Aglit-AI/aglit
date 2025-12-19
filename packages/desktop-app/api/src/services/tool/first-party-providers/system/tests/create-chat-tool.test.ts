@@ -35,22 +35,16 @@ const TARGET_PROVIDERS: Provider[] =
     : [...PROVIDERS];
 
 if (providerFilter && providerFilter.length > 0) {
-  const unknown = providerFilter.filter(
-    candidate => !PROVIDERS.includes(candidate as Provider)
-  );
+  const unknown = providerFilter.filter(candidate => !PROVIDERS.includes(candidate as Provider));
   if (unknown.length > 0) {
-    console.warn(
-      `⚠️ Unknown providers in CREATE_CHAT_PROVIDERS filter: ${unknown.join(', ')}`
-    );
+    console.warn(`⚠️ Unknown providers in CREATE_CHAT_PROVIDERS filter: ${unknown.join(', ')}`);
   }
   if (TARGET_PROVIDERS.length === 0) {
     throw new Error(
       `CREATE_CHAT_PROVIDERS filter (${providerFilterEnv}) excluded all supported providers (${PROVIDERS.join(', ')})`
     );
   }
-  console.log(
-    `🧪 Create chat test running with provider filter: ${TARGET_PROVIDERS.join(', ')}`
-  );
+  console.log(`🧪 Create chat test running with provider filter: ${TARGET_PROVIDERS.join(', ')}`);
 }
 
 const TERMINAL_TOOL_IDS = [
@@ -352,10 +346,13 @@ async function createTestAgent(provider: Provider): Promise<boolean> {
 }
 
 function buildToolContextOverrides(): Record<string, { x_aglit_ai_requires_approval: boolean }> {
-  return TEST_AGENT_TOOL_IDS.reduce((acc, toolId) => {
-    acc[toolId] = { x_aglit_ai_requires_approval: false };
-    return acc;
-  }, {} as Record<string, { x_aglit_ai_requires_approval: boolean }>);
+  return TEST_AGENT_TOOL_IDS.reduce(
+    (acc, toolId) => {
+      acc[toolId] = { x_aglit_ai_requires_approval: false };
+      return acc;
+    },
+    {} as Record<string, { x_aglit_ai_requires_approval: boolean }>
+  );
 }
 
 /**
@@ -376,12 +373,15 @@ async function deleteTestAgent(agentId: string): Promise<void> {
     const response = await fetch(`${SERVER_URL}/agents/${agentId}`, { method: 'DELETE' });
     if (!response.ok) {
       const text = await response.text();
-      console.log(`   ⚠️ Failed to delete agent ${agentId}: ${text}`);
-    } else {
-      console.log(`   🧹 Deleted test agent: ${agentId}`);
+      throw new Error(`Failed to delete agent ${agentId}: HTTP ${response.status} ${text}`);
     }
+
+    const payload = await response.json().catch(() => undefined as any);
+    const cleaned = payload?.cleanedUpRemoteAccess ? ' (remote access cleaned)' : '';
+    console.log(`   🧹 Deleted test agent: ${agentId}${cleaned}`);
   } catch (error: any) {
     console.log(`   ⚠️ Error deleting agent ${agentId}: ${error.message}`);
+    throw error;
   }
 }
 
@@ -415,184 +415,44 @@ describe('CreateChatTool E2E Tests', () => {
 
     if (serverAvailable) {
       console.log('🧹 Cleaning up test agents...');
-  for (const provider of TARGET_PROVIDERS) {
+      for (const provider of TARGET_PROVIDERS) {
         await deleteTestAgent(getTestAgentId(provider));
       }
     }
   });
 
   for (const provider of TARGET_PROVIDERS) {
-    it(
-      `should create a chat with attachments via ${provider.toUpperCase()} provider`,
-      async () => {
-        if (!serverAvailable) {
-          console.log(`⏭️ Skipping ${provider} - server not available`);
-          return;
-        }
-
-        if (!agentStatus.get(provider)) {
-          console.log(`⏭️ Skipping ${provider} - test agent missing`);
-          return;
-        }
-
-        const agentId = getTestAgentId(provider);
-        console.log(`\n🧪 Testing create chat via ${agentId} (${provider})...`);
-
-        const result = await executeToolAPI(
-          'p1_system_create_chat',
-          {
-            initial_text:
-              'Review the attached launch checklist and point out risks or missing communication steps.',
-            attachments: [
-              {
-                path: TEXT_ATTACHMENT_PATH,
-                label: 'Launch Checklist',
-              },
-            ],
-            context: 'Integration tests verifying create chat tool (safe to respond quickly).',
-            enable_agent_mode: true,
-            __userInitiated: true,
-          },
-          agentId
-        );
-
-        if (!result.success) {
-          console.log(`   ❌ Create chat failed: ${result.error ?? result.response}`);
-          expect(result.success).toBe(true);
-          return;
-        }
-
-        expect(result.success).toBe(true);
-        expect(result.response).toContain('p1_system_wait');
-        expect(result.response).toContain('p1_system_view_chat');
-
-        const returnedSessionId =
-          (result.rawResult?._meta?.sessionId as string | undefined) || result.sessionId;
-        if (returnedSessionId) {
-          sessionIds.set(provider, returnedSessionId);
-
-          const historySnapshot = await waitForChatHistory(
-            agentId,
-            returnedSessionId,
-            entries => entries.some(entry => entry.role === 'assistant'),
-            { limit: 60 }
-          );
-
-          console.log(
-            `   📝 Latest history snapshot for ${agentId}:\n${historySnapshot.summary
-              .split('\n')
-              .slice(-5)
-              .join('\n')}`
-          );
-
-          const userEntry = historySnapshot.entries.find(
-            entry => entry.role === 'user' && entry.content.includes('launch checklist')
-          );
-          const assistantEntry = historySnapshot.entries.find(
-            entry => entry.role === 'assistant'
-          );
-
-          expect(userEntry).toBeTruthy();
-          expect(assistantEntry).toBeTruthy();
-        } else {
-          console.log(`   ⚠️ No session ID returned for ${provider}`);
-        }
-      },
-      120000
-    );
-  }
-
-  for (const provider of TARGET_PROVIDERS) {
-    it(
-      `should send follow-up via ${provider.toUpperCase()} provider`,
-      async () => {
-        if (!serverAvailable) {
-          console.log(`⏭️ Skipping follow-up for ${provider} - server not available`);
-          return;
-        }
-
-        if (!agentStatus.get(provider)) {
-          console.log(`⏭️ Skipping follow-up for ${provider} - test agent missing`);
-          return;
-        }
-
-        const existingSessionId = sessionIds.get(provider);
-        if (!existingSessionId) {
-          console.log(`⏭️ Skipping follow-up for ${provider} - no session established`);
-          return;
-        }
-
-        const agentId = getTestAgentId(provider);
-        console.log(
-          `\n🧪 Testing follow-up via ${agentId} (${provider.toUpperCase()}) on session ${existingSessionId}...`
-        );
-
-        const followUpText =
-          'Confirm that the newly created cat.txt now contains the text "dog" after the edit.';
-
-        const result = await executeToolAPI(
-          'p1_system_send_follow_up_chat',
-          {
-            follow_up_text: followUpText,
-            session_id: existingSessionId,
-          },
-          agentId,
-          { sessionId: existingSessionId }
-        );
-
-        if (!result.success) {
-          console.log(`   ❌ Follow-up failed: ${result.error ?? result.response}`);
-          expect(result.success).toBe(true);
-          return;
-        }
-
-        expect(result.success).toBe(true);
-
-        const historySnapshot = await waitForChatHistory(
-          agentId,
-          existingSessionId,
-          entries =>
-            entries.some(entry => entry.role === 'user' && entry.content.includes(followUpText)),
-          { limit: 80 }
-        );
-
-        const latestUserEntry = [...historySnapshot.entries]
-          .reverse()
-          .find(entry => entry.role === 'user' && entry.content.includes(followUpText));
-        expect(latestUserEntry).toBeTruthy();
-      },
-      60000
-    );
-  }
-
-  it(
-    'should handle simple terminal-style instructions for at least one provider',
-    async () => {
+    it(`should create a chat with attachments via ${provider.toUpperCase()} provider`, async () => {
       if (!serverAvailable) {
-        console.log('⏭️ Skipping simple instruction test - server not available');
+        console.log(`⏭️ Skipping ${provider} - server not available`);
         return;
       }
 
-      const availableProvider = PROVIDERS.find(provider => agentStatus.get(provider));
-      if (!availableProvider) {
-        console.log('⏭️ Skipping simple instruction test - no test agents available');
+      if (!agentStatus.get(provider)) {
+        console.log(`⏭️ Skipping ${provider} - test agent missing`);
         return;
       }
 
-      const agentId = getTestAgentId(availableProvider);
-      console.log(
-        `\n🧪 Testing simple instructions via ${agentId} (${availableProvider.toUpperCase()})...`
+      const agentId = getTestAgentId(provider);
+      console.log(`\n🧪 Testing create chat via ${agentId} (${provider})...`);
+
+      const result = await executeToolAPI(
+        'p1_system_create_chat',
+        {
+          initial_text:
+            'Review the attached launch checklist and point out risks or missing communication steps.',
+          attachments: [
+            {
+              path: TEXT_ATTACHMENT_PATH,
+              label: 'Launch Checklist',
+            },
+          ],
+          context: 'Integration tests verifying create chat tool (safe to respond quickly).',
+          enable_agent_mode: true,
+          __userInitiated: true,
+        },
+        agentId
       );
-
-        const result = await executeToolAPI(
-          'p1_system_create_chat',
-          {
-            initial_text: SIMPLE_TERMINAL_INSTRUCTIONS,
-            enable_agent_mode: true,
-            __userInitiated: true,
-          },
-          agentId
-        );
 
       if (!result.success) {
         console.log(`   ❌ Create chat failed: ${result.error ?? result.response}`);
@@ -600,104 +460,219 @@ describe('CreateChatTool E2E Tests', () => {
         return;
       }
 
+      expect(result.success).toBe(true);
       expect(result.response).toContain('p1_system_wait');
       expect(result.response).toContain('p1_system_view_chat');
 
-      const sessionId =
-        (result.rawResult?._meta?.sessionId as string | undefined) ?? result.sessionId;
-      expect(sessionId).toBeTruthy();
-      if (!sessionId) {
+      const returnedSessionId =
+        (result.rawResult?._meta?.sessionId as string | undefined) || result.sessionId;
+      if (returnedSessionId) {
+        sessionIds.set(provider, returnedSessionId);
+
+        const historySnapshot = await waitForChatHistory(
+          agentId,
+          returnedSessionId,
+          entries => entries.some(entry => entry.role === 'assistant'),
+          { limit: 60 }
+        );
+
+        console.log(
+          `   📝 Latest history snapshot for ${agentId}:\n${historySnapshot.summary
+            .split('\n')
+            .slice(-5)
+            .join('\n')}`
+        );
+
+        const userEntry = historySnapshot.entries.find(
+          entry => entry.role === 'user' && entry.content.includes('launch checklist')
+        );
+        const assistantEntry = historySnapshot.entries.find(entry => entry.role === 'assistant');
+
+        expect(userEntry).toBeTruthy();
+        expect(assistantEntry).toBeTruthy();
+      } else {
+        console.log(`   ⚠️ No session ID returned for ${provider}`);
+      }
+    }, 120000);
+  }
+
+  for (const provider of TARGET_PROVIDERS) {
+    it(`should send follow-up via ${provider.toUpperCase()} provider`, async () => {
+      if (!serverAvailable) {
+        console.log(`⏭️ Skipping follow-up for ${provider} - server not available`);
         return;
       }
 
-      const snapshot = await waitForChatHistory(
+      if (!agentStatus.get(provider)) {
+        console.log(`⏭️ Skipping follow-up for ${provider} - test agent missing`);
+        return;
+      }
+
+      const existingSessionId = sessionIds.get(provider);
+      if (!existingSessionId) {
+        console.log(`⏭️ Skipping follow-up for ${provider} - no session established`);
+        return;
+      }
+
+      const agentId = getTestAgentId(provider);
+      console.log(
+        `\n🧪 Testing follow-up via ${agentId} (${provider.toUpperCase()}) on session ${existingSessionId}...`
+      );
+
+      const followUpText =
+        'Confirm that the newly created cat.txt now contains the text "dog" after the edit.';
+
+      const result = await executeToolAPI(
+        'p1_system_send_follow_up_chat',
+        {
+          follow_up_text: followUpText,
+          session_id: existingSessionId,
+        },
         agentId,
-        sessionId,
+        { sessionId: existingSessionId }
+      );
+
+      if (!result.success) {
+        console.log(`   ❌ Follow-up failed: ${result.error ?? result.response}`);
+        expect(result.success).toBe(true);
+        return;
+      }
+
+      expect(result.success).toBe(true);
+
+      const historySnapshot = await waitForChatHistory(
+        agentId,
+        existingSessionId,
         entries =>
-          entries.some(
-            entry =>
-              entry.role === 'assistant' &&
-              /cat\.txt|dog/.test(entry.content.toLowerCase() ?? '')
-          ),
+          entries.some(entry => entry.role === 'user' && entry.content.includes(followUpText)),
         { limit: 80 }
       );
 
-      const assistantMessage = [...snapshot.entries]
+      const latestUserEntry = [...historySnapshot.entries]
         .reverse()
-        .find(entry => entry.role === 'assistant' && entry.content.toLowerCase().includes('cat.txt'));
-      const mentionsDog = snapshot.entries.some(entry =>
-        entry.content.toLowerCase().includes('dog')
-      );
-      expect(Boolean(assistantMessage) || mentionsDog).toBe(true);
-    },
-    60000
-  );
+        .find(entry => entry.role === 'user' && entry.content.includes(followUpText));
+      expect(latestUserEntry).toBeTruthy();
+    }, 60000);
+  }
 
-  it(
-    'should reject chats without initial_text before hitting providers',
-    async () => {
-      if (!serverAvailable) {
-        console.log('⏭️ Skipping validation test - server not available');
-        return;
-      }
+  it('should handle simple terminal-style instructions for at least one provider', async () => {
+    if (!serverAvailable) {
+      console.log('⏭️ Skipping simple instruction test - server not available');
+      return;
+    }
 
-      if (!agentStatus.get('claude')) {
-        console.log('⏭️ Skipping validation test - claude agent unavailable');
-        return;
-      }
+    const availableProvider = PROVIDERS.find(provider => agentStatus.get(provider));
+    if (!availableProvider) {
+      console.log('⏭️ Skipping simple instruction test - no test agents available');
+      return;
+    }
 
-      const agentId = getTestAgentId('claude');
-      const result = await executeToolAPI(
-        'p1_system_create_chat',
-        {
-          initial_text: '   ',
-          enable_agent_mode: true,
-          __userInitiated: true,
-        },
-        agentId
-      );
+    const agentId = getTestAgentId(availableProvider);
+    console.log(
+      `\n🧪 Testing simple instructions via ${agentId} (${availableProvider.toUpperCase()})...`
+    );
 
-      expect(result.success).toBe(false);
-      const errorMessage = result.error || result.response;
-      expect(errorMessage).toContain('initial_text must be a non-empty string');
-    },
-    20000
-  );
+    const result = await executeToolAPI(
+      'p1_system_create_chat',
+      {
+        initial_text: SIMPLE_TERMINAL_INSTRUCTIONS,
+        enable_agent_mode: true,
+        __userInitiated: true,
+      },
+      agentId
+    );
 
-  it(
-    'should enforce attachment file-size limits',
-    async () => {
-      if (!serverAvailable) {
-        console.log('⏭️ Skipping attachment limit test - server not available');
-        return;
-      }
+    if (!result.success) {
+      console.log(`   ❌ Create chat failed: ${result.error ?? result.response}`);
+      expect(result.success).toBe(true);
+      return;
+    }
 
-      if (!agentStatus.get('claude')) {
-        console.log('⏭️ Skipping attachment limit test - claude agent unavailable');
-        return;
-      }
+    expect(result.response).toContain('p1_system_wait');
+    expect(result.response).toContain('p1_system_view_chat');
 
-      const agentId = getTestAgentId('claude');
-      const result = await executeToolAPI(
-        'p1_system_create_chat',
-        {
-          initial_text: 'Try to summarize the oversized attachment.',
-          attachments: [
-            {
-              path: LARGE_ATTACHMENT_PATH,
-              label: 'Big File',
-            },
-          ],
-          enable_agent_mode: true,
-          __userInitiated: true,
-        },
-        agentId
-      );
+    const sessionId =
+      (result.rawResult?._meta?.sessionId as string | undefined) ?? result.sessionId;
+    expect(sessionId).toBeTruthy();
+    if (!sessionId) {
+      return;
+    }
 
-      expect(result.success).toBe(false);
-      const errorMessage = result.error || result.response;
-      expect(errorMessage).toContain('Split or summarize files larger than');
-    },
-    20000
-  );
+    const snapshot = await waitForChatHistory(
+      agentId,
+      sessionId,
+      entries =>
+        entries.some(
+          entry =>
+            entry.role === 'assistant' && /cat\.txt|dog/.test(entry.content.toLowerCase() ?? '')
+        ),
+      { limit: 80 }
+    );
+
+    const assistantMessage = [...snapshot.entries]
+      .reverse()
+      .find(entry => entry.role === 'assistant' && entry.content.toLowerCase().includes('cat.txt'));
+    const mentionsDog = snapshot.entries.some(entry => entry.content.toLowerCase().includes('dog'));
+    expect(Boolean(assistantMessage) || mentionsDog).toBe(true);
+  }, 60000);
+
+  it('should reject chats without initial_text before hitting providers', async () => {
+    if (!serverAvailable) {
+      console.log('⏭️ Skipping validation test - server not available');
+      return;
+    }
+
+    if (!agentStatus.get('claude')) {
+      console.log('⏭️ Skipping validation test - claude agent unavailable');
+      return;
+    }
+
+    const agentId = getTestAgentId('claude');
+    const result = await executeToolAPI(
+      'p1_system_create_chat',
+      {
+        initial_text: '   ',
+        enable_agent_mode: true,
+        __userInitiated: true,
+      },
+      agentId
+    );
+
+    expect(result.success).toBe(false);
+    const errorMessage = result.error || result.response;
+    expect(errorMessage).toContain('initial_text must be a non-empty string');
+  }, 20000);
+
+  it('should enforce attachment file-size limits', async () => {
+    if (!serverAvailable) {
+      console.log('⏭️ Skipping attachment limit test - server not available');
+      return;
+    }
+
+    if (!agentStatus.get('claude')) {
+      console.log('⏭️ Skipping attachment limit test - claude agent unavailable');
+      return;
+    }
+
+    const agentId = getTestAgentId('claude');
+    const result = await executeToolAPI(
+      'p1_system_create_chat',
+      {
+        initial_text: 'Try to summarize the oversized attachment.',
+        attachments: [
+          {
+            path: LARGE_ATTACHMENT_PATH,
+            label: 'Big File',
+          },
+        ],
+        enable_agent_mode: true,
+        __userInitiated: true,
+      },
+      agentId
+    );
+
+    expect(result.success).toBe(false);
+    const errorMessage = result.error || result.response;
+    expect(errorMessage).toContain('Split or summarize files larger than');
+  }, 20000);
 });

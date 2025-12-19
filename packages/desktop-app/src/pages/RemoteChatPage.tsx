@@ -311,7 +311,6 @@ export function RemoteChatPage() {
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     null
   );
-  const [isLoadingSession, setIsLoadingSession] = useState(false);
   // Track whether signing key restoration from React Native is complete
   // This prevents session validation from racing ahead before keys are available
   const [signingKeysRestored, setSigningKeysRestored] = useState(() => {
@@ -1531,7 +1530,6 @@ export function RemoteChatPage() {
   useEffect(() => {
     if (!sessionIdParam || !agentId) {
       setInitialSessionSnapshot(null);
-      setIsLoadingSession(false);
       return;
     }
     if (!isAuthenticated) {
@@ -1539,7 +1537,6 @@ export function RemoteChatPage() {
     }
 
     let cancelled = false;
-    setIsLoadingSession(true);
 
     const fetchConversation = async () => {
       try {
@@ -1564,10 +1561,6 @@ export function RemoteChatPage() {
         }
         console.warn('[RemoteChatPage] Failed to preload session conversation:', error);
         setInitialSessionSnapshot(null);
-      } finally {
-        if (!cancelled) {
-          setIsLoadingSession(false);
-        }
       }
     };
 
@@ -1906,9 +1899,9 @@ export function RemoteChatPage() {
   const hasMainContent = isAuthenticated && agent && agentId;
   const showBackground = !isEmbedded || hasMainContent;
 
-  // Show loading screen while fetching an existing session
-  const showSessionLoading =
-    isLoadingSession && sessionIdParam && hasMainContent && !initialSessionSnapshot;
+  // Previously showed a blocking "Loading conversation" screen when preloading sessions.
+  // This caused a flicker after sending messages, so keep the chat visible instead.
+  const showSessionLoading = false;
 
   return (
     <div

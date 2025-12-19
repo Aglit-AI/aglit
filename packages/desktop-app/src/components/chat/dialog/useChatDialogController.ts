@@ -70,26 +70,6 @@ const debugLogToMain = (
   }
 };
 
-const isTerminalLiveStreamEvent = (event: LiveStream | null | undefined): boolean => {
-  if (!event) {
-    return false;
-  }
-  // Primary check: use appId which is the canonical identifier
-  if (event.appId === 'terminal') {
-    return true;
-  }
-  // Fallback checks for legacy compatibility
-  const type = typeof event.type === 'string' ? event.type.toLowerCase() : '';
-  if (type.includes('terminal_stream')) {
-    return true;
-  }
-  const streamId = typeof event.streamId === 'string' ? event.streamId.toLowerCase() : '';
-  if (streamId.includes('terminal')) {
-    return true;
-  }
-  return false;
-};
-
 type StreamEvent = {
   type: string;
   data?: unknown;
@@ -740,7 +720,6 @@ const buildConversationFromEvents = (
               : null;
 
           if (autoOpenUrl) {
-            console.log('🔗 [ChatDialogController] Auto-opening URL:', autoOpenUrl);
             window.open(autoOpenUrl, '_blank');
           } else {
             // Also check content array for resource items with autoOpen flag
@@ -765,10 +744,6 @@ const buildConversationFromEvents = (
                   itemMeta && 'autoOpen' in itemMeta && itemMeta.autoOpen === true;
 
                 if (shouldAutoOpen) {
-                  console.log(
-                    '🔗 [ChatDialogController] Auto-opening resource URL:',
-                    item.resource.uri
-                  );
                   window.open(item.resource.uri, '_blank');
                 }
               }
@@ -1246,19 +1221,16 @@ export function useChatDialogController({
   const [stopLatchActive, setStopLatchActive] = useState(false);
   const stopLatchTimerRef = useRef<number | null>(null);
 
-  const activateStopLatch = useCallback(
-    (durationMs = 12000) => {
-      setStopLatchActive(true);
-      if (stopLatchTimerRef.current) {
-        clearTimeout(stopLatchTimerRef.current);
-      }
-      stopLatchTimerRef.current = window.setTimeout(() => {
-        setStopLatchActive(false);
-        stopLatchTimerRef.current = null;
-      }, durationMs);
-    },
-    []
-  );
+  const activateStopLatch = useCallback((durationMs = 12000) => {
+    setStopLatchActive(true);
+    if (stopLatchTimerRef.current) {
+      clearTimeout(stopLatchTimerRef.current);
+    }
+    stopLatchTimerRef.current = window.setTimeout(() => {
+      setStopLatchActive(false);
+      stopLatchTimerRef.current = null;
+    }, durationMs);
+  }, []);
 
   useEffect(
     () => () => {
@@ -1407,9 +1379,7 @@ export function useChatDialogController({
         const nowIso = new Date().toISOString();
         return (items ?? []).map(item => {
           const createdAt =
-            typeof item?.createdAt === 'string' && item.createdAt.trim()
-              ? item.createdAt
-              : nowIso;
+            typeof item?.createdAt === 'string' && item.createdAt.trim() ? item.createdAt : nowIso;
           const updatedAt =
             typeof item?.updatedAt === 'string' && item.updatedAt.trim()
               ? item.updatedAt
@@ -1450,10 +1420,15 @@ export function useChatDialogController({
             userInitiated: true,
           });
           if (result.success && result.data) {
-            const todos = normalizeTodos(
-              Array.isArray(result.data.todos) ? result.data.todos : []
-            );
-            const pendingCount = typeof result.data.pending === 'number' ? result.data.pending : undefined;
+            const rawTodos = (result.data as any).todos ?? (result.data as any).items ?? [];
+            const summaryPending = (result.data as any).summary?.pending;
+            const pendingCount =
+              typeof (result.data as any).pending === 'number'
+                ? (result.data as any).pending
+                : typeof summaryPending === 'number'
+                  ? summaryPending
+                  : undefined;
+            const todos = normalizeTodos(Array.isArray(rawTodos) ? rawTodos : []);
             updateFromResult(todos, pendingCount);
             return true;
           }
@@ -1801,29 +1776,13 @@ export function useChatDialogController({
         // Merge tool executions: preserve existing local tools that may not have been persisted yet
         // This prevents tool pills from disappearing when session is stopped before tools are fully persisted
         setCurrentSession(prev => {
-          // DEBUG: Log merge inputs
-          console.log('[DEBUG rebuildConversation] setCurrentSession', {
-            sessionId: targetSessionId,
-            hasPrev: Boolean(prev),
-            prevId: prev?.id,
-            prevToolCount: prev?.toolExecutions?.length ?? 0,
-            conversationToolCount: conversation.toolExecutions?.length ?? 0,
-            match: prev?.id === targetSessionId,
-          });
-
           if (!prev || prev.id !== targetSessionId) {
-            console.log('[DEBUG rebuildConversation] returning conversation directly (no prev match)');
             return conversation;
           }
           const existingTools = prev.toolExecutions ?? [];
           const newTools = conversation.toolExecutions ?? [];
 
-          // If server returned empty tools but we have existing tools, preserve them
-          // This handles the case when rebuilding from events loses tools (e.g., old sessions)
           if (newTools.length === 0 && existingTools.length > 0) {
-            console.log('[DEBUG rebuildConversation] preserving existing tools (new is empty)', {
-              existingCount: existingTools.length,
-            });
             return {
               ...conversation,
               toolExecutions: existingTools,
@@ -1836,12 +1795,6 @@ export function useChatDialogController({
           const preservedTools = existingTools.filter(t => {
             const toolId = t.id || `${t.toolName}-${t.timestamp}`;
             return !newToolIds.has(toolId);
-          });
-
-          console.log('[DEBUG rebuildConversation] merge result', {
-            existingCount: existingTools.length,
-            newCount: newTools.length,
-            preservedCount: preservedTools.length,
           });
 
           if (preservedTools.length === 0) {
@@ -2004,19 +1957,6 @@ export function useChatDialogController({
         dedupeSessionToolExecutions(conversation)
       );
 
-      // DEBUG: Log tool executions during initialization
-      console.log('[DEBUG initializeSession]', {
-        sessionId: normalized.id,
-        fromServer: options?.fromServer,
-        inputToolCount: conversation.toolExecutions?.length ?? 0,
-        normalizedToolCount: normalized.toolExecutions?.length ?? 0,
-        toolIds: normalized.toolExecutions?.slice(0, 5).map(t => ({
-          id: t.id,
-          name: t.toolName,
-          hasId: Boolean(t.id),
-        })),
-      });
-
       sessionContextRef.current[normalized.id] = {
         sessionId: normalized.id,
         agentId: normalized.agentId,
@@ -2028,12 +1968,6 @@ export function useChatDialogController({
         liveStreamSnapshots: normalized.liveStreamSnapshots,
       };
       const events = conversationToEvents(normalized);
-      const toolSnapshotEvents = events.filter(e => e.kind === 'tool_snapshot');
-      console.log('[DEBUG initializeSession] events created', {
-        sessionId: normalized.id,
-        totalEvents: events.length,
-        toolSnapshotCount: toolSnapshotEvents.length,
-      });
       sessionEventsRef.current[normalized.id] = events;
       // Only append and consume pending messages when data comes from server.
       // Local initialization (handleStream) already includes the user message in
@@ -2173,20 +2107,10 @@ export function useChatDialogController({
         hydrationState.lastHydratedAt &&
         now - hydrationState.lastHydratedAt < FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS
       ) {
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          console.log(
-            `⏭️ [ChatDialog] Skipping forced stream hydration for ${targetSessionId} (recently hydrated)`
-          );
-        }
         return;
       }
 
       if (!forceRefresh && hydrationState?.inflight) {
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          console.log(
-            `⏳ [ChatDialog] hydrateSessionLiveStreams skipped (in-flight) for ${targetSessionId}`
-          );
-        }
         return;
       }
 
@@ -2195,9 +2119,6 @@ export function useChatDialogController({
         hydrationState?.lastHydratedAt &&
         now - hydrationState.lastHydratedAt < 1500
       ) {
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          console.log(`⏳ [ChatDialog] hydrateSessionLiveStreams throttled for ${targetSessionId}`);
-        }
         return;
       }
 
@@ -2209,11 +2130,6 @@ export function useChatDialogController({
           // Don't skip if any stream is still running - terminal events may still be arriving
           const hasRunningStream = Object.values(storeStreams).some(s => s.status === 'running');
           if (!hasRunningStream) {
-            if (ENABLE_SESSION_DEBUG_LOGS) {
-              console.log(
-                `⏭️ [ChatDialog] Skipping stream hydration for ${targetSessionId} (already hydrated, no running streams)`
-              );
-            }
             return;
           }
         }
@@ -2224,15 +2140,6 @@ export function useChatDialogController({
         lastHydratedAt: hydrationState?.lastHydratedAt ?? 0,
         hydratedOnce: hydrationState?.hydratedOnce ?? false,
       };
-
-      if (ENABLE_SESSION_DEBUG_LOGS) {
-        console.log(
-          `🔄 [ChatDialog] hydrateSessionLiveStreams called for session ${targetSessionId}, force=${options.force}`
-        );
-        console.log(
-          `🔄 [ChatDialog] Fetching live streams for session ${targetSessionId} from backend`
-        );
-      }
 
       try {
         const encodedAgent = encodeURIComponent(targetAgentId);
@@ -2246,25 +2153,11 @@ export function useChatDialogController({
           path: `/session-live-streams/${encodedAgent}/${encodedSession}`,
         });
 
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          console.log(`📥 [ChatDialog] Received response for ${targetSessionId}:`, {
-            success: response?.success,
-            eventsCount: Array.isArray(response.events) ? response.events.length : 0,
-            snapshotsCount: response.snapshots ? Object.keys(response.snapshots).length : 0,
-          });
-        }
-
         const events = Array.isArray(response?.events) ? [...response.events] : [];
         let snapshotValues =
           response?.snapshots && typeof response.snapshots === 'object'
             ? Object.values(response.snapshots as Record<string, LiveStream>)
             : [];
-
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          console.log(
-            `🔍 [ChatDialog] Processing ${snapshotValues.length} snapshot(s) for ${targetSessionId}`
-          );
-        }
 
         let snapshotEntries = snapshotValues
           .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId))
@@ -2344,11 +2237,6 @@ export function useChatDialogController({
                   }
                 });
                 snapshotEntries = Array.from(mergedMap.values());
-                if (ENABLE_SESSION_DEBUG_LOGS) {
-                  console.log(
-                    `🔄 [ChatDialog] Merged ${fallbackEntries.length} snapshot(s) from state.json for ${targetSessionId}`
-                  );
-                }
               }
             }
           }
@@ -2375,11 +2263,6 @@ export function useChatDialogController({
                     snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId)
                   )
                   .filter((entry): entry is LiveStream => Boolean(entry));
-                if (ENABLE_SESSION_DEBUG_LOGS) {
-                  console.log(
-                    `🔄 [ChatDialog] Hydrated ${snapshotEntries.length} snapshot(s) from state.json fallback for ${targetSessionId}`
-                  );
-                }
               }
             }
           } catch (fallbackError) {
@@ -2400,18 +2283,6 @@ export function useChatDialogController({
               status: entry.status === 'error' ? 'error' : 'ended',
               updatedAt: Date.now(),
             }));
-          }
-        }
-
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          console.log(
-            `✅ [ChatDialog] Converted to ${snapshotEntries.length} stream entries for ${targetSessionId}`
-          );
-          if (snapshotEntries.length > 0) {
-            console.log(
-              `📋 [ChatDialog] Stream entries:`,
-              snapshotEntries.map(e => ({ id: e.streamId, type: e.appId, status: e.status }))
-            );
           }
         }
 
@@ -2484,9 +2355,6 @@ export function useChatDialogController({
 
       // Skip if request is already inflight to prevent duplicate concurrent requests
       if (hydrationInflightRef.current[targetSessionId]) {
-        console.log(
-          `[ChatDialog] Skipping duplicate hydration request for session ${targetSessionId}`
-        );
         return;
       }
 
@@ -2773,24 +2641,10 @@ export function useChatDialogController({
   ]);
 
   const filteredExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
-    console.log('[useChatDialogController] Example phrase filtering:', {
-      examplePhraseTagFilter,
-      normalizedCount: normalizedExamplePhrases.length,
-      samplePhrases: normalizedExamplePhrases
-        .slice(0, 3)
-        .map(p => ({ phrase: p.phrase.slice(0, 50), tags: p.tags })),
-    });
     if (!examplePhraseTagFilter) {
-      console.log('[useChatDialogController] No filter, returning all phrases');
       return normalizedExamplePhrases;
     }
     const filtered = filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
-    console.log('[useChatDialogController] Filtered result:', {
-      filteredCount: filtered.length,
-      sampleFiltered: filtered
-        .slice(0, 3)
-        .map(p => ({ phrase: p.phrase.slice(0, 50), tags: p.tags })),
-    });
     return filtered;
   }, [normalizedExamplePhrases, examplePhraseTagFilter]);
 
@@ -2909,11 +2763,6 @@ export function useChatDialogController({
     ) => {
       // Use provided pendingApproval or fall back to state
       const approval = options?.pendingApproval ?? pendingToolApproval;
-      console.log('🔵 [handleApproveTool] Called:', {
-        toolExecutionId,
-        hasApproval: !!approval,
-        approval,
-      });
       if (!approval) return;
       const silent = options?.silent ?? false;
       try {
@@ -2924,13 +2773,12 @@ export function useChatDialogController({
           return next;
         });
         const path = resolveApproveToolPath(toolExecutionId, agentId);
-        console.log('🔵 [handleApproveTool] Resolved path:', path);
         if (!path) {
           throw new Error('Unable to resolve approval endpoint');
         }
         // Include tool info in body as fallback for cases where pending approval
         // entry is not found (e.g., after app restart or race condition)
-        const response = await api.call({
+        await api.call({
           method: 'POST',
           path,
           body: {
@@ -2938,7 +2786,6 @@ export function useChatDialogController({
             sessionId: approval.sessionId ?? currentSession?.id,
           },
         });
-        console.log('✅ [handleApproveTool] API response:', response);
         // Clear pending approval immediately after API success.
         // The tool executes in the background and results will appear in the session.
         // Previously we waited for paused_action_resolved SSE event, but after app restart
@@ -3129,9 +2976,6 @@ export function useChatDialogController({
         const finalMessage = (event as any)?.finalMessage;
         const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
         const bugReports = sanitizeBugReportPayload((event as any)?.bugs);
-        console.log(
-          `🏁 [ChatDialogController] Session finalized with message (${finalMessage?.length ?? 0} chars), ${followUpSuggestions?.length ?? 0} follow-up suggestions`
-        );
 
         // Add the final message as an assistant message and store follow-up suggestions
         if (finalMessage && typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
@@ -3194,7 +3038,6 @@ export function useChatDialogController({
       if (event.type === 'session_stop' || event.type === 'stopped') {
         // Check if auto-continue is needed (session ended without finalization)
         const autoContinue = (event as any)?.autoContinue === true;
-        const autoContinueReason = (event as any)?.autoContinueReason;
 
         const sessionHasPendingApproval = Boolean(
           pendingToolApproval ?? storeActiveSession?.hasPendingApproval
@@ -3212,14 +3055,8 @@ export function useChatDialogController({
 
         if (autoContinue) {
           if (shouldDeferAutoContinue) {
-            console.log(
-              '⏸️ [ChatDialogController] Skipping auto-continue because a tool approval is still pending'
-            );
             return;
           }
-          console.log(
-            `🔄 [ChatDialogController] Auto-continue triggered: ${autoContinueReason || 'Session ended without finalization'}`
-          );
           // Don't set loading=false - we're about to continue
           // Send a continuation message to resume the session
           const continueMessage =
@@ -3236,7 +3073,6 @@ export function useChatDialogController({
         }
 
         // Always log session_stop for debugging
-        console.log('🛑 [ChatDialogController] Session stopped - setting loading=false');
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog('🛑 [ChatDialogController] Session stopped');
         }
@@ -3332,31 +3168,8 @@ export function useChatDialogController({
             ? envelope.agentId.trim()
             : agentId; // Fall back to current agent context
 
-        if (isTerminalLiveStreamEvent(liveEvent)) {
-          console.log('[ChatDialogController] Live terminal event received', {
-            sessionId: targetSessionId,
-            streamId: liveEvent.streamId,
-            eventType: liveEvent.type,
-            frameLength: typeof liveEvent.frame === 'string' ? liveEvent.frame.length : 0,
-            framesCount: liveEvent.frames?.length ?? 0,
-            status: liveEvent.status,
-          });
-        }
-
         useLiveStreamStore.getState().ingestEvent(targetSessionId, liveEvent, envelopeAgentId);
 
-        if (isTerminalLiveStreamEvent(liveEvent)) {
-          const sessionStreams = useLiveStreamStore.getState().streams[targetSessionId] ?? {};
-          const storedEntry = liveEvent.streamId ? sessionStreams[liveEvent.streamId] : undefined;
-          console.log('[ChatDialogController] Live terminal event stored', {
-            sessionId: targetSessionId,
-            streamId: liveEvent.streamId,
-            hasEntry: Boolean(storedEntry),
-            framesCount: storedEntry?.frames?.length ?? 0,
-            status: storedEntry?.status,
-            knownStreamIds: Object.keys(sessionStreams),
-          });
-        }
         return;
       }
 
@@ -3605,10 +3418,6 @@ export function useChatDialogController({
       }
 
       if (event.type === 'paused_action_created') {
-        console.log('📥 [ChatDialogController] Received paused_action_created SSE event:', {
-          eventData: event.data,
-          sessionId: trackedSessionId,
-        });
         if (!event.data || typeof event.data !== 'object') {
           console.warn('⚠️ [ChatDialogController] paused_action_created with invalid data:', event);
           return;
@@ -3635,25 +3444,11 @@ export function useChatDialogController({
         // even if sessionEndedRef was set (perhaps due to a premature session_stop event
         // during approval transitions). Reset the flag and process the event.
         if (sessionEndedRef.current) {
-          console.log(
-            '🔄 [ChatDialogController] Received paused_action_created - resetting sessionEndedRef:',
-            {
-              actionId: pausedAction.id,
-              sessionId: trackedSessionId,
-            }
-          );
           sessionEndedRef.current = false;
         }
         // Check if agent mode (autoApproveTools) is enabled - skip notifications if so
         const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
         if (isAgentModeEnabled) {
-          console.log(
-            '🤖 [ChatDialogController] Agent mode enabled - skipping approval notification:',
-            {
-              actionId: pausedAction.id,
-              toolName: pausedAction.tool?.name,
-            }
-          );
           // Don't set pendingToolApproval or show notification - tool should auto-approve
           return;
         }
@@ -3675,10 +3470,6 @@ export function useChatDialogController({
         }
 
         if (shownApprovalNotificationsRef.current.has(approvalId)) {
-          console.log(
-            '🔕 [ChatDialogController] Skipping duplicate notification for approval:',
-            approvalId
-          );
           return;
         }
         shownApprovalNotificationsRef.current.add(approvalId);
@@ -3698,22 +3489,13 @@ export function useChatDialogController({
           // Electron desktop app
           // Note: On macOS, notifications may not show as banners when the app is focused.
           // They still go to Notification Center but won't appear as alerts.
-          const isWindowFocused = document.hasFocus();
-          console.log('📢 [ChatDialogController] Requesting desktop notification:', {
-            title: notificationTitle,
-            body: notificationBody,
-            approvalId,
-            isWindowFocused,
-          });
           window.electronAPI
             .showNotification({
               title: notificationTitle,
               body: notificationBody,
               silent: false,
             })
-            .then(result => {
-              console.log('📢 [ChatDialogController] Notification result:', result);
-            })
+            .then(() => {})
             .catch(error => {
               console.error('📢 [ChatDialogController] Notification error:', error);
             });
@@ -3749,11 +3531,6 @@ export function useChatDialogController({
           });
         } else {
           // No notification API available
-          console.log('🔕 [ChatDialogController] No notification API available:', {
-            hasElectronAPI: !!window.electronAPI?.showNotification,
-            hasWebNotification: typeof Notification !== 'undefined',
-            webPermission: typeof Notification !== 'undefined' ? Notification.permission : 'N/A',
-          });
         }
 
         if (ENABLE_SESSION_DEBUG_LOGS) {
@@ -4825,14 +4602,16 @@ export function useChatDialogController({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && sessionIdRef.current) {
-        console.log('[ChatDialogController] Page became visible, reconnecting session and SSE');
         void reconnectSession();
         const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
         if (targetAgentId) {
           void sessionEventsManager
             .subscribeToSession(sessionIdRef.current!, targetAgentId)
             .catch(err => {
-              console.warn('[ChatDialogController] Failed to resubscribe on visibility change', err);
+              console.warn(
+                '[ChatDialogController] Failed to resubscribe on visibility change',
+                err
+              );
             });
         }
       }

@@ -7,6 +7,7 @@ import {
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../../utils/requestEncryption';
+import { signUrl, urlNeedsSigning } from '../../utils/requestSigning';
 import { setServerEncryptionPublicKey } from '../../utils/requestEncryption';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { sessionEventsManager } from './sessionEventsManager';
@@ -431,7 +432,15 @@ class SSESubscriptionManager {
     const connectToStream = async () => {
       try {
         // Use ChatAPI for consistent URL generation across all contexts
-        const url = chatAPI.getActiveSessionsStreamUrl();
+        let url = chatAPI.getActiveSessionsStreamUrl();
+
+        if (urlNeedsSigning(url)) {
+          try {
+            url = await signUrl(url);
+          } catch (signError) {
+            debugWarn('⚠️ [SSEManager] Failed to sign active sessions SSE URL:', signError);
+          }
+        }
         const resolvedAgentId = this.resolveAgentIdHeader();
 
         // Use ChatAPI for consistent header construction including:

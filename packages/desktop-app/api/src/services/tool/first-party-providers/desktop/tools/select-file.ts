@@ -314,7 +314,7 @@ export class DesktopSelectFileTool extends BaseDesktopTool {
     // Activate target app if specified
     if (targetBundleId || targetAppName) {
       try {
-        await this.desktopService.openApplication({
+        await this.desktopService.openApplicationWithAutomation({
           appId: targetBundleId,
           appName: targetAppName,
         });

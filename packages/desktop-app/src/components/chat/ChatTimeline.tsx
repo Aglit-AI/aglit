@@ -379,16 +379,7 @@ const buildAssistantDialogChain = (message: AssistantChainMessage): AssistantCha
   const normalized = chainSource.length > 0 ? chainSource : [message];
   const result = cloneAssistantChainMessages(normalized);
 
-  // DEBUG: Log dialog chain tools
-  console.log('[DEBUG buildAssistantDialogChain]', {
-    hasChain: Array.isArray((message as AssistantMessageWithChain).__assistantChain),
-    chainLength: normalized.length,
-    toolsPerMessage: result.map(m => ({
-      content: (m.content as string)?.slice(0, 50),
-      toolCount: Array.isArray(m.tools) ? m.tools.length : 0,
-      toolNames: Array.isArray(m.tools) ? (m.tools as ToolExecutionRecord[]).map(t => t.toolName) : [],
-    })),
-  });
+  // Debug logging removed to reduce noise in production builds
 
   return result;
 };
@@ -496,15 +487,6 @@ const sanitizeAssistantToolAssignments = (timelineItems: ChatTimelineItem[]): vo
     if (item.type === 'tool' && item.data) {
       standaloneTools.push(item.data as ToolExecutionRecord);
     }
-  });
-
-  // DEBUG: Log tool assignment inputs
-  console.log('[DEBUG sanitizeToolAssignments]', {
-    totalItems: timelineItems.length,
-    standaloneToolCount: standaloneTools.length,
-    assistantCount: timelineItems.filter(i => i.type === 'message' && i.data?.role === 'assistant')
-      .length,
-    standaloneToolNames: standaloneTools.slice(0, 5).map(t => t.toolName),
   });
 
   const assistantEntries: AssistantEntry[] = [];
@@ -722,11 +704,6 @@ const collapseAssistantTimelineItems = (timelineItems: ChatTimelineItem[]): Chat
       // Clear the content for user action messages - we'll show tools instead
       __isUserActionAggregate: true,
     };
-    console.log('🔧 [flushUserActions] Aggregating user actions:', {
-      toolCount: activeUserAction.tools.length,
-      startIndex: activeUserAction.startIndex,
-      hasAggregateFlag: aggregatedMessage.__isUserActionAggregate,
-    });
     collapsed[activeUserAction.startIndex] = {
       ...firstItem,
       data: aggregatedMessage,
@@ -1419,19 +1396,6 @@ const MessageItem = memo(
       ? stripCodexBoldWrapper(truncatedPlainText)
       : truncatedPlainText;
 
-    // Debug logging for message styling
-    if (isAssistantMessage && (shouldGlow || isFinalMessage)) {
-      console.log('🎨 [MessageItem] Message styling:', {
-        messageContent: messageText.substring(0, 50),
-        messageType: messageType ?? 'thought (default)',
-        isThought,
-        isFinalMessage,
-        isLatestAssistant,
-        isSessionActive,
-        shouldGlow,
-      });
-    }
-
     const attachments: SessionMessageAttachment[] = Array.isArray(message.attachments)
       ? (message.attachments as SessionMessageAttachment[])
       : [];
@@ -1848,15 +1812,7 @@ const MessageItem = memo(
 
                     const handleToolClick = (event: MouseEvent<HTMLButtonElement>) => {
                       event.stopPropagation();
-                      console.log('[Tool Click]', {
-                        toolName: tool.toolName,
-                        matchesPendingApproval,
-                        hasCallback: !!onOpenApprovalDialog,
-                        pendingToolApproval: pendingToolApproval?.id,
-                        toolId: tool.id,
-                      });
                       if (matchesPendingApproval && onOpenApprovalDialog) {
-                        console.log('[Tool Click] Opening approval dialog');
                         onOpenApprovalDialog();
                         return;
                       }

@@ -187,7 +187,12 @@ const toRgba = (color: string | undefined, alpha: number): string => {
   const normalized = (color ?? '').trim().replace(/^#/, '');
   const fallback = `rgba(245, 179, 66, ${alpha})`;
   const expand = (value: string) =>
-    value.length === 3 ? value.split('').map(char => char + char).join('') : value;
+    value.length === 3
+      ? value
+          .split('')
+          .map(char => char + char)
+          .join('')
+      : value;
   const hex = expand(normalized);
   if (!/^[0-9a-f]{6}$/i.test(hex)) {
     return fallback;
@@ -1413,10 +1418,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
                 draggable={false}
                 onLoad={e => {
-                  console.log(
-                    '[VisualLiveStreamWindow] Image loaded successfully:',
-                    frameSrc?.slice(0, 60)
-                  );
                   handleImageLoad(e);
                 }}
                 onError={e => {
