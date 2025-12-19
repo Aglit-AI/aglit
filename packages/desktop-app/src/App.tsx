@@ -356,13 +356,25 @@ export default function App() {
     const setupCheckTimer = setTimeout(() => {
       const runInitialSetupCheck = async () => {
         try {
+          const credentialsResponse = await api.call<{ success: boolean; data?: { exists: boolean } }>({
+            method: 'GET',
+            path: '/system/setup/providers/gemini/credentials',
+          });
+          const hasGeminiCredentials = Boolean(credentialsResponse?.data?.exists);
+
           const providerStatus = await fetchProviderSetupStatus();
           const chatProvider = providerStatus.providerSettings?.chatProvider ?? null;
-          const visionProvider = providerStatus.providerSettings?.visionProvider ?? null;
+          const normalizedChatProvider =
+            typeof chatProvider === 'string' ? chatProvider.trim().toLowerCase() : null;
+          const isGeminiTarget = !normalizedChatProvider || normalizedChatProvider === 'gemini';
+          const missingGeminiAuth =
+            !providerStatus.providerAuthenticated || !providerStatus.visionProviderAuthenticated;
+          const missingGeminiConfig =
+            !providerStatus.providerConfigured || !providerStatus.visionProviderConfigured;
 
           const shouldAutoSetupGemini =
-            (!chatProvider || !providerStatus.providerConfigured) &&
-            (!visionProvider || !providerStatus.visionProviderConfigured) &&
+            isGeminiTarget &&
+            (!hasGeminiCredentials || missingGeminiAuth || missingGeminiConfig) &&
             !geminiAutoSetupTriggeredRef.current;
 
           if (shouldAutoSetupGemini) {
@@ -834,6 +846,18 @@ export default function App() {
 
   const handleGeminiAutoTerminalFinished = useCallback(async () => {
     try {
+      const credentialsResponse = await api.call<{ success: boolean; data?: { exists: boolean } }>({
+        method: 'GET',
+        path: '/system/setup/providers/gemini/credentials',
+      });
+
+      if (!credentialsResponse?.data?.exists) {
+        setShowGeminiAutoSetupDialog(true);
+        setShowProviderSetupDialog(false);
+        setShowVisionProviderSetupDialog(false);
+        return;
+      }
+
       const providerStatus = await fetchProviderSetupStatus();
       const chatProvider = providerStatus.providerSettings?.chatProvider ?? null;
       const providerReady =
@@ -847,14 +871,41 @@ export default function App() {
         return;
       }
 
-      // If not ready, keep other setup dialogs closed; user can open manually if needed.
-      setShowGeminiAutoSetupDialog(false);
+      // Not ready yet; keep Gemini setup dialog open so the user can finish OAuth.
+      setShowGeminiAutoSetupDialog(true);
       setShowProviderSetupDialog(false);
       setShowVisionProviderSetupDialog(false);
     } catch (error) {
       console.warn('⚠️ [App] Failed to refresh provider status after Gemini login:', error);
     }
   }, []);
+
+  // Ensure the Gemini quick-start dialog surfaces when OAuth creds are missing,
+  // even if the initial setup check already ran.
+  useEffect(() => {
+    if (skipSetupFlag) {
+      return;
+    }
+
+    const verifyGeminiCreds = async () => {
+      try {
+        const credentialsResponse = await api.call<{ success: boolean; data?: { exists: boolean } }>({
+          method: 'GET',
+          path: '/system/setup/providers/gemini/credentials',
+        });
+
+        if (!credentialsResponse?.data?.exists) {
+          setShowGeminiAutoSetupDialog(true);
+          setShowProviderSetupDialog(false);
+          setShowVisionProviderSetupDialog(false);
+        }
+      } catch (error) {
+        console.warn('⚠️ [App] Failed to verify Gemini credentials for auto-setup:', error);
+      }
+    };
+
+    void verifyGeminiCreds();
+  }, [skipSetupFlag]);
 
   useEffect(() => {
     (window as any).openSetupStepper = (options?: { step?: SetupStepKey }) => {

@@ -6,9 +6,9 @@
  * By default, this prints the docker commands (safe). Pass `--run` to execute.
  *
  * Examples:
- *   pnpm --filter aglit-ai-sdk run generate:all
- *   pnpm --filter aglit-ai-sdk run generate:all -- --run
- *   pnpm --filter aglit-ai-sdk run generate:all -- --langs python,java,go --specs desktop
+ *   pnpm --filter @aglit-ai/sdk run generate:all
+ *   pnpm --filter @aglit-ai/sdk run generate:all -- --run
+ *   pnpm --filter @aglit-ai/sdk run generate:all -- --langs python,java,go --specs desktop
  */
 
 const { spawnSync } = require('child_process');
@@ -150,4 +150,3 @@ function main() {
 }
 
 main();
-

@@ -42,6 +42,19 @@ check_dependencies() {
 
 check_dependencies
 
+# Validate tool schemas for Gemini compatibility (no $ref, no union types)
+check_tool_schemas() {
+  # Only run if tool schema files were modified
+  staged_schemas=$(git diff --cached --name-only --diff-filter=ACM | grep -E '(tool-schemas|packages/types/src/generated/tool-schemas\.ts)' || true)
+
+  if [ -n "$staged_schemas" ]; then
+    echo "🔍 Validating tool schemas for Gemini compatibility..."
+    node "$repo_root/scripts/validate-tool-schemas.js"
+  fi
+}
+
+check_tool_schemas
+
 if command -v pnpm >/dev/null 2>&1; then
   pnpm exec lint-staged --cwd "$repo_root"
 else

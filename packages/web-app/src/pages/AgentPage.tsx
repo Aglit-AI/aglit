@@ -136,11 +136,8 @@ export function AgentPage() {
     <div className="h-screen flex flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950">
       {/* Background effects */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-0 left-1/4 h-[600px] w-[600px] rounded-full bg-blue-500/20 blur-[150px] animate-pulse" />
-        <div
-          className="absolute bottom-0 right-1/4 h-[500px] w-[500px] rounded-full bg-slate-700/20 blur-[150px] animate-pulse"
-          style={{ animationDelay: '1s' }}
-        />
+        <div className="absolute top-0 left-1/4 h-[600px] w-[600px] rounded-full bg-blue-500/15 blur-[150px]" />
+        <div className="absolute bottom-0 right-1/4 h-[500px] w-[500px] rounded-full bg-slate-700/15 blur-[150px]" />
       </div>
 
       {/* Fixed Header */}
@@ -171,7 +168,7 @@ export function AgentPage() {
       </header>
 
       {/* Fixed Security Warning */}
-      <div className="flex-shrink-0 z-30 border-t border-yellow-500/30 bg-yellow-900/95 backdrop-blur-sm p-3 sm:p-4">
+      <div className="flex-shrink-0 z-30 border-t border-yellow-500/30 bg-yellow-900 p-3 sm:p-4">
         <div className="mx-auto max-w-4xl flex items-center gap-3">
           <svg
             className="h-5 w-5 text-yellow-400 flex-shrink-0"

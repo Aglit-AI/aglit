@@ -1,8 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { spawn } from 'child_process';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { TypeTool } from '../../terminal/tools/type-tool';
 import {
   ensureTerminalSessionForFileOps,
   normalizeInputPath,
@@ -30,6 +30,8 @@ const MAX_RESULTS_CAP = 200;
 const CONTEXT_LINES_DEFAULT = 2;
 
 export class FileSearchTool {
+  private readonly typeTool = new TypeTool();
+
   get name(): string {
     return 'p1_file_search';
   }
@@ -45,6 +47,15 @@ export class FileSearchTool {
   private validateArgs(args: any): asserts args is FileSearchArgs {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');
+    }
+
+    // Normalize glob if the caller supplied a non-string (defensive for callers that pass booleans/arrays)
+    if (args.glob !== undefined && typeof args.glob !== 'string') {
+      console.warn(
+        '[FileSearchTool] Normalizing non-string glob value to string for compatibility:',
+        args.glob
+      );
+      args.glob = String(args.glob);
     }
 
     const hasPattern = typeof args.pattern === 'string' && args.pattern.trim();
@@ -112,28 +123,30 @@ export class FileSearchTool {
         args.windowId
       );
 
-      // Resolve search path
-      let searchPath = '.';
-      if (args.path) {
-        const normalizedPath = normalizeInputPath(args.path);
-        if (normalizedPath) {
-          searchPath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
-        }
-      } else {
-        const session = terminalService.getSession(windowId);
-        if (session?.workingDirectory) {
-          searchPath = session.workingDirectory;
-        }
-      }
-
+      const searchPath = this.resolveSearchPath(args, terminalService, windowId);
       const maxResults = Math.min(args.max_results || MAX_RESULTS_DEFAULT, MAX_RESULTS_CAP);
 
-      // Determine search mode and execute
       if (args.pattern) {
-        return await this.executeContentSearch(args, searchPath, maxResults, sessionId, windowId);
-      } else {
-        return await this.executeFileSearch(args, searchPath, maxResults, sessionId, windowId);
+        return await this.executeContentSearch(
+          terminalService,
+          args,
+          searchPath,
+          maxResults,
+          sessionId,
+          windowId,
+          context
+        );
       }
+
+      return await this.executeFileSearch(
+        terminalService,
+        args,
+        searchPath,
+        maxResults,
+        sessionId,
+        windowId,
+        context
+      );
     } catch (error: any) {
       console.error(`❌ [FileSearchTool] Failed`, error);
       return {
@@ -152,98 +165,101 @@ export class FileSearchTool {
     }
   }
 
+  private resolveSearchPath(
+    args: FileSearchArgs,
+    terminalService: TerminalService,
+    windowId: string
+  ): string {
+    if (args.path) {
+      const normalizedPath = normalizeInputPath(args.path);
+      if (normalizedPath) {
+        return resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
+      }
+    } else {
+      const session = terminalService.getSession(windowId);
+      if (session?.workingDirectory) {
+        return session.workingDirectory;
+      }
+    }
+    return '.';
+  }
+
   private async executeContentSearch(
+    terminalService: TerminalService,
     args: FileSearchArgs,
     searchPath: string,
     maxResults: number,
     sessionId: string,
-    windowId: string
+    windowId: string,
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    // Build ripgrep command
-    const rgArgs: string[] = [];
+    const { command, statusMarker } = this.buildContentSearchCommand(
+      args,
+      searchPath,
+      maxResults
+    );
+    console.log(`🔍 [FileSearchTool] Running via terminal: ${command}`);
 
-    // Output format
-    rgArgs.push('--line-number');
-    rgArgs.push('--with-filename');
-    rgArgs.push('--color=never');
+    const typeResult = await this.runViaTerminalType(
+      terminalService,
+      command,
+      windowId,
+      context,
+      'File search (ripgrep content)'
+    );
 
-    // Case sensitivity
-    if (args.case_sensitive === false) {
-      rgArgs.push('--ignore-case');
+    if (typeResult.isError) {
+      const errorText = this.extractErrorText(typeResult);
+      return this.buildErrorResult(
+        `Search failed to run in terminal: ${errorText}`,
+        sessionId,
+        windowId,
+        {
+          searchMode: 'content',
+          pattern: args.pattern,
+          searchPath,
+        }
+      );
     }
 
-    // Max results per file
-    rgArgs.push(`--max-count=${maxResults}`);
+    const { cleanedOutput, exitCode } = this.extractCommandOutput(typeResult, statusMarker);
 
-    // Context lines
-    const contextLines = args.context_lines ?? CONTEXT_LINES_DEFAULT;
-    if (contextLines > 0) {
-      rgArgs.push(`--context=${contextLines}`);
+    if (exitCode !== null && exitCode > 1) {
+      return this.buildErrorResult(
+        cleanedOutput || `ripgrep exited with status ${exitCode}`,
+        sessionId,
+        windowId,
+        {
+          searchMode: 'content',
+          pattern: args.pattern,
+          searchPath,
+          exitCode,
+        }
+      );
     }
 
-    // File type filter
-    if (args.type) {
-      rgArgs.push(`--type=${args.type}`);
-    }
+    const lines = cleanedOutput.split('\n').filter(line => line.trim());
+    const trimmedLines = lines.slice(0, maxResults);
+    const matchCount = trimmedLines.filter(line => !line.startsWith('--')).length;
+    const truncated = lines.length > trimmedLines.length;
 
-    // Glob filter
-    if (args.glob) {
-      rgArgs.push(`--glob=${args.glob}`);
-    }
-
-    // Hidden files
-    if (args.hidden) {
-      rgArgs.push('--hidden');
-    }
-    rgArgs.push('--glob=!.git/');
-
-    // Pattern and path
-    rgArgs.push('--');
-    rgArgs.push(args.pattern!);
-    rgArgs.push(searchPath);
-
-    console.log(`🔍 [FileSearchTool] Running: rg ${rgArgs.join(' ')}`);
-
-    const result = await this.executeRipgrep(rgArgs);
-
-    if (result.error) {
-      // Exit code 1 means no matches found
-      if (result.exitCode === 1) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `No matches found for pattern "${args.pattern}" in ${searchPath}`,
-            },
-          ],
-          isError: false,
-          _meta: {
-            sessionId,
-            windowId,
-            action: 'file_search',
-            searchMode: 'content',
-            pattern: args.pattern,
-            searchPath,
-            matchCount: 0,
-          },
-        };
+    const summaryParts = [];
+    if ((exitCode === 1 || lines.length === 0) && cleanedOutput.trim().length === 0) {
+      summaryParts.push(`No matches found for pattern "${args.pattern}" in ${searchPath}`);
+    } else {
+      summaryParts.push(
+        `Found ${matchCount} match${matchCount !== 1 ? 'es' : ''} for "${args.pattern}"`
+      );
+      summaryParts.push(args.path ? `in ${searchPath}` : 'in working directory');
+      if (args.glob) summaryParts.push(`(glob: ${args.glob})`);
+      if (args.type) summaryParts.push(`(type: ${args.type})`);
+      if (truncated) {
+        summaryParts.push(`showing first ${trimmedLines.length} of ${lines.length} results`);
       }
-      throw new Error(result.error);
     }
 
-    const lines = result.output.split('\n').filter(line => line.trim());
-    const matchCount = lines.filter(line => !line.startsWith('--')).length;
-
-    const summary = [
-      `Found ${matchCount} match${matchCount !== 1 ? 'es' : ''} for "${args.pattern}"`,
-      args.path ? `in ${searchPath}` : `in working directory`,
-      args.glob ? `(glob: ${args.glob})` : '',
-      args.type ? `(type: ${args.type})` : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-
-    const outputText = result.output.length > 0 ? `\n\n${result.output}` : '';
+    const summary = summaryParts.filter(Boolean).join(' ');
+    const outputText = trimmedLines.length > 0 ? `\n\n${trimmedLines.join('\n')}` : '';
 
     return {
       content: [
@@ -263,29 +279,71 @@ export class FileSearchTool {
         matchCount,
         glob: args.glob,
         type: args.type,
+        exitCode,
+        command,
+      },
+      metadata: {
+        matches: trimmedLines.join('\n'),
+        matchCount,
+        searchPath,
+        searchMode: 'content',
+        exitCode,
+        command,
       },
     };
   }
 
   private async executeFileSearch(
+    terminalService: TerminalService,
     args: FileSearchArgs,
     searchPath: string,
     maxResults: number,
     sessionId: string,
-    windowId: string
+    windowId: string,
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    // Try fd first, fall back to find
-    let result = await this.executeFd(args, searchPath, maxResults);
-    if (result.error?.includes('Failed to execute fd')) {
-      console.log(`📂 [FileSearchTool] fd not found, falling back to find`);
-      result = await this.executeFind(args, searchPath, maxResults);
+    const { command, statusMarker } = this.buildFileSearchCommand(args, searchPath);
+    console.log(`🔍 [FileSearchTool] Running via terminal: ${command}`);
+
+    const typeResult = await this.runViaTerminalType(
+      terminalService,
+      command,
+      windowId,
+      context,
+      'File search (ripgrep files)'
+    );
+
+    if (typeResult.isError) {
+      const errorText = this.extractErrorText(typeResult);
+      return this.buildErrorResult(
+        `File search failed to run in terminal: ${errorText}`,
+        sessionId,
+        windowId,
+        {
+          searchMode: 'file',
+          file_pattern: args.file_pattern,
+          searchPath,
+        }
+      );
     }
 
-    if (result.error && result.exitCode !== 0 && result.exitCode !== 1) {
-      throw new Error(result.error);
+    const { cleanedOutput, exitCode } = this.extractCommandOutput(typeResult, statusMarker);
+
+    if (exitCode !== null && exitCode > 1) {
+      return this.buildErrorResult(
+        cleanedOutput || `ripgrep exited with status ${exitCode}`,
+        sessionId,
+        windowId,
+        {
+          searchMode: 'file',
+          file_pattern: args.file_pattern,
+          searchPath,
+          exitCode,
+        }
+      );
     }
 
-    const files = result.output
+    const files = cleanedOutput
       .split('\n')
       .filter(line => line.trim())
       .slice(0, maxResults);
@@ -294,6 +352,7 @@ export class FileSearchTool {
     const summary = [
       `Found ${fileCount} file${fileCount !== 1 ? 's' : ''} matching "${args.file_pattern}"`,
       args.path ? `in ${searchPath}` : `in working directory`,
+      exitCode && exitCode > 0 ? `(exit ${exitCode})` : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -317,155 +376,164 @@ export class FileSearchTool {
         searchPath,
         resultCount: fileCount,
         files: files.slice(0, 50),
+        exitCode,
+        command,
+      },
+      metadata: {
+        matches: files.join('\n'),
+        matchCount: fileCount,
+        searchPath,
+        searchMode: 'file',
+        exitCode,
+        command,
       },
     };
   }
 
-  private executeRipgrep(
-    args: string[]
-  ): Promise<{ output: string; error: string | null; exitCode: number }> {
-    return new Promise(resolve => {
-      const rg = spawn('rg', args, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, RIPGREP_CONFIG_PATH: '' },
-      });
-
-      let stdout = '';
-      let stderr = '';
-
-      rg.stdout.on('data', data => {
-        stdout += data.toString();
-      });
-
-      rg.stderr.on('data', data => {
-        stderr += data.toString();
-      });
-
-      rg.on('close', code => {
-        resolve({
-          output: stdout.trim(),
-          error: stderr.trim() || null,
-          exitCode: code ?? 0,
-        });
-      });
-
-      rg.on('error', err => {
-        resolve({
-          output: '',
-          error: `Failed to execute ripgrep: ${err.message}. Make sure ripgrep (rg) is installed.`,
-          exitCode: -1,
-        });
-      });
-    });
-  }
-
-  private executeFd(
+  private buildContentSearchCommand(
     args: FileSearchArgs,
     searchPath: string,
     maxResults: number
-  ): Promise<{ output: string; error: string | null; exitCode: number }> {
-    return new Promise(resolve => {
-      const fdArgs: string[] = [];
+  ): { command: string; statusMarker: string } {
+    const statusMarker = '__AGLIT_RG_STATUS__';
+    const rgArgs: string[] = ['--line-number', '--with-filename', '--color=never'];
 
-      fdArgs.push('--glob');
-      fdArgs.push(args.file_pattern!);
+    if (args.case_sensitive === false) {
+      rgArgs.push('--ignore-case');
+    }
 
-      if (args.hidden) {
-        fdArgs.push('--hidden');
-      }
+    rgArgs.push(`--max-count=${maxResults}`);
 
-      if (args.case_sensitive === false) {
-        fdArgs.push('--ignore-case');
-      }
+    const contextLines = args.context_lines ?? CONTEXT_LINES_DEFAULT;
+    if (contextLines > 0) {
+      rgArgs.push(`--context=${contextLines}`);
+    }
 
-      fdArgs.push('--exclude=.git');
-      fdArgs.push(`--max-results=${maxResults}`);
-      fdArgs.push(searchPath);
+    if (args.type) {
+      rgArgs.push('--type', this.escapeArg(args.type));
+    }
 
-      const fd = spawn('fd', fdArgs, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+    if (args.glob) {
+      rgArgs.push('--glob', this.escapeArg(args.glob));
+    }
 
-      let stdout = '';
-      let stderr = '';
+    if (args.hidden) {
+      rgArgs.push('--hidden');
+    }
+    rgArgs.push('--glob', this.escapeArg('!.git/'));
 
-      fd.stdout.on('data', data => {
-        stdout += data.toString();
-      });
+    rgArgs.push('--', this.escapeArg(args.pattern!), this.escapeArg(searchPath));
 
-      fd.stderr.on('data', data => {
-        stderr += data.toString();
-      });
-
-      fd.on('close', code => {
-        resolve({
-          output: stdout.trim(),
-          error: stderr.trim() || null,
-          exitCode: code ?? 0,
-        });
-      });
-
-      fd.on('error', err => {
-        resolve({
-          output: '',
-          error: `Failed to execute fd: ${err.message}`,
-          exitCode: -1,
-        });
-      });
-    });
+    const command = `RIPGREP_CONFIG_PATH= rg ${rgArgs.join(
+      ' '
+    )}; rg_exit_code=$?; printf "\\n${statusMarker}=%s\\n" "$rg_exit_code"`;
+    return { command, statusMarker };
   }
 
-  private executeFind(
+  private buildFileSearchCommand(
     args: FileSearchArgs,
-    searchPath: string,
-    maxResults: number
-  ): Promise<{ output: string; error: string | null; exitCode: number }> {
-    return new Promise(resolve => {
-      const findArgs: string[] = [searchPath];
+    searchPath: string
+  ): { command: string; statusMarker: string } {
+    const statusMarker = '__AGLIT_RG_STATUS__';
+    const rgArgs: string[] = ['--files'];
 
-      findArgs.push('-name', args.file_pattern!);
-      findArgs.push('!', '-path', '*/.git/*');
+    if (args.hidden) {
+      rgArgs.push('--hidden');
+    }
 
-      if (!args.hidden) {
-        findArgs.push('!', '-name', '.*');
+    if (args.case_sensitive === false) {
+      rgArgs.push('--iglob', this.escapeArg(args.file_pattern!));
+    } else {
+      rgArgs.push('--glob', this.escapeArg(args.file_pattern!));
+    }
+
+    rgArgs.push('--glob', this.escapeArg('!.git/'));
+    rgArgs.push(this.escapeArg(searchPath));
+
+    const command = `RIPGREP_CONFIG_PATH= rg ${rgArgs.join(
+      ' '
+    )}; rg_exit_code=$?; printf "\\n${statusMarker}=%s\\n" "$rg_exit_code"`;
+    return { command, statusMarker };
+  }
+
+  private async runViaTerminalType(
+    terminalService: TerminalService,
+    command: string,
+    windowId: string,
+    context?: ToolExecutionContext,
+    reason?: string
+  ): Promise<CallToolResult> {
+    return this.typeTool.execute(
+      terminalService,
+      {
+        text: command,
+        submit_command: true,
+        windowId,
+        reason: reason ?? 'File search',
+        x_aglit_ai_tool_reason: reason ?? 'File search',
+      },
+      context
+    );
+  }
+
+  private extractCommandOutput(
+    result: CallToolResult,
+    statusMarker: string
+  ): { cleanedOutput: string; exitCode: number | null } {
+    const terminalMeta = (result._meta as any)?.terminal;
+    const rawOutput =
+      typeof terminalMeta?.lastOutputPreview === 'string' ? terminalMeta.lastOutputPreview : '';
+
+    const markerRegex = new RegExp(`${this.escapeRegex(statusMarker)}=(\\-?\\d+)`);
+    const match = rawOutput.match(markerRegex);
+
+    const exitCode = match ? Number.parseInt(match[1], 10) : null;
+    const cleanedOutput = match ? rawOutput.replace(match[0], '').trim() : rawOutput.trim();
+
+    return { cleanedOutput, exitCode };
+  }
+
+  private buildErrorResult(
+    message: string,
+    sessionId: string,
+    windowId: string,
+    meta: Record<string, unknown>
+  ): CallToolResult {
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Search failed: ${message}`,
+        },
+      ],
+      isError: true,
+      _meta: {
+        sessionId,
+        windowId,
+        action: 'file_search',
+        ...meta,
+      },
+    };
+  }
+
+  private escapeArg(value: string): string {
+    return `'${String(value).replace(/'/g, "'\\''")}'`;
+  }
+
+  private escapeRegex(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  private extractErrorText(result: CallToolResult): string {
+    if (Array.isArray(result.content) && result.content.length > 0) {
+      const first = result.content[0];
+      if (first && typeof first === 'object' && 'text' in first) {
+        const text = (first as any).text;
+        if (typeof text === 'string') {
+          return text;
+        }
       }
-
-      const find = spawn('find', findArgs, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-
-      let stdout = '';
-      let stderr = '';
-
-      find.stdout.on('data', data => {
-        stdout += data.toString();
-      });
-
-      find.stderr.on('data', data => {
-        stderr += data.toString();
-      });
-
-      find.on('close', code => {
-        const lines = stdout
-          .trim()
-          .split('\n')
-          .filter(l => l.trim())
-          .slice(0, maxResults);
-
-        resolve({
-          output: lines.join('\n'),
-          error: stderr.trim() || null,
-          exitCode: code ?? 0,
-        });
-      });
-
-      find.on('error', err => {
-        resolve({
-          output: '',
-          error: `Failed to execute find: ${err.message}`,
-          exitCode: -1,
-        });
-      });
-    });
+    }
+    return 'unknown error';
   }
 }

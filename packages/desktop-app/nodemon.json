@@ -12,15 +12,17 @@
     "dist-electron/**/*",
     "*.log",
     "test-results/**/*",
+    "**/*.test.ts",
     "playwright-report/**/*",
     "test-artifacts/**/*",
     ".coverage/**/*",
     "coverage/**/*",
-    "./api/dist/**/*",
-    "./cli/dist/**/*",
+    "api/dist/**/*",
+    "cli/dist/**/*",
     "../types/dist/**/*",
-    "./api/src/generated/**/*",
-    "../types/src/generated/**/*"
+    "api/src/generated/**/*",
+    "../types/src/generated/**/*",
+    "**/generated/**/*"
   ],
   "delay": 500,
   "env": {

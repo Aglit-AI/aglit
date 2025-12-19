@@ -204,11 +204,14 @@ export async function executeTool<TToolId extends TypedToolId>(
       };
     }
 
-    // The tool result is wrapped in MCP response format
-    // The actual data is in response.result._meta.result
+    // The tool result is wrapped in MCP response format.
+    // Most tools place their payload in _meta.result, but some legacy/system
+    // tools still return the data directly on _meta. Support both shapes.
     const toolResult = response.result as any;
     const isError = toolResult?.isError === true;
-    const actualData = toolResult?._meta?.result;
+    const meta = toolResult?._meta;
+    const actualData =
+      meta && typeof meta === 'object' && 'result' in meta ? (meta as any).result : meta;
 
     if (isError) {
       const errorText = toolResult?.content?.[0]?.text || 'Tool execution failed';
