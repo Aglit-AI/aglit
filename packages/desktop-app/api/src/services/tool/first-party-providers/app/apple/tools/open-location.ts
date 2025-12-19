@@ -47,19 +47,6 @@ export class OpenLocationTool extends BaseAppleTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        location: {
-          type: 'string',
-          description: 'Location to open in Maps (address, place name, or coordinates)',
-        },
-      },
-      required: ['location'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

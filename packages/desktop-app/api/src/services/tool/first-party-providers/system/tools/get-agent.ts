@@ -35,48 +35,6 @@ export class GetAgentTool extends BaseAgentBuilderTool {
     return true;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'ID of the agent to retrieve',
-        },
-      },
-      required: ['agentId'] as string[],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agent: {
-          type: 'object',
-          description: 'Detailed agent configuration',
-          properties: {
-            id: { type: 'string', description: 'Agent ID' },
-            name: { type: 'string', description: 'Agent name' },
-            description: { type: 'string', description: 'Agent description' },
-            toolIds: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'Tool IDs available to agent',
-            },
-            toolIdToAgentSpecificToolContext: {
-              type: 'object',
-              description:
-                'Tool configuration overrides for this agent including descriptions, auto execute, and security settings',
-            },
-          },
-        },
-        found: { type: 'boolean', description: 'Whether the agent was found' },
-      },
-      required: ['agent', 'found'] as string[],
-    };
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

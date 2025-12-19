@@ -27,19 +27,6 @@ export class DeleteTaskTool extends BaseTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        taskId: {
-          type: 'string',
-          description: 'ID of the task to delete.',
-        },
-      },
-      required: ['taskId'],
-    };
-  }
-
   async execute(args: Record<string, any>, _context?: ToolExecutionContext) {
     try {
       this.validateArgs(args);

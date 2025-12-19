@@ -64,26 +64,6 @@ export class ListUpcomingEventsTool extends BaseAppleTool {
     return 'com.apple.iCal';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        calendar_names: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Optional array of calendar names to include. Defaults to all calendars.',
-        },
-        days_ahead: {
-          type: 'number',
-          description: 'Number of days to look ahead (default: 7, max: 30)',
-          minimum: 1,
-          maximum: MAX_DAYS_AHEAD,
-          default: DEFAULT_DAYS_AHEAD,
-        },
-      },
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

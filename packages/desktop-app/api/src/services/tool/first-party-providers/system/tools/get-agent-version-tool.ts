@@ -19,48 +19,6 @@ export class GetAgentVersionTool extends BaseTool {
     return 'Get a specific version of an agent configuration.';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The ID of the agent',
-        },
-        versionId: {
-          type: 'number',
-          description: 'The version number to retrieve',
-        },
-      },
-      required: ['agentId', 'versionId'],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The agent ID',
-        },
-        version: {
-          type: 'number',
-          description: 'The version number',
-        },
-        agent: {
-          type: 'object',
-          description: 'The agent configuration at this version',
-        },
-        found: {
-          type: 'boolean',
-          description: 'Whether the version was found',
-        },
-      },
-      required: ['agentId', 'found'],
-    };
-  }
-
   async execute(
     args: P1SystemGetAgentVersionInput,
     _context?: ToolExecutionContext

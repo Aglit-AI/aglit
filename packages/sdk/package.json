@@ -3,21 +3,26 @@
   "version": "0.1.0",
   "description": "Aglit AI SDK helpers + OpenAPI-driven client generation entrypoints",
   "author": "Aglit AI <support@aglit.ai>",
-  "license": "Proprietary",
+  "license": "MIT",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "type": "commonjs",
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "examples"
   ],
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
     "type-check": "tsc --noEmit",
     "clean": "rm -rf dist",
+    "test": "npm run test:examples",
     "generate:clients": "node scripts/generate-openapi-client.js",
-    "generate:all": "node scripts/generate-all-clients.js"
+    "generate:all": "node scripts/generate-all-clients.js",
+    "test:examples": "node examples/run-all.js",
+    "deploy": "npm publish"
   },
   "dependencies": {
     "@aglit-ai/types": "workspace:*"
@@ -25,5 +30,22 @@
   "devDependencies": {
     "prettier": "^3.6.2",
     "typescript": "^5.5.4"
+  },
+  "keywords": [
+    "aglit-ai",
+    "sdk",
+    "tool-builder",
+    "automation"
+  ],
+  "homepage": "https://github.com/Aglit-AI/monorepo/tree/main/packages/aglit-ai-sdk",
+  "bugs": {
+    "url": "https://github.com/Aglit-AI/monorepo/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aglit-AI/monorepo"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

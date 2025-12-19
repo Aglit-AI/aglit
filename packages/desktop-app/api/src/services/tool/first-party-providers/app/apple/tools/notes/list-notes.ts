@@ -43,26 +43,6 @@ export class ListNotesTool extends BaseAppleTool {
     return 'com.apple.Notes';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        folder: {
-          type: 'string',
-          description: 'Folder name to list notes from (default: Notes)',
-          default: 'Notes',
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of results to return (default: 10)',
-          default: 10,
-          minimum: 1,
-          maximum: 50,
-        },
-      },
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

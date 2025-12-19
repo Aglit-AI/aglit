@@ -37,44 +37,6 @@ export class MarkTodoDoneTool extends BaseTool {
     return ['System'];
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        todoId: {
-          type: 'string',
-          description: 'The ID of the todo item to mark as done',
-        },
-        toolExecutionId: {
-          type: 'string',
-          description:
-            'Tool execution ID (executionId/tool_use_id). The backend will resolve proof metadata automatically.',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Optional: window/stream ID override. Normally derived automatically from the tool execution metadata.',
-        },
-        cancelledType: {
-          type: 'string',
-          enum: ['not_possible', 'no_longer_needed', 'blocked', 'error', 'other'],
-          description:
-            'Type of cancellation. Use "not_possible" if task cannot be done, "no_longer_needed" if obsolete, "blocked" if waiting on something else, "error" if failed due to error, "other" for other reasons.',
-        },
-        cancelledReason: {
-          type: 'string',
-          description:
-            'If the task is cancelled, provide the reason here. Required when cancelledType is provided.',
-        },
-        notes: {
-          type: 'string',
-          description: 'Optional additional notes about the completion',
-        },
-      },
-      required: ['todoId'],
-    };
-  }
-
   get autoExecute(): boolean {
     return true; // Safe to auto-execute - just updates todo status
   }

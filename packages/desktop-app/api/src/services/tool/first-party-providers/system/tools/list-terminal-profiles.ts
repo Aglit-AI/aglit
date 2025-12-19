@@ -27,33 +27,6 @@ export class ListTerminalProfilesTool extends BaseTerminalProfileBuilderTool {
     return 'terminal-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {},
-      required: [],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profiles: {
-          type: 'array',
-          description: 'Array of terminal profiles',
-        },
-        total: {
-          type: 'integer',
-          description: 'Total number of profiles',
-        },
-      },
-      required: ['profiles', 'total'],
-    };
-    return schema;
-  }
-
   async execute(
     _args: Record<string, any>,
     _context?: ToolExecutionContext

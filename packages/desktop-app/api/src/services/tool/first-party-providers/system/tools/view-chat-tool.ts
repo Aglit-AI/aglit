@@ -31,29 +31,6 @@ export class ViewChatTool extends BaseTool {
     return ['System', 'Chat'];
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agent_id: {
-          type: 'string',
-          description: 'Agent ID whose chat history should be viewed (defaults to active agent).',
-        },
-        session_id: {
-          type: 'string',
-          description: 'Session ID to inspect (defaults to current session).',
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of messages to include (default 20).',
-          minimum: 1,
-          maximum: 200,
-        },
-      },
-      required: [],
-    };
-  }
-
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext

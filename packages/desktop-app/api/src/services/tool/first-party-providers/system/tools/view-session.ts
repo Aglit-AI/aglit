@@ -38,47 +38,6 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
     return true;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'Agent ID associated with the session',
-        },
-        sessionId: {
-          type: 'string',
-          description: 'Session identifier returned by test_agent',
-        },
-        includeMessages: {
-          type: 'boolean',
-          description: 'Include full message transcript',
-        },
-        includeToolExecutions: {
-          type: 'boolean',
-          description: 'Include recorded MCP tool executions',
-        },
-      },
-      required: ['agentId', 'sessionId'] as string[],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        success: { type: 'boolean' },
-        agentId: { type: 'string' },
-        sessionId: { type: 'string' },
-        summary: { type: 'string' },
-        messageCount: { type: 'number' },
-        lastActivity: { type: 'string' },
-        conversation: { type: 'object' },
-      },
-      required: ['success', 'agentId', 'sessionId', 'summary'],
-    };
-  }
-
   async execute(rawArgs: Record<string, any>): Promise<CallToolResult> {
     try {
       const args = rawArgs as ViewSessionArgs;

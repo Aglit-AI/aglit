@@ -33,25 +33,6 @@ export class AddTodosTool extends BaseTool {
     return ['System'];
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        items: {
-          type: 'array',
-          description:
-            'REQUIRED: An array of strings, where each string is a todo task. Example: ["Task 1", "Task 2", "Task 3"]. Must contain at least one item.',
-          items: {
-            type: 'string',
-            description: 'A single todo item description (string)',
-          },
-          minItems: 1,
-        },
-      },
-      required: ['items'],
-    };
-  }
-
   get autoExecute(): boolean {
     return true; // Safe to auto-execute - just adds items to list
   }

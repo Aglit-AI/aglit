@@ -80,37 +80,6 @@ export class ListPhoneCallsTool extends BaseAppleTool {
     return undefined;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        limit: {
-          type: 'number',
-          description: `Maximum number of call records to return (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT})`,
-          default: DEFAULT_LIMIT,
-          minimum: 1,
-          maximum: MAX_LIMIT,
-        },
-        cursor: {
-          type: 'string',
-          description:
-            'Pagination cursor from a previous response (ISO timestamp). When provided, returns calls strictly older than this timestamp.',
-        },
-        includeAnswered: {
-          type: 'boolean',
-          description: 'Whether to include answered calls. Default: true.',
-          default: true,
-        },
-        includeOutgoing: {
-          type: 'boolean',
-          description: 'Whether to include outgoing calls. Default: true.',
-          default: true,
-        },
-      },
-      required: [],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

@@ -53,14 +53,6 @@ export class ViewLiveStreamsTool extends BaseTool {
     return ['System'];
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {},
-      required: [],
-    };
-  }
-
   async execute(_args: any, context?: ToolExecutionContext) {
     if (!context?.agentId || !context?.sessionId) {
       return this.createErrorResult(

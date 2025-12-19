@@ -39,50 +39,6 @@ export class NotesTool extends BaseAppleTool {
     return 'com.apple.Notes';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        action: {
-          type: 'string',
-          enum: ['create', 'list', 'search', 'read', 'update', 'delete', 'list_folders'],
-          description:
-            'Action to perform: create new note, list notes, search notes, read specific note, update note, delete note, or list folders',
-        },
-        title: {
-          type: 'string',
-          description: 'Note title (required for create action, optional for update)',
-        },
-        content: {
-          type: 'string',
-          description: 'Note content/body (required for create action, optional for update)',
-        },
-        folder: {
-          type: 'string',
-          description: 'Folder name to organize note in (optional, default: Notes)',
-          default: 'Notes',
-        },
-        query: {
-          type: 'string',
-          description: 'Search query for note content or title (required for search action)',
-        },
-        note_name: {
-          type: 'string',
-          description:
-            'Name of the note to read, update, or delete (required for read, update, delete actions)',
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of results to return (default: 10)',
-          default: 10,
-          minimum: 1,
-          maximum: 50,
-        },
-      },
-      required: ['action'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

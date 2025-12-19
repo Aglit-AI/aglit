@@ -1555,8 +1555,10 @@ p1_system_unpublish_local_agent:
 
 p1_system_create_or_update_tool:
   displayName: Create/Update Tool
+  description: Create/update custom tool. Provide toolId to update, cloneFrom to clone. Tools are shell scripts under ~/.aglit-ai/tools/.
   inputSchema:
     type: object
+    additionalProperties: false
     properties:
       toolId:
         type: string
@@ -1575,6 +1577,7 @@ p1_system_create_or_update_tool:
         items:
           type: string
         description: Tool categories.
+        minItems: 1
       inputSchema:
         type: object
         description: JSON schema describing the tool inputs (required for new tools).
@@ -1608,6 +1611,7 @@ p1_system_create_or_update_tool:
 
 p1_system_test_tool:
   displayName: Test Tool
+  description: Test a custom tool by executing its entry script. Provide toolId, or toolId+commitId for versioned test; captures stdout/stderr/exit code.
   inputSchema:
     type: object
     properties:
@@ -1683,6 +1687,7 @@ p1_system_test_tool:
 
 p1_system_test_agent:
   displayName: Test Agent
+  description: Test an agent configuration by running a chat via the hidden system test agent. Clones the provided agent config into the hidden agent (with its own version), then dispatches prompts through the existing create_chat flow.
   inputSchema:
     type: object
     properties:
@@ -1700,10 +1705,6 @@ p1_system_test_agent:
         items:
           type: string
         description: Explicit list of prompts to test. Defaults to example phrases on the agent.
-      provider:
-        type: string
-        enum: [codex, claude]
-        description: Provider to run the test against (defaults to codex)
       sessionId:
         type: string
         description: Optional session ID to reuse
@@ -1715,7 +1716,8 @@ p1_system_test_agent:
       waitSeconds:
         type: number
         minimum: 10
-        description: Suggest how long the LLM should sleep before checking results
+        description: Suggest how long the LLM should sleep before checking results (defaults to 45 seconds)
+        default: 45
     required: []
   outputSchema:
     type: object
@@ -1726,6 +1728,9 @@ p1_system_test_agent:
       agentId:
         type: string
         description: Agent ID tested
+      agentVersion:
+        type: number
+        description: Version of the hidden test agent used for the run
       sessionId:
         type: string
         description: Session ID for viewing results
@@ -1755,6 +1760,7 @@ p1_system_test_agent:
 
 p1_system_view_session:
   displayName: View Session
+  description: Retrieve a recorded session for an agent test, including conversation summaries and tool executions.
   inputSchema:
     type: object
     properties:
@@ -1800,6 +1806,7 @@ p1_system_view_session:
 
 p1_system_integrate_with_mcp:
   displayName: Integrate with MCP
+  description: Connect to an MCP server. Handles OAuth (waits up to 3min), registers provider, discovers tools. Returns tool list on success.
   inputSchema:
     type: object
     properties:
@@ -1853,6 +1860,7 @@ p1_system_integrate_with_mcp:
 
 p1_system_search_mcp_servers:
   displayName: Search MCP Servers
+  description: Search MCP server registries (Claude, Rube.dev, GitHub). Returns servers with URLs and connection details.
   inputSchema:
     type: object
     properties:
@@ -1862,10 +1870,10 @@ p1_system_search_mcp_servers:
       registry:
         type: string
         enum: [all, claude, rube, github]
-        description: Registry to search
+        description: 'Registry to search: "all", "claude", "rube", or "github"'
       limit:
         type: number
-        description: Maximum number of results to return (default 10)
+        description: 'Maximum number of results to return (default: 10)'
     required: []
   outputSchema:
     type: object
@@ -1902,6 +1910,7 @@ p1_system_search_mcp_servers:
 
 p1_system_get_evaluation:
   displayName: Get Evaluation
+  description: Retrieve evaluation entries (suggestions, issues) for an agent or tool. Filter by targetType (agent/tool) and targetId.
   inputSchema:
     type: object
     properties:
@@ -1915,6 +1924,7 @@ p1_system_get_evaluation:
       includeAddressed:
         type: boolean
         description: Whether to include evaluation that has already been addressed. Default is true.
+        default: true
       limit:
         type: number
         description: Maximum number of evaluation entries to return
@@ -1964,6 +1974,7 @@ p1_system_get_evaluation:
 
 p1_system_clear_evaluation:
   displayName: Clear Evaluation
+  description: Mark evaluation entries as addressed after incorporating into agent/tool updates.
   inputSchema:
     type: object
     properties:

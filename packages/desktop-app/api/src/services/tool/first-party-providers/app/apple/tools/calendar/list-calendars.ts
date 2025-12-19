@@ -48,14 +48,6 @@ export class ListCalendarsTool extends BaseAppleTool {
     return 'com.apple.iCal';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {},
-      required: [],
-    };
-  }
-
   async execute(_args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

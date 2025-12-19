@@ -41,6 +41,17 @@ const buildType = (schema, schemas) => {
         const suffix = optional(key, schema) ? '?' : '';
         return `${desc}  ${key}${suffix}: ${buildType(value, schemas)};`;
       }).join('\n');
+
+      const recordType = schema.additionalProperties
+        ? schema.additionalProperties === true
+          ? 'Record<string, unknown>'
+          : `Record<string, ${buildType(schema.additionalProperties, schemas)}>`
+        : null;
+
+      if (recordType) {
+        return `${recordType} & {\n${lines}\n}`;
+      }
+
       return `{\n${lines}\n}`;
     }
     if (schema.additionalProperties) {

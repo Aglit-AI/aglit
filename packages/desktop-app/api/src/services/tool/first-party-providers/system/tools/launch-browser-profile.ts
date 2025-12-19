@@ -27,66 +27,6 @@ export class LaunchBrowserProfileTool extends BaseBrowserProfileBuilderTool {
     return 'browser-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of the browser profile to use',
-        },
-        url: {
-          type: 'string',
-          description: 'Optional URL to navigate to after launching',
-        },
-        headless: {
-          type: 'boolean',
-          description: 'Run browser in headless mode',
-          default: false,
-        },
-      },
-      required: ['profileId'],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean' },
-        profile: {
-          type: 'object',
-          properties: {
-            id: { type: 'string' },
-            name: { type: 'string' },
-            description: { type: 'string' },
-          },
-        },
-        session: {
-          type: 'object',
-          properties: {
-            sessionId: { type: 'string' },
-            browserProfileId: { type: 'string' },
-            agentId: { type: 'string' },
-            windowId: { type: 'string' },
-            createdAt: { type: 'string', format: 'date-time' },
-          },
-        },
-        securitySettings: {
-          type: 'object',
-          properties: {
-            allowedOrigins: { type: 'array', items: { type: 'string' }, nullable: true },
-            hasRestrictions: { type: 'boolean' },
-          },
-        },
-        navigation: { type: 'object', nullable: true },
-      },
-      required: ['success'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

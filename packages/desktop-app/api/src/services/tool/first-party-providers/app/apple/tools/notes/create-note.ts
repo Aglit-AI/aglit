@@ -47,28 +47,6 @@ export class CreateNoteTool extends BaseAppleTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        title: {
-          type: 'string',
-          description: 'Title of the note',
-        },
-        content: {
-          type: 'string',
-          description: 'Content/body of the note',
-        },
-        folder: {
-          type: 'string',
-          description: 'Folder to organize note in (default: Notes)',
-          default: 'Notes',
-        },
-      },
-      required: ['title', 'content'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

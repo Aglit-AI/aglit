@@ -50,29 +50,6 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
     return false; // File operations require user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        filePath: {
-          type: 'string',
-          description: 'Absolute path to the file to set on the input element.',
-        },
-        selector: {
-          type: 'string',
-          description:
-            'CSS selector for the file input element. Defaults to \'input[type="file"]\' if not specified.',
-          default: 'input[type="file"]',
-        },
-        windowId: {
-          type: 'string',
-          description: 'The browser window ID to execute the file injection in.',
-        },
-      },
-      required: ['filePath', 'windowId'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args?.filePath || typeof args.filePath !== 'string' || args.filePath.trim().length === 0) {
       throw new Error('filePath is required and must be a non-empty string.');

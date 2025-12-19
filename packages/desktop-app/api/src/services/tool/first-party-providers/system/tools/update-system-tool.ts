@@ -54,58 +54,6 @@ Note: The "install" action will restart the application, so ensure all work is s
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        action: {
-          type: 'string',
-          enum: ['check', 'download', 'install'],
-          description:
-            'The update action to perform: "check" to check for updates, "download" to download available update, "install" to install and restart.',
-        },
-      },
-      required: ['action'] as string[],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        success: {
-          type: 'boolean',
-          description: 'Whether the action succeeded',
-        },
-        action: {
-          type: 'string',
-          description: 'The action that was performed',
-        },
-        updateAvailable: {
-          type: 'boolean',
-          description: 'Whether an update is available (for check action)',
-        },
-        currentVersion: {
-          type: 'string',
-          description: 'Current app version',
-        },
-        availableVersion: {
-          type: 'string',
-          description: 'Available update version (if any)',
-        },
-        updateDownloaded: {
-          type: 'boolean',
-          description: 'Whether an update has been downloaded and is ready to install',
-        },
-        message: {
-          type: 'string',
-          description: 'Human-readable status message',
-        },
-      },
-      required: ['success', 'action', 'message'],
-    };
-  }
-
   private getAutoUpdaterService(): AutoUpdaterService | null {
     if (this.cachedUpdaterService) {
       return this.cachedUpdaterService;

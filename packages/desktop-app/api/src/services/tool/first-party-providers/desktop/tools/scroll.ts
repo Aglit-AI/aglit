@@ -46,47 +46,6 @@ export class DesktopScrollTool extends BaseDesktopTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        direction: {
-          type: 'string',
-          enum: ['up', 'down', 'left', 'right'],
-          description: 'Direction to scroll',
-        },
-        amount: {
-          type: 'number',
-          description: 'Amount to scroll in pixels (default: 100, range: 1-1000)',
-          default: 100,
-          minimum: 1,
-          maximum: 1000,
-        },
-        x: {
-          type: 'number',
-          description:
-            'Optional X coordinate where to perform scroll (defaults to current mouse position)',
-        },
-        y: {
-          type: 'number',
-          description:
-            'Optional Y coordinate where to perform scroll (defaults to current mouse position)',
-        },
-        appId: {
-          type: 'string',
-          description:
-            'Bundle ID of the target application (e.g., "com.apple.Safari"). Use "desktop" to scroll directly on the macOS desktop or modal dialogs.',
-        },
-        windowId: {
-          type: 'number',
-          description:
-            'Window ID to target for scrolling. Required unless appId is "desktop".',
-        },
-      },
-      required: ['direction', 'appId'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.direction || !['up', 'down', 'left', 'right'].includes(args.direction)) {
       throw new Error('direction must be one of: up, down, left, right');

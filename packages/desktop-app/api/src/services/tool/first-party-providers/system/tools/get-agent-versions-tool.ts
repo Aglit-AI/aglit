@@ -19,48 +19,6 @@ export class GetAgentVersionsTool extends BaseTool {
     return 'Get the version history of an agent, including all saved versions and their metadata.';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The ID of the agent to get version history for',
-        },
-      },
-      required: ['agentId'],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The agent ID',
-        },
-        versions: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              version: { type: 'number' },
-              createdAt: { type: 'string' },
-              description: { type: 'string' },
-            },
-          },
-          description: 'List of versions',
-        },
-        currentVersion: {
-          type: 'number',
-          description: 'The current/latest version number',
-        },
-      },
-      required: ['agentId', 'versions'],
-    };
-  }
-
   async execute(
     args: P1SystemGetAgentVersionsInput,
     _context?: ToolExecutionContext

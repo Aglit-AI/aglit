@@ -25,17 +25,22 @@ import {
   randomBytes,
   sign,
 } from 'crypto';
+import { TestHarness } from '../integration/helpers/tool-test-harness';
 
 // ============================================================================
 // Configuration
 // ============================================================================
 
+const harness = new TestHarness();
+
 const CONFIG = {
-  // Local server - main API server
-  baseUrl: process.env.TEST_BASE_URL || 'http://localhost:49117',
+  // Local server - main API server (from harness/env)
+  baseUrl: process.env.TEST_BASE_URL || harness.baseUrl,
 
   // Remote access server (for local tunnel testing)
-  remoteAccessServerUrl: process.env.TEST_REMOTE_ACCESS_SERVER_URL || 'http://localhost:49118',
+  remoteAccessServerUrl:
+    process.env.TEST_REMOTE_ACCESS_SERVER_URL ||
+    `http://localhost:${process.env.REMOTE_ACCESS_SERVER_PORT || '49118'}`,
 
   // For public chat tests - set these or use env vars
   publicChat: {
@@ -689,7 +694,7 @@ async function testPublicChatCrypto(): Promise<void> {
 async function testUserChatCrypto(): Promise<void> {
   console.log('\n🔐 USER CHAT CRYPTO TESTS (Asymmetric)\n');
 
-  const baseUrl = CONFIG.baseUrl;
+  const baseUrl = harness.baseUrl;
   const email = CONFIG.userChat.email;
 
   const crypto = new AsymmetricCryptoClient();
@@ -1024,6 +1029,11 @@ async function testLocalTunnelCrypto(apiKey: string, publicChatUrl: string): Pro
 // ============================================================================
 
 async function main(): Promise<void> {
+  const available = await harness.ensureServerAvailable();
+  if (!available) {
+    throw new Error(`Server not available at ${harness.baseUrl}. Start desktop app before running.`);
+  }
+
   console.log('🔒 Session Crypto E2E Tests\n');
   console.log(`Base URL: ${CONFIG.baseUrl}`);
   console.log(`Agent ID: ${CONFIG.publicChat.agentId}`);

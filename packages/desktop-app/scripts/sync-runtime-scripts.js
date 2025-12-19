@@ -34,6 +34,10 @@ const filesToCopy = [
     source: path.join(projectRoot, 'scripts', 'install-ffmpeg.js'),
     target: path.join(runtimeScriptsDir, 'install-ffmpeg.js'),
   },
+  {
+    source: path.join(packageDir, 'scripts', 'setup-vision-assets.js'),
+    target: path.join(runtimeScriptsDir, 'setup-vision-assets.js'),
+  },
   // {
   //   source: path.join(projectRoot, 'scripts', 'install-node-runtime.js'),
   //   target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),

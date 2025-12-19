@@ -78,36 +78,6 @@ export class CreateOrUpdateBrowserProfileTool extends BaseBrowserProfileBuilderT
     return false;
   }
 
-  get inputSchema() {
-    const schema = JSON.parse(JSON.stringify(browserProfileSchema)) as ExtendedJSONSchema;
-    (schema.properties as Record<string, any>).cloneFrom = {
-      type: 'string',
-      description:
-        'ID of a browser profile to clone from. The new profile will inherit settings from this profile with your overrides applied.',
-    };
-    schema.required = [];
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean', description: 'Operation success status' },
-        operation: {
-          type: 'string',
-          description: 'Operation performed: "created", "updated", or "cloned"',
-        },
-        profile: {
-          type: 'object',
-          description: 'Profile serialized with ISO timestamps',
-        },
-      },
-      required: ['success', 'operation', 'profile'],
-    };
-    return schema;
-  }
-
   async execute(
     rawArgs: Record<string, any>,
     _context?: ToolExecutionContext

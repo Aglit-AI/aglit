@@ -99,31 +99,6 @@ export class DesktopViewTool extends BaseDesktopTool {
     return true;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        appId: {
-          type: 'string',
-          description:
-            'Bundle ID of the application to capture (e.g., "com.apple.reminders", "com.apple.mail"). Use \'desktop\' if you want to view the users desktop screen.',
-        },
-        windowId: {
-          type: 'string',
-          description:
-            'Optional window ID to capture a specific window. If omitted, captures the frontmost/prioritized window. Use this when you need to target a specific window from a previous view result.',
-        },
-        format: {
-          type: 'string',
-          enum: ['webp', 'png', 'jpg'],
-          description: 'Screenshot format (default: webp).',
-          default: 'webp',
-        },
-      },
-      required: ['appId'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');

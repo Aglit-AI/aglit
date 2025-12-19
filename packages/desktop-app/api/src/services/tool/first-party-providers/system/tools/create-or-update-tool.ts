@@ -1,4 +1,4 @@
-import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -79,7 +79,7 @@ export class CreateOrUpdateToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Create/update custom tool. Provide toolId to update, cloneFrom to clone. Tools are shell scripts under ~/.aglit-ai/tools/.';
+    return `Create or update custom tools via deep merge (clone, create, update).`;
   }
 
   get shortDescription(): string {
@@ -96,65 +96,6 @@ export class CreateOrUpdateToolTool extends BaseAgentBuilderTool {
 
   get autoExecute(): boolean {
     return false;
-  }
-
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      additionalProperties: false,
-      properties: {
-        toolId: {
-          type: 'string',
-          description: 'ID of an existing tool to update. If omitted, creates a new tool.',
-        },
-        cloneFrom: {
-          type: 'string',
-          description:
-            'ID of a tool to clone from. The new tool will inherit settings from this tool with your overrides applied.',
-        },
-        name: {
-          type: 'string',
-          description: 'Display name for the tool (required for new tools).',
-        },
-        description: {
-          type: 'string',
-          description: 'Detailed explanation of tool behaviour (required for new tools).',
-        },
-        categories: {
-          type: 'array',
-          description: 'Tool categories.',
-          items: { type: 'string' },
-          minItems: 1,
-        },
-        inputSchema: {
-          type: 'object',
-          description: 'JSON schema describing the tool inputs (required for new tools).',
-        },
-        outputSchema: {
-          type: 'object',
-          description: 'JSON schema describing the tool outputs (required for new tools).',
-        },
-      },
-      required: [],
-    } as unknown as ExtendedJSONSchema;
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        success: { type: 'boolean', description: 'Operation success status' },
-        operation: {
-          type: 'string',
-          description: 'Operation performed: "created", "updated", or "cloned"',
-        },
-        toolId: { type: 'string', description: 'Tool ID' },
-        toolPath: { type: 'string', description: 'Absolute path where the tool files are' },
-        entryPoint: { type: 'string', description: 'Primary script (main.sh)' },
-        commitId: { type: 'string', description: 'Git commit ID for this version' },
-      },
-      required: ['success', 'operation', 'toolId'],
-    };
   }
 
   async execute(

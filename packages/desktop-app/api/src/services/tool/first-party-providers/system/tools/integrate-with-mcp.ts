@@ -31,58 +31,6 @@ export class IntegrateWithMcpTool extends BaseAgentBuilderTool {
     return 'agent-builder';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        name: {
-          type: 'string',
-          description: 'Friendly name for the MCP server (e.g., "Notion", "GitHub MCP")',
-        },
-        url: {
-          type: 'string',
-          description: 'Base URL of the MCP server (e.g., "https://mcp.notion.com")',
-        },
-        description: {
-          type: 'string',
-          description: 'Optional description of what this MCP server provides',
-        },
-        connectionType: {
-          type: 'string',
-          description:
-            'Connection type: "http", "sse", "streamable-http", or "stdio". Defaults to "http" if not specified.',
-          enum: ['http', 'sse', 'streamable-http', 'stdio'],
-        },
-      },
-      required: ['name', 'url'] as string[],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        providerId: { type: 'string', description: 'ID of the registered MCP provider' },
-        status: {
-          type: 'string',
-          description: 'Connection status: connected, authenticating, disconnected, or error',
-        },
-        requiresAuth: { type: 'boolean', description: 'Whether OAuth authentication is required' },
-        toolsDiscovered: {
-          type: 'number',
-          description: 'Number of tools discovered from the MCP server',
-        },
-        tools: { type: 'array', description: 'List of available tools from the MCP server' },
-        errorMessage: { type: 'string', description: 'Error message if connection failed' },
-        oauthUrl: {
-          type: 'string',
-          description: 'OAuth URL for authentication (when status is authenticating)',
-        },
-      },
-      required: ['providerId', 'status'] as string[],
-    };
-  }
-
   /**
    * Poll provider status until OAuth completes (status changes from 'authenticating')
    * @param providerId Provider ID to monitor

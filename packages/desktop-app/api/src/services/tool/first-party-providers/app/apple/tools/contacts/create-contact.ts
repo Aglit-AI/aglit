@@ -47,39 +47,6 @@ export class CreateContactTool extends BaseAppleTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        first_name: {
-          type: 'string',
-          description: 'First name',
-        },
-        last_name: {
-          type: 'string',
-          description: 'Last name',
-        },
-        phone: {
-          type: 'string',
-          description: 'Phone number',
-        },
-        email: {
-          type: 'string',
-          description: 'Email address',
-        },
-        company: {
-          type: 'string',
-          description: 'Company name',
-        },
-        notes: {
-          type: 'string',
-          description: 'Additional notes',
-        },
-      },
-      required: [],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

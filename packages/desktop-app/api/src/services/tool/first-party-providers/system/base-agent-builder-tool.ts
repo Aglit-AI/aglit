@@ -1,4 +1,4 @@
-import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult } from '@aglit-ai/types';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { ToolsProviderService } from '../../tools-provider-service';
 import { ChatHistoryService } from '../../../chat/chat-history-service';
@@ -19,8 +19,6 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
   get autoExecute(): boolean {
     return false;
   }
-
-  abstract get outputSchema(): ExtendedJSONSchema;
 
   abstract execute(
     args: Record<string, any>,

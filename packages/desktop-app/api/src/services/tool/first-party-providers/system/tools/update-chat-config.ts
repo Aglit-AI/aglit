@@ -24,64 +24,6 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
     return 'chat-builder';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object',
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The agent ID to update.',
-        },
-        preferences: {
-          type: 'object',
-          description: 'Stream and visibility preferences to update.',
-          properties: {
-            showBrowserStream: { type: 'boolean' },
-            showTerminalStream: { type: 'boolean' },
-            hideToolUse: { type: 'boolean' },
-          },
-        },
-        requireApiKey: {
-          type: 'boolean',
-          description: 'Whether the remote chat requires an API key.',
-        },
-        initialMessage: {
-          type: 'string',
-          nullable: true,
-          description: 'Optional welcome message for the chat interface.',
-        },
-        customThemeCss: {
-          type: 'string',
-          nullable: true,
-          description:
-            'Custom CSS applied to the remote chat. Provide null or an empty string to clear the current override.',
-        },
-      },
-      required: ['agentId'],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object',
-      properties: {
-        preferences: {
-          type: 'object',
-          properties: {
-            showBrowserStream: { type: 'boolean' },
-            showTerminalStream: { type: 'boolean' },
-            hideToolUse: { type: 'boolean' },
-          },
-        },
-        requireApiKey: { type: 'boolean' },
-        customThemeCss: { type: 'string', nullable: true },
-        initialMessage: { type: 'string', nullable: true },
-        updatedAt: { type: 'string' },
-      },
-      required: ['preferences', 'requireApiKey', 'customThemeCss', 'initialMessage', 'updatedAt'],
-    };
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

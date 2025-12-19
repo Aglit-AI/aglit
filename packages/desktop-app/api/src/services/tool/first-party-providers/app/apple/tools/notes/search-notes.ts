@@ -43,26 +43,6 @@ export class SearchNotesTool extends BaseAppleTool {
     return 'com.apple.Notes';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        query: {
-          type: 'string',
-          description: 'Search query for note content or title',
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of results to return (default: 10)',
-          default: 10,
-          minimum: 1,
-          maximum: 50,
-        },
-      },
-      required: ['query'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

@@ -25,14 +25,6 @@ export class ListMailboxesTool extends BaseMailTool {
     return 'List mailboxes';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {},
-      required: [],
-    };
-  }
-
   async execute(_args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

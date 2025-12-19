@@ -33,23 +33,6 @@ export class CreateApiKeyTool extends BaseTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The ID of the agent to create the API key for. If not provided, uses the current agent context.',
-        },
-        name: {
-          type: 'string',
-          description: 'A descriptive name for the API key (e.g., "E2E Testing", "Production Client").',
-        },
-      },
-      required: ['name'],
-    };
-  }
-
   async execute(
     args: Record<string, unknown>,
     context?: ToolExecutionContext

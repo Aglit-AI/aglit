@@ -27,50 +27,6 @@ export class CloseBrowserProfileResourcesTool extends BaseBrowserProfileBuilderT
     return 'browser-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of the browser profile to close resources for',
-        },
-        sessionId: {
-          type: 'string',
-          description: 'Optional session ID to close resources for a specific session only',
-        },
-      },
-      required: ['profileId'],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean' },
-        closedCount: { type: 'integer' },
-        closedResources: {
-          type: 'array',
-          items: { type: 'string' },
-        },
-        failedResources: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              resourceId: { type: 'string' },
-              error: { type: 'string' },
-            },
-          },
-        },
-      },
-      required: ['success', 'closedCount'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

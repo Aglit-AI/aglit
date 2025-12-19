@@ -31,30 +31,6 @@ export class SendMessageTool extends BaseMessageTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        recipient: {
-          type: 'string',
-          description: 'Phone number or email address to send the message to.',
-        },
-        message: {
-          type: 'string',
-          description: 'The text message content to send',
-        },
-        service: {
-          type: 'string',
-          enum: ['iMessage', 'SMS', 'auto'],
-          description:
-            'Message service to use (default: auto - attempts iMessage first, falls back to SMS)',
-          default: 'auto',
-        },
-      },
-      required: ['recipient', 'message'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.recipient || typeof args.recipient !== 'string') {
       throw new Error('recipient parameter is required and must be a string');

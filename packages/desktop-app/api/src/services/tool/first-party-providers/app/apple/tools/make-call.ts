@@ -47,25 +47,6 @@ export class MakeCallTool extends BaseAppleTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        recipient: {
-          type: 'string',
-          description: 'Phone number, email address, or contact name to call',
-        },
-        type: {
-          type: 'string',
-          enum: ['phone', 'facetime-audio', 'facetime-video'],
-          description: 'Type of call to make (default: phone)',
-          default: 'phone',
-        },
-      },
-      required: ['recipient'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.recipient || typeof args.recipient !== 'string') {
       throw new Error('recipient parameter is required and must be a string');

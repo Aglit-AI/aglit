@@ -23,40 +23,6 @@ export class DeleteAgentTool extends BaseTool {
     return 'Delete an agent and clean up all associated resources including remote access mappings, DNS records, and tunnels.';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        agentId: {
-          type: 'string',
-          description: 'The ID of the agent to delete',
-        },
-      },
-      required: ['agentId'],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        success: {
-          type: 'boolean',
-          description: 'Whether the agent was deleted successfully',
-        },
-        agentId: {
-          type: 'string',
-          description: 'The ID of the deleted agent',
-        },
-        cleanedUpRemoteAccess: {
-          type: 'boolean',
-          description: 'Whether remote access resources were cleaned up',
-        },
-      },
-      required: ['success', 'agentId'],
-    };
-  }
-
   async execute(
     args: P1SystemDeleteAgentInput,
     _context?: ToolExecutionContext

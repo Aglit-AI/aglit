@@ -50,55 +50,6 @@ export class DesktopTypeTool extends BaseDesktopTool {
     return false; // Typing can execute commands or submit forms - require approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        appId: {
-          type: 'string',
-          description:
-            'Bundle ID of the application to type in (e.g., "com.apple.reminders", "com.apple.mail"). Required to scope typing to specific app.',
-        },
-        text: {
-          type: 'string',
-          description:
-            'Text to type. Use \\r for Enter, \\t for Tab, \\\\ for backslash. Hex escapes (\\xNN) NOT supported. Example: "ls -la\\r" or "<Escape>Part.makeCylinder(5,25)\\r" for autocomplete apps.',
-        },
-        delay: {
-          type: 'number',
-          description:
-            'Delay in milliseconds between each character (default: 0, useful for slower input fields or reducing autocomplete triggers)',
-          default: 0,
-          minimum: 0,
-          maximum: 1000,
-        },
-        dismissAutocomplete: {
-          type: 'boolean',
-          description:
-            'Automatically press Escape before and after typing to dismiss autocomplete popups (useful for CAD software, IDEs, code editors like FreeCAD, Xcode, VS Code)',
-          default: false,
-        },
-        submit_command: {
-          type: 'boolean',
-          description:
-            'Set to true to automatically press Enter after typing (appends \\r). Use for executing commands or submitting forms. Defaults to false.',
-          default: false,
-        },
-        reason: {
-          type: 'string',
-          description:
-            'Brief explanation for why this text is being typed (e.g., "install dependencies", "search project"). Displayed in the live stream footer.',
-        },
-        windowId: {
-          type: 'number',
-          description:
-            'Window ID to target (required). Use the App View tool to enumerate windows and choose the desired dialog or surface.',
-        },
-      },
-      required: ['appId', 'text', 'windowId'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');

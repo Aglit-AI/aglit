@@ -53,40 +53,6 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        appId: {
-          type: 'string',
-          description:
-            'Bundle ID of the application (e.g., "com.apple.Safari"). Preferred when known.',
-        },
-        appName: {
-          type: 'string',
-          description:
-            'Application name (e.g., "Safari"). Use when the bundle ID is unknown; matches are case-insensitive.',
-        },
-        windowTitle: {
-          type: 'string',
-          description:
-            'Full or partial title of the window to focus. Case-insensitive and matched before falling back to the frontmost window.',
-        },
-        windowId: {
-          type: 'number',
-          description:
-            'Specific window ID (see `p1_app_list_open_browsers` or view tools). Takes priority over other selectors.',
-        },
-        reason: {
-          type: 'string',
-          description:
-            'Optional context for why focus is required. Appears in execution logs to help humans follow along.',
-        },
-      },
-      required: [],
-    };
-  }
-
   validateArgs(args: any): void {
     const hasBundleId = typeof args.appId === 'string' && args.appId.trim().length > 0;
     const hasAppName = typeof args.appName === 'string' && args.appName.trim().length > 0;

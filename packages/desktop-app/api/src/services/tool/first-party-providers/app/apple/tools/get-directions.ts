@@ -43,29 +43,6 @@ export class GetDirectionsTool extends BaseAppleTool {
     return undefined;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        from: {
-          type: 'string',
-          description: 'Starting location for directions',
-        },
-        to: {
-          type: 'string',
-          description: 'Destination location for directions',
-        },
-        transport_type: {
-          type: 'string',
-          enum: ['driving', 'walking', 'transit'],
-          description: 'Type of transportation for directions (default: driving)',
-          default: 'driving',
-        },
-      },
-      required: ['from', 'to'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

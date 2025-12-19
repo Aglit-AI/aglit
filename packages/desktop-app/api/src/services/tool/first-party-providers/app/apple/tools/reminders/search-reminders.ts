@@ -43,31 +43,6 @@ export class SearchRemindersTool extends BaseAppleTool {
     return 'com.apple.reminders';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        query: {
-          type: 'string',
-          description: 'Search query for reminder text or notes',
-        },
-        show_completed: {
-          type: 'boolean',
-          description: 'Include completed reminders in results (default: false)',
-          default: false,
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of results to return (default: 20)',
-          default: 20,
-          minimum: 1,
-          maximum: 100,
-        },
-      },
-      required: ['query'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

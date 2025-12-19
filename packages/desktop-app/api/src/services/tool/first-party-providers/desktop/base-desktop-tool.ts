@@ -93,11 +93,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   abstract get description(): string;
   abstract get categories(): string[];
   abstract get providerId(): string;
-  abstract get inputSchema(): {
-    type: 'object';
-    properties: Record<string, any>;
-    required?: string[];
-  };
 
   /**
    * Default autoExecute setting - false for desktop tools (require user approval)

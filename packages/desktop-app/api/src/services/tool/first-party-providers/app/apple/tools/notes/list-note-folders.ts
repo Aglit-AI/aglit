@@ -43,13 +43,6 @@ export class ListNoteFoldersTool extends BaseAppleTool {
     return 'com.apple.Notes';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {},
-    };
-  }
-
   async execute(_args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

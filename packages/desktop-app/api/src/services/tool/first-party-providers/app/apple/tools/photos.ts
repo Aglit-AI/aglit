@@ -43,60 +43,6 @@ export class PhotosTool extends BaseAppleTool {
     return 'com.apple.Photos';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        action: {
-          type: 'string',
-          enum: [
-            'search_photos',
-            'list_albums',
-            'create_album',
-            'add_to_album',
-            'get_recent_photos',
-            'export_photo',
-            'get_photo_info',
-          ],
-          description:
-            'Action to perform: search photos, list albums, create album, add photos to album, get recent photos, export photo, or get photo info',
-        },
-        query: {
-          type: 'string',
-          description:
-            'Search query for photo keywords, titles, or descriptions (required for search_photos)',
-        },
-        album_name: {
-          type: 'string',
-          description: 'Name of album (required for create_album, add_to_album actions)',
-        },
-        photo_name: {
-          type: 'string',
-          description:
-            'Name/title of specific photo (required for add_to_album, export_photo, get_photo_info actions)',
-        },
-        date_range: {
-          type: 'string',
-          description:
-            'Date range for filtering photos: "today", "this_week", "this_month", "this_year", or "YYYY-MM-DD to YYYY-MM-DD" (optional)',
-          default: 'this_month',
-        },
-        export_path: {
-          type: 'string',
-          description: 'File path to export photo to (required for export_photo action)',
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of results to return (default: 20)',
-          default: 20,
-          minimum: 1,
-          maximum: 100,
-        },
-      },
-      required: ['action'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

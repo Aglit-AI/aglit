@@ -54,32 +54,6 @@ export class ListMessagesTool extends BaseMessageTool {
     return 'List text messages';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        limit: {
-          type: 'number',
-          description: `Maximum number of messages to return (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT})`,
-          default: DEFAULT_LIMIT,
-          minimum: 1,
-          maximum: MAX_LIMIT,
-        },
-        cursor: {
-          type: 'string',
-          description:
-            'Pagination cursor from a previous response (ISO timestamp). When provided, returns messages strictly older than this timestamp.',
-        },
-        includeOutgoing: {
-          type: 'boolean',
-          description: 'Whether to include messages sent by the current user (default: false).',
-          default: false,
-        },
-      },
-      required: [],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

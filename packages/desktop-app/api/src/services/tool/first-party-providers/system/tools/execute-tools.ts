@@ -47,61 +47,6 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     return true; // Nested tools will trigger their own approval workflows
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        tools: {
-          type: 'array',
-          description: 'Array of tool calls to execute in parallel',
-          items: {
-            type: 'object',
-            properties: {
-              toolName: {
-                type: 'string',
-                description: 'Name of the tool to execute',
-              },
-              parameters: {
-                type: 'object',
-                description: 'Parameters to pass to the tool',
-              },
-              x_aglit_ai_tool_reason: {
-                type: 'string',
-                description: 'Brief explanation of why this tool is being executed',
-              },
-            },
-            required: ['toolName', 'parameters'],
-          },
-        },
-      },
-      required: ['tools'] as string[],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      description: 'Results from all executed tools',
-      properties: {
-        results: {
-          type: 'array',
-          description: 'Array of results from each tool execution',
-          items: {
-            type: 'object',
-            properties: {
-              toolName: { type: 'string' },
-              success: { type: 'boolean' },
-              result: { type: 'object' },
-              error: { type: 'string' },
-            },
-          },
-        },
-        successCount: { type: 'number' },
-        errorCount: { type: 'number' },
-      },
-    };
-  }
-
   /**
    * Make an HTTP request to the internal tools/execute endpoint.
    */

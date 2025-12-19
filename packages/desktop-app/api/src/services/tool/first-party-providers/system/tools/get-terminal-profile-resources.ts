@@ -27,55 +27,6 @@ export class GetTerminalProfileResourcesTool extends BaseTerminalProfileBuilderT
     return 'terminal-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of the terminal profile to get resources for',
-        },
-        sessionId: {
-          type: 'string',
-          description: 'Optional session ID to filter resources by specific session',
-        },
-      },
-      required: ['profileId'],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        resources: {
-          type: 'array',
-          description: 'Array of active terminal resources',
-          items: {
-            type: 'object',
-            properties: {
-              sessionId: { type: 'string' },
-              resourceId: { type: 'string' },
-              agentId: { type: 'string' },
-              windowId: { type: 'string' },
-              workingDirectory: { type: 'string' },
-              shell: { type: 'string' },
-              isActive: { type: 'boolean' },
-              registeredAt: { type: 'number' },
-            },
-          },
-        },
-        total: {
-          type: 'integer',
-          description: 'Total number of resources',
-        },
-      },
-      required: ['resources', 'total'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

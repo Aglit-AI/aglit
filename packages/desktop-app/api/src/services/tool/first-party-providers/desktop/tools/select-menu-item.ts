@@ -45,60 +45,6 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        appId: {
-          type: 'string',
-          description:
-            'Bundle ID of the target application (e.g., "org.freecadweb.FreeCAD"). Required unless selecting the system menu bar.',
-        },
-        processName: {
-          type: 'string',
-          description:
-            'Process name to target (e.g., "FreeCAD"). If omitted, the tool resolves it from appId. Use "SystemUIServer" for system tray items.',
-        },
-        menuPath: {
-          type: 'array',
-          items: { type: 'string' },
-          description:
-            'Ordered list of menu titles to invoke, e.g., ["File", "New"] or ["Help", "Search"] for nested items.',
-        },
-        menuBar: {
-          description:
-            'Which menu bar to inspect. Use "app" (default), "system" (status menu on the right), or provide a 1-based numeric index for auxiliary menu bars.',
-          oneOf: [
-            {
-              type: 'string',
-              enum: ['app', 'system'],
-            },
-            {
-              type: 'number',
-              minimum: 1,
-            },
-          ],
-        },
-        windowId: {
-          type: 'number',
-          description: 'Optional window ID to focus before selecting the menu item.',
-        },
-        includeHidden: {
-          type: 'boolean',
-          description: 'Allow selecting hidden/disabled menu items when true.',
-          default: false,
-        },
-        exactMatch: {
-          type: 'boolean',
-          description:
-            'Require exact menu title matches (default: true). Set false to allow partial matches.',
-          default: true,
-        },
-      },
-      required: ['menuPath'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!Array.isArray(args.menuPath) || args.menuPath.length === 0) {
       throw new Error('menuPath must be a non-empty array of menu titles');

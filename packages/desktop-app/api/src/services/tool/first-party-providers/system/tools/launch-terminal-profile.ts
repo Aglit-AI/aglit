@@ -28,68 +28,6 @@ export class LaunchTerminalProfileTool extends BaseTerminalProfileBuilderTool {
     return 'terminal-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'ID of the terminal profile to use',
-        },
-        command: {
-          type: 'string',
-          description: 'Optional command to execute after launching',
-        },
-        workingDirectory: {
-          type: 'string',
-          description: 'Working directory override',
-        },
-      },
-      required: ['profileId'],
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean' },
-        profile: {
-          type: 'object',
-          properties: {
-            id: { type: 'string' },
-            name: { type: 'string' },
-            description: { type: 'string' },
-          },
-        },
-        session: {
-          type: 'object',
-          properties: {
-            sessionId: { type: 'string' },
-            windowId: { type: 'string' },
-            profileId: { type: 'string' },
-            agentId: { type: 'string' },
-            workingDirectory: { type: 'string' },
-            shell: { type: 'string' },
-            createdAt: { type: 'string', format: 'date-time' },
-          },
-        },
-        securitySettings: {
-          type: 'object',
-          properties: {
-            executionMode: { type: 'string', enum: ['container', 'unrestricted'] },
-            allowedCommands: { type: 'array', items: { type: 'string' }, nullable: true },
-            hasRestrictions: { type: 'boolean' },
-          },
-        },
-        message: { type: 'string' },
-      },
-      required: ['success'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

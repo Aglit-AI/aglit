@@ -47,29 +47,6 @@ export class StartRecordingTool extends BaseDesktopTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        display: {
-          type: 'number',
-          description: 'Which display to record: 1 for primary, 2 for secondary, etc. (default: 1)',
-          default: 1,
-        },
-        filename: {
-          type: 'string',
-          description:
-            'Custom filename (without extension). If not provided, a timestamped name will be used',
-        },
-        sessionId: {
-          type: 'string',
-          description:
-            'Session ID to associate this recording with (usually provided automatically)',
-        },
-      },
-    };
-  }
-
   validateArgs(args: any): void {
     if (args.display !== undefined) {
       const displayNum = parseInt(args.display);

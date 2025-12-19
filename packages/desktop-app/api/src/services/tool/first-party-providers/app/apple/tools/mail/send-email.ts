@@ -31,35 +31,6 @@ export class SendEmailTool extends BaseMailTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        to: {
-          type: 'string',
-          description: 'Recipient email address (required)',
-        },
-        cc: {
-          type: 'string',
-          description: 'CC email addresses separated by commas (optional)',
-        },
-        bcc: {
-          type: 'string',
-          description: 'BCC email addresses separated by commas (optional)',
-        },
-        subject: {
-          type: 'string',
-          description: 'Email subject (required)',
-        },
-        body: {
-          type: 'string',
-          description: 'Email body content (required)',
-        },
-      },
-      required: ['to', 'subject', 'body'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

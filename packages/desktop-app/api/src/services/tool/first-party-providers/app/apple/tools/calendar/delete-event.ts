@@ -46,25 +46,6 @@ export class DeleteCalendarEventTool extends BaseAppleTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        event_title: {
-          type: 'string',
-          description: 'Title of the event to delete',
-        },
-        calendar_name: {
-          type: 'string',
-          description:
-            'Name of calendar containing the event (optional, searches all calendars if not specified)',
-          default: '',
-        },
-      },
-      required: ['event_title'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

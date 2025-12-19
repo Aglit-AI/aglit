@@ -37,56 +37,6 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
     return true; // Nested tool will trigger its own approval workflow
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        toolName: {
-          type: 'string',
-          description: 'Name of the tool to execute',
-        },
-        parameters: {
-          type: 'object',
-          description: 'Parameters to pass to the tool',
-        },
-        x_aglit_ai_tool_reason: {
-          type: 'string',
-          description:
-            'Brief explanation of why this tool is being executed (propagated to the nested tool)',
-        },
-        testContext: {
-          type: 'object',
-          description: 'Optional test context and metadata',
-          properties: {
-            description: {
-              type: 'string',
-              description: 'Description of what this test is validating',
-            },
-            expectedOutcome: { type: 'string', description: 'Expected outcome of the test' },
-          },
-        },
-      },
-      required: ['toolName', 'parameters'] as string[],
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      description: 'Verbatim response from the executed tool',
-      properties: {
-        content: {
-          type: 'array',
-          description: 'Tool response content blocks',
-        },
-        isError: {
-          type: 'boolean',
-          description: 'Whether the tool execution resulted in an error',
-        },
-      },
-    };
-  }
-
   /**
    * Make an HTTP request to the internal tools/execute endpoint.
    * This ensures the nested tool goes through the full execution pipeline.

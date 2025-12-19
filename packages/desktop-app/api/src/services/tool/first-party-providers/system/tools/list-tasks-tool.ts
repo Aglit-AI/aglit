@@ -25,24 +25,6 @@ export class ListTasksTool extends BaseTool {
     return ['System'];
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        status: {
-          type: 'string',
-          enum: ['draft', 'active', 'paused'],
-          description: 'Optional status filter.',
-        },
-        search: {
-          type: 'string',
-          description: 'Optional text filter applied to name or description.',
-        },
-      },
-      required: [],
-    };
-  }
-
   async execute(args: Record<string, any>, _context?: ToolExecutionContext) {
     try {
       const statusFilter = args.status as TaskStatus | undefined;

@@ -25,34 +25,6 @@ export class ReadInboxTool extends BaseMailTool {
     return 'Read mailbox messages';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        mailbox: {
-          type: 'string',
-          description:
-            'Mailbox to read from. Can be an email address (e.g., "allen@aglit.ai"), account ID, or mailbox name (e.g., "INBOX", "[Gmail]/All Mail"). Use list_mailboxes to see all available mailboxes.',
-          default: 'INBOX',
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of results to return (default: 10)',
-          default: 10,
-          minimum: 1,
-          maximum: 50,
-        },
-        offset: {
-          type: 'number',
-          description: 'Number of messages to skip (for pagination, default: 0)',
-          default: 0,
-          minimum: 0,
-        },
-      },
-      required: [],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

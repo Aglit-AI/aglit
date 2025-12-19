@@ -46,18 +46,6 @@ export class StopRecordingTool extends BaseDesktopTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Session ID of the recording to stop (usually provided automatically)',
-        },
-      },
-    };
-  }
-
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       // Check macOS compatibility

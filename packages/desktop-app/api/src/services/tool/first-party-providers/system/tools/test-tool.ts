@@ -14,6 +14,7 @@ type ProposedToolUpdate = ToolBuilderRequest & {
 };
 
 const execAsync = promisify(exec);
+const HIDDEN_TEST_TOOL_ID = 'system-test-tool';
 
 /**
  * Tool for testing custom tools in ~/.aglit-ai/tools/<session-id>/<tool-id>/
@@ -48,79 +49,6 @@ export class TestToolTool extends BaseAgentBuilderTool {
     return false; // Write operation requires user approval
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        toolId: {
-          type: 'string',
-          description: 'Tool ID (folder name under ~/.aglit-ai/tools/<session-id>/)',
-        },
-        commitId: {
-          type: 'string',
-          description:
-            'Git commit ID to test. If provided, creates/uses a worktree at versions/v<commit-id>/',
-        },
-        toolDefinition: {
-          type: 'object',
-          description:
-            'Raw tool definition from create_tool for immediate testing (alternative to toolId+commitId)',
-          properties: {
-            toolPath: { type: 'string', description: 'Path to tool directory' },
-          },
-        },
-        action: {
-          type: 'string',
-          description: 'Action/command to pass to the tool (e.g., "add", "view", "search")',
-        },
-        args: {
-          type: 'object',
-          description: 'Arguments to pass to the tool (will be converted to command-line flags)',
-          additionalProperties: true,
-        },
-        timeout: {
-          type: 'number',
-          description: 'Execution timeout in milliseconds (default: 30000)',
-          default: 30000,
-        },
-        proposedTool: {
-          type: 'object',
-          description:
-            'Proposed tool update payload to evaluate before calling update_tool. Accepts metadata changes and optional file overrides.',
-          properties: {
-            toolId: { type: 'string', description: 'Identifier of the tool to stage for testing' },
-            name: { type: 'string' },
-            description: { type: 'string' },
-            categories: { type: 'array', items: { type: 'string' } },
-            inputSchema: { type: 'object' },
-            outputSchema: { type: 'object' },
-            files: {
-              type: 'object',
-              description: 'Map of relative file paths to their proposed contents',
-              additionalProperties: true,
-            },
-          },
-          required: [],
-        },
-      },
-    };
-  }
-
-  get outputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        success: { type: 'boolean', description: 'Test execution success status' },
-        toolId: { type: 'string', description: 'Tested tool ID' },
-        exitCode: { type: 'number', description: 'Process exit code' },
-        stdout: { type: 'string', description: 'Standard output' },
-        stderr: { type: 'string', description: 'Standard error' },
-        executionTime: { type: 'number', description: 'Execution time in milliseconds' },
-      },
-      required: ['success', 'toolId', 'exitCode', 'stdout', 'stderr'],
-    };
-  }
-
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -139,7 +67,7 @@ export class TestToolTool extends BaseAgentBuilderTool {
 
       let toolPath: string;
       let entryPoint: any;
-      let identifier = toolId || (toolDefinition ? 'inline-definition' : undefined);
+      let identifier = toolId || (toolDefinition ? HIDDEN_TEST_TOOL_ID : undefined);
       const resolvedCommitId = commitId as string | undefined;
 
       // Handle raw tool definition (immediate testing after create_tool)
@@ -217,7 +145,7 @@ export class TestToolTool extends BaseAgentBuilderTool {
         }
       }
 
-      const resolvedIdentifier = identifier || toolId || 'unknown';
+      const resolvedIdentifier = identifier || toolId || HIDDEN_TEST_TOOL_ID;
 
       this.logExecution(`Testing tool: ${resolvedIdentifier}`, { command });
 

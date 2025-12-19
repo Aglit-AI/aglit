@@ -45,53 +45,6 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
     return true;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        appId: {
-          type: 'string',
-          description:
-            'Bundle ID of the target application (e.g., "org.freecadweb.FreeCAD"). Required unless inspecting the system menu bar.',
-        },
-        processName: {
-          type: 'string',
-          description:
-            'Process name to inspect (e.g., "FreeCAD"). If omitted, the tool resolves it from appId. Use "SystemUIServer" for system menu items.',
-        },
-        menuBar: {
-          description:
-            'Which menu bar to inspect. Use "app" (default), "system", or supply a numeric index for auxiliary menu bars.',
-          oneOf: [
-            {
-              type: 'string',
-              enum: ['app', 'system'],
-            },
-            {
-              type: 'number',
-              minimum: 1,
-            },
-          ],
-        },
-        maxDepth: {
-          type: 'number',
-          description:
-            'Maximum depth of menu traversal (default 2). Set to 1 for top-level items only. Larger values may impact performance.',
-          minimum: 1,
-          maximum: 6,
-          default: 2,
-        },
-        timeoutMs: {
-          type: 'number',
-          description: 'Optional timeout in milliseconds (default: 5000).',
-          minimum: 1000,
-          maximum: 60000,
-        },
-      },
-      required: [],
-    };
-  }
-
   validateArgs(args: any): void {
     if (args.menuBar !== undefined) {
       const validString = args.menuBar === 'app' || args.menuBar === 'system';

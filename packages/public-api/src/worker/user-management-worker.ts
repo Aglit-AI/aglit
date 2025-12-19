@@ -1084,8 +1084,8 @@ app.post('/create-with-oauth', async c => {
         'https://app.aglit.ai',
         'http://localhost:49117',
         'http://127.0.0.1:49117',
-        'http://localhost:49217',
-        'http://127.0.0.1:49217',
+        'http://localhost:49118',
+        'http://127.0.0.1:49118',
         'http://localhost:6173',
         'http://127.0.0.1:6173',
         'http://localhost:8787', // Local dev public-api worker

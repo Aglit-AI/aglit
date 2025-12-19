@@ -43,39 +43,6 @@ export class SearchNearbyTool extends BaseAppleTool {
     return undefined;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        place_type: {
-          type: 'string',
-          description:
-            'Type of nearby places to search for (e.g., "restaurants", "gas stations", "coffee", "hotels")',
-          examples: [
-            'restaurants',
-            'gas stations',
-            'coffee shops',
-            'hotels',
-            'banks',
-            'hospitals',
-            'pharmacies',
-            'shopping',
-          ],
-        },
-        center_location: {
-          type: 'string',
-          description: 'Center location for nearby search (optional, defaults to current location)',
-        },
-        open_in_app: {
-          type: 'boolean',
-          description: 'Whether to open the result in Maps app (default: true)',
-          default: true,
-        },
-      },
-      required: ['place_type'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

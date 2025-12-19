@@ -1,11 +1,13 @@
 import fetch from 'node-fetch';
+import { TestHarness } from './helpers/tool-test-harness';
 
 /**
  * REAL E2E Test for Software Engineer Agent Example Phrases
  * This actually executes the example phrases and verifies tools are called
  */
 
-const BASE_URL = 'http://localhost:49117'; // Dev server port
+const harness = new TestHarness();
+const BASE_URL = harness.baseUrl; // Dev/prod port derived from SERVER_PORT/PORT
 const USER_ID = 'test-user';
 const AGENT_ID = 'software-engineer-agent';
 
@@ -97,6 +99,13 @@ const cleanup = async (chatId: string): Promise<void> => {
     console.warn('⚠️  Failed to cleanup:', error);
   }
 };
+
+beforeAll(async () => {
+  const available = await harness.ensureServerAvailable();
+  if (!available) {
+    throw new Error(`Server not available at ${harness.baseUrl}. Start desktop app before running.`);
+  }
+});
 
 describe('Software Engineer Agent - Real E2E Example Phrases', () => {
   jest.setTimeout(120000); // 2 minutes per test

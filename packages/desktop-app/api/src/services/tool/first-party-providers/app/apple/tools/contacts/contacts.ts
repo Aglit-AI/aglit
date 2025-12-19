@@ -44,45 +44,6 @@ export class ContactsTool extends BaseAppleTool {
     return 'com.apple.AddressBook';
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        action: {
-          type: 'string',
-          enum: ['search', 'create', 'get_details', 'list_all'],
-          description:
-            'Action to perform: search for contacts, create new contact, get contact details, or list all contacts',
-        },
-        query: {
-          type: 'string',
-          description:
-            'Search query for name, phone, email, or other contact fields (required for search and get_details actions)',
-        },
-        contact_data: {
-          type: 'object',
-          description: 'Contact data for creating new contacts (required for create action)',
-          properties: {
-            first_name: { type: 'string', description: 'First name' },
-            last_name: { type: 'string', description: 'Last name' },
-            phone: { type: 'string', description: 'Phone number' },
-            email: { type: 'string', description: 'Email address' },
-            company: { type: 'string', description: 'Company name' },
-            notes: { type: 'string', description: 'Additional notes' },
-          },
-        },
-        limit: {
-          type: 'number',
-          description: 'Maximum number of results to return (default: 10)',
-          default: 10,
-          minimum: 1,
-          maximum: 100,
-        },
-      },
-      required: ['action'],
-    };
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

@@ -34,36 +34,6 @@ export class CloseTerminalSessionTool extends BaseTerminalProfileBuilderTool {
     return 'terminal-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        sessionId: {
-          type: 'string',
-          description: 'Session ID to close',
-        },
-        windowId: {
-          type: 'string',
-          description: 'Window ID to close (alternative to sessionId)',
-        },
-      },
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean' },
-        sessionId: { type: 'string' },
-        windowId: { type: 'string' },
-      },
-      required: ['success'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

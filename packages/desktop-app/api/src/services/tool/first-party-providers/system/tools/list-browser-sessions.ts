@@ -35,54 +35,6 @@ export class ListBrowserSessionsTool extends BaseBrowserProfileBuilderTool {
     return 'browser-profile-builder';
   }
 
-  get inputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        profileId: {
-          type: 'string',
-          description: 'Optional profile ID to filter sessions by',
-        },
-        agentId: {
-          type: 'string',
-          description: 'Optional agent ID to filter sessions by',
-        },
-      },
-    };
-    return schema;
-  }
-
-  get outputSchema() {
-    const schema: ExtendedJSONSchema = {
-      type: 'object',
-      properties: {
-        sessions: {
-          type: 'array',
-          description: 'Array of active browser sessions',
-          items: {
-            type: 'object',
-            properties: {
-              sessionId: { type: 'string', description: 'Unique session identifier' },
-              profileId: { type: 'string', description: 'Browser profile ID' },
-              windowId: { type: 'string', description: 'Browser window identifier' },
-              agentId: { type: 'string', description: 'Agent that owns this session' },
-              url: { type: 'string', description: 'Current URL' },
-              title: { type: 'string', description: 'Current page title' },
-              createdAt: { type: 'string', description: 'When session was created' },
-              runtime: { type: 'string', description: 'Browser runtime (chrome, safari, etc.)' },
-            },
-          },
-        },
-        total: {
-          type: 'integer',
-          description: 'Total number of sessions',
-        },
-      },
-      required: ['sessions', 'total'],
-    };
-    return schema;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

@@ -44,49 +44,6 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
     return false;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        appId: {
-          type: 'string',
-          description: 'Bundle ID of the target application (e.g., "org.freecad.FreeCAD").',
-        },
-        windowId: {
-          type: 'number',
-          description: 'Window ID to move/resize.',
-        },
-        x: {
-          type: 'number',
-          description:
-            'New X position of the window top-left corner in screen coordinates. Omit to keep current X position.',
-        },
-        y: {
-          type: 'number',
-          description:
-            'New Y position of the window top-left corner in screen coordinates. Omit to keep current Y position.',
-        },
-        width: {
-          type: 'number',
-          description: 'New window width in pixels. Omit to keep current width.',
-          minimum: 100,
-        },
-        height: {
-          type: 'number',
-          description: 'New window height in pixels. Omit to keep current height.',
-          minimum: 100,
-        },
-        ensureVisible: {
-          type: 'boolean',
-          description:
-            'If true, automatically adjusts position to ensure the window is fully visible on screen (default: true).',
-          default: true,
-        },
-      },
-      required: ['appId', 'windowId'],
-    };
-  }
-
   validateArgs(args: any): void {
     if (!args.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');

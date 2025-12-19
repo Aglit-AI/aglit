@@ -38,11 +38,16 @@ export abstract class BaseTool {
     };
   }
 
-  // Optional getters with default implementations
+  /**
+   * Output schema for this tool.
+   *
+   * Defaults to the generated schema in `@aglit-ai/types` when available.
+   */
   get outputSchema(): ExtendedJSONSchema | undefined {
     return (getToolSchema(this.id)?.outputSchema as ExtendedJSONSchema | null) ?? undefined;
   }
 
+  // Optional getters with default implementations
   /**
    * Tool name defaults to the unique id. Subclasses can override as needed.
    */

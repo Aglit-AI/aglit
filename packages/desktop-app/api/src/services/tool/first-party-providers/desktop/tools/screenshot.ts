@@ -42,41 +42,6 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
     return true;
   }
 
-  get inputSchema() {
-    return {
-      type: 'object' as const,
-      properties: {
-        appId: {
-          type: 'string',
-          description:
-            'Bundle identifier of the application to capture (for example "org.blenderfoundation.blender").',
-        },
-        reason: {
-          type: 'string',
-          description:
-            'Brief explanation of why you are taking this screenshot (e.g. "checking current form state", "verifying button clicked").',
-        },
-        format: {
-          type: 'string',
-          enum: ['png', 'jpg'],
-          description: 'Image format for the screenshot (default: png).',
-          default: 'png',
-        },
-        filename: {
-          type: 'string',
-          description:
-            'Optional custom filename without extension. A timestamped name is used when omitted.',
-        },
-        windowId: {
-          type: 'number',
-          description:
-            'Window ID to capture. Use the App View tool to enumerate available windows.',
-        },
-      },
-      required: ['appId', 'windowId'],
-    };
-  }
-
   public override validateArgs(args: any): void {
     super.validateArgs(args);
     if (!args?.appId || typeof args.appId !== 'string') {
