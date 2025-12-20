@@ -23,7 +23,10 @@ import {
 } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
-import { APP_SCHEME } from '../../../../config/app-scheme';
+import {
+  isAnySessionAssetUri,
+  stripAnySessionAssetScheme,
+} from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
@@ -1025,18 +1028,26 @@ export class SystemToolsProvider {
                 // 2. /session-assets/{agentId}/{sessionId}/... (HTTP URL format)
                 // We need to extract the local file path from either format
 
-                // Try session asset URI format first (most common for live stream frames)
-                // Dynamically match the scheme (aglit-ai or aglit-ai-dev)
-                const schemeRegex = new RegExp(
-                  `^${APP_SCHEME.replace(/-/g, '\\-')}:\\/\\/session\\/agents\\/([^/]+)\\/sessions\\/([^/]+)\\/(.+)$`
-                );
-                const aglitMatch = frame.path.match(schemeRegex);
-                // Fallback to /session-assets/ URL format
-                const sessionAssetsMatch = frame.path.match(
-                  /^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/
-                );
+                let pathMatch: RegExpMatchArray | null = null;
 
-                const pathMatch = aglitMatch || sessionAssetsMatch;
+                // Try session asset URI format first (handles both aglit-ai:// and aglit-ai-dev://)
+                if (isAnySessionAssetUri(frame.path)) {
+                  const withoutScheme = stripAnySessionAssetScheme(frame.path);
+                  if (withoutScheme) {
+                    // Expected format after stripping: agents/{agentId}/sessions/{sessionId}/{...rest}
+                    const uriMatch = withoutScheme.match(
+                      /^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/
+                    );
+                    if (uriMatch) {
+                      pathMatch = uriMatch;
+                    }
+                  }
+                }
+
+                // Fallback to /session-assets/ URL format
+                if (!pathMatch) {
+                  pathMatch = frame.path.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+                }
                 if (pathMatch) {
                   const [, agentId, sessionId, restOfPath] = pathMatch;
                   proofImagePath = path.join(

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
 
 import 'highlight.js/styles/github-dark.css';
@@ -13,7 +13,10 @@ import remarkFootnotes from 'remark-footnotes';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 
-import { SESSION_ASSET_SCHEME } from '../utils/sessionAssetUtils';
+import {
+  isAnySessionAssetUri,
+  stripAnySessionAssetScheme,
+} from '../utils/sessionAssetUtils';
 import { Dialog } from './Dialog';
 import { cn } from './layouts/typography';
 import { SecureImage } from './shared/SecureMedia';
@@ -28,6 +31,22 @@ interface MarkdownRendererProps {
 const listClassName = 'list-disc pl-5 space-y-1';
 const orderedListClassName = 'list-decimal pl-5 space-y-1';
 const MARKDOWN_MIME_PATTERN = /markdown|commonmark|gfm|mkd|mkdown|mdown|text\/md/i;
+
+/**
+ * Preprocess markdown content to convert bare session asset URIs to markdown image syntax.
+ * Converts: aglit-ai://session/... or aglit-ai-dev://session/...
+ * To: ![](aglit-ai://session/...)
+ *
+ * This allows the markdown parser to recognize them as images.
+ */
+const preprocessSessionAssetUris = (content: string): string => {
+  // Match bare session asset URIs that aren't already in markdown image syntax
+  // Negative lookbehind (?<!...) to avoid matching URIs already in ![](...)
+  // Matches: aglit-ai://session/... or aglit-ai-dev://session/...
+  const sessionUriPattern = /(?<!\]\()aglit-ai(?:-dev)?:\/\/session\/[^\s)>\]]+/g;
+
+  return content.replace(sessionUriPattern, match => `![](${match})`);
+};
 
 // Initialize mermaid with dark theme
 mermaid.initialize({
@@ -304,14 +323,18 @@ const extractNodeText = (node: any): string => {
  *
  * Format: {scheme}://session/agents/{agentId}/sessions/{sessionId}/{path}
  * Output: /session-assets/{agentId}/{sessionId}/{path}
+ *
+ * Handles both aglit-ai:// and aglit-ai-dev:// schemes.
  */
 const resolveImageSrc = (src: string | undefined): string | undefined => {
   if (!src || src.trim() === '') return undefined;
 
-  // Handle session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
+  // Handle session asset URI scheme (handles both aglit-ai://session/ and aglit-ai-dev://session/)
   // Format: {scheme}://session/agents/{agentId}/sessions/{sessionId}/{path}
-  if (src.startsWith(SESSION_ASSET_SCHEME)) {
-    const withoutScheme = src.slice(SESSION_ASSET_SCHEME.length);
+  if (isAnySessionAssetUri(src)) {
+    const withoutScheme = stripAnySessionAssetScheme(src);
+    if (!withoutScheme) return src;
+
     const parts = withoutScheme.split('/').filter(Boolean);
 
     // Expected: agents/{agentId}/sessions/{sessionId}/{...rest}
@@ -478,6 +501,9 @@ const MarkdownRendererInner = ({
   components,
   enableBreaks = false,
 }: MarkdownRendererProps) => {
+  // Preprocess content to convert bare session asset URIs to markdown image syntax
+  const processedContent = useMemo(() => preprocessSessionAssetUris(content), [content]);
+
   const mergedComponents = useMemo<Components>(
     () => ({
       ...baseComponents,
@@ -503,14 +529,36 @@ const MarkdownRendererInner = ({
     return [rehypeKatex, rehypeHighlight, rehypeSlug];
   }, []);
 
+  // Custom URL transform that allows aglit-ai:// and aglit-ai-dev:// schemes
+  // ReactMarkdown v9+ strips unknown protocols by default
+  const urlTransform = useCallback((url: string): string => {
+    // Allow our custom session asset schemes
+    if (url.startsWith('aglit-ai://') || url.startsWith('aglit-ai-dev://')) {
+      return url;
+    }
+    // Allow standard web protocols
+    if (
+      url.startsWith('http://') ||
+      url.startsWith('https://') ||
+      url.startsWith('mailto:') ||
+      url.startsWith('/') ||
+      url.startsWith('#')
+    ) {
+      return url;
+    }
+    // Block other protocols for security
+    return '';
+  }, []);
+
   return (
     <div className={cn('markdown-content', className)}>
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
         components={mergedComponents}
+        urlTransform={urlTransform}
       >
-        {content}
+        {processedContent}
       </ReactMarkdown>
     </div>
   );

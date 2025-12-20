@@ -4,9 +4,9 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 
 import {
-  isSessionAssetUri,
+  isAnySessionAssetUri,
   SESSION_ASSET_SCHEME,
-  stripSessionAssetScheme,
+  stripAnySessionAssetScheme,
 } from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
 import { FileStorageManager } from '../../../core/file-storage-manager';
@@ -102,8 +102,8 @@ export function normalizeInputPath(filePath: string): string {
     return '';
   }
 
-  // Handle session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
-  if (isSessionAssetUri(candidate)) {
+  // Handle session asset URI scheme (both aglit-ai://session/ and aglit-ai-dev://session/)
+  if (isAnySessionAssetUri(candidate)) {
     return resolveSessionUri(candidate);
   }
 
@@ -157,11 +157,14 @@ export function normalizeInputPath(filePath: string): string {
 }
 
 function resolveSessionUri(uri: string): string {
-  // Handle session asset URI scheme only (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
-  if (!isSessionAssetUri(uri)) {
+  // Handle session asset URI scheme (both aglit-ai://session/ and aglit-ai-dev://session/)
+  if (!isAnySessionAssetUri(uri)) {
     throw new Error(`Invalid session URI: ${uri}. Expected scheme: ${SESSION_ASSET_SCHEME}`);
   }
-  const uriWithoutScheme = stripSessionAssetScheme(uri);
+  const uriWithoutScheme = stripAnySessionAssetScheme(uri);
+  if (!uriWithoutScheme) {
+    throw new Error(`Invalid session URI: ${uri}`);
+  }
   const segments = uriWithoutScheme
     .split('/')
     .filter(Boolean)

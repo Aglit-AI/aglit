@@ -1,6 +1,9 @@
 import { CallToolResult } from '@aglit-ai/types';
 
-import { isSessionAssetUri, stripSessionAssetScheme } from '../../../../config/app-scheme';
+import {
+  isAnySessionAssetUri,
+  stripAnySessionAssetScheme,
+} from '../../../../config/app-scheme';
 import { BaseTool } from '../base-tool';
 import { DesktopTool } from './types';
 import { ERROR_MESSAGES } from './constants';
@@ -1202,12 +1205,12 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       return undefined;
     }
 
-    // Only handle session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
-    if (!isSessionAssetUri(uri)) {
+    // Handle both aglit-ai://session/ and aglit-ai-dev://session/ schemes
+    if (!isAnySessionAssetUri(uri)) {
       return undefined;
     }
 
-    const relativePath = stripSessionAssetScheme(uri);
+    const relativePath = stripAnySessionAssetScheme(uri);
     if (!relativePath) {
       return undefined;
     }
