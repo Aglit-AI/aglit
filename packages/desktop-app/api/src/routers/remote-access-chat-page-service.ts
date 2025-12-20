@@ -353,11 +353,13 @@ export async function renderChatPage({
   }
 
   // Safely serialize JSON for injection into a <script> tag
-  // Escapes characters that could break JavaScript or enable XSS
+  // Escapes match serialize-javascript library + Vite template literal prevention
+  // https://github.com/yahoo/serialize-javascript
   const safeJsonForScript = (obj: unknown): string =>
     JSON.stringify(obj)
       .replace(/</g, '\\u003c') // Prevent </script> injection
       .replace(/>/g, '\\u003e') // Prevent HTML injection
+      .replace(/\//g, '\\u002f') // Defense-in-depth for </script>
       .replace(/\u2028/g, '\\u2028') // Line separator (valid JSON, invalid JS)
       .replace(/\u2029/g, '\\u2029') // Paragraph separator (valid JSON, invalid JS)
       .replace(/`/g, '\\u0060') // Prevent template literal interpretation

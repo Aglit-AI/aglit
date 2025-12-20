@@ -1021,6 +1021,7 @@ const hasMarkdown = (content: string): boolean => {
     /\[([^\]]+)\]\(([^)]+)\)/, // Links
     /!\[([^\]]*)\]\(([^)]+)\)/, // Images
     /^>\s/m, // Blockquotes
+    /aglit-ai(?:-dev)?:\/\/session\//, // Session asset URIs (both prod and dev schemes)
   ];
 
   return markdownPatterns.some(pattern => pattern.test(content));

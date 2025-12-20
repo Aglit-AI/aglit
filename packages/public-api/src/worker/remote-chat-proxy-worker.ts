@@ -843,11 +843,13 @@ const tryServeScopedAssetRequest = async (
 };
 
 // Safely serialize JSON for injection into a <script> tag
-// Escapes characters that could break JavaScript or enable XSS
+// Note: Can't use serialize-javascript in Cloudflare Workers (uses crypto.getRandomValues in global scope)
+// Escapes match serialize-javascript library: https://github.com/yahoo/serialize-javascript
 const safeJson = (value: unknown): string =>
   JSON.stringify(value ?? null)
     .replace(/</g, '\\u003c') // Prevent </script> injection
     .replace(/>/g, '\\u003e') // Prevent HTML injection
+    .replace(/\//g, '\\u002f') // Defense-in-depth for </script>
     .replace(/\u2028/g, '\\u2028') // Line separator (valid JSON, invalid JS)
     .replace(/\u2029/g, '\\u2029') // Paragraph separator (valid JSON, invalid JS)
     .replace(/`/g, '\\u0060') // Prevent template literal interpretation

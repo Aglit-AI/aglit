@@ -23,7 +23,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import { APP_SCHEME } from './config/app-scheme.js';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-scheme.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware.js';
 import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
@@ -219,13 +219,20 @@ const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
     return null;
   }
 
-  // Build regex pattern for the session asset scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
-  const schemePattern = new RegExp(`^${APP_SCHEME.replace(/-/g, '\\-')}:\\/\\/session\\/`, 'i');
-  const normalize = (value: string) =>
-    value
-      .replace(schemePattern, '') // {scheme}://session/... scheme
+  // Normalize function strips session asset scheme and other prefixes
+  const normalize = (value: string) => {
+    let working = value;
+    // Handle session asset URI scheme (both aglit-ai:// and aglit-ai-dev://)
+    if (isAnySessionAssetUri(working)) {
+      const stripped = stripAnySessionAssetScheme(working);
+      if (stripped !== undefined) {
+        working = stripped;
+      }
+    }
+    return working
       .replace(/^https?:\/\/[^/]+/i, '')
       .replace(/^\/?~\/\.aglit-ai\/?/i, '');
+  };
 
   const tryExtract = (value: string): string | null => {
     const segments = value.split(/[\\/]/).filter(Boolean);

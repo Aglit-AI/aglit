@@ -20,6 +20,33 @@ import { API_CONFIG, ensureRemoteAgentContext, getApiUrl } from '../config/api';
 export const APP_SCHEME = import.meta.env.VITE_APP_SCHEME || 'aglit-ai';
 export const SESSION_ASSET_SCHEME = `${APP_SCHEME}://session/`;
 
+// Both possible session asset schemes (for parsing URIs that may have been created in different environments)
+const SESSION_ASSET_SCHEME_PROD = 'aglit-ai://session/';
+const SESSION_ASSET_SCHEME_DEV = 'aglit-ai-dev://session/';
+
+/**
+ * Check if a URI is a session asset URI (either prod or dev scheme).
+ * This is more permissive than checking against SESSION_ASSET_SCHEME,
+ * allowing us to parse URIs created in any environment.
+ */
+export const isAnySessionAssetUri = (uri: string): boolean => {
+  return uri.startsWith(SESSION_ASSET_SCHEME_PROD) || uri.startsWith(SESSION_ASSET_SCHEME_DEV);
+};
+
+/**
+ * Strip either session asset scheme from a URI.
+ * Returns undefined if the URI doesn't start with a known scheme.
+ */
+export const stripAnySessionAssetScheme = (uri: string): string | undefined => {
+  if (uri.startsWith(SESSION_ASSET_SCHEME_PROD)) {
+    return uri.slice(SESSION_ASSET_SCHEME_PROD.length);
+  }
+  if (uri.startsWith(SESSION_ASSET_SCHEME_DEV)) {
+    return uri.slice(SESSION_ASSET_SCHEME_DEV.length);
+  }
+  return undefined;
+};
+
 const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `/${value}`);
 
 const getRemoteChatMode = (): 'public' | 'user' | null => {
@@ -47,13 +74,15 @@ const getRemoteChatAssetPrefix = (): string => {
  * Parse session asset URI and convert to /session-assets/ path.
  * Format: {scheme}://session/agents/{agentId}/sessions/{sessionId}/{path}
  * Output: /session-assets/{agentId}/{sessionId}/{path}
+ *
+ * Handles both aglit-ai:// and aglit-ai-dev:// schemes.
  */
 const parseSessionAssetUri = (uri: string): string | undefined => {
-  if (!uri.startsWith(SESSION_ASSET_SCHEME)) {
+  const relative = stripAnySessionAssetScheme(uri);
+  if (relative === undefined) {
     return undefined;
   }
 
-  const relative = uri.slice(SESSION_ASSET_SCHEME.length);
   const segments = relative.split('/').filter(Boolean);
 
   // Expected: agents/{agentId}/sessions/{sessionId}/{...rest}
@@ -103,8 +132,8 @@ const normalizeCandidate = (candidate: string): string => {
     return candidate;
   }
 
-  // Parse session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
-  if (candidate.startsWith(SESSION_ASSET_SCHEME)) {
+  // Parse session asset URI scheme (handles both aglit-ai://session/ and aglit-ai-dev://session/)
+  if (isAnySessionAssetUri(candidate)) {
     const parsed = parseSessionAssetUri(candidate);
     return parsed ?? candidate;
   }

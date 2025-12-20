@@ -51,6 +51,8 @@ Format: ${SESSION_ASSET_SCHEME}agents/{agentId}/sessions/{sessionId}/{path}
 Example markdown image:
   ![My Image](${SESSION_ASSET_SCHEME}agents/root-agent/sessions/abc-123/artifacts/output.png)
 
+IMPORTANT: Avoid including giant base64 images in your response or tool calls if you can avoid it. Prefer URLs as the markdown can render it fine.
+
 IMPORTANT: To display an image in markdown, you MUST first copy it to the session folder using the file tools.
 Files outside the session directory cannot be rendered in the chat UI.
 Use \`p1_file_copy\` to copy files into the session folder, then reference them with the ${SESSION_ASSET_SCHEME} scheme.

@@ -15,9 +15,9 @@ import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 
 import {
-  isSessionAssetUri,
+  isAnySessionAssetUri,
   SESSION_ASSET_SCHEME,
-  stripSessionAssetScheme,
+  stripAnySessionAssetScheme,
 } from '../../../../config/app-scheme';
 import { BoundingBox, ImageAnnotator } from '../../../../utils/image-annotator';
 import { FileStorageManager } from '../../../core/file-storage-manager';
@@ -102,9 +102,12 @@ export class AssetProvider {
 
     const stripPrefix = (value: string): string => {
       let working = value;
-      // Handle session asset URI scheme (e.g., aglit-ai://session/ or aglit-ai-dev://session/)
-      if (isSessionAssetUri(working)) {
-        working = stripSessionAssetScheme(working);
+      // Handle session asset URI scheme (both aglit-ai://session/ and aglit-ai-dev://session/)
+      if (isAnySessionAssetUri(working)) {
+        const stripped = stripAnySessionAssetScheme(working);
+        if (stripped !== undefined) {
+          working = stripped;
+        }
       }
       if (working.startsWith('/')) {
         working = working.replace(/^\/+/, '');
