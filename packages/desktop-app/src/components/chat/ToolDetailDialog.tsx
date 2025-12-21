@@ -146,7 +146,7 @@ function ToolDetailDialogComponent({
   // Get tool info - rely on displayName from the execution or approval
   const toolName = execution?.toolName || pendingApproval?.tool?.name || 'Tool';
   const toolDisplayName = execution?.displayName || pendingApproval?.tool?.displayName || toolName;
-  const headerTitle = toolReason || (isApprovalMode ? 'Tool Approval Required' : toolDisplayName);
+  const isSystemTool = toolName.startsWith('p1_system_');
 
   // Extract before/after frames from execution metadata
   // beforeFrame: state before tool executed (for Request tab)
@@ -208,12 +208,15 @@ function ToolDetailDialogComponent({
   }, [execution, pendingApproval]);
 
   // Check if stream preview is available
-  const hasStreamPreview = Boolean(
-    streamPreview?.frameSrc ||
-    streamPreview?.streamId ||
-    beforeFrame?.path ||
-    afterFrame?.path
-  );
+  const allowStreamPreview = !(isApprovalMode && isSystemTool);
+  const hasStreamPreview =
+    allowStreamPreview &&
+    Boolean(
+      streamPreview?.frameSrc ||
+        streamPreview?.streamId ||
+        beforeFrame?.path ||
+        afterFrame?.path
+    );
 
   // Get frame source for Request tab (before frame) - fallback to stream preview
   const beforeFrameSrc = useMemo(() => {
@@ -300,6 +303,12 @@ function ToolDetailDialogComponent({
     }
   }, [formattedTabsReady.response, activeTab, viewMode, showFormattedRequest, execution]);
 
+  useEffect(() => {
+    if (!allowStreamPreview && viewMode === 'stream') {
+      setViewMode('formatted');
+    }
+  }, [allowStreamPreview, viewMode]);
+
   // Tab button component
   const TabButton = ({ tab, label }: { tab: TabType; label: string }) => (
     <button
@@ -326,8 +335,12 @@ function ToolDetailDialogComponent({
             onClick={() => setShowSettings(!showSettings)}
             className="text-left w-full"
           >
-            <h2 className="text-base font-semibold text-slate-100 leading-snug hover:text-white transition-colors cursor-pointer line-clamp-3">
-              {headerTitle}
+            <h2 className="text-base font-semibold text-slate-100 leading-snug hover:text-white transition-colors cursor-pointer line-clamp-3 flex flex-wrap items-baseline gap-3">
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-700/80 text-slate-200 border border-slate-600/50 shrink-0">
+                {toolDisplayName}
+              </span>
+              {toolReason && <span className="text-slate-300 font-normal">{toolReason}</span>}
+              {!toolReason && isApprovalMode && <span className="text-slate-300 font-normal">Approval Required</span>}
             </h2>
           </button>
         {/* Settings Popover - shown when title is clicked */}

@@ -399,9 +399,16 @@ function setupMCPHandlers(server: Server) {
       process.stderr.write(`📡 [MCP Stdio] Fetching tool metadata from: ${toolsUrl}\n`);
       const toolsFetchStart = Date.now();
       const allToolsResponse = await makeHttpRequest(toolsUrl);
-      const allTools = allToolsResponse.tools || [];
+      const standardTools = allToolsResponse.tools || [];
+      // Custom tools are returned separately - merge them into the lookup array
+      const customTools = (allToolsResponse.customTools || []).map((ct: any) => ({
+        ...ct.tool,
+        id: ct.id || ct.tool?.id,
+        name: ct.tool?.name || ct.id,
+      }));
+      const allTools = [...standardTools, ...customTools];
       process.stderr.write(`⏱️  [MCP Stdio] Tools registry fetch took ${Date.now() - toolsFetchStart}ms\n`);
-      process.stderr.write(`✅ [MCP Stdio] Tools registry has ${allTools.length} tools\n`);
+      process.stderr.write(`✅ [MCP Stdio] Tools registry has ${standardTools.length} standard + ${customTools.length} custom = ${allTools.length} total tools\n`);
 
       const tools = toolIds.map((stableId: string, index: number) => {
         const context = toolContexts[stableId] || {};

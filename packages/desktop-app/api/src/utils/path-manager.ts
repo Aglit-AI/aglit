@@ -246,6 +246,11 @@ export class PathManager {
     const installPath = this.getAppInstallationPath();
     if (installPath) {
       candidates.add(path.resolve(installPath));
+      // In dev mode, also check packages/desktop-app under workspace root
+      const desktopAppPath = path.join(installPath, 'packages', 'desktop-app');
+      if (fs.existsSync(desktopAppPath)) {
+        candidates.add(path.resolve(desktopAppPath));
+      }
     }
     candidates.add(path.resolve(process.cwd()));
     if (process.resourcesPath) {
@@ -537,5 +542,43 @@ export class PathManager {
   static getScreenCaptureHelperCandidates(): string[] {
     // Single path, no fallbacks
     return [this.getScreenCaptureHelperPath()];
+  }
+
+  static getCameraCaptureHelperPath(): string {
+    if (this.isDevMode()) {
+      // Dev: use locally built helper from native source
+      const workspaceRoot = this.findWorkspaceRoot();
+      if (!workspaceRoot) {
+        throw new Error('Cannot find workspace root for dev camera-capture-helper');
+      }
+      return path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'native',
+        'camera-capture-helper',
+        '.build',
+        'debug',
+        'camera-capture-helper'
+      );
+    }
+
+    // Prod: use bundled helper from app resources
+    if (!process.resourcesPath) {
+      throw new Error('process.resourcesPath not available for prod camera-capture-helper');
+    }
+    return path.join(
+      process.resourcesPath,
+      'app.asar.unpacked',
+      'dist-electron',
+      'desktop-app',
+      'bin',
+      'camera-capture-helper'
+    );
+  }
+
+  static getCameraCaptureHelperCandidates(): string[] {
+    // Single path, no fallbacks
+    return [this.getCameraCaptureHelperPath()];
   }
 }

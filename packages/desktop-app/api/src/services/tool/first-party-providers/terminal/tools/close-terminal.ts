@@ -10,15 +10,16 @@ import {
     buildWorkingDirectoryMetadata,
     extractReasonFromArgs,
     formatWorkingDirectoryForDisplay,
+    TERMINAL_SESSION_TOOL_ID,
 } from './terminal-tool-utils';
 
 export class CloseTerminalTool {
   get name(): string {
-    return 'p1_terminal_close_terminal';
+    return TERMINAL_SESSION_TOOL_ID;
   }
 
   get id(): string {
-    return 'p1_terminal_close_terminal';
+    return TERMINAL_SESSION_TOOL_ID;
   }
 
   get autoExecute(): boolean {
@@ -68,12 +69,15 @@ export class CloseTerminalTool {
             ],
             isError: false,
             _meta: {
-              action: 'close_terminal',
-              toolName: 'close_terminal',
+              action: 'close',
+              toolName: 'terminal_session',
               sessionId: targetSessionId,
+              toolId: TERMINAL_SESSION_TOOL_ID,
             },
           };
-          applyTerminalReasonMetadata(sessionResult, reason, 'close_terminal');
+          applyTerminalReasonMetadata(sessionResult, reason, 'close', {
+            toolId: TERMINAL_SESSION_TOOL_ID,
+          });
           await annotateTerminalToolResult({
             agentId: context?.agentId ?? args?.agentId,
             sessionId: targetSessionId,
@@ -116,18 +120,21 @@ export class CloseTerminalTool {
           content: [
             {
               type: 'text',
-              text: 'No active terminal found. Call `open_terminal` first or pass the terminal id explicitly.',
+              text: 'No active terminal found. Call `p1_terminal_session` with `{"action":"open"}` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
           _meta: {
             reason,
             toolReason: reason,
-            action: 'close_terminal',
-            toolName: 'close_terminal',
+            action: 'close',
+            toolName: 'terminal_session',
+            toolId: TERMINAL_SESSION_TOOL_ID,
           },
         };
-        applyTerminalReasonMetadata(missingResult, reason, 'close_terminal');
+        applyTerminalReasonMetadata(missingResult, reason, 'close', {
+          toolId: TERMINAL_SESSION_TOOL_ID,
+        });
         return missingResult;
       }
 
@@ -154,16 +161,19 @@ No action needed - the session is already unavailable.`,
             },
           ],
           isError: false,
-          _meta: {
-            sessionId,
-            windowId: resolvedTerminalId,
-            alreadyClosed: true,
-            action: 'close_terminal',
-            reason,
-            toolReason: reason,
-          },
-        };
-        applyTerminalReasonMetadata(alreadyClosedResult, reason, 'close_terminal');
+        _meta: {
+          sessionId,
+          windowId: resolvedTerminalId,
+          alreadyClosed: true,
+          action: 'close',
+          reason,
+          toolReason: reason,
+          toolId: TERMINAL_SESSION_TOOL_ID,
+        },
+      };
+        applyTerminalReasonMetadata(alreadyClosedResult, reason, 'close', {
+          toolId: TERMINAL_SESSION_TOOL_ID,
+        });
         return alreadyClosedResult;
       }
 
@@ -199,7 +209,7 @@ No action needed - the session is already unavailable.`,
 
 The terminal session has been successfully closed and all resources have been cleaned up. Session data has been preserved for future analysis.
 
-To start a new terminal session, use \`open_terminal\`.`,
+To start a new terminal session, use \`p1_terminal_session\` with \`{"action":"open"}\`.`,
           },
         ],
         isError: false,
@@ -209,14 +219,17 @@ To start a new terminal session, use \`open_terminal\`.`,
           sessionClosed: true,
           sessionInfo,
           timestamp: new Date().toISOString(),
-          action: 'close_terminal',
+          action: 'close',
           reason,
           toolReason: reason,
+          toolId: TERMINAL_SESSION_TOOL_ID,
           ...buildWorkingDirectoryMetadata(sessionInfo.workingDirectory),
         },
       };
 
-      applyTerminalReasonMetadata(baseResult, reason, 'close_terminal');
+      applyTerminalReasonMetadata(baseResult, reason, 'close', {
+        toolId: TERMINAL_SESSION_TOOL_ID,
+      });
 
       const augmentedResult = augmentResultWithTerminalHistory(
         baseResult,
@@ -256,7 +269,7 @@ ${error.message}
 
 **What to do:**
 - Wait for the running commands to complete
-- Use \`view_terminal\` to check the status
+- Use \`p1_terminal_session\` with \`{"action":"list"}\` to check the status
 - Try closing again after operations finish
 
 Attempting to close while operations are running could cause data loss or incomplete command execution.`
@@ -277,17 +290,20 @@ The session may still be removed from active sessions despite the error.`,
         isError: true,
         _meta: {
           error: error.message,
-          toolName: 'close_terminal',
+          toolName: 'terminal_session',
           sessionId,
           windowId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default',
           pendingOperationsError: isPendingOperationsError,
-          action: 'close_terminal',
+          action: 'close',
           reason,
           toolReason: reason,
+          toolId: TERMINAL_SESSION_TOOL_ID,
         },
       };
 
-      applyTerminalReasonMetadata(errorResult, reason, 'close_terminal');
+      applyTerminalReasonMetadata(errorResult, reason, 'close', {
+        toolId: TERMINAL_SESSION_TOOL_ID,
+      });
       return errorResult;
     }
   }

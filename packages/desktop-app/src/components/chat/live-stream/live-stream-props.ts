@@ -32,6 +32,7 @@ export type LiveStreamInteractionMode = 'replay' | 'interact';
  */
 export const STREAM_MODE_CAPABILITIES: Record<string, boolean> = {
   terminal: true,
+  chat: false,
   browser: true,
   desktop: true,
   file: false, // File streams don't support interaction

@@ -37,6 +37,8 @@ import { TerminalService } from '../services/core/terminal/terminal-automation-s
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { BrowserProfileService } from '../services/profile/browser-profile-service';
+import { TerminalProfileService } from '../services/profile/terminal-profile-service';
 import { stripPastedTags } from '../utils/text-utils';
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
@@ -221,6 +223,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionTodoService = container.resolve(SessionTodoService);
   const systemSettingsService = container.resolve(SystemSettingsService);
+  const browserProfileService = container.resolve(BrowserProfileService);
+  const terminalProfileService = container.resolve(TerminalProfileService);
 
   const { handler: executeInvocationHandler, processQueuedMessages } = createProviderRequestHandler(
     {
@@ -238,6 +242,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       liveStreamEventStore,
       sessionTodoService,
       systemSettingsService,
+      browserProfileService,
+      terminalProfileService,
     }
   );
 
@@ -1258,7 +1264,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       // Keep-alive mechanism to prevent Cloudflare 100-second timeout (30s interval)
       let clientDisconnected = false;
-      const keepAliveInterval = setInterval(() => {
+      const keepAliveInterval: ReturnType<typeof setInterval> = setInterval(() => {
         if (res.writableEnded) return clearInterval(keepAliveInterval);
         if (!safeWrite(': keep-alive\n\n')) {
           clearInterval(keepAliveInterval);

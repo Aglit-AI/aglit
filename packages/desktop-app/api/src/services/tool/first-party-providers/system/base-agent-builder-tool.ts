@@ -16,7 +16,7 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
   /**
    * Agent builder tools must explicitly opt into auto-execution
    */
-  get autoExecute(): boolean {
+  get autoExecute(): boolean | string[] {
     return false;
   }
 
@@ -31,6 +31,7 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
   protected agentManagementService?: any;
   protected userToolsService?: any;
   protected feedbackService?: any;
+  protected evaluationService?: any;
   protected sessionsService?: ChatHistoryService;
 
   /**
@@ -40,14 +41,14 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
     toolsProviderService?: ToolsProviderService,
     agentManagementService?: any,
     userToolsService?: any,
-    feedbackService?: any,
+    evaluationService?: any,
     sessionsService?: ChatHistoryService
   ): void {
     this.toolsProviderService = toolsProviderService;
     this.toolRegistry = toolsProviderService;
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
-    this.feedbackService = feedbackService;
+    this.evaluationService = evaluationService;
     this.sessionsService = sessionsService;
   }
 

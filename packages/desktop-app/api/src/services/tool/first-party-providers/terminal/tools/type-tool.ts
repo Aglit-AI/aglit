@@ -19,7 +19,7 @@ import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
 } from '../terminal-history-service';
-import { extractReasonFromArgs } from './terminal-tool-utils';
+import { extractReasonFromArgs, TERMINAL_SESSION_TOOL_ID } from './terminal-tool-utils';
 
 /**
  * Extended context that includes OSA terminal provider
@@ -39,11 +39,11 @@ export class TypeTool {
   constructor(_desktopService?: DesktopService) {}
 
   get name(): string {
-    return 'p1_terminal_type';
+    return TERMINAL_SESSION_TOOL_ID;
   }
 
   get id(): string {
-    return 'p1_terminal_type';
+    return TERMINAL_SESSION_TOOL_ID;
   }
 
   get autoExecute(): boolean {
@@ -182,7 +182,7 @@ export class TypeTool {
           outputSection = `\n\n**Command Output**\n\`\`\`\n${normalizedOutput}\n\`\`\``;
         } else {
           outputSection =
-            '\n\n_No output captured yet—check the terminal live stream or run `p1_terminal_view_terminal` for the latest buffer._';
+            '\n\n_No output captured yet—check the terminal live stream or run `p1_terminal_session` with `{"action":"list"}` for the latest buffer._';
         }
       }
 
@@ -200,7 +200,7 @@ Input: \`${rawText}\`
 Reason: ${reason}
 Duration: ${sendResult.duration}ms${outputSection}${processStatusSection}
 
-Live output continues in the terminal stream. Use \`view_terminal\` if you need the latest buffer.`;
+Live output continues in the terminal stream. Use \`p1_terminal_session\` with \`{"action":"list"}\` if you need the latest buffer.`;
 
       const response: CallToolResult = {
         content: [
@@ -221,6 +221,7 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
           inputLength: processedInput.length,
           reason,
           toolReason: reason,
+          toolId: TERMINAL_SESSION_TOOL_ID,
           processStatus,
           isProcessRunning,
         },
@@ -230,6 +231,7 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
         appId: 'terminal',
         windowId: resolvedTerminalId,
         processStatus,
+        toolId: TERMINAL_SESSION_TOOL_ID,
       };
 
       if (userInitiated) {
@@ -258,9 +260,12 @@ Live output continues in the terminal stream. Use \`view_terminal\` if you need 
       if (!targetMeta.action) {
         targetMeta.action = 'type';
       }
+      if (!targetMeta.toolId) {
+        targetMeta.toolId = TERMINAL_SESSION_TOOL_ID;
+      }
       augmented._meta = targetMeta;
 
-      // Add structured result for UI rendering (matches P1TerminalTypeOutput schema)
+      // Add structured result for UI rendering (matches P1TerminalSessionOutput schema)
       targetMeta.result = {
         windowId: resolvedTerminalId,
         output: normalizedOutput || undefined,
@@ -296,7 +301,7 @@ Failed to send input to the terminal.
 
 **Error:** ${error?.message ?? error}
 
-Confirm the session is active with \`view_terminal\`.`,
+Confirm the session is active with \`p1_terminal_session\` \`{"action":"list"}\`.`,
           },
         ],
         isError: true,
@@ -351,7 +356,7 @@ Confirm the session is active with \`view_terminal\`.`,
 
 Terminal \`${terminalIdOrSessionId}\` is not an active OSA terminal session.
 
-Use \`list_open_terminals\` to find available terminals, then attach with the appropriate tool.${availableText}`,
+Use \`p1_terminal_session\` \`{"action":"list"}\` to find available terminals, then attach with the appropriate tool.${availableText}`,
           },
         ],
         isError: true,
@@ -414,7 +419,7 @@ Failed to send keystrokes to ${sessionInfo.terminalApp || 'terminal'} window.
 **Input:** \`${rawText}\`
 **Reason:** ${reason}
 
-Keystrokes have been sent via AppleScript. Use \`view_terminal\` to see the terminal output.`;
+Keystrokes have been sent via AppleScript. Use \`p1_terminal_session\` \`{"action":"list"}\` to see the terminal output.`;
 
     const result: CallToolResult = {
       content: [

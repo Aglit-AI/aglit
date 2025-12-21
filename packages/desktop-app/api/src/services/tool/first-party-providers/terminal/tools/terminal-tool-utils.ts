@@ -15,6 +15,8 @@ const normalizeReason = (reason: string): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+export const TERMINAL_SESSION_TOOL_ID = 'p1_terminal_session';
+
 /**
  * Extract reason from tool args, checking both `reason` and `x_aglit_ai_tool_reason`
  */

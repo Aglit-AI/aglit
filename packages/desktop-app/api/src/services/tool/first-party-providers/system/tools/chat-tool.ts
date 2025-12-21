@@ -1,0 +1,699 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
+import { AgentConfig, CallToolResult, P1SystemChatInput, Provider } from '@aglit-ai/types';
+
+import { container } from 'tsyringe';
+import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { SessionManager } from '../../../../core/session-manager';
+import {
+  ChatOrchestratorService,
+  invokeSession,
+  setSessionAutoApproveTools,
+} from '../../../../chat/chat-orchestrator-service';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
+import { inferMimeTypeFromPath } from '../../file/file-tool-service';
+import { updateSessionAgentMode } from '../../../../chat/chat-history-service';
+import { SystemSettingsService } from '../../../../system-settings-service';
+import { PathManager } from '../../../../../utils/path-manager';
+import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
+
+/**
+ * Unified tool for chat management
+ * Actions: send_message, view
+ */
+export class ChatTool extends ChatInvocationTool {
+  constructor(
+    agentService: AgentManagementService,
+    sessionManager: SessionManager,
+    sessionOrchestrator: ChatOrchestratorService
+  ) {
+    super(agentService, sessionManager, sessionOrchestrator);
+  }
+
+  get id(): string {
+    return 'p1_system_chat';
+  }
+
+  get name(): string {
+    return 'p1_system_chat';
+  }
+
+  get displayName(): string {
+    return 'Chat';
+  }
+
+  get description(): string {
+    return 'Manage chat sessions. Send messages (creates new session if no session_id), send multiple messages in parallel, or view chat history.';
+  }
+
+  get shortDescription(): string {
+    return 'Manage chat sessions';
+  }
+
+  get categories(): string[] {
+    return ['System', 'Chat'];
+  }
+
+  get autoExecute(): string[] {
+    return ['view'];
+  }
+
+  async execute(args: P1SystemChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
+    switch (args.action) {
+      case 'send_message':
+        return this.sendMessage(args, context);
+      case 'view':
+        return this.viewChat(args, context);
+      default:
+        return this.createErrorResult(`Unknown action: ${(args as any).action}`);
+    }
+  }
+
+  /**
+   * Send a message - creates new session if no session_id, or sends follow-up if session exists
+   */
+  private async sendMessage(
+    args: P1SystemChatInput,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const message = args.message?.trim();
+    if (!message) {
+      return this.createErrorResult('message is required for send_message action.');
+    }
+
+    const agentId = this.resolveAgentId(args.agent_id, context);
+    if (!agentId) {
+      return this.createErrorResult('Agent ID is required.');
+    }
+
+    const agentConfig = await this.agentService.getAgent(agentId);
+    if (!agentConfig) {
+      return this.createErrorResult(`Agent '${agentId}' is not registered.`);
+    }
+
+    const provider =
+      (args.provider as Provider | undefined) ||
+      (agentConfig.providerSettings?.chatProvider as Provider | undefined);
+    if (!provider) {
+      return this.createErrorResult('No chat provider configured.');
+    }
+
+    const sessionId = this.resolveSessionId(args.session_id, context);
+
+    // If session_id exists, this is a follow-up; otherwise create new session
+    if (sessionId) {
+      return this.sendFollowUp(args, agentId, sessionId, agentConfig, provider, context);
+    } else {
+      return this.createChat(args, agentId, agentConfig, provider, context);
+    }
+  }
+
+  /**
+   * Create a new chat session
+   */
+  private async createChat(
+    args: P1SystemChatInput,
+    agentId: string,
+    agentConfig: AgentConfig,
+    provider: Provider,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const message = args.message!.trim();
+    const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
+    const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
+
+    const { sessionId, sessionPath } = await this.createNewSession(agentId, agentConfig);
+
+    const visionProviderForSession =
+      agentConfig.providerSettings?.visionProvider ??
+      agentConfig.providerSettings?.chatProvider ??
+      provider ??
+      null;
+    const visionModelForSession =
+      agentConfig.providerSettings?.visionModel ?? agentConfig.providerSettings?.chatModel ?? null;
+
+    await this.persistSessionContext(
+      sessionPath,
+      provider,
+      agentConfig.providerSettings?.chatModel ?? null,
+      normalizedSessionContext,
+      visionProviderForSession,
+      visionModelForSession,
+      agentConfig.version ?? null
+    );
+
+    if (args.enable_agent_mode === true) {
+      await this.enableAgentMode(sessionId, sessionPath);
+    }
+
+    const attachments = await this.processAttachments(
+      args.attachments as AttachmentArg[],
+      sessionPath
+    );
+    const prompt = this.buildCreatePrompt(message, attachments, normalizedSessionContext);
+
+    const attachmentMetadata = this.buildAttachmentMetadata(attachments);
+    this.appendConversationEntry(
+      sessionPath,
+      {
+        role: 'user',
+        content: message,
+        metadata: {
+          provider,
+          source: this.id,
+          attachments: attachmentMetadata,
+        },
+      },
+      {
+        agentId,
+        sessionId,
+        agentName: agentConfig.name ?? agentId,
+        windowTitle: message,
+      }
+    );
+
+    this.scheduleBackgroundInvocation({
+      provider,
+      agentId,
+      sessionId,
+      sessionPath,
+      prompt,
+      agentConfig,
+    });
+
+    const summary = this.buildAsyncSummary(agentId, sessionId, sessionPath, attachments.length);
+
+    return {
+      content: [{ type: 'text', text: summary }],
+      isError: false,
+      _meta: {
+        agentId,
+        sessionId,
+        provider,
+        attachmentCount: attachments.length,
+      },
+    };
+  }
+
+  /**
+   * Send follow-up to existing session
+   */
+  private async sendFollowUp(
+    args: P1SystemChatInput,
+    agentId: string,
+    sessionId: string,
+    agentConfig: AgentConfig,
+    provider: Provider,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const message = args.message!.trim();
+    const sessionPath = this.assertSessionExists(agentId, sessionId);
+    const attachments = await this.processAttachments(
+      args.attachments as AttachmentArg[],
+      sessionPath
+    );
+    const historyLimit =
+      typeof args.history_limit === 'number' && Number.isFinite(args.history_limit)
+        ? Math.min(Math.max(Math.trunc(args.history_limit), 1), 200)
+        : 20;
+
+    const history = loadConversationHistory({ agentId, sessionId, limit: historyLimit });
+    const filteredHistory = history.filter(entry => {
+      if (entry.role !== 'tool') return true;
+      const toolName = entry.toolName?.toLowerCase();
+      if (!toolName) return true;
+      return !['p1_system_chat', 'p1_system_wait'].includes(toolName);
+    });
+    const historyBlock = formatConversationHistory(filteredHistory);
+    const prompt = this.buildFollowUpPrompt(historyBlock, message, attachments);
+
+    // Process image attachment if provided
+    let imageAttachment: { path: string; mimeType: string } | undefined;
+    if (args.image_attachment?.path) {
+      const imagePath = args.image_attachment.path;
+      const mimeType =
+        args.image_attachment.mime_type ||
+        inferMimeTypeFromPath(imagePath) ||
+        'application/octet-stream';
+      imageAttachment = { path: imagePath, mimeType };
+    }
+
+    const attachmentMetadata = this.buildAttachmentMetadata(attachments);
+    this.appendConversationEntry(
+      sessionPath,
+      {
+        role: 'user',
+        content: message,
+        metadata: {
+          provider,
+          source: this.id,
+          attachments: attachmentMetadata,
+          imageAttachment: imageAttachment
+            ? { path: imageAttachment.path, mimeType: imageAttachment.mimeType }
+            : undefined,
+        },
+      },
+      {
+        agentId,
+        sessionId,
+        agentName: agentConfig.name ?? agentId,
+        windowTitle: message,
+      }
+    );
+
+    const answer = await this.invokeProvider({
+      provider,
+      agentId,
+      sessionId,
+      sessionPath,
+      prompt,
+      agentConfig,
+      imageAttachment,
+    });
+
+    this.appendConversationEntry(
+      sessionPath,
+      {
+        role: 'assistant',
+        content: answer,
+        metadata: {
+          provider,
+          source: this.id,
+        },
+      },
+      {
+        agentId,
+        sessionId,
+        agentName: agentConfig.name ?? agentId,
+      }
+    );
+
+    const summary = this.buildFollowUpSummary(sessionId, message, answer, attachments);
+
+    return {
+      content: [{ type: 'text', text: summary }],
+      isError: false,
+      _meta: {
+        agentId,
+        sessionId,
+        provider,
+        attachmentCount: attachments.length,
+      },
+    };
+  }
+
+  /**
+   * Send multiple messages in parallel (batch operation)
+   */
+  private async sendMessages(
+    args: P1SystemChatInput,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const chats = args.chats;
+    if (!Array.isArray(chats) || chats.length === 0) {
+      return this.createErrorResult('chats array is required for send_messages action.');
+    }
+
+    const executions = await Promise.all(
+      chats.map(async spec => {
+        try {
+          const agentId = this.resolveAgentId(spec.agent_id, context);
+          if (!agentId) throw new Error('Agent ID required');
+
+          const agentConfig = await this.agentService.getAgent(agentId);
+          if (!agentConfig) throw new Error(`Agent '${agentId}' not found`);
+
+          const provider =
+            (spec.provider as Provider | undefined) ||
+            (agentConfig.providerSettings?.chatProvider as Provider | undefined);
+          if (!provider) throw new Error('No provider configured');
+
+          const { sessionId, sessionPath } = spec.session_id
+            ? {
+                sessionId: spec.session_id,
+                sessionPath: this.ensureSessionDirectory(agentId, spec.session_id),
+              }
+            : await this.createNewSession(agentId, agentConfig);
+
+          const attachments = await this.processAttachments(
+            spec.attachments as AttachmentArg[],
+            sessionPath
+          );
+          const prompt = this.buildCreatePrompt(
+            spec.initial_text,
+            attachments,
+            spec.context ?? null
+          );
+
+          this.appendConversationEntry(
+            sessionPath,
+            {
+              role: 'user',
+              content: spec.initial_text,
+              metadata: { provider, source: this.id },
+            },
+            {
+              agentId,
+              sessionId,
+              agentName: agentConfig.name ?? agentId,
+              windowTitle: spec.initial_text,
+            }
+          );
+
+          this.scheduleBackgroundInvocation({
+            provider,
+            agentId,
+            sessionId,
+            sessionPath,
+            prompt,
+            agentConfig,
+          });
+
+          return { agentId, sessionId, provider, summary: 'queued', error: null };
+        } catch (error) {
+          return {
+            agentId: spec.agent_id ?? 'unknown',
+            sessionId: spec.session_id ?? 'unknown',
+            provider: spec.provider ?? 'unknown',
+            summary: 'failed',
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
+      })
+    );
+
+    const successful = executions.filter(e => !e.error);
+    const failed = executions.filter(e => e.error);
+
+    const lines = [
+      `Started ${successful.length}/${executions.length} chats.`,
+      ...successful.map(r => `- [${r.agentId}] ${r.sessionId} via ${r.provider}`),
+      ...(failed.length > 0
+        ? ['', 'Failed:', ...failed.map(r => `- ${r.agentId}: ${r.error}`)]
+        : []),
+    ];
+
+    return {
+      content: [{ type: 'text', text: lines.join('\n') }],
+      isError: failed.length === executions.length,
+      _meta: { executions },
+    };
+  }
+
+  /**
+   * View chat history
+   */
+  private async viewChat(
+    args: P1SystemChatInput,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId = this.resolveAgentId(args.agent_id, context);
+    if (!agentId) {
+      return this.createErrorResult('Agent ID is required to view chat history.');
+    }
+
+    const sessionId = this.resolveSessionId(args.session_id, context);
+    if (!sessionId) {
+      return this.createErrorResult('Session ID is required to view chat history.');
+    }
+
+    const sessionPath = path.join(
+      PathManager.getUserDataPath(),
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+    if (!this.sessionExists(sessionPath)) {
+      return this.createErrorResult(
+        `Session '${sessionId}' does not exist for agent '${agentId}'.`
+      );
+    }
+
+    const limit =
+      typeof args.limit === 'number' && Number.isFinite(args.limit)
+        ? Math.min(Math.max(Math.trunc(args.limit), 1), 200)
+        : 20;
+    const history = loadConversationHistory({ agentId, sessionId, limit });
+
+    if (history.length === 0) {
+      return {
+        content: [{ type: 'text', text: `No chat history recorded yet for session ${sessionId}.` }],
+        isError: false,
+        _meta: { agentId, sessionId, entries: [] },
+      };
+    }
+
+    const summary = formatConversationHistory(history);
+    const formattedList = history.map(entry => ({
+      role: entry.role,
+      content: entry.content,
+      timestamp: entry.timestamp,
+      truncated: entry.truncated,
+    }));
+
+    return {
+      content: [{ type: 'text', text: summary }],
+      isError: false,
+      _meta: {
+        agentId,
+        sessionId,
+        entries: formattedList,
+      },
+    };
+  }
+
+  // Helper methods
+
+  private async createNewSession(agentId: string, agentConfig: AgentConfig) {
+    const sessionId = this.generateSessionId();
+    const sessionPath = await this.sessionManager.initializeSession({
+      agentId,
+      sessionId,
+      agentName: agentConfig.name,
+      agentDescription: agentConfig.description,
+      tools: agentConfig.toolIds ?? [],
+    });
+    return { sessionId, sessionPath };
+  }
+
+  private async persistSessionContext(
+    sessionPath: string,
+    provider: Provider,
+    model: string | null,
+    context: string | null,
+    visionProvider?: Provider | null,
+    visionModel?: string | null,
+    agentVersion?: number | null
+  ): Promise<void> {
+    const configPath = path.join(sessionPath, 'session-config.json');
+    const timestamp = new Date().toISOString();
+
+    let existing: Record<string, unknown> | null = null;
+    if (fs.existsSync(configPath)) {
+      try {
+        const raw = await fs.promises.readFile(configPath, 'utf-8');
+        existing = JSON.parse(raw);
+      } catch (error) {
+        console.warn('[ChatTool] Failed to parse existing session-config.json:', error);
+      }
+    }
+
+    const nextConfig: Record<string, unknown> = {
+      ...(existing ?? {}),
+      providerSettings: {
+        ...(existing?.providerSettings as Record<string, unknown> | undefined),
+        chatProvider: provider,
+        chatModel: model ?? null,
+        visionProvider: visionProvider ?? null,
+        visionModel: visionModel ?? null,
+      },
+      createdAt: existing?.createdAt ?? timestamp,
+      updatedAt: timestamp,
+    };
+
+    if (typeof agentVersion === 'number') {
+      nextConfig.agentVersion = agentVersion;
+    } else if (existing?.agentVersion !== undefined) {
+      nextConfig.agentVersion = existing.agentVersion;
+    }
+
+    if (context) {
+      nextConfig.context = context;
+    } else if (existing?.context) {
+      nextConfig.context = existing.context;
+    }
+
+    try {
+      await fs.promises.writeFile(configPath, JSON.stringify(nextConfig, null, 2), 'utf-8');
+    } catch (error) {
+      console.warn('[ChatTool] Failed to persist session-config.json:', error);
+    }
+  }
+
+  private buildCreatePrompt(
+    message: string,
+    attachments: ProcessedAttachment[],
+    sessionContext: string | null
+  ): string {
+    const sections = [
+      'You are being invoked via `p1_system_chat`. Answer the request below using the embedded attachments as context.',
+    ];
+    if (sessionContext) {
+      sections.push(`Session context:\n${sessionContext}`);
+    }
+    sections.push(`User Request:\n${message.trim()}`);
+
+    const attachmentBlocks = this.buildAttachmentSection(attachments);
+    if (attachmentBlocks.length > 0) {
+      sections.push(...attachmentBlocks);
+    }
+
+    sections.push(
+      'Respond with the best possible answer referencing the attachments when helpful.'
+    );
+    return sections.join('\n\n');
+  }
+
+  private buildFollowUpPrompt(
+    historyBlock: string,
+    message: string,
+    attachments: ProcessedAttachment[]
+  ): string {
+    const sections = [
+      'You are continuing an existing chat triggered via `p1_system_chat`. Use the history below to stay consistent with prior context.',
+      `Conversation history (oldest → newest):\n${historyBlock}`,
+      `New follow-up message:\n${message.trim()}`,
+    ];
+
+    const attachmentBlocks = this.buildAttachmentSection(attachments);
+    if (attachmentBlocks.length > 0) {
+      sections.push(...attachmentBlocks);
+    }
+
+    sections.push(
+      'Respond to the follow-up, referencing attachments and prior context where helpful.'
+    );
+    return sections.join('\n\n');
+  }
+
+  private buildAsyncSummary(
+    agentId: string,
+    sessionId: string,
+    sessionPath: string,
+    attachmentCount: number
+  ): string {
+    const lines = [
+      `Chat request queued for agent ${agentId}.`,
+      `Session ID: ${sessionId}`,
+      `Working directory: ${sessionPath}`,
+    ];
+
+    if (attachmentCount > 0) {
+      lines.push(`Attachments embedded: ${attachmentCount}`);
+    }
+
+    lines.push(
+      '',
+      'Next steps:',
+      '1. Call `p1_system_wait` for 5-10 seconds to give the provider time to respond.',
+      '2. Call `p1_system_chat` with action: "view" and this session ID to read the conversation.',
+      'Repeat wait + view until the assistant finishes or a follow-up is needed.'
+    );
+
+    return lines.join('\n');
+  }
+
+  private buildFollowUpSummary(
+    sessionId: string,
+    message: string,
+    answer: string,
+    attachments: ProcessedAttachment[]
+  ): string {
+    const lines = [
+      `**Follow-up sent to session ${sessionId}**`,
+      '',
+      '**Request**',
+      message,
+      '',
+      '**Response**',
+      answer,
+    ];
+
+    if (attachments.length > 0) {
+      lines.push('', '**Attachments**');
+      attachments.forEach(att => {
+        lines.push(`- ${att.label} (${att.sizeLabel}${att.mimeType ? `, ${att.mimeType}` : ''})`);
+      });
+    }
+
+    return lines.join('\n');
+  }
+
+  private scheduleBackgroundInvocation(params: {
+    provider: Provider;
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    prompt: string;
+    agentConfig?: AgentConfig | null;
+  }): void {
+    void (async () => {
+      try {
+        const success = await invokeSession({
+          provider: params.provider,
+          agentId: params.agentId,
+          sessionId: params.sessionId,
+          query: params.prompt,
+          model: params.agentConfig?.providerSettings?.chatModel ?? null,
+          suppressUserMessageLog: true,
+          recordUserMessage: false,
+        });
+        if (!success) {
+          throw new Error('invokeSession returned false');
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(
+          `[ChatTool] Provider invocation failed for session ${params.sessionId}:`,
+          error
+        );
+        this.appendConversationEntry(
+          params.sessionPath,
+          {
+            role: 'system',
+            content: `Provider invocation failed: ${message}`,
+            metadata: {
+              provider: params.provider,
+              source: this.id,
+              error: true,
+            },
+          },
+          {
+            agentId: params.agentId,
+            sessionId: params.sessionId,
+            agentName: params.agentConfig?.name ?? params.agentId,
+          }
+        );
+      }
+    })();
+  }
+
+  private async enableAgentMode(sessionId: string, sessionPath: string): Promise<void> {
+    try {
+      setSessionAutoApproveTools(sessionId, true);
+      await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
+      console.log(`[ChatTool] Agent mode enabled (autoApproveTools=true) for session ${sessionId}`);
+    } catch (error) {
+      console.warn('[ChatTool] Failed to enable agent mode for session:', error);
+    }
+  }
+
+  private sessionExists(sessionPath: string): boolean {
+    return (
+      fs.existsSync(sessionPath) && fs.existsSync(path.join(sessionPath, 'conversation.jsonl'))
+    );
+  }
+}

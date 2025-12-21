@@ -37,6 +37,7 @@ import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { View, usePageStore } from './stores/pageStore';
+import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import './utils/debugHelpers';
 import {
@@ -356,13 +357,18 @@ export default function App() {
     const setupCheckTimer = setTimeout(() => {
       const runInitialSetupCheck = async () => {
         try {
-          const credentialsResponse = await api.call<{ success: boolean; data?: { exists: boolean } }>({
+          const credentialsResponse = await api.call<{
+            success: boolean;
+            data?: { exists: boolean };
+          }>({
             method: 'GET',
             path: '/system/setup/providers/gemini/credentials',
           });
           const hasGeminiCredentials = Boolean(credentialsResponse?.data?.exists);
 
           const providerStatus = await fetchProviderSetupStatus();
+          // Initialize SSOT provider settings store
+          providerSettingsStore.getState().refresh();
           const chatProvider = providerStatus.providerSettings?.chatProvider ?? null;
           const normalizedChatProvider =
             typeof chatProvider === 'string' ? chatProvider.trim().toLowerCase() : null;
@@ -889,7 +895,10 @@ export default function App() {
 
     const verifyGeminiCreds = async () => {
       try {
-        const credentialsResponse = await api.call<{ success: boolean; data?: { exists: boolean } }>({
+        const credentialsResponse = await api.call<{
+          success: boolean;
+          data?: { exists: boolean };
+        }>({
           method: 'GET',
           path: '/system/setup/providers/gemini/credentials',
         });

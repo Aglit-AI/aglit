@@ -28,13 +28,11 @@ function getStructuredResult(result: ToolExecutionResult): any {
 // Tool IDs needed for session management
 const SESSION_TOOL_IDS = [
   // Browser tools
-  'p1_browser_navigate',
+  'p1_browser_session',
   // Terminal tools
   'p1_terminal_execute_command',
   // Desktop tools
-  'p1_desktop_open',
-  'p1_desktop_close',
-  'p1_desktop_list_open_applications',
+  'p1_desktop_app',
   // Session management tools
   'p1_system_list_browser_sessions',
   'p1_system_close_browser_session',
@@ -94,8 +92,9 @@ describe('Session Management E2E', () => {
       }
 
       const result = await harness.executeTool(
-        'p1_browser_navigate',
+        'p1_browser_session',
         {
+          operation: 'navigate',
           url: 'https://example.com',
           x_aglit_ai_tool_reason: 'Test: Open browser for session management test',
         },
@@ -108,7 +107,7 @@ describe('Session Management E2E', () => {
           console.log('⚠️ Browser provider unavailable - skipping');
           return;
         }
-        throw new Error(`Browser navigate failed: ${result.error || result.response}`);
+        throw new Error(`Browser session navigate failed: ${result.error || result.response}`);
       }
 
       createdWindowId = harness.extractWindowId(result);
@@ -337,8 +336,9 @@ describe('Session Management E2E', () => {
       }
 
       const result = await harness.executeTool(
-        'p1_desktop_open',
+        'p1_desktop_app',
         {
+          action: 'open',
           appId: FINDER_APP_ID,
           x_aglit_ai_tool_reason: 'Test: Open Finder for session tracking',
         },
@@ -362,8 +362,9 @@ describe('Session Management E2E', () => {
       }
 
       const result = await harness.executeTool(
-        'p1_desktop_open',
+        'p1_desktop_app',
         {
+          action: 'open',
           appId: TEXTEDIT_APP_ID,
           x_aglit_ai_tool_reason: 'Test: Open TextEdit for session tracking',
         },
@@ -387,8 +388,8 @@ describe('Session Management E2E', () => {
       }
 
       const result = await harness.executeTool(
-        'p1_desktop_list_open_applications',
-        { x_aglit_ai_tool_reason: 'Test: List open applications' },
+        'p1_desktop_app',
+        { action: 'list', appId: 'all', x_aglit_ai_tool_reason: 'Test: List open applications' },
         testAgentId
       );
 
@@ -403,9 +404,10 @@ describe('Session Management E2E', () => {
       expect(result.success).toBe(true);
 
       const data = getStructuredResult(result);
-      if (data?.applications) {
-        console.log(`   Found ${data.applications.length} open applications:`);
-        const testApps = data.applications.filter((a: any) =>
+      const applications = data?.applications ?? data?.apps ?? [];
+      if (applications.length) {
+        console.log(`   Found ${applications.length} open applications:`);
+        const testApps = applications.filter((a: any) =>
           [FINDER_APP_ID, TEXTEDIT_APP_ID].includes(a.appId)
         );
         testApps.forEach((a: any) => {
@@ -421,8 +423,9 @@ describe('Session Management E2E', () => {
       }
 
       const result = await harness.executeTool(
-        'p1_desktop_close',
+        'p1_desktop_app',
         {
+          action: 'close',
           appId: TEXTEDIT_APP_ID,
           x_aglit_ai_tool_reason: 'Test: Close TextEdit',
         },

@@ -30,27 +30,32 @@ test.describe('Terminal interactive typing', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_terminal_open_terminal',
-        args: { headless: true },
+        toolName: 'p1_terminal_session',
+        args: { action: 'open', headless: true },
       });
 
       const terminalSessionId =
-        openResult?.result?._meta?.sessionId ?? openResult?.result?._meta?.session_id;
-      expect(terminalSessionId, 'Terminal session ID missing from open_terminal response').toBeTruthy();
+        openResult?.result?._meta?.windowId ?? openResult?.result?._meta?.window_id;
+      expect(
+        terminalSessionId,
+        'Terminal session ID missing from terminal_session open response'
+      ).toBeTruthy();
 
       await delay(1000);
 
       const marker = `${USER_INPUT_MARKER}-${Date.now()}`;
-      const typedText = `printf '${marker}'\r`;
+      const typedText = `printf '${marker}'`;
 
       await callTool({
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_terminal_type',
+        toolName: 'p1_terminal_session',
         args: {
-          text_to_be_typed: typedText,
-          terminal_id: terminalSessionId,
+          action: 'type',
+          text: typedText,
+          submit_command: true,
+          windowId: terminalSessionId,
           __userInitiated: true,
         },
         meta: {
@@ -76,10 +81,10 @@ test.describe('Terminal interactive typing', () => {
           content: userMessageContent,
           metadata: {
             source: 'user',
-            action: 'terminal_type',
-            toolName: 'p1_terminal_type',
+            action: 'type',
+            toolName: 'p1_terminal_session',
             terminalSessionId,
-            rawInput: typedText,
+            rawInput: `${typedText}\r`,
           },
         }),
       });
@@ -114,9 +119,9 @@ test.describe('Terminal interactive typing', () => {
         ? conversation.toolExecutions
         : [];
       const typeExecution = toolExecutions.find(
-        execution => execution?.toolName === 'p1_terminal_type',
+        execution => execution?.toolName === 'p1_terminal_session',
       );
-      expect(typeExecution, 'terminal_type tool execution missing').toBeTruthy();
+      expect(typeExecution, 'terminal_session tool execution missing').toBeTruthy();
 
       const toolSource =
         typeExecution?.metadata?.source || typeExecution?.result?._meta?.source || null;

@@ -1,0 +1,102 @@
+import { CallToolResult } from '@aglit-ai/types';
+import { container, singleton } from 'tsyringe';
+
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseTool } from '../../base-tool';
+import { BrowserCheckDownloadProgressTool } from './browser-check-download-progress-tool';
+import { BrowserDownloadTool } from './browser-download-tool';
+import { CloseTabTool } from './close-tab';
+import { ExecuteJavaScriptTool } from './execute-javascript';
+import { ListTabsTool } from './list-tabs';
+import { OpenTabTool } from './open-tab';
+import { BrowserSelectFileTool } from './select-file';
+import { SwitchTabTool } from './switch-tab';
+import { ViewBrowserLogsTool } from './view-logs';
+
+@singleton()
+export class BrowserActionTool extends BaseTool {
+  private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
+  private readonly listTabsTool: ListTabsTool;
+  private readonly openTabTool: OpenTabTool;
+  private readonly closeTabTool: CloseTabTool;
+  private readonly switchTabTool: SwitchTabTool;
+  private readonly viewBrowserLogsTool: ViewBrowserLogsTool;
+  private readonly selectFileTool: BrowserSelectFileTool;
+  private readonly downloadTool: BrowserDownloadTool;
+  private readonly checkDownloadProgressTool: BrowserCheckDownloadProgressTool;
+
+  constructor() {
+    super();
+    this.executeJavaScriptTool = container.resolve(ExecuteJavaScriptTool);
+    this.listTabsTool = container.resolve(ListTabsTool);
+    this.openTabTool = container.resolve(OpenTabTool);
+    this.closeTabTool = container.resolve(CloseTabTool);
+    this.switchTabTool = container.resolve(SwitchTabTool);
+    this.viewBrowserLogsTool = container.resolve(ViewBrowserLogsTool);
+    this.selectFileTool = container.resolve(BrowserSelectFileTool);
+    this.downloadTool = container.resolve(BrowserDownloadTool);
+    this.checkDownloadProgressTool = container.resolve(BrowserCheckDownloadProgressTool);
+  }
+
+  get id(): string {
+    return 'p1_browser_action';
+  }
+
+  get name(): string {
+    return 'p1_browser_action';
+  }
+
+  get autoExecute(): string[] {
+    return ['view_logs', 'check_download_progress'];
+  }
+
+  private runTool(
+    tool: {
+      validateArgs?: (args: any) => void;
+      execute: (
+        args: Record<string, any>,
+        context?: ToolExecutionContext
+      ) => Promise<CallToolResult>;
+    },
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    tool.validateArgs?.(args);
+    return tool.execute(args, context);
+  }
+
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const operation = args.operation as string | undefined;
+    if (!operation) {
+      return this.createErrorResult('operation is required');
+    }
+
+    switch (operation) {
+      case 'execute_javascript':
+        return await this.runTool(this.executeJavaScriptTool, args, context);
+      case 'list_tabs':
+        return await this.runTool(this.listTabsTool, args, context);
+      case 'open_tab':
+        return await this.runTool(this.openTabTool, args, context);
+      case 'close_tab':
+        return await this.runTool(this.closeTabTool, args, context);
+      case 'switch_tab':
+        return await this.runTool(this.switchTabTool, args, context);
+      case 'view_logs':
+        return await this.runTool(this.viewBrowserLogsTool, args, context);
+      case 'select_file':
+        return await this.runTool(this.selectFileTool, args, context);
+      case 'download_file':
+        return await this.runTool(this.downloadTool, args, context);
+      case 'check_download_progress':
+        return await this.runTool(this.checkDownloadProgressTool, args, context);
+      default:
+        return this.createErrorResult(
+          `Invalid operation: ${operation}. Use execute_javascript, list_tabs, open_tab, close_tab, switch_tab, view_logs, select_file, download_file, or check_download_progress.`
+        );
+    }
+  }
+}

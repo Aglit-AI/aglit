@@ -4,7 +4,7 @@ import { Terminal } from 'lucide-react';
 
 import { ToolRequestProps } from '../../shared';
 
-/** Request preview for p1_terminal_open_terminal */
+/** Request preview for p1_terminal_session (open) */
 export const OpenTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.reason || args.x_aglit_ai_tool_reason;
   const workingDirectory = args.cwd || args.working_directory || args.workingDirectory;

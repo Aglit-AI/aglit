@@ -76,7 +76,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       return value.trim();
     }
     throw new Error(
-      'Browser ID is required. Run the navigate tool first to create a browser session.'
+      'Browser ID is required. Run p1_browser_session with operation "navigate" to create a browser session.'
     );
   }
 
@@ -92,7 +92,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       return context.windowId.trim();
     }
     throw new Error(
-      'Browser ID is required. Run the navigate tool first to create a browser session.'
+      'Browser ID is required. Run p1_browser_session with operation "navigate" to create a browser session.'
     );
   }
 
@@ -202,7 +202,7 @@ export abstract class BaseBrowserTool extends BaseTool {
 
       const message = contextSessionId
         ? `Browser session not found: ${contextSessionId} (windowId: ${windowId}).`
-        : `No active browser session found for this agent. Run the navigate tool first to create a session.`;
+        : `No active browser session found for this agent. Run p1_browser_session with operation "navigate" to create a session.`;
       throw new Error(message);
     }
     return { agentId, windowId: session?.windowId ?? windowId, session };
@@ -486,7 +486,10 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (result._meta && typeof result._meta === 'object') {
       sanitized = {
         ...sanitized,
-        _meta: this.removeScreenshotPaths(result._meta as Record<string, unknown>, false) as typeof result._meta,
+        _meta: this.removeScreenshotPaths(
+          result._meta as Record<string, unknown>,
+          false
+        ) as typeof result._meta,
       };
     }
 
@@ -643,9 +646,7 @@ export abstract class BaseBrowserTool extends BaseTool {
           const windowInfo = await getWindowById(windowId);
           if (windowInfo?.appId) {
             appId = windowInfo.appId;
-            console.log(
-              `[BaseBrowserTool] Looked up appId from windowId: ${windowId} -> ${appId}`
-            );
+            console.log(`[BaseBrowserTool] Looked up appId from windowId: ${windowId} -> ${appId}`);
           }
         } catch (lookupError) {
           console.warn(

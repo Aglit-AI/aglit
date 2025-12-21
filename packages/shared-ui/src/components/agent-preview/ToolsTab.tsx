@@ -7,16 +7,37 @@ import {
   FileText,
   Globe,
   Monitor,
+  Bot,
   Paperclip,
   Terminal,
   Wrench,
 } from 'lucide-react';
-import {
-  isBuiltInTool,
-  parseToolId,
-  TOOL_CATEGORY_COLORS,
-  TOOLS_PER_PAGE,
-} from '../../utils/tool-utils';
+import { isBuiltInTool, parseToolId, TOOL_CATEGORY_COLORS, TOOLS_PER_PAGE } from '../../utils/tool-utils';
+
+function getSpecialSystemIcon(toolId: string): React.ReactNode | null {
+  const normalized = toolId.toLowerCase();
+  if (!normalized.startsWith('p1_system_')) {
+    return null;
+  }
+  const iconClass = 'h-4 w-4 text-sky-300';
+  if (
+    normalized.includes('create_or_update_tool') ||
+    normalized.includes('publish_local_agent_tool') ||
+    normalized.includes('unpublish_local_agent_tool')
+  ) {
+    return <Wrench className={iconClass} />;
+  }
+  if (normalized.includes('browser_profile')) {
+    return <Globe className={iconClass} />;
+  }
+  if (normalized.includes('terminal_profile') || normalized.includes('container_profile')) {
+    return <Terminal className={iconClass} />;
+  }
+  if (normalized.includes('agent')) {
+    return <Bot className={iconClass} />;
+  }
+  return null;
+}
 
 // Category icon component mapping
 function getCategoryIcon(category: string): React.ReactNode {
@@ -89,6 +110,7 @@ export function ToolsTab({
                 // When autoExecuteSet is provided, show approval status
                 const showApprovalBadge = autoExecuteSet !== null;
                 const isAutoExecute = autoExecuteSet?.has(toolId) ?? false;
+                const specialIcon = getSpecialSystemIcon(toolId);
                 return (
                   <div
                     key={toolId}
@@ -96,7 +118,9 @@ export function ToolsTab({
                     onClick={() => onToolClick?.(toolId)}
                   >
                     <div className="flex items-center gap-3">
-                      <div className="flex-shrink-0">{getCategoryIcon(category)}</div>
+                      <div className="flex-shrink-0">
+                        {specialIcon ?? getCategoryIcon(category)}
+                      </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-sm font-medium text-white truncate">
@@ -145,7 +169,7 @@ export function ToolsTab({
                 Previous
               </button>
               <span className="text-xs text-blue-200/50">
-                Page {toolsPage + 1} of {Math.ceil(toolIds.length / perPage)}
+                {toolsPage * perPage + 1}–{Math.min((toolsPage + 1) * perPage, toolIds.length)} of {toolIds.length} tools
               </span>
               <button
                 onClick={() =>

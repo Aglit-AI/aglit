@@ -106,6 +106,12 @@ final class FrameCollector: NSObject, SCStreamOutput {
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
 
+        // Skip black frames - wait for a frame with actual content
+        // This handles the case where the window hasn't rendered yet during navigation
+        if isLikelyBlackFrame(imageBuffer) {
+            return // Wait for next frame, don't consume the continuation
+        }
+
         let ciImage = CIImage(cvPixelBuffer: imageBuffer)
         let rect = CGRect(origin: .zero, size: ciImage.extent.size)
 
@@ -133,6 +139,47 @@ final class FrameCollector: NSObject, SCStreamOutput {
             windowStatus: nil // Status is set at the capture level
         )
         continuation.resume(returning: payload)
+    }
+
+    /// Check if a pixel buffer is likely a black/empty frame by sampling pixels.
+    private func isLikelyBlackFrame(_ pixelBuffer: CVPixelBuffer) -> Bool {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+
+        guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+            return false
+        }
+
+        let samplePoints: [(Int, Int)] = [
+            (width / 4, height / 4),
+            (width / 2, height / 4),
+            (3 * width / 4, height / 4),
+            (width / 4, height / 2),
+            (width / 2, height / 2),
+            (3 * width / 4, height / 2),
+            (width / 4, 3 * height / 4),
+            (width / 2, 3 * height / 4),
+            (3 * width / 4, 3 * height / 4),
+        ]
+
+        let brightnessThreshold: UInt8 = 10
+
+        for (x, y) in samplePoints {
+            guard x >= 0 && x < width && y >= 0 && y < height else { continue }
+
+            let offset = y * bytesPerRow + x * 4
+            let pixel = baseAddress.advanced(by: offset)
+            let b = pixel.load(fromByteOffset: 0, as: UInt8.self)
+            let g = pixel.load(fromByteOffset: 1, as: UInt8.self)
+            let r = pixel.load(fromByteOffset: 2, as: UInt8.self)
+
+            if r > brightnessThreshold || g > brightnessThreshold || b > brightnessThreshold {
+                return false
+            }
+        }
+
+        return true
     }
 }
 
@@ -230,6 +277,12 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
 
+        // Skip black frames - these occur when the window hasn't rendered content yet
+        // (e.g., during browser navigation before the GPU compositor paints the new page)
+        if isLikelyBlackFrame(imageBuffer) {
+            return nil
+        }
+
         let ciImage = CIImage(cvPixelBuffer: imageBuffer)
         let rect = CGRect(origin: .zero, size: ciImage.extent.size)
 
@@ -248,6 +301,54 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
             height: Int(rect.height),
             windowStatus: nil // Status is set at the capture level
         )
+    }
+
+    /// Check if a pixel buffer is likely a black/empty frame by sampling pixels.
+    /// Returns true if the frame appears to be all black (R=G=B=0 for sampled pixels).
+    private func isLikelyBlackFrame(_ pixelBuffer: CVPixelBuffer) -> Bool {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+
+        guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+            return false
+        }
+
+        // Sample pixels at various positions to detect black frames
+        // We check a grid of points to avoid edge cases (window borders, etc.)
+        let samplePoints: [(Int, Int)] = [
+            (width / 4, height / 4),
+            (width / 2, height / 4),
+            (3 * width / 4, height / 4),
+            (width / 4, height / 2),
+            (width / 2, height / 2),
+            (3 * width / 4, height / 2),
+            (width / 4, 3 * height / 4),
+            (width / 2, 3 * height / 4),
+            (3 * width / 4, 3 * height / 4),
+        ]
+
+        // Threshold for considering a pixel "not black" (allows for slight variations)
+        let brightnessThreshold: UInt8 = 10
+
+        for (x, y) in samplePoints {
+            guard x >= 0 && x < width && y >= 0 && y < height else { continue }
+
+            // ScreenCaptureKit typically outputs BGRA format
+            let offset = y * bytesPerRow + x * 4
+            let pixel = baseAddress.advanced(by: offset)
+            let b = pixel.load(fromByteOffset: 0, as: UInt8.self)
+            let g = pixel.load(fromByteOffset: 1, as: UInt8.self)
+            let r = pixel.load(fromByteOffset: 2, as: UInt8.self)
+
+            // If any sampled pixel has color above threshold, frame has content
+            if r > brightnessThreshold || g > brightnessThreshold || b > brightnessThreshold {
+                return false
+            }
+        }
+
+        // All sampled pixels were black - likely a black frame
+        return true
     }
 }
 

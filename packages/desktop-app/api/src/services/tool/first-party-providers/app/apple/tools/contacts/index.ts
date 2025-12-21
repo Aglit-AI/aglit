@@ -1,3 +1,2 @@
-export { CreateContactTool } from './create-contact';
-export { GetContactsDatabaseTool } from './get-contacts-database';
+// Unified Contacts Tool - all actions consolidated into one tool
 export { ContactsTool } from './contacts';

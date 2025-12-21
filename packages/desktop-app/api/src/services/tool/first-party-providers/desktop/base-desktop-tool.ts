@@ -102,7 +102,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   /**
    * Default autoExecute setting - false for desktop tools (require user approval)
    */
-  get autoExecute(): boolean {
+  get autoExecute(): boolean | string[] {
     return false;
   }
 

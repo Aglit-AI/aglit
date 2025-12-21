@@ -106,10 +106,7 @@ export type ToolName =
   | 'end_record'
   | 'claude_code'
   | 'gemini_code'
-  | 'open_terminal'
-  | 'terminal_type'
-  | 'view_terminal'
-  | 'close_terminal'
+  | 'terminal_session'
   | 'terminal_file_write'
   | 'terminal_file_update'
   | 'github_operations'
@@ -333,10 +330,17 @@ export const AgentConfigHelpers = {
   /**
    * Gets auto-execute setting
    */
-  getAutoExecute(agentConfig: AgentConfig, toolId: string): boolean {
+  getAutoExecute(agentConfig: AgentConfig, toolId: string): boolean | string[] {
     const context: Partial<Record<string, AgentToolContext>> =
       agentConfig.toolIdToAgentSpecificToolContext ?? {};
-    return context[toolId]?.autoExecute ?? false;
+    const setting = context[toolId]?.autoExecute;
+    if (typeof setting === 'boolean') {
+      return setting;
+    }
+    if (Array.isArray(setting)) {
+      return setting.filter((value): value is string => typeof value === 'string');
+    }
+    return false;
   },
 
   /**

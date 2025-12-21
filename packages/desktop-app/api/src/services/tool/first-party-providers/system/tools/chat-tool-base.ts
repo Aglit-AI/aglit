@@ -2,8 +2,9 @@ import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { AgentConfig } from '@aglit-ai/types';
+import { AgentConfig, WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
 
+import { container } from 'tsyringe';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SessionManager } from '../../../../core/session-manager';
 import {
@@ -12,6 +13,7 @@ import {
   ChatOrchestratorService,
 } from '../../../../chat/chat-orchestrator-service';
 import { PathManager } from '../../../../../utils/path-manager';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import {
   formatFileSize,
   inferMimeTypeFromPath,
@@ -20,6 +22,7 @@ import {
 } from '../../file/file-tool-service';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { formatConversationHistory, loadConversationHistory } from './chat-history-service';
 
 export interface AttachmentArg {
   path: string;
@@ -41,6 +44,12 @@ export interface ProcessedAttachment {
 
 const MAX_ATTACHMENT_BYTES = 100 * 1024; // 100 KB guidance for Codex friendliness
 const MAX_ATTACHMENTS = 5;
+const CHAT_STREAM_ID_PREFIX = 'chat:';
+const CHAT_STREAM_TITLE_FALLBACK = 'Chat';
+const CHAT_STREAM_HISTORY_LIMIT = 200;
+const CHAT_STREAM_ASSET_DIR = 'terminal-assets';
+const CHAT_TITLE_MAX_LENGTH = 140;
+const CHAT_TITLE_SEPARATOR = ' ';
 
 export abstract class ChatInvocationTool extends BaseTool {
   constructor(
@@ -194,6 +203,12 @@ export abstract class ChatInvocationTool extends BaseTool {
       role: 'user' | 'assistant' | 'system' | 'tool';
       content: string;
       metadata?: Record<string, unknown>;
+    },
+    streamContext?: {
+      agentId?: string;
+      sessionId?: string;
+      agentName?: string;
+      windowTitle?: string;
     }
   ): void {
     const logPath = path.join(sessionPath, 'conversation.jsonl');
@@ -204,6 +219,103 @@ export abstract class ChatInvocationTool extends BaseTool {
       metadata: entry.metadata,
     };
     fs.appendFileSync(logPath, JSON.stringify(payload) + '\n', 'utf-8');
+
+    if (streamContext?.agentId && streamContext?.sessionId) {
+      void this.publishChatStreamSnapshot({
+        sessionPath,
+        agentId: streamContext.agentId,
+        sessionId: streamContext.sessionId,
+        agentName: streamContext.agentName,
+        windowTitle: streamContext.windowTitle,
+      });
+    }
+  }
+
+  private normalizeChatTitle(rawTitle: string | null | undefined): string {
+    if (!rawTitle) {
+      return CHAT_STREAM_TITLE_FALLBACK;
+    }
+    const compact = rawTitle.replace(/\s+/g, CHAT_TITLE_SEPARATOR).trim();
+    if (!compact) {
+      return CHAT_STREAM_TITLE_FALLBACK;
+    }
+    if (compact.length <= CHAT_TITLE_MAX_LENGTH) {
+      return compact;
+    }
+    return `${compact.slice(0, CHAT_TITLE_MAX_LENGTH - 3)}...`;
+  }
+
+  private getLiveStreamController(): LiveStreamControllerService | null {
+    try {
+      return container.resolve(LiveStreamControllerService);
+    } catch (error) {
+      console.warn('[ChatInvocationTool] Unable to resolve LiveStreamControllerService:', error);
+      return null;
+    }
+  }
+
+  private async publishChatStreamSnapshot(params: {
+    sessionPath: string;
+    agentId: string;
+    sessionId: string;
+    agentName?: string;
+    windowTitle?: string;
+  }): Promise<void> {
+    const liveStreamController = this.getLiveStreamController();
+    if (!liveStreamController) {
+      return;
+    }
+
+    const { sessionPath, agentId, sessionId, agentName, windowTitle } = params;
+    const streamId = `${CHAT_STREAM_ID_PREFIX}${sessionId}`;
+    const existing = liveStreamController.getStreamState(agentId, sessionId)[streamId] as
+      | LiveStream
+      | undefined;
+    const resolvedAppName =
+      (existing?.appName && existing.appName.trim()) || agentName?.trim() || CHAT_STREAM_TITLE_FALLBACK;
+    const resolvedWindowName = this.normalizeChatTitle(existing?.windowName || windowTitle);
+
+    const history = loadConversationHistory({
+      agentId,
+      sessionId,
+      limit: CHAT_STREAM_HISTORY_LIMIT,
+    });
+    const transcript = formatConversationHistory(history);
+    if (!transcript.trim()) {
+      return;
+    }
+
+    const timestamp = Date.now();
+    const assetDir = path.join(sessionPath, CHAT_STREAM_ASSET_DIR);
+    fs.mkdirSync(assetDir, { recursive: true });
+    const fileName = `chat-${timestamp}.ansi`;
+    const absolutePath = path.join(assetDir, fileName);
+    fs.writeFileSync(absolutePath, `${transcript}\n`, 'utf-8');
+
+    const assetPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+      sessionId
+    )}/${CHAT_STREAM_ASSET_DIR}/${encodeURIComponent(fileName)}`;
+
+    await liveStreamController.publishEvent(agentId, sessionId, {
+      streamId,
+      sessionId,
+      agentId,
+      appId: WELL_KNOWN_APP_IDS.CHAT,
+      appName: resolvedAppName,
+      windowId: sessionId,
+      windowName: resolvedWindowName,
+      type: 'terminal',
+      status: 'running',
+      timestamp,
+      frames: [
+        {
+          type: 'terminal',
+          path: assetPath,
+          format: 'ansi',
+          timestamp,
+        },
+      ],
+    });
   }
 
   /**

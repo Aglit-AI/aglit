@@ -901,11 +901,11 @@ class CodexInvocationRuntime {
     const guidanceLines = [
       'Direct shell access is disabled in this Aglit session.',
       'Use the MCP terminal tools to run commands instead:',
-      '1. Open a terminal with `p1_terminal_open_terminal`.',
-      '2. Send commands via `p1_terminal_type` (include \\n for Enter).',
-      '   Use `p1_terminal_file_write` or `p1_terminal_file_update` to edit files directly.',
-      '3. Read output with `p1_terminal_view_terminal`.',
-      '4. Close terminals with `p1_terminal_close_terminal` when finished.',
+      '1. Open a terminal with `p1_terminal_session` `{"action":"open"}`.',
+      '2. Send commands via `p1_terminal_session` `{"action":"type"}` (include \\n for Enter).',
+      '   Use `p1_file_write` or `p1_file_update` to edit files directly.',
+      '3. Read output with `p1_terminal_session` `{"action":"list"}`.',
+      '4. Close terminals with `p1_terminal_session` `{"action":"close"}` when finished.',
     ];
     if (attemptedCommand) {
       guidanceLines.push('', `Attempted command: \`${attemptedCommand}\``);

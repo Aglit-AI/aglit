@@ -83,6 +83,8 @@ export interface SessionContext {
   hasPendingApproval?: boolean; // Whether any tool execution is awaiting approval
   providerSettings?: ProviderModelSettings; // Preferred chat/vision provider+model for this session
   agentVersion?: number; // Agent version used in this session
+  toolIds?: string[]; // Tool IDs snapshot captured at session start
+  securitySnapshot?: SessionSecuritySnapshot; // Security profile snapshot for this session
   profiles?: {
     browserProfileId?: string;
     terminalProfileId?: string;
@@ -91,6 +93,23 @@ export interface SessionContext {
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   /** Agent mode: auto-approve tools without user confirmation */
   autoApproveTools?: boolean;
+}
+
+export interface SessionSecurityProfileSnapshot {
+  id?: string;
+  name?: string;
+  description?: string;
+  allowedOrigins?: string[];
+  allowedCommands?: string[];
+  allowedReadDirectories?: string[];
+  allowedWriteDirectories?: string[];
+  allowedAppIds?: string[];
+}
+
+export interface SessionSecuritySnapshot {
+  browserProfile?: SessionSecurityProfileSnapshot;
+  terminalProfile?: SessionSecurityProfileSnapshot;
+  desktopAppProfile?: SessionSecurityProfileSnapshot;
 }
 
 export interface SessionBugReport {
@@ -278,7 +297,7 @@ export type ToolExecutionStatus = 'pending' | 'executing' | 'completed' | 'error
  * Context for tool execution state tracking
  */
 export interface ToolExecutionContext {
-  /** Canonical tool identifier (e.g., p1_browser_navigate) */
+  /** Canonical tool identifier (e.g., p1_browser_session) */
   resolvedToolId?: string;
   /** Current execution status */
   status: ToolExecutionStatus;

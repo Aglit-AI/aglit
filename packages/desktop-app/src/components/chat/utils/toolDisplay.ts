@@ -1,6 +1,39 @@
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { deriveToolIcon } from '@aglit-ai/types';
 
+/**
+ * Convert snake_case or camelCase action names to Title Case labels
+ * e.g., "execute_command" -> "Execute Command", "image_analyze" -> "Image Analyze"
+ */
+const formatOperationLabel = (operation: string): string => {
+  return operation
+    .replace(/_/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .split(' ')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+};
+
+/**
+ * Extract the operation/action label from tool execution args.
+ * Common parameter names: action, operation, mode, command
+ */
+export const resolveToolOperationLabel = (execution: ToolExecutionRecord): string | null => {
+  const args = execution.arguments as Record<string, unknown> | undefined;
+  if (!args || typeof args !== 'object') {
+    return null;
+  }
+
+  // Check common operation parameter names
+  const operationValue = args.action ?? args.operation ?? args.mode ?? args.command ?? null;
+
+  if (typeof operationValue === 'string' && operationValue.trim().length > 0) {
+    return formatOperationLabel(operationValue.trim());
+  }
+
+  return null;
+};
+
 const extractAppIcon = (record?: Record<string, unknown> | null): string | null => {
   if (!record) {
     return null;

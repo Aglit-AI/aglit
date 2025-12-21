@@ -117,9 +117,9 @@ paths:
                     description: "Archives logs to S3 bucket"
                     categories: ["Shell", "AWS"]
                     type: "script"
-                  - id: "p1_browser_navigate"
-                    name: "Navigate to URL"
-                    description: "Navigate browser to URL and capture page data"
+                  - id: "p1_browser_session"
+                    name: "Browser Session"
+                    description: "Manage browser sessions and navigation"
                     categories: ["Browser", "Automation"]
                     type: "actions"
                 total: 2
@@ -440,8 +440,9 @@ paths:
                   jsonrpc: "2.0"
                   id: "exec-002"
                   params:
-                    name: "p1_browser_navigate"
+                    name: "p1_browser_session"
                     arguments:
+                      operation: "navigate"
                       url: "https://example.com"
                       x_aglit_ai_tool_reason: "Load example page"
                   context:

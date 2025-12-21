@@ -18,8 +18,9 @@ async function runBrowserExample() {
       jsonrpc: '2.0',
       id: `nav-${sessionId}`,
       params: {
-        name: 'p1_browser_navigate',
+        name: 'p1_browser_session',
         arguments: {
+          operation: 'navigate',
           url: 'https://example.com',
           x_aglit_ai_tool_reason: 'SDK examples: load example.com',
         },
@@ -41,8 +42,9 @@ async function runBrowserExample() {
       jsonrpc: '2.0',
       id: `js-${sessionId}`,
       params: {
-        name: 'p1_browser_execute_javascript',
+        name: 'p1_browser_action',
         arguments: {
+          operation: 'execute_javascript',
           windowId,
           code: 'document.title',
           x_aglit_ai_tool_reason: 'SDK examples: read page title',

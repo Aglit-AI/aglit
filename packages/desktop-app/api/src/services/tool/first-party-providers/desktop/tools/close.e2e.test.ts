@@ -1,5 +1,5 @@
 /**
- * E2E tests for Desktop Close Tool (p1_desktop_close)
+ * E2E tests for Desktop Close Tool (p1_desktop_app)
  *
  * Tests closing macOS applications by bundle ID.
  *
@@ -25,9 +25,9 @@ type ToolApiResult = {
 };
 
 const TEST_TOOL_IDS = [
-  'p1_desktop_open',
-  'p1_desktop_close',
-  'p1_desktop_view',
+  'p1_desktop_app',
+  'p1_desktop_app',
+  'p1_desktop_window',
 ] as const;
 
 const TEST_AGENT_ID = 'test-desktop-close';
@@ -138,7 +138,7 @@ function generateSessionId(): string {
   return `close-desktop-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-describe('Desktop Close Tool (p1_desktop_close) E2E', () => {
+describe('Desktop Close Tool (p1_desktop_app) E2E', () => {
   let serverAvailable = false;
   let agentCreated = false;
 
@@ -170,8 +170,12 @@ describe('Desktop Close Tool (p1_desktop_close) E2E', () => {
     console.log('   Opening TextEdit...');
     await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_desktop_open',
-      { appId: 'com.apple.TextEdit', x_aglit_ai_tool_reason: 'Open for close test' },
+      'p1_desktop_app',
+      {
+        action: 'open',
+        appId: 'com.apple.TextEdit',
+        x_aglit_ai_tool_reason: 'Open for close test',
+      },
       { sessionId }
     );
 
@@ -181,8 +185,8 @@ describe('Desktop Close Tool (p1_desktop_close) E2E', () => {
     console.log('   Closing TextEdit...');
     const closeResult = await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_desktop_close',
-      { appId: 'com.apple.TextEdit', x_aglit_ai_tool_reason: 'Close test' },
+      'p1_desktop_app',
+      { action: 'close', appId: 'com.apple.TextEdit', x_aglit_ai_tool_reason: 'Close test' },
       { sessionId }
     );
 
@@ -200,8 +204,12 @@ describe('Desktop Close Tool (p1_desktop_close) E2E', () => {
     console.log('   Opening TextEdit...');
     await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_desktop_open',
-      { appId: 'com.apple.TextEdit', x_aglit_ai_tool_reason: 'Open for window close test' },
+      'p1_desktop_app',
+      {
+        action: 'open',
+        appId: 'com.apple.TextEdit',
+        x_aglit_ai_tool_reason: 'Open for window close test',
+      },
       { sessionId }
     );
 
@@ -210,8 +218,8 @@ describe('Desktop Close Tool (p1_desktop_close) E2E', () => {
     // View to get windowId
     const viewResult = await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_desktop_view',
-      { appId: 'com.apple.TextEdit', x_aglit_ai_tool_reason: 'Get window info' },
+      'p1_desktop_window',
+      { action: 'view', appId: 'com.apple.TextEdit', x_aglit_ai_tool_reason: 'Get window info' },
       { sessionId }
     );
 
@@ -224,8 +232,13 @@ describe('Desktop Close Tool (p1_desktop_close) E2E', () => {
     console.log(`   Closing window ${windowId}...`);
     const closeResult = await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_desktop_close',
-      { appId: 'com.apple.TextEdit', windowId, x_aglit_ai_tool_reason: 'Close specific window' },
+      'p1_desktop_app',
+      {
+        action: 'close',
+        appId: 'com.apple.TextEdit',
+        windowId,
+        x_aglit_ai_tool_reason: 'Close specific window',
+      },
       { sessionId }
     );
 
@@ -241,7 +254,7 @@ describe('Desktop Close Tool (p1_desktop_close) E2E', () => {
     // Open app
     await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_desktop_open',
+      'p1_desktop_app',
       { appId: 'com.apple.TextEdit', x_aglit_ai_tool_reason: 'Open for cleanup test' },
       { sessionId }
     );

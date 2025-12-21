@@ -10,12 +10,11 @@ import * as path from 'path';
 import {
   CallToolResult,
   ExtendedJSONSchema,
-  P1SystemCompareAgentVersionsInput,
-  P1SystemDeleteAgentInput,
-  P1SystemGetAgentVersionInput,
-  P1SystemGetAgentVersionsInput,
-  P1SystemImportAgentInput,
+  P1SystemAgentInput,
+  P1SystemChatInput,
   P1SystemPreviewAgentInput,
+  P1SystemPublicChatInput,
+  P1SystemTodoInput,
   SessionBugReport,
   sanitizeBugReports,
   TOOL_SCHEMAS,
@@ -23,10 +22,7 @@ import {
 } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
-import {
-  isAnySessionAssetUri,
-  stripAnySessionAssetScheme,
-} from '../../../../config/app-scheme';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
@@ -60,35 +56,25 @@ import type { ToolsProviderService } from '../../tools-provider-service';
 import { BaseTool } from '../base-tool';
 import { ApiKeyService } from '../../../auth/api-key-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
-import { AddTodosTool } from './tools/add-todos';
-import { CompareAgentVersionsTool } from './tools/compare-agent-versions-tool';
+// Consolidated tools
+import { AgentTool } from './tools/agent-tool';
+import { CameraTool } from './tools/camera-tool';
+import { ChatTool } from './tools/chat-tool';
 import { CreateApiKeyTool } from './tools/create-api-key-tool';
-import { CreateChatTool } from './tools/create-chat-tool';
-import { CreateChatsTool } from './tools/create-chats-tool';
-import { CreateOrUpdateTaskTool } from './tools/create-or-update-task';
-import { DeleteAgentTool } from './tools/delete-agent-tool';
-import { DeleteTaskTool } from './tools/delete-task-tool';
-import { ExecuteToolTool } from './tools/execute-tool';
+import { BrowserProfileTool } from './tools/browser-profile-tool';
+import { DesktopAppProfileTool } from './tools/desktop-app-profile-tool';
+import { TerminalProfileTool } from './tools/terminal-profile-tool';
 import { ExecuteToolsTool } from './tools/execute-tools';
-import { GetAgentVersionTool } from './tools/get-agent-version-tool';
-import { GetAgentVersionsTool } from './tools/get-agent-versions-tool';
-import { ImportAgentTool } from './tools/import-agent-tool';
-import { ListTasksTool } from './tools/list-tasks-tool';
 import { ListToolNamesTool } from './tools/list-tool-names';
-import { MarkTodoDoneTool } from './tools/mark-todo-done';
 import { PreviewAgentTool } from './tools/preview-agent-tool';
-import { PublishLocalAgentTool } from './tools/publish-local-agent-tool';
-import { PublishPublicChatTool } from './tools/publish-public-chat-tool';
+import { PublicChatTool } from './tools/public-chat-tool';
 import { SpeakTool } from './tools/speak-tool';
-import { SendFollowUpChatTool } from './tools/send-follow-up-chat-tool';
-import { UnpublishLocalAgentTool } from './tools/unpublish-local-agent-tool';
-import { UnpublishPublicChatTool } from './tools/unpublish-public-chat-tool';
+import { TaskTool } from './tools/task-tool';
+import { TodoTool } from './tools/todo-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
-import { ViewChatTool } from './tools/view-chat-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
-import { ViewTaskTool } from './tools/view-task-tool';
-import { ViewTodosTool } from './tools/view-todos';
 import { WaitTool } from './tools/wait-tool';
+import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
 /**
@@ -116,41 +102,24 @@ export class SystemToolsProvider {
   requiresAuth = false;
   // System runtime tools (used by agents at runtime)
   private listToolsTool: ListToolNamesTool;
-  private executeToolTool: ExecuteToolTool;
   private executeToolsTool: ExecuteToolsTool;
   private speakTool: SpeakTool;
   private waitTool: WaitTool;
-  private viewChatTool: ViewChatTool;
-  private sendFollowUpChatTool: SendFollowUpChatTool;
   private updateSystemTool: UpdateSystemTool;
-  // Todo tools
-  private addTodosTool: AddTodosTool;
-  private markTodoDoneTool: MarkTodoDoneTool;
-  private viewTodosTool: ViewTodosTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
+  private cameraTool: CameraTool;
 
-  // Builder tools (for creating/managing agents, tools, tasks, chats)
-  private createChatTool: CreateChatTool;
-  private createChatsTool: CreateChatsTool;
-  private listTasksTool: ListTasksTool;
-  private viewTaskTool: ViewTaskTool;
-  private createOrUpdateTaskTool: CreateOrUpdateTaskTool;
-  private deleteTaskTool: DeleteTaskTool;
-
-  // Remote access tools
-  private publishPublicChatTool: PublishPublicChatTool;
-  private unpublishPublicChatTool: UnpublishPublicChatTool;
-  private publishLocalAgentTool: PublishLocalAgentTool;
-  private unpublishLocalAgentTool: UnpublishLocalAgentTool;
+  // Consolidated tools
+  private chatTool: ChatTool;
+  private todoTool: TodoTool;
+  private taskTool: TaskTool;
+  private publicChatTool: PublicChatTool;
+  private agentTool: AgentTool;
   private createApiKeyTool: CreateApiKeyTool;
-
-  // Agent management tools
-  private deleteAgentTool: DeleteAgentTool;
-  private importAgentTool: ImportAgentTool;
   private previewAgentTool: PreviewAgentTool;
-  private getAgentVersionsTool: GetAgentVersionsTool;
-  private getAgentVersionTool: GetAgentVersionTool;
-  private compareAgentVersionsTool: CompareAgentVersionsTool;
+  private browserProfileTool: BrowserProfileTool;
+  private terminalProfileTool: TerminalProfileTool;
+  private desktopAppProfileTool: DesktopAppProfileTool;
 
   // ToolsProviderService for list_tools
   private toolsProviderService?: ToolsProviderService;
@@ -169,57 +138,29 @@ export class SystemToolsProvider {
     @inject(ApiKeyService) private readonly apiKeyService: ApiKeyService,
     @inject(AgentSyncService) private readonly agentSyncService: AgentSyncService,
     @inject(LiveStreamControllerService)
-    private readonly liveStreamService: LiveStreamControllerService
+    private readonly liveStreamService: LiveStreamControllerService,
+    @inject(CameraCaptureService) private readonly cameraCaptureService: CameraCaptureService
   ) {
     // System runtime tools
     this.listToolsTool = new ListToolNamesTool();
-    this.executeToolTool = new ExecuteToolTool();
     this.executeToolsTool = new ExecuteToolsTool();
     this.speakTool = new SpeakTool();
     this.waitTool = new WaitTool();
-    this.viewChatTool = new ViewChatTool();
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.updateSystemTool = new UpdateSystemTool();
-    this.sendFollowUpChatTool = new SendFollowUpChatTool(
-      this.agentService,
-      this.sessionManager,
-      this.sessionOrchestrator
-    );
-    // Todo tools
-    this.addTodosTool = new AddTodosTool(this.sessionTodoService);
-    this.markTodoDoneTool = new MarkTodoDoneTool(this.sessionTodoService, this.chatHistoryService);
-    this.viewTodosTool = new ViewTodosTool(this.sessionTodoService);
+    this.cameraTool = new CameraTool(this.cameraCaptureService);
 
-    // Builder tools
-    this.createChatTool = new CreateChatTool(
-      this.agentService,
-      this.sessionManager,
-      this.sessionOrchestrator
-    );
-    this.createChatsTool = new CreateChatsTool(
-      this.agentService,
-      this.sessionManager,
-      this.sessionOrchestrator
-    );
-    this.listTasksTool = new ListTasksTool(this.taskService);
-    this.viewTaskTool = new ViewTaskTool(this.taskService);
-    this.createOrUpdateTaskTool = new CreateOrUpdateTaskTool(this.taskService);
-    this.deleteTaskTool = new DeleteTaskTool(this.taskService);
-
-    // Remote access tools
-    this.publishPublicChatTool = new PublishPublicChatTool(this.remoteAccessService);
-    this.unpublishPublicChatTool = new UnpublishPublicChatTool(this.remoteAccessService);
-    this.publishLocalAgentTool = new PublishLocalAgentTool(this.agentSyncService);
-    this.unpublishLocalAgentTool = new UnpublishLocalAgentTool(this.agentSyncService);
+    // Consolidated tools
+    this.chatTool = new ChatTool(this.agentService, this.sessionManager, this.sessionOrchestrator);
+    this.todoTool = new TodoTool(this.sessionTodoService, this.chatHistoryService);
+    this.taskTool = new TaskTool(this.taskService);
+    this.publicChatTool = new PublicChatTool(this.remoteAccessService);
+    this.agentTool = new AgentTool();
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
-
-    // Agent management tools
-    this.deleteAgentTool = new DeleteAgentTool(this.agentService, this.remoteAccessService);
-    this.importAgentTool = new ImportAgentTool(this.agentSyncService);
     this.previewAgentTool = new PreviewAgentTool(this.agentSyncService);
-    this.getAgentVersionsTool = new GetAgentVersionsTool(this.agentService);
-    this.getAgentVersionTool = new GetAgentVersionTool(this.agentService);
-    this.compareAgentVersionsTool = new CompareAgentVersionsTool(this.agentService);
+    this.browserProfileTool = new BrowserProfileTool();
+    this.terminalProfileTool = new TerminalProfileTool();
+    this.desktopAppProfileTool = new DesktopAppProfileTool();
   }
 
   /**
@@ -235,26 +176,13 @@ export class SystemToolsProvider {
     // System runtime tools (these are the core tools agents use at runtime)
     const systemRuntimeTools = [
       this.listToolsTool,
-      this.executeToolTool,
       this.executeToolsTool,
       this.speakTool,
       this.waitTool,
-      this.viewChatTool,
       this.viewLiveStreamsTool,
-      this.sendFollowUpChatTool,
       this.updateSystemTool,
+      this.cameraTool,
     ].map(tool => this.toProviderTool(tool));
-
-    // Builder tools (for creating/managing things) - categorized as 'Builder'
-    const taskTools = [
-      this.listTasksTool,
-      this.viewTaskTool,
-      this.createOrUpdateTaskTool,
-      this.deleteTaskTool,
-    ].map(tool => ({
-      ...this.toProviderTool(tool),
-      categories: ['Builder'],
-    }));
 
     // Get finalize tool schema from generated types (uses YAML as source of truth)
     const finalizeSchema = TOOL_SCHEMAS['p1_system_finalize_message'];
@@ -272,62 +200,32 @@ export class SystemToolsProvider {
       outputSchema: this.ensureObjectSchema(finalizeSchema.outputSchema as ExtendedJSONSchema),
     };
 
-    // Todo tools (system runtime)
-    const todoTools = [this.addTodosTool, this.markTodoDoneTool, this.viewTodosTool].map(tool =>
-      this.toProviderTool(tool)
-    );
-
-    // Builder tools for creating chats
-    const chatBuilderTools = [
-      { ...this.toProviderTool(this.createChatTool), categories: ['Builder'] },
-      { ...this.toProviderTool(this.createChatsTool), categories: ['Builder'] },
-    ];
-
-    // Remote access tools
-    const remoteAccessTools = [
-      { ...this.toProviderTool(this.publishPublicChatTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.unpublishPublicChatTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.publishLocalAgentTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.unpublishLocalAgentTool), categories: ['Builder', 'System'] },
+    // Consolidated tools (Builder category)
+    const consolidatedBuilderTools = [
+      { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
+      { ...this.toProviderTool(this.todoTool), categories: ['System'] },
+      { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
+      { ...this.toProviderTool(this.publicChatTool), categories: ['Builder', 'System'] },
+      { ...this.toProviderTool(this.agentTool), categories: ['Builder', 'System'] },
       { ...this.toProviderTool(this.createApiKeyTool), categories: ['Builder', 'System'] },
-    ];
-
-    // Agent management tools
-    const agentManagementTools = [
-      { ...this.toProviderTool(this.deleteAgentTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.importAgentTool), categories: ['Builder', 'System'] },
       { ...this.toProviderTool(this.previewAgentTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.getAgentVersionsTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.getAgentVersionTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.compareAgentVersionsTool), categories: ['Builder', 'System'] },
+      { ...this.toProviderTool(this.browserProfileTool), categories: ['System'] },
+      { ...this.toProviderTool(this.terminalProfileTool), categories: ['System'] },
+      { ...this.toProviderTool(this.desktopAppProfileTool), categories: ['System'] },
     ];
 
-    // Entity memory tools (app and website memories) - agent-scoped
+    // Entity memory tools (consolidated action-based tools)
     const memoryTools: ProviderTool[] = [
-      // App memory tools
-      this.schemaTool('p1_system_list_app_memories'),
-      this.schemaTool('p1_system_get_app_memories'),
-      this.schemaTool('p1_system_create_app_memory'),
-      this.schemaTool('p1_system_update_app_memory'),
-      this.schemaTool('p1_system_delete_app_memory'),
-      // Website memory tools
-      this.schemaTool('p1_system_list_website_memories'),
-      this.schemaTool('p1_system_get_website_memories'),
-      this.schemaTool('p1_system_create_website_memory'),
-      this.schemaTool('p1_system_update_website_memory'),
-      this.schemaTool('p1_system_delete_website_memory'),
+      this.schemaTool('p1_system_app_memory'),
+      this.schemaTool('p1_system_website_memory'),
     ];
 
     const tools: ProviderTool[] = [
       // System runtime tools first
       ...systemRuntimeTools,
-      ...todoTools,
       finalizeTool,
-      // Builder tools
-      ...taskTools,
-      ...chatBuilderTools,
-      ...remoteAccessTools,
-      ...agentManagementTools,
+      // Consolidated builder tools
+      ...consolidatedBuilderTools,
       // Entity memory tools
       ...memoryTools,
     ];
@@ -356,9 +254,6 @@ export class SystemToolsProvider {
       case 'p1_system_list_tool_names': // Legacy alias
         return this.listToolsTool.execute(args, context);
 
-      case 'p1_system_execute_tool':
-        return this.executeToolTool.execute(args, context);
-
       case 'p1_system_execute_tools':
         return this.executeToolsTool.execute(args, context);
 
@@ -372,104 +267,60 @@ export class SystemToolsProvider {
       case 'submit_feedback': // Legacy alias
         return this.finalizeTask(args, context);
 
-      // ────────────────────────────────────────────
-      // BUILDER TOOLS
-      // ────────────────────────────────────────────
-      case 'p1_system_list_tasks':
-        return this.listTasksTool.execute(args, context);
-
-      case 'p1_system_view_task':
-        return this.viewTaskTool.execute(args, context);
-
-      case 'p1_system_create_or_update_task':
-        return this.createOrUpdateTaskTool.execute(args, context);
-
-      case 'p1_system_delete_task':
-        return this.deleteTaskTool.execute(args, context);
-
       case 'p1_system_speak':
         return this.speakTool.execute(args, context);
 
-      case 'p1_system_create_chat':
-        return this.createChatTool.execute(args, context);
-      case 'p1_system_create_chats':
-        return this.createChatsTool.execute(args, context);
-
-      case 'p1_system_send_follow_up_chat':
-        return this.sendFollowUpChatTool.execute(args, context);
-
       case 'p1_system_wait':
         return this.waitTool.execute(args, context);
-      case 'p1_system_view_chat':
-        return this.viewChatTool.execute(args, context);
+
       case 'p1_system_update_system':
         return this.updateSystemTool.execute(args, context);
 
+      case 'p1_system_view_live_streams':
+        return this.viewLiveStreamsTool.execute(args, context);
+
+      case 'p1_system_camera':
+        return this.cameraTool.execute(args, context);
+
       // ────────────────────────────────────────────
-      // TODO TOOLS
+      // CONSOLIDATED TOOLS
       // ────────────────────────────────────────────
-      case 'p1_system_add_todos': {
-        const result = await this.addTodosTool.execute(args, context);
-        // Emit event to update UI
-        if (context?.sessionId) {
+      case 'p1_system_chat':
+        return this.chatTool.execute(args as P1SystemChatInput, context);
+
+      case 'p1_system_todo': {
+        const result = await this.todoTool.execute(args as P1SystemTodoInput, context);
+        // Emit event to update UI for add/mark_done actions
+        const action = (args as P1SystemTodoInput).action;
+        if (context?.sessionId && (action === 'add' || action === 'mark_done')) {
           void this.emitTodosUpdated(context.agentId, context.sessionId);
         }
         return result;
       }
 
-      case 'p1_system_mark_todo_done': {
-        const result = await this.markTodoDoneTool.execute(args, context);
-        // Emit event to update UI
-        if (context?.sessionId) {
-          void this.emitTodosUpdated(context.agentId, context.sessionId);
-        }
-        return result;
-      }
+      case 'p1_system_task':
+        return this.taskTool.execute(args, context);
 
-      case 'p1_system_view_todos':
-        return this.viewTodosTool.execute(args, context);
+      case 'p1_system_public_chat':
+        return this.publicChatTool.execute(args as P1SystemPublicChatInput, context);
 
-      // ────────────────────────────────────────────
-      // REMOTE ACCESS TOOLS
-      // ────────────────────────────────────────────
-      case 'p1_system_publish_public_chat':
-        return this.publishPublicChatTool.execute(args, context);
-
-      case 'p1_system_unpublish_public_chat':
-        return this.unpublishPublicChatTool.execute(args, context);
+      case 'p1_system_agent':
+        return this.agentTool.execute(args as P1SystemAgentInput, context);
 
       case 'p1_system_create_api_key':
         return this.createApiKeyTool.execute(args, context);
 
-      case 'p1_system_publish_local_agent':
-        return this.publishLocalAgentTool.execute(args, context);
-
-      case 'p1_system_unpublish_local_agent':
-        return this.unpublishLocalAgentTool.execute(args, context);
-
-      // ────────────────────────────────────────────
-      // AGENT MANAGEMENT TOOLS
-      // ────────────────────────────────────────────
-      case 'p1_system_delete_agent':
-        return this.deleteAgentTool.execute(args as P1SystemDeleteAgentInput, context);
-
-      case 'p1_system_import_agent':
-        return this.importAgentTool.execute(args as P1SystemImportAgentInput, context);
-
       case 'p1_system_preview_agent':
         return this.previewAgentTool.execute(args as P1SystemPreviewAgentInput, context);
 
-      case 'p1_system_get_agent_versions':
-        return this.getAgentVersionsTool.execute(args as P1SystemGetAgentVersionsInput, context);
+      case 'p1_system_browser_profile':
+        return this.browserProfileTool.execute(args, context);
 
-      case 'p1_system_get_agent_version':
-        return this.getAgentVersionTool.execute(args as P1SystemGetAgentVersionInput, context);
+      case 'p1_system_terminal_profile':
+        return this.terminalProfileTool.execute(args, context);
 
-      case 'p1_system_compare_agent_versions':
-        return this.compareAgentVersionsTool.execute(
-          args as P1SystemCompareAgentVersionsInput,
-          context
-        );
+      case 'p1_system_desktop_app_profile':
+        return this.desktopAppProfileTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // ENTITY MEMORY TOOLS

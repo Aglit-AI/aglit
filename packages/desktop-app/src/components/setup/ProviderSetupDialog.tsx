@@ -6,6 +6,7 @@ import {
 } from '@/components/terminal/InteractiveTerminal';
 import api from '@/hooks/api';
 import { useToastStore } from '@/hooks/useToast';
+import { useProviderSettingsStore as providerSettingsStore } from '@/stores/providerSettingsStore';
 import { getAssetPath } from '@/utils/assets';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import {
@@ -255,9 +256,11 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     const updatedProvider = updated?.providerSettings?.chatProvider;
     const updatedModel = updated?.providerSettings?.chatModel;
     if (updatedProvider) {
-      const modelLabel = updatedModel ? ` and model “${updatedModel}”` : '';
+      const modelLabel = updatedModel ? ` and model "${updatedModel}"` : '';
       addToast(`Provider set to ${providerLabel}${modelLabel}`, 'success');
     }
+    // Refresh SSOT provider settings store
+    providerSettingsStore.getState().refresh();
     if (typeof window !== 'undefined' && updated) {
       window.dispatchEvent(
         new CustomEvent<ProviderSetupStatus>('aglit-provider-setup-updated', {
@@ -438,9 +441,11 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
     const updatedVisionModel = updated?.providerSettings?.visionModel;
     if (updatedVisionProvider) {
       const label = providerDisplayLabel(updatedVisionProvider);
-      const modelLabel = updatedVisionModel ? ` and model “${updatedVisionModel}”` : '';
+      const modelLabel = updatedVisionModel ? ` and model "${updatedVisionModel}"` : '';
       addToast(`Vision provider set to ${label}${modelLabel}`, 'success');
     }
+    // Refresh SSOT provider settings store
+    providerSettingsStore.getState().refresh();
     if (typeof window !== 'undefined' && updated) {
       window.dispatchEvent(
         new CustomEvent<ProviderSetupStatus>('aglit-provider-setup-updated', {

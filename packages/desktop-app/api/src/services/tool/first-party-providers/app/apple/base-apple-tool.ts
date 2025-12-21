@@ -27,7 +27,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   /**
    * Apple tools must explicitly opt-in to auto execution
    */
-  get autoExecute(): boolean {
+  get autoExecute(): boolean | string[] {
     return false;
   }
 

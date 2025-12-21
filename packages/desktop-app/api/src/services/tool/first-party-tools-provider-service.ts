@@ -1,4 +1,4 @@
-import { CallToolResult, getToolSchema } from '@aglit-ai/types';
+import { CallToolResult, getToolSchema, getAllToolIds } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { incrementToolsUsedCount } from '../chat/chat-orchestrator-service';
 import {
@@ -29,7 +29,11 @@ export interface FirstPartyToolProvider {
   /** Optional method to receive reference to ToolsProviderService after initialization */
   setToolsProviderService?(service: ToolsProviderService): void;
   /** Optional method to compute preview metadata before tool execution */
-  getToolPreview?(toolName: string, args: Record<string, any>, sessionId?: string): Record<string, any> | null;
+  getToolPreview?(
+    toolName: string,
+    args: Record<string, any>,
+    sessionId?: string
+  ): Record<string, any> | null;
 }
 
 /** Context for preview computation */
@@ -99,15 +103,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () =>
         (await import('./first-party-providers/system/agent-builder-provider'))
           .AgentBuilderProvider,
-      async () =>
-        (await import('./first-party-providers/system/browser-profile-builder-provider'))
-          .BrowserProfileBuilderProvider,
-      async () =>
-        (await import('./first-party-providers/system/terminal-profile-builder-provider'))
-          .TerminalProfileBuilderProvider,
-      async () =>
-        (await import('./first-party-providers/system/desktop-app-profile-builder-provider'))
-          .DesktopAppProfileBuilderProvider,
+      // Profile builder providers removed - tools now consolidated in SystemToolsProvider
       async () =>
         (await import('./first-party-providers/system/chat-builder-provider')).ChatBuilderProvider,
       async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
@@ -156,7 +152,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     const providerKey = this.normalizeFirstPartyProvider(provider.name);
     this.providers.set(providerKey, provider);
 
-    for (const tool of provider.getTools()) {
+    const toolsFromProvider = provider.getTools();
+
+    for (const tool of toolsFromProvider) {
       const toolId = tool.id;
       if (!toolId || typeof toolId !== 'string') {
         throw new Error(`Tool from provider ${provider.name} is missing an id`);
@@ -170,13 +168,23 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         throw new Error(`Duplicate tool registration detected for ${toolId}`);
       }
 
+      // Validate tool exists in YAML schema (source of truth)
+      const validToolIds = getAllToolIds();
+
+      if (!validToolIds.includes(toolId as any)) {
+        // Skip tools not in schema - these should be consolidated
+        continue;
+      }
+
       // Prefer spec-backed metadata when available to avoid drift between runtime
       // tool implementations and the generated schemas in @aglit-ai/types.
       const specSchema = getToolSchema(toolId);
 
       const description = specSchema?.description || tool.description || '';
       const displayName =
-        specSchema?.displayName || tool.displayName || this.deriveDisplayName(toolId, provider.name);
+        specSchema?.displayName ||
+        tool.displayName ||
+        this.deriveDisplayName(toolId, provider.name);
       const shortDescription = this.deriveShortDescription(description);
       const categories = specSchema?.categories || this.buildCategoriesForTool(providerKey, tool);
 
@@ -323,7 +331,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
   async listTools(): Promise<ProviderTool[]> {
     await this.ensureInitialized();
-
     return Array.from(this.tools.values()).map(({ execute: _execute, ...tool }) => ({ ...tool }));
   }
 
@@ -378,7 +385,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
    * Get preview metadata for a tool before execution.
    * Delegates to the provider's getToolPreview if available.
    */
-  async getToolPreview(toolName: string, args: Record<string, any>, sessionId?: string): Promise<Record<string, any> | null> {
+  async getToolPreview(
+    toolName: string,
+    args: Record<string, any>,
+    sessionId?: string
+  ): Promise<Record<string, any> | null> {
     await this.ensureInitialized();
 
     const providerKey = this.toolToProviderId.get(toolName);

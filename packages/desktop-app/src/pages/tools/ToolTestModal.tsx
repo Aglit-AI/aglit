@@ -778,7 +778,7 @@ async function requestBrowserProfiles(): Promise<BrowserProfile[]> {
 
   if (!browserProfilesPromise) {
     browserProfilesPromise = systemTools
-      .listBrowserProfiles('UI: List browser profiles for tool test modal')
+      .browserProfile({ action: 'list' }, 'UI: List browser profiles for tool test modal')
       .then(result => {
         const profiles: BrowserProfile[] = result.success && result.data?.profiles
           ? result.data.profiles.map(p => ({
@@ -806,7 +806,7 @@ async function requestContainerProfiles(): Promise<ContainerProfile[]> {
 
   if (!containerProfilesPromise) {
     containerProfilesPromise = systemTools
-      .listTerminalProfiles('UI: List terminal profiles for tool test modal')
+      .terminalProfile({ action: 'list' }, 'UI: List terminal profiles for tool test modal')
       .then(result => {
         const profiles: ContainerProfile[] = result.success && result.data?.profiles
           ? result.data.profiles.map(p => ({

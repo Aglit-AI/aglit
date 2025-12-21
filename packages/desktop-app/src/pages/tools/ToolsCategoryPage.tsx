@@ -10,7 +10,6 @@ import type {
 } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY, normalizeExamplePhrase } from '@aglit-ai/types';
 import {
-  BookOpen,
   BarChart3,
   Code,
   Copy,
@@ -27,6 +26,7 @@ import {
 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
+import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { systemTools } from '../../generated/tool-client';
@@ -692,7 +692,7 @@ const SecurityTabContent = React.memo(
 
       void (async () => {
         try {
-          const result = await systemTools.listTerminalProfiles('UI: List terminal profiles for tool security');
+          const result = await systemTools.terminalProfile({ action: 'list' }, 'UI: List terminal profiles for tool security');
 
           if (cancelled) return;
 
@@ -2631,14 +2631,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     </button>
   );
   const docsButtonNode = (
-    <button
-      type="button"
-      onClick={handleOpenDocumentation}
-      className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:text-slate-100 hover:bg-slate-900 hover:border-slate-500/60"
-      title="Documentation"
-    >
-      <BookOpen size={14} /> Docs
-    </button>
+    <DocsButton onClick={handleOpenDocumentation} />
   );
   const titleActionsNode = (
     <div className="flex items-center gap-2">

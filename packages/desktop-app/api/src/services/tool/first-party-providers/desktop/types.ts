@@ -14,7 +14,7 @@ export interface DesktopTool {
   providerId: string;
   requiredApp?: string;
   desktopAppleBundleId?: string;
-  autoExecute: boolean;
+  autoExecute: boolean | string[];
   aliases?: string[];
   inputSchema: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;

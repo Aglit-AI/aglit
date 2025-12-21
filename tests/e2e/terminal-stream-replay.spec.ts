@@ -33,8 +33,9 @@ test.describe('Terminal stream replay', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_terminal_open_terminal',
+        toolName: 'p1_terminal_session',
         args: {
+          action: 'open',
           headless: true,
         },
       });
@@ -45,9 +46,11 @@ test.describe('Terminal stream replay', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_terminal_type',
+        toolName: 'p1_terminal_session',
         args: {
-          text_to_be_typed: `printf '${TERMINAL_MARKER}\\n'\\n`,
+          action: 'type',
+          text: `printf '${TERMINAL_MARKER}\\n'`,
+          submit_command: true,
         },
       });
 
@@ -57,8 +60,8 @@ test.describe('Terminal stream replay', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_terminal_close_terminal',
-        args: {},
+        toolName: 'p1_terminal_session',
+        args: { action: 'list' },
       });
 
       await delay(2000);

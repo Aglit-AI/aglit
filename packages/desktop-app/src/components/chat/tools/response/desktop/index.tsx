@@ -416,3 +416,102 @@ export const DesktopStopRecordingResponse = memo(({ isError, _meta }: ToolRespon
   );
 });
 DesktopStopRecordingResponse.displayName = 'DesktopStopRecordingResponse';
+
+// p1_desktop_app
+export const DesktopAppResponse = memo((props: ToolResponseProps) => {
+  const action = props.args.action as string | undefined;
+  if (action === 'open') {
+    return <DesktopOpenResponse {...props} />;
+  }
+  if (action === 'close') {
+    return <DesktopCloseResponse {...props} />;
+  }
+  if (action === 'focus') {
+    return <DesktopFocusWindowResponse {...props} />;
+  }
+  if (action === 'list') {
+    return <DesktopListOpenApplicationsResponse {...props} />;
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 text-slate-300">
+        <AppWindow size={16} />
+        <span className="font-medium">Desktop App</span>
+      </div>
+    </div>
+  );
+});
+DesktopAppResponse.displayName = 'DesktopAppResponse';
+
+// p1_desktop_window
+export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
+  const action = props.args.action as string | undefined;
+  if (action === 'view') {
+    return <DesktopViewResponse {...props} />;
+  }
+  if (action === 'screenshot') {
+    return <DesktopScreenshotResponse {...props} />;
+  }
+  if (action === 'update_bounds') {
+    return <DesktopSetBoundsResponse {...props} />;
+  }
+  if (action === 'close') {
+    return <DesktopCloseResponse {...props} />;
+  }
+  if (action === 'get_menu') {
+    return <DesktopMenuStructureResponse {...props} />;
+  }
+  if (action === 'select_menu') {
+    return <DesktopSelectMenuResponse {...props} />;
+  }
+  if (action === 'get_displays') {
+    return <DesktopGetDisplaysResponse {...props} />;
+  }
+  if (action === 'start_recording') {
+    return <DesktopStartRecordingResponse {...props} />;
+  }
+  if (action === 'stop_recording') {
+    return <DesktopStopRecordingResponse {...props} />;
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 text-slate-300">
+        <Layout size={16} />
+        <span className="font-medium">Desktop Window</span>
+      </div>
+    </div>
+  );
+});
+DesktopWindowResponse.displayName = 'DesktopWindowResponse';
+
+// p1_desktop_input
+export const DesktopInputResponse = memo((props: ToolResponseProps) => {
+  const action = props.args.action as string | undefined;
+  if (action === 'click') {
+    return <DesktopClickResponse {...props} />;
+  }
+  if (action === 'type') {
+    return <DesktopTypeResponse {...props} />;
+  }
+  if (action === 'scroll') {
+    return <DesktopScrollResponse {...props} />;
+  }
+  if (action === 'drag') {
+    return <DesktopDragResponse {...props} />;
+  }
+  if (action === 'move_cursor') {
+    return <DesktopMoveCursorResponse {...props} />;
+  }
+  if (action === 'get_cursor_position') {
+    return <DesktopGetCursorPositionResponse {...props} />;
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 text-slate-300">
+        <Move3D size={16} />
+        <span className="font-medium">Desktop Input</span>
+      </div>
+    </div>
+  );
+});
+DesktopInputResponse.displayName = 'DesktopInputResponse';

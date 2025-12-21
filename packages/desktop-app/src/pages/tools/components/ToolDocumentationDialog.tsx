@@ -79,7 +79,7 @@ const isDebuggerTool = (tool: ToolListItem) => {
   return toolId.includes('debugger') || toolName.includes('debugger');
 };
 
-// Extract first-party provider key from tool ID (e.g., p1_browser_navigate -> browser)
+// Extract first-party provider key from tool ID (e.g., p1_browser_session -> browser)
 function getFirstPartyProviderKey(tool: ToolListItem): string | null {
   // Check metadata first
   const metadataProvider = (
@@ -94,7 +94,7 @@ function getFirstPartyProviderKey(tool: ToolListItem): string | null {
   }
 
   // Parse from tool ID: p1_<provider>_<action>
-  // All tools now follow this pattern (e.g., p1_system_list_agents, p1_browser_navigate)
+  // All tools now follow this pattern (e.g., p1_system_list_agents, p1_browser_session)
   const idSegments = (tool.id || '').toLowerCase().split('_');
   if (idSegments.length >= 3 && idSegments[0] === 'p1') {
     return idSegments[1];

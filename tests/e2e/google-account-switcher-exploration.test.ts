@@ -30,9 +30,8 @@ describe('Google Account Switcher', () => {
       id: 'e2e-google-account-test',
       name: 'E2E Google Account Test',
       toolIds: [
-        'p1_browser_navigate',
-        'p1_browser_execute_javascript',
-        'p1_browser_list_browsers',
+        'p1_browser_session',
+        'p1_browser_action',
         'p1_system_wait',
       ],
     });
@@ -52,8 +51,8 @@ describe('Google Account Switcher', () => {
     // Step 1: Navigate to Google Analytics
     console.log('\n=== Step 1: Navigate to Google Analytics ===');
     const navResult = await harness.executeTool(
-      'p1_browser_navigate',
-      { url: 'https://analytics.google.com' },
+      'p1_browser_session',
+      { operation: 'navigate', url: 'https://analytics.google.com' },
       agentId,
       { timeout: 120000 }
     );
@@ -92,8 +91,8 @@ describe('Google Account Switcher', () => {
     `;
 
     const currentAccount = await harness.executeTool(
-      'p1_browser_execute_javascript',
-      { windowId, code: checkAccountCode },
+      'p1_browser_action',
+      { operation: 'execute_javascript', windowId, code: checkAccountCode },
       agentId
     );
     const accountData = currentAccount.rawResult?._meta?.structuredResponse?.result;
@@ -144,8 +143,8 @@ describe('Google Account Switcher', () => {
     `;
 
     const clickResult = await harness.executeTool(
-      'p1_browser_execute_javascript',
-      { windowId, code: clickProfileCode },
+      'p1_browser_action',
+      { operation: 'execute_javascript', windowId, code: clickProfileCode },
       agentId
     );
     const clickData = clickResult.rawResult?._meta?.structuredResponse?.result;
@@ -225,8 +224,8 @@ describe('Google Account Switcher', () => {
     `;
 
     const findResult = await harness.executeTool(
-      'p1_browser_execute_javascript',
-      { windowId, code: findTargetCode },
+      'p1_browser_action',
+      { operation: 'execute_javascript', windowId, code: findTargetCode },
       agentId
     );
     const findData = findResult.rawResult?._meta?.structuredResponse?.result;
@@ -277,8 +276,8 @@ describe('Google Account Switcher', () => {
       `;
 
       const clickTargetResult = await harness.executeTool(
-        'p1_browser_execute_javascript',
-        { windowId, code: clickTargetCode },
+        'p1_browser_action',
+        { operation: 'execute_javascript', windowId, code: clickTargetCode },
         agentId
       );
       const clickTargetData = clickTargetResult.rawResult?._meta?.structuredResponse?.result;
@@ -290,8 +289,8 @@ describe('Google Account Switcher', () => {
       // Step 7: Check for new windows/tabs
       console.log('\n=== Step 7: Check for New Windows ===');
       const listBrowsersResult = await harness.executeTool(
-        'p1_browser_list_browsers',
-        {},
+        'p1_browser_session',
+        { operation: 'list' },
         agentId
       );
       console.log('All browsers after click:', JSON.stringify(listBrowsersResult.rawResult?._meta || listBrowsersResult.response, null, 2));
@@ -305,8 +304,8 @@ describe('Google Account Switcher', () => {
         };
       `;
       const urlResult = await harness.executeTool(
-        'p1_browser_execute_javascript',
-        { windowId, code: checkUrlCode },
+        'p1_browser_action',
+        { operation: 'execute_javascript', windowId, code: checkUrlCode },
         agentId
       );
       const urlData = urlResult.rawResult?._meta?.structuredResponse?.result;
@@ -315,8 +314,8 @@ describe('Google Account Switcher', () => {
       // Step 9: Verify in current window
       console.log('\n=== Step 9: Verify Account in Current Window ===');
       const verifyResult = await harness.executeTool(
-        'p1_browser_execute_javascript',
-        { windowId, code: checkAccountCode },
+        'p1_browser_action',
+        { operation: 'execute_javascript', windowId, code: checkAccountCode },
         agentId
       );
       const verifyData = verifyResult.rawResult?._meta?.structuredResponse?.result;

@@ -86,16 +86,18 @@ async function runTests() {
   try {
     // Test 1: Open FreeCAD
     console.log('\n📍 TEST 1: Open FreeCAD Application');
-    await sendMCPRequest('p1_desktop_open', {
-      bundleId: 'org.freecad.FreeCAD',
+    await sendMCPRequest('p1_desktop_app', {
+      action: 'open',
+      appId: 'org.freecad.FreeCAD',
       waitForLaunch: true
     });
     await sleep(2000); // Wait for app to open
 
     // Test 2: View application windows
     console.log('\n📍 TEST 2: View FreeCAD Windows');
-    const viewResult = await sendMCPRequest('p1_desktop_visual_analysis', {
-      bundleId: 'org.freecad.FreeCAD'
+    const viewResult = await sendMCPRequest('p1_desktop_window', {
+      action: 'view',
+      appId: 'org.freecad.FreeCAD'
     });
 
     // Extract window info
@@ -121,8 +123,9 @@ async function runTests() {
       // Test 3: Move window on-screen if it's off-screen
       if (parseInt(x) < 0) {
         console.log('\n📍 TEST 3: Move Window On-Screen');
-        await sendMCPRequest('p1_desktop_set_bounds', {
-          bundleId: 'org.freecad.FreeCAD',
+        await sendMCPRequest('p1_desktop_window', {
+          action: 'update_bounds',
+          appId: 'org.freecad.FreeCAD',
           windowId: windowId,
           x: 50,
           y: 100,
@@ -132,23 +135,26 @@ async function runTests() {
 
         // Verify window moved
         console.log('\n📍 Verify window moved:');
-        await sendMCPRequest('p1_desktop_visual_analysis', {
-          bundleId: 'org.freecad.FreeCAD'
+        await sendMCPRequest('p1_desktop_window', {
+          action: 'view',
+          appId: 'org.freecad.FreeCAD'
         });
       }
     }
 
     // Test 4: Get menu structure
     console.log('\n📍 TEST 4: Get Menu Structure');
-    await sendMCPRequest('p1_desktop_menu_structure', {
-      bundleId: 'org.freecad.FreeCAD',
+    await sendMCPRequest('p1_desktop_window', {
+      action: 'get_menu',
+      appId: 'org.freecad.FreeCAD',
       maxDepth: 2
     });
 
     // Test 5: Select File > Open menu item
     console.log('\n📍 TEST 5: Select File > Open Menu');
-    await sendMCPRequest('p1_desktop_select_menu', {
-      bundleId: 'org.freecad.FreeCAD',
+    await sendMCPRequest('p1_desktop_window', {
+      action: 'select_menu',
+      appId: 'org.freecad.FreeCAD',
       menuPath: ['File', 'Open...']
     });
     await sleep(2000); // Wait for dialog to open

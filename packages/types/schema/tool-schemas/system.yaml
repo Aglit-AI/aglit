@@ -10,99 +10,76 @@
 # To regenerate after editing: node scripts/sync-tool-interface.js
 # =============================================================================
 
-p1_system_add_todos:
-  displayName: Add Todos
-  description: Add one or more todo items to the current chat session.
+p1_system_todo:
+  displayName: Todo
+  description: |
+    Unified todo management. Actions:
+    - add: Add one or more todo items to the current session
+    - mark_done: Mark a todo as done or cancelled
+    - view: List todos with optional filters
   inputSchema:
     type: object
     properties:
+      action:
+        type: string
+        enum: [add, mark_done, view]
+        description: The action to perform
+        x_enum_presentation:
+          add: Add todo items.
+          mark_done: Mark a todo as done or cancelled.
+          view: View todos for the session.
       items:
         type: array
         items:
           type: string
-        description: Array of todo items to add
+        description: Array of todo items to add (for add action)
         minItems: 1
-    required: [items]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether todos were added
-      addedCount:
-        type: integer
-        description: Number of todos added
-      todos:
-        type: array
-        items:
-          type: object
-          properties:
-            id:
-              type: string
-            content:
-              type: string
-            status:
-              type: string
-        description: Current todo list
-    required: [success, addedCount]
-
-p1_system_mark_todo_done:
-  displayName: Mark Todo Done
-  description: Mark a todo as done or cancelled for this session.
-  inputSchema:
-    type: object
-    properties:
       todoId:
         type: string
-        description: ID of the todo to mark done
+        description: ID of the todo to mark done (for mark_done action)
       toolExecutionId:
         type: string
-        description: Tool execution ID (executionId/tool_use_id). Backend derives proof automatically.
+        description: Tool execution ID for proof (for mark_done action)
       cancelledType:
         type: string
         enum: [not_possible, no_longer_needed, blocked, error, other]
-        description: Type of cancellation if cancelled
+        description: Type of cancellation if cancelled (for mark_done action)
       cancelledReason:
         type: string
-        description: Reason for cancellation
+        description: Reason for cancellation (for mark_done action)
       notes:
         type: string
-        description: Additional notes about completion
+        description: Additional notes about completion (for mark_done action)
       windowId:
         type: string
-        description: "Optional: window/stream ID override. Normally derived automatically from tool metadata."
-    required: [todoId]
+        description: Optional window/stream ID override (for mark_done action)
+      statusFilter:
+        type: string
+        enum: [pending, in_progress, completed, not_possible, unresolved, resolved]
+        description: Filter todos by status (for view action)
+      includeProofs:
+        type: boolean
+        description: Include proof details (for view action)
+    required: [action]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Whether todo was marked done
+        description: Whether operation succeeded
+      operation:
+        type: string
+        enum: [added, marked_done, viewed]
+        description: Type of operation performed
+      addedCount:
+        type: integer
+        description: Number of todos added (for add)
       todoId:
         type: string
-        description: ID of the updated todo
+        description: ID of the updated todo (for mark_done)
       newStatus:
         type: string
-        description: New status of the todo
-    required: [success, todoId]
-
-p1_system_view_todos:
-  displayName: View Todos
-  description: List todos for the current session with optional status filters.
-  inputSchema:
-    type: object
-    properties:
-      statusFilter:
-        type: string
-        enum: [pending, in_progress, completed, not_possible, unresolved, resolved]
-        description: Filter todos by status
-      includeProofs:
-        type: boolean
-        description: Include proof details
-    required: []
-  outputSchema:
-    type: object
-    properties:
+        description: New status of the todo (for mark_done)
       todos:
         type: array
         items:
@@ -123,7 +100,87 @@ p1_system_view_todos:
       completed:
         type: integer
         description: Count of completed todos
-    required: [todos]
+    required: [success]
+
+p1_system_task:
+  displayName: Task
+  description: |
+    Unified automation task management. Actions: create, update, delete, clone, list, get.
+    Tasks are scheduled automation workflows with triggers and sequences.
+  inputSchema:
+    type: object
+    additionalProperties: false
+    properties:
+      action:
+        type: string
+        enum: [create, update, delete, clone, list, get]
+        description: Operation to perform
+        x_enum_presentation:
+          create: Create a new task.
+          update: Update an existing task.
+          delete: Delete a task.
+          clone: Clone a task.
+          list: List tasks.
+          get: Get a task by ID.
+      taskId:
+        type: string
+        description: Task ID (required for update/delete/get)
+      cloneFrom:
+        type: string
+        description: ID of task to clone from (for clone action)
+      name:
+        type: string
+        description: Task name (required for create)
+      description:
+        type: string
+        description: Task description
+      categories:
+        type: array
+        items:
+          type: string
+        description: Task categories
+      status:
+        type: string
+        enum: [enabled, disabled, paused]
+        description: Task status
+      trigger:
+        type: object
+        description: Task trigger configuration (schedule, events, etc.)
+      sequence:
+        type: array
+        description: Sequence of actions to execute
+      nextRunAt:
+        type: string
+        description: Next scheduled run time (ISO 8601)
+      search:
+        type: string
+        description: Search filter for list action
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Operation success status
+      operation:
+        type: string
+        enum: [created, updated, cloned, deleted]
+        description: Operation performed (CRUD actions)
+      task:
+        type: object
+        description: Task object (for single-task operations)
+      tasks:
+        type: array
+        description: Array of tasks (for list action)
+        items:
+          type: object
+      taskId:
+        type: string
+        description: Task ID
+      clonedFrom:
+        type: string
+        description: Source task ID (for clone)
+    required: [success]
 
 p1_system_finalize_message:
   displayName: Finalize Message
@@ -448,34 +505,27 @@ p1_system_get_system_prompt:
         description: Full system prompt text
     required: [prompt]
 
-p1_system_copy_assistant_response:
-  displayName: Copy Assistant Response
-  description: Copy the last assistant response to the clipboard.
+p1_system_copy_message:
+  displayName: Copy Message
+  description: Copy a message to the clipboard. Use type to specify assistant_response or user_message.
+  isRemoteMCPOnly: true
   inputSchema:
-    type: object
-    properties: {}
-    required: []
-  outputSchema:
     type: object
     properties:
-      success:
-        type: boolean
-        description: Whether the response was copied
-    required: [success]
-
-p1_system_copy_user_message:
-  displayName: Copy User Message
-  description: Copy the last user message to the clipboard.
-  inputSchema:
-    type: object
-    properties: {}
-    required: []
+      type:
+        type: string
+        enum: [assistant_response, user_message]
+        description: Type of message to copy
+    required: [type]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
         description: Whether the message was copied
+      type:
+        type: string
+        description: Type of message that was copied
     required: [success]
 
 p1_system_view_live_streams:
@@ -495,71 +545,186 @@ p1_system_view_live_streams:
         description: Live stream entries with metadata
     required: [streams]
 
-p1_system_list_agents:
-  displayName: List Agents
-  description: List available agents.
+p1_system_camera:
+  displayName: Camera
+  description: Create, update, delete, or list camera streams and devices.
   inputSchema:
     type: object
-    properties: {}
-    required: []
+    properties:
+      operation:
+        type: string
+        enum: [list, get, create, update, delete]
+        description: CRUD operation to perform
+      streamId:
+        type: string
+        description: Stream ID for get/update/delete
+      deviceId:
+        type: string
+        description: Camera device identifier (create/update)
+      fps:
+        type: integer
+        description: Frames per second (default 5, max 30)
+        minimum: 1
+        maximum: 30
+      width:
+        type: integer
+        description: Requested capture width in pixels
+        minimum: 1
+      height:
+        type: integer
+        description: Requested capture height in pixels
+        minimum: 1
+      label:
+        type: string
+        description: Display label for the camera stream
+      includeDevices:
+        type: boolean
+        description: Whether list operation should include available devices
+    required: [operation]
   outputSchema:
     type: object
     properties:
-      agents:
+      success:
+        type: boolean
+        description: Whether the operation succeeded
+      operation:
+        type: string
+        enum: [list, get, created, updated, deleted]
+        description: Operation performed
+      cameras:
         type: array
+        description: Available camera devices (list operation)
         items:
           type: object
           properties:
             id:
               type: string
+              description: Device identifier
             name:
               type: string
-            description:
+              description: Human-readable camera name
+            position:
               type: string
-        description: List of agents
-      count:
-        type: integer
-        description: Number of agents
-    required: [agents]
+              description: Camera position (front, back, external, or unknown)
+            isConnected:
+              type: boolean
+              description: Whether the device is connected
+            isSuspended:
+              type: boolean
+              description: Whether the device is suspended/unavailable
+      streams:
+        type: array
+        description: Active camera streams (list operation)
+        items:
+          type: object
+          properties:
+            streamId:
+              type: string
+            deviceId:
+              type: string
+            label:
+              type: string
+            fps:
+              type: integer
+            width:
+              type: integer
+            height:
+              type: integer
+            outputDir:
+              type: string
+            status:
+              type: string
+              enum: [running, stopped, error]
+            startedAt:
+              type: string
+            updatedAt:
+              type: string
+      stream:
+        type: object
+        description: Stream details for get/create/update/delete
+        properties:
+          streamId:
+            type: string
+          deviceId:
+            type: string
+          label:
+            type: string
+          fps:
+            type: integer
+          width:
+            type: integer
+          height:
+            type: integer
+          outputDir:
+            type: string
+          status:
+            type: string
+            enum: [running, stopped, error]
+          startedAt:
+            type: string
+          updatedAt:
+            type: string
+      message:
+        type: string
+        description: Result message
+    required: [success, operation]
 
-p1_system_get_agent:
-  displayName: Get Agent
-  description: Fetch a single agent configuration by ID.
+p1_system_agent:
+  displayName: Agent
+  description: |
+    Unified agent management tool. Actions:
+    - create: Create a new agent (requires name, systemPrompt, toolIds)
+    - update: Update an existing agent (requires agentId)
+    - delete: Delete an agent (requires agentId)
+    - clone: Clone an agent (requires cloneFrom)
+    - import: Import from agent store (requires importUrl or importOwnerId+importAgentId)
+    - get: Get agent details (requires agentId)
+    - list: List all agents
+    - test: Test an agent configuration
+    - publish: Publish agent to store
+    - unpublish: Remove agent from store
+    - list_versions: Get version history for an agent
+    - get_version: Get a specific version of an agent
+    - compare_versions: Compare two versions of an agent
+    - create_api_key: Create an API key for an agent
   inputSchema:
     type: object
+    required: [action]
     properties:
+      action:
+        type: string
+        enum: [create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key]
+        description: The action to perform
+        x_enum_presentation:
+          create: Create a new agent.
+          update: Update an existing agent.
+          delete: Delete an agent.
+          clone: Clone an agent.
+          import: Import an agent from a URL.
+          get: Get an agent by ID.
+          list: List all agents.
+          test: Test an agent configuration.
+          publish: Publish agent to store.
+          unpublish: Remove agent from store.
+          list_versions: List version history.
+          get_version: Get specific version.
+          compare_versions: Compare two versions.
+          create_api_key: Create an API key.
       agentId:
         type: string
-        description: Agent ID to retrieve
-        example: root-agent
-    required: [agentId]
-  outputSchema:
-    type: object
-    properties:
-      agent:
-        type: object
-        description: Agent configuration
-      found:
-        type: boolean
-        description: Whether agent was found
-    required: [found]
-
-p1_system_create_or_update_agent:
-  displayName: Create/Update Agent
-  description: Create a new agent or update an existing agent configuration.
-  inputSchema:
-    type: object
-    required: []
-    properties:
-      agentId:
-        type: string
-        description: Agent ID to update (omit to create new)
-      agent:
-        type: object
-        description: Agent configuration
+        description: Agent ID (for update, delete, get, test)
       cloneFrom:
         type: string
-        description: Agent ID to clone from (creates a new agent based on existing one)
+        description: Agent ID to clone from (for clone action)
+      importUrl:
+        type: string
+        description: URL to import agent from (agent store share URL)
+      importOwnerId:
+        type: string
+        description: Owner ID for importing from agent store (use with importAgentId)
+      importAgentId:
+        type: string
+        description: Agent ID for importing from agent store (use with importOwnerId)
       name:
         type: string
         description: Agent name
@@ -607,98 +772,175 @@ p1_system_create_or_update_agent:
         type: number
         description: Tool timeout in seconds
         example: 90
+      # Test action properties
+      agentConfig:
+        type: object
+        description: Full agent config to test without persisting (for test action)
+      updates:
+        type: object
+        description: Partial updates to apply before testing (for test action)
+      prompts:
+        type: array
+        items:
+          type: string
+        description: Prompts to test (defaults to agent example phrases)
+      sessionId:
+        type: string
+        description: Optional session ID to reuse (for test action)
+      maxPrompts:
+        type: number
+        minimum: 1
+        maximum: 5
+        description: Max prompts to execute (for test action)
+      waitSeconds:
+        type: number
+        minimum: 10
+        description: Seconds to wait before checking results (for test action)
+      includeUserCreated:
+        type: boolean
+        description: Include user-created agents (for list action)
+      # Unpublish action properties
+      publicAgentId:
+        type: string
+        description: Public agent ID returned from publish (required for unpublish action only)
+      # Version action properties
+      versionId:
+        type: number
+        description: Version number (for get_version action)
+      fromVersion:
+        type: number
+        description: Source version number (for compare_versions action)
+      toVersion:
+        type: number
+        description: Target version number (for compare_versions action)
+      # API key action properties
+      apiKeyName:
+        type: string
+        description: Name for the API key (for create_api_key action)
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
         description: Whether operation succeeded
+      operation:
+        type: string
+        enum: [created, updated, cloned, deleted, imported, retrieved, listed, tested, published, unpublished, versions_listed, version_retrieved, versions_compared, api_key_created]
+        description: The operation that was performed
       agentId:
         type: string
-        description: Agent ID
-      created:
+        description: Agent ID (for single agent operations)
+      agent:
+        type: object
+        description: Agent configuration (for get action)
+      found:
         type: boolean
-        description: True if created, false if updated
-    required: [success, agentId]
-
-p1_system_create_chat:
-  displayName: Create Chat
-  description: Start a new chat session with an initial message and optional attachments.
-  inputSchema:
-    type: object
-    properties:
-      initial_text:
-        type: string
-        description: The first user message
-        example: Spin up a chat that triages my PagerDuty incidents.
-      attachments:
+        description: Whether agent was found (for get action)
+      agents:
         type: array
-        description: Optional attachments to include
+        description: List of agents (for list or import)
         items:
           type: object
           properties:
-            path:
+            id:
               type: string
-              description: Local file path
-            label:
+            name:
               type: string
-              description: Attachment label
-          required: [path]
-      image_attachment:
-        type: object
-        description: Optional image attachment
-        properties:
-          path:
-            type: string
-            description: Local image path
-          mime_type:
-            type: string
-            description: MIME type of the image
-      agent_id:
+            description:
+              type: string
+      total:
+        type: number
+        description: Total count (for list action)
+      cleanedUpRemoteAccess:
+        type: boolean
+        description: Whether remote access was cleaned up (for delete)
+      # Test action output
+      sessionId:
         type: string
-        description: Agent ID to handle the chat
-        example: root-agent
+        description: Session ID for viewing test results
       provider:
         type: string
-        description: Provider override for the chat
-      context:
-        type: string
-        description: Hidden context injected into the session
-        example: You are the hidden incident orchestration guide.
-      enable_agent_mode:
-        type: boolean
-        description: Enable agent mode automatically for this session
-        example: false
-    required: [initial_text]
-  outputSchema:
-    type: object
-    properties:
-      content:
+        description: Provider used for testing
+      promptsTested:
         type: array
-        description: Result content
+        items:
+          type: string
+        description: Prompts that were tested
+      # Publish/unpublish output
+      publicAgentId:
+        type: string
+        description: Public agent ID (for publish/unpublish)
+      shareUrl:
+        type: string
+        description: URL to share for import (for publish)
+      pageUrl:
+        type: string
+        description: Agent store page URL (for publish)
+      status:
+        type: string
+        enum: [published, unpublished]
+        description: Publication status
+      # Version output
+      versions:
+        type: array
         items:
           type: object
-      isError:
-        type: boolean
-        description: Whether the call failed
-      _meta:
+          properties:
+            version:
+              type: number
+            createdAt:
+              type: string
+            description:
+              type: string
+        description: List of versions (for list_versions)
+      currentVersion:
+        type: number
+        description: Current/latest version number (for list_versions)
+      version:
+        type: number
+        description: Version number (for get_version)
+      delta:
         type: object
-        description: Session metadata
-    required: [content, isError]
+        description: Differences between versions (for compare_versions)
+        properties:
+          added:
+            type: object
+          removed:
+            type: object
+          changed:
+            type: object
+      # API key output
+      apiKey:
+        type: string
+        description: The created API key (for create_api_key)
+      apiKeyId:
+        type: string
+        description: API key ID (for create_api_key)
+    required: [success]
 
-p1_system_send_follow_up_chat:
-  displayName: Send Follow-Up Chat
-  description: Send a follow-up message to an existing chat session.
+p1_system_chat:
+  displayName: Chat
+  description: |
+    Manage chat sessions. Actions:
+    - send_message: Send a message (creates new session if no session_id, or sends follow-up)
+    - view: View chat history for a session
   inputSchema:
     type: object
     properties:
-      follow_up_text:
+      action:
         type: string
-        description: Follow-up user message
-        example: Summarize any open incidents.
+        enum: [send_message, view]
+        description: The action to perform
+        x_enum_presentation:
+          send_message: Send a single message.
+          view: View chat history for a session.
+      # send_message parameters
+      message:
+        type: string
+        description: The message to send (for send_message)
       attachments:
         type: array
-        description: Optional attachments to include
+        description: Optional attachments (for send_message)
         items:
           type: object
           properties:
@@ -711,30 +953,58 @@ p1_system_send_follow_up_chat:
           required: [path]
       image_attachment:
         type: object
-        description: Optional image attachment
+        description: Optional image attachment (for send_message)
         properties:
           path:
             type: string
             description: Local image path
           mime_type:
             type: string
-            description: MIME type of the image
+            description: MIME type
       agent_id:
         type: string
-        description: Agent ID that owns the session
-        example: root-agent
+        description: Agent ID
       session_id:
         type: string
-        description: Session ID to continue
-        example: session-from-create-chat
+        description: Session ID (omit to create new, provide to send follow-up or view)
       provider:
         type: string
-        description: Provider override for the chat
+        description: Provider override
+      context:
+        type: string
+        description: Hidden context for new sessions (for send_message)
+      enable_agent_mode:
+        type: boolean
+        description: Enable agent mode for new sessions (for send_message)
       history_limit:
         type: number
-        description: How many history entries to include
-        example: 20
-    required: [follow_up_text, session_id]
+        description: History entries to include (for send_message follow-up)
+      # send_messages parameters
+      chats:
+        type: array
+        description: Array of chat specs (for send_messages)
+        items:
+          type: object
+          properties:
+            initial_text:
+              type: string
+            agent_id:
+              type: string
+            session_id:
+              type: string
+              description: Session ID (omit to create new, provide to send follow-up)
+            provider:
+              type: string
+            context:
+              type: string
+            attachments:
+              type: array
+          required: [initial_text]
+      # view parameters
+      limit:
+        type: number
+        description: Max history entries to return (for view)
+    required: [action]
   outputSchema:
     type: object
     properties:
@@ -761,6 +1031,10 @@ p1_system_update_system:
         type: string
         enum: [check, download, install]
         description: 'The update action: "check" to check for updates, "download" to download available update, "install" to install and restart'
+        x_enum_presentation:
+          check: Check for available updates.
+          download: Download the available update.
+          install: Install the downloaded update and restart.
     required: [action]
   outputSchema:
     type: object
@@ -792,75 +1066,73 @@ p1_system_update_system:
 # Browser Profile Tools
 # =============================================================================
 
-p1_system_list_browser_profiles:
-  displayName: List Browser Profiles
-  description: List stored browser profiles.
-  inputSchema:
-    type: object
-    properties: {}
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      profiles:
-        type: array
-        items:
-          $ref: '#/$defs/BrowserProfile'
-        description: Array of browser profiles
-      total:
-        type: integer
-        description: Total number of profiles
-    required: [profiles, total]
+# Consolidated browser profile tool (replaced 9 individual tools)
+# REMOVED: p1_system_list_browser_profiles, p1_system_get_browser_profile, p1_system_create_or_update_browser_profile,
+#          p1_system_launch_browser_profile, p1_system_get_browser_profile_sessions, p1_system_get_browser_profile_resources,
+#          p1_system_close_browser_profile_resources, p1_system_list_browser_sessions, p1_system_close_browser_session
 
-p1_system_get_browser_profile:
-  displayName: Get Browser Profile
-  description: Fetch a browser profile by ID.
+p1_system_browser_profile:
+  displayName: Browser Profile
+  description: |
+    Unified browser profile management. Actions:
+    - list: List all browser profiles
+    - get: Get a specific profile by profileId
+    - create: Create a new profile (name required)
+    - update: Update a profile (profileId required)
+    - delete: Delete a profile (profileId required)
+    - launch: Launch a profile session (profileId required, optional url)
+    - list_sessions: List all browser sessions (optional profileId filter)
+    - get_sessions: Get sessions for a specific profile (profileId required)
+    - get_resources: Get resources for a profile/session
+    - close_resources: Close resources for a profile/session
+    - close_session: Close a browser session (sessionId required)
   inputSchema:
     type: object
     properties:
+      action:
+        type: string
+        enum: [list, get, create, update, delete, launch, list_sessions, get_sessions, get_resources, close_resources, close_session]
+        description: The operation to perform
+        x_enum_presentation:
+          list: List browser profiles.
+          get: Get a browser profile by ID.
+          create: Create a new browser profile.
+          update: Update a browser profile.
+          delete: Delete a browser profile.
+          launch: Launch a browser profile session.
+          list_sessions: List active browser sessions.
+          get_sessions: List sessions for a specific profile.
+          get_resources: Get resources for a profile/session.
+          close_resources: Close resources for a profile/session.
+          close_session: Close a browser session.
       profileId:
         type: string
-        description: ID of the browser profile to retrieve
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      profile:
-        $ref: '#/$defs/BrowserProfile'
-        description: The browser profile
-    required: [profile]
-
-p1_system_create_or_update_browser_profile:
-  displayName: Create/Update Browser Profile
-  description: Create a new browser profile or update an existing one.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
+        description: Profile ID (required for get/update/delete/launch/get_sessions/get_resources/close_resources)
+      sessionId:
         type: string
-        description: ID of profile to update (omit to create new)
+        description: Session ID (required for close_session, optional for get_resources/close_resources)
       name:
         type: string
-        description: Profile name
-        example: Docs demo browser
+        description: Profile name (for create/update)
       description:
         type: string
-        description: Profile description
-        example: Profile for vendor portals with strict origin limits.
+        description: Profile description (for create/update)
       securitySettings:
         $ref: '#/$defs/BrowserSecuritySettings'
-        description: Security settings for the profile
-        example:
-          allowedOrigins:
-            - https://console.aws.amazon.com
-            - https://status.example.com
+        description: Security settings (for create/update)
       settings:
         type: object
-        description: Additional profile settings
+        description: Additional profile settings (for create/update)
       cloneFrom:
         type: string
-        description: ID of profile to clone from
-    required: []
+        description: ID of profile to clone from (for create)
+      url:
+        type: string
+        description: URL to navigate to after launch (for launch action)
+      headless:
+        type: boolean
+        description: Whether to run in headless mode (for launch action)
+    required: [action]
   outputSchema:
     type: object
     properties:
@@ -869,237 +1141,97 @@ p1_system_create_or_update_browser_profile:
         description: Whether operation succeeded
       operation:
         type: string
-        enum: [created, updated]
-        description: Type of operation performed
+        enum: [listed, retrieved, created, updated, deleted, launched, sessions_listed, resources_listed, resources_closed, session_closed]
+        description: The operation that was performed
       profile:
         $ref: '#/$defs/BrowserProfile'
-        description: The created/updated profile
-    required: [success, operation, profile]
-
-p1_system_delete_browser_profile:
-  displayName: Delete Browser Profile
-  description: Delete a browser profile by ID.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the browser profile to delete
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether deletion succeeded
-      message:
-        type: string
-        description: Result message
-    required: [success, message]
-
-p1_system_launch_browser_profile:
-  displayName: Launch Browser Profile
-  description: Launch a browser profile to start a session (optionally navigate to a URL).
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the browser profile to launch
-      url:
-        type: string
-        description: Optional URL to navigate to after launch
-      headless:
-        type: boolean
-        description: Whether to run in headless mode
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether launch succeeded
-      profile:
-        type: object
-        properties:
-          id:
-            type: string
-          name:
-            type: string
-          description:
-            type: string
-        required: [id, name, description]
-        description: Profile summary
-      session:
-        $ref: '#/$defs/BrowserSession'
-        description: The created browser session
-      securitySettings:
-        type: object
-        properties:
-          allowedOrigins:
-            type: array
-            items:
-              type: string
-            nullable: true
-          hasRestrictions:
-            type: boolean
-        required: [hasRestrictions]
-        description: Applied security settings
-      navigation:
-        description: Navigation result if URL was provided
-    required: [success, profile, session, securitySettings]
-
-p1_system_get_browser_profile_sessions:
-  displayName: Get Browser Profile Sessions
-  description: List active sessions for a browser profile.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the browser profile
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
+        description: The profile (for get/create/update/launch)
+      profiles:
+        type: array
+        items:
+          $ref: '#/$defs/BrowserProfile'
+        description: Array of profiles (for list)
       sessions:
         type: array
         items:
           $ref: '#/$defs/BrowserSession'
-        description: Active sessions for this profile
-      total:
-        type: integer
-        description: Total number of sessions
-    required: [sessions, total]
-
-p1_system_get_browser_profile_resources:
-  displayName: Get Browser Profile Resources
-  description: List resources (captures/logs) for a browser profile session.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the browser profile
-      sessionId:
-        type: string
-        description: Optional session ID to filter by
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
+        description: Browser sessions (for list_sessions/get_sessions/launch)
+      session:
+        $ref: '#/$defs/BrowserSession'
+        description: Single session (for launch/close_session)
       resources:
         type: array
         items:
           $ref: '#/$defs/BrowserResource'
-        description: Active browser resources
+        description: Browser resources (for get_resources)
       total:
         type: integer
-        description: Total number of resources
-    required: [resources, total]
-
-p1_system_close_browser_profile_resources:
-  displayName: Close Browser Profile Resources
-  description: Close or clean up resources for a browser profile session.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the browser profile
-      sessionId:
-        type: string
-        description: Optional session ID to close resources for
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether all resources were closed successfully
+        description: Total count of items
       closedCount:
         type: integer
-        description: Number of resources closed
-      closedResources:
-        type: array
-        items:
-          type: string
-        description: IDs of closed resources
-      failedResources:
-        type: array
-        items:
-          type: object
-          properties:
-            resourceId:
-              type: string
-            error:
-              type: string
-          required: [resourceId, error]
-        description: Resources that failed to close
-    required: [success, closedCount, closedResources, failedResources]
+        description: Number of resources/sessions closed
+      securitySettings:
+        type: object
+        description: Applied security settings (for launch)
+      navigation:
+        description: Navigation result (for launch with url)
+    required: [success, operation]
 
 # =============================================================================
 # Terminal Profile Tools
 # =============================================================================
 
-p1_system_list_terminal_profiles:
-  displayName: List Terminal Profiles
-  description: List stored terminal profiles.
-  inputSchema:
-    type: object
-    properties: {}
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      profiles:
-        type: array
-        items:
-          $ref: '#/$defs/TerminalProfile'
-        description: Array of terminal profiles
-      total:
-        type: integer
-        description: Total number of profiles
-    required: [profiles, total]
-
-p1_system_get_terminal_profile:
-  displayName: Get Terminal Profile
-  description: Fetch a terminal profile by ID.
+p1_system_terminal_profile:
+  displayName: Terminal Profile
+  description: |
+    Unified terminal profile management. Actions:
+    - list: List all terminal profiles
+    - get: Fetch a terminal profile by ID
+    - create: Create a new terminal profile
+    - update: Update an existing terminal profile
+    - delete: Delete a terminal profile
+    - launch: Launch a terminal profile session
+    - list_sessions: List all terminal sessions (optionally filtered by profile)
+    - get_sessions: Get sessions for a specific profile
+    - get_resources: Get resources for a profile session
+    - close_resources: Close resources for a profile session
+    - close_session: Close a specific terminal session
   inputSchema:
     type: object
     properties:
+      action:
+        type: string
+        enum: [list, get, create, update, delete, launch, list_sessions, get_sessions, get_resources, close_resources, close_session]
+        description: The action to perform
+        x_enum_presentation:
+          list: List terminal profiles.
+          get: Get a terminal profile by ID.
+          create: Create a new terminal profile.
+          update: Update a terminal profile.
+          delete: Delete a terminal profile.
+          launch: Launch a terminal profile session.
+          list_sessions: List active terminal sessions.
+          get_sessions: List sessions for a specific profile.
+          get_resources: Get resources for a profile/session.
+          close_resources: Close resources for a profile/session.
+          close_session: Close a terminal session.
       profileId:
         type: string
-        description: ID of the terminal profile to retrieve
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      profile:
-        $ref: '#/$defs/TerminalProfile'
-        description: The terminal profile
-    required: [profile]
-
-p1_system_create_or_update_terminal_profile:
-  displayName: Create/Update Terminal Profile
-  description: Create a new terminal profile or update an existing one.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
+        description: Terminal profile ID (required for get, update, delete, launch, get_sessions, get_resources, close_resources)
+      sessionId:
         type: string
-        description: ID of profile to update (omit to create new)
+        description: Terminal session ID (required for close_session, optional for get_resources, close_resources)
       name:
         type: string
-        description: Profile name
+        description: Profile name (for create/update)
         example: Docs demo terminal
       description:
         type: string
-        description: Profile description
+        description: Profile description (for create/update)
         example: Locked-down terminal for documentation workflows.
       securitySettings:
         $ref: '#/$defs/TerminalSecuritySettings'
-        description: Security settings for the profile
+        description: Security settings for the profile (for create/update)
         example:
           allowedCommands:
             - git
@@ -1116,11 +1248,17 @@ p1_system_create_or_update_terminal_profile:
             NODE_ENV: development
       settings:
         type: object
-        description: Additional profile settings
+        description: Additional profile settings (for create/update)
       cloneFrom:
         type: string
-        description: ID of profile to clone from
-    required: []
+        description: ID of profile to clone from (for create)
+      command:
+        type: string
+        description: Command to execute after launch (for launch)
+      workingDirectory:
+        type: string
+        description: Working directory override (for launch)
+    required: [action]
   outputSchema:
     type: object
     properties:
@@ -1129,70 +1267,32 @@ p1_system_create_or_update_terminal_profile:
         description: Whether operation succeeded
       operation:
         type: string
-        enum: [created, updated]
+        enum: [listed, retrieved, created, updated, deleted, launched, sessions_listed, resources_listed, resources_closed, session_closed]
         description: Type of operation performed
       profile:
         $ref: '#/$defs/TerminalProfile'
-        description: The created/updated profile
-    required: [success, operation, profile]
-
-p1_system_delete_terminal_profile:
-  displayName: Delete Terminal Profile
-  description: Delete a terminal profile by ID.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the terminal profile to delete
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether deletion succeeded
-      message:
-        type: string
-        description: Result message
-    required: [success, message]
-
-p1_system_launch_terminal_profile:
-  displayName: Launch Terminal Profile
-  description: Launch a terminal profile to start a session.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the terminal profile to launch
-      command:
-        type: string
-        description: Optional command to execute after launch
-      workingDirectory:
-        type: string
-        description: Working directory override
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether launch succeeded
-      profile:
-        type: object
-        properties:
-          id:
-            type: string
-          name:
-            type: string
-          description:
-            type: string
-        required: [id, name]
-        description: Profile summary
+        description: The terminal profile (for get/create/update/launch)
+      profiles:
+        type: array
+        items:
+          $ref: '#/$defs/TerminalProfile'
+        description: Array of terminal profiles (for list)
+      total:
+        type: integer
+        description: Total count of items
       session:
         $ref: '#/$defs/TerminalSession'
-        description: The created terminal session
+        description: The terminal session (for launch)
+      sessions:
+        type: array
+        items:
+          $ref: '#/$defs/TerminalSession'
+        description: Terminal sessions (for list_sessions/get_sessions)
+      resources:
+        type: array
+        items:
+          $ref: '#/$defs/TerminalResource'
+        description: Terminal resources (for get_resources)
       securitySettings:
         type: object
         properties:
@@ -1206,168 +1306,93 @@ p1_system_launch_terminal_profile:
             nullable: true
           hasRestrictions:
             type: boolean
-        required: [hasRestrictions]
-        description: Applied security settings
-      message:
-        type: string
-        description: Status message
-    required: [success, profile, session, securitySettings]
-
-p1_system_get_terminal_profile_sessions:
-  displayName: Get Terminal Profile Sessions
-  description: List active sessions for a terminal profile.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the terminal profile
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      sessions:
-        type: array
-        items:
-          $ref: '#/$defs/TerminalSession'
-        description: Active sessions for this profile
-      total:
-        type: integer
-        description: Total number of sessions
-    required: [sessions, total]
-
-p1_system_get_terminal_profile_resources:
-  displayName: Get Terminal Profile Resources
-  description: List resources for a terminal profile session.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the terminal profile
-      sessionId:
-        type: string
-        description: Optional session ID to filter by
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      resources:
-        type: array
-        items:
-          $ref: '#/$defs/TerminalResource'
-        description: Active terminal resources
-      total:
-        type: integer
-        description: Total number of resources
-    required: [resources, total]
-
-p1_system_close_terminal_profile_resources:
-  displayName: Close Terminal Profile Resources
-  description: Close or clean up resources for a terminal profile session.
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the terminal profile
-      sessionId:
-        type: string
-        description: Optional session ID to close resources for
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether all resources were closed successfully
+        description: Applied security settings (for launch)
       closedCount:
         type: integer
-        description: Number of resources closed
+        description: Number of resources closed (for close_resources)
       closedResources:
         type: array
         items:
           type: string
-        description: IDs of closed resources
-      failedResources:
-        type: array
-        items:
-          type: object
-          properties:
-            resourceId:
-              type: string
-            error:
-              type: string
-          required: [resourceId, error]
-        description: Resources that failed to close
-    required: [success, closedCount, closedResources, failedResources]
+        description: IDs of closed resources (for close_resources)
+      sessionId:
+        type: string
+        description: ID of the closed session (for close_session)
+      message:
+        type: string
+        description: Status or result message
+    required: [success]
+
+# Legacy terminal profile tools removed - consolidated into p1_system_terminal_profile
 
 # =============================================================================
 # Desktop App Profile Tools
 # =============================================================================
 
-p1_system_list_desktop_app_profiles:
-  displayName: List Desktop App Profiles
-  inputSchema:
-    type: object
-    properties: {}
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      profiles:
-        type: array
-        items:
-          $ref: '#/$defs/DesktopAppProfile'
-        description: Array of desktop app profiles
-      total:
-        type: integer
-        description: Total number of profiles
-    required: [profiles, total]
-
-p1_system_get_desktop_app_profile:
-  displayName: Get Desktop App Profile
+p1_system_desktop_app_profile:
+  displayName: Desktop App Profile
+  description: |
+    Unified desktop app profile management. Actions:
+    - list: List all desktop app profiles
+    - get: Fetch a desktop app profile by ID
+    - create: Create a new desktop app profile
+    - update: Update an existing desktop app profile
+    - delete: Delete a desktop app profile
+    - get_resources: Get active resources for a profile
+    - close_resources: Close resources for a profile
+    - list_sessions: List all desktop sessions (optionally filtered by profile or app IDs)
+    - close_session: Close a specific desktop session
   inputSchema:
     type: object
     properties:
+      action:
+        type: string
+        enum: [list, get, create, update, delete, get_resources, close_resources, list_sessions, close_session]
+        description: The action to perform
+        x_enum_presentation:
+          list: List desktop app profiles.
+          get: Get a desktop app profile by ID.
+          create: Create a new desktop app profile.
+          update: Update a desktop app profile.
+          delete: Delete a desktop app profile.
+          get_resources: List active resources for a profile.
+          close_resources: Close resources for a profile.
+          list_sessions: List desktop sessions.
+          close_session: Close a desktop session.
       profileId:
         type: string
-        description: ID of the desktop app profile to retrieve
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      profile:
-        $ref: '#/$defs/DesktopAppProfile'
-        description: The desktop app profile
-    required: [profile]
-
-p1_system_create_or_update_desktop_app_profile:
-  displayName: Create/Update Desktop App Profile
-  inputSchema:
-    type: object
-    properties:
-      profileId:
+        description: Desktop app profile ID (required for get, update, delete, get_resources, close_resources)
+      sessionId:
         type: string
-        description: ID of profile to update (omit to create new)
+        description: Desktop session ID (required for close_session)
       name:
         type: string
-        description: Profile name
+        description: Profile name (for create/update)
       description:
         type: string
-        description: Profile description
+        description: Profile description (for create/update)
       allowedAppIds:
         type: array
         items:
           type: string
-        description: List of allowed application bundle IDs
+        description: List of allowed application bundle IDs (for create/update)
       settings:
         type: object
-        description: Additional profile settings
+        description: Additional profile settings (for create/update)
       cloneFrom:
         type: string
-        description: ID of profile to clone from
-    required: []
+        description: ID of profile to clone from (for create)
+      resourceIds:
+        type: array
+        items:
+          type: string
+        description: Specific resource IDs to close (for close_resources, all if omitted)
+      appIds:
+        type: array
+        items:
+          type: string
+        description: App bundle IDs to filter sessions (for list_sessions)
+    required: [action]
   outputSchema:
     type: object
     properties:
@@ -1376,239 +1401,48 @@ p1_system_create_or_update_desktop_app_profile:
         description: Whether operation succeeded
       operation:
         type: string
-        enum: [created, updated]
+        enum: [listed, retrieved, created, updated, deleted, resources_listed, resources_closed, sessions_listed, session_closed]
         description: Type of operation performed
       profile:
         $ref: '#/$defs/DesktopAppProfile'
-        description: The created/updated profile
-    required: [success, operation, profile]
-
-p1_system_delete_desktop_app_profile:
-  displayName: Delete Desktop App Profile
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the desktop app profile to delete
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether deletion succeeded
-      message:
-        type: string
-        description: Result message
-    required: [success, message]
-
-p1_system_get_desktop_app_profile_resources:
-  displayName: Get Desktop App Profile Resources
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the desktop app profile
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
+        description: The desktop app profile (for get/create/update)
+      profiles:
+        type: array
+        items:
+          $ref: '#/$defs/DesktopAppProfile'
+        description: Array of desktop app profiles (for list)
+      total:
+        type: integer
+        description: Total count of items
       resources:
         type: array
         items:
           $ref: '#/$defs/DesktopAppResource'
-        description: Active desktop app resources
-      total:
-        type: integer
-        description: Total number of resources
-    required: [resources, total]
-
-p1_system_close_desktop_app_profile_resources:
-  displayName: Close Desktop App Profile Resources
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: ID of the desktop app profile
-      resourceIds:
-        type: array
-        items:
-          type: string
-        description: Specific resource IDs to close (all if omitted)
-    required: [profileId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether all resources were closed successfully
-      closedCount:
-        type: integer
-        description: Number of resources closed
-      closedResources:
-        type: array
-        items:
-          type: string
-        description: IDs of closed resources
-      failedResources:
-        type: array
-        items:
-          type: object
-          properties:
-            resourceId:
-              type: string
-            error:
-              type: string
-          required: [resourceId, error]
-        description: Resources that failed to close
-    required: [success, closedCount, closedResources, failedResources]
-
-# =============================================================================
-# Browser Session Tools (cross-profile)
-# =============================================================================
-
-p1_system_list_browser_sessions:
-  displayName: List Browser Sessions
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: Optional profile ID to filter sessions
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      sessions:
-        type: array
-        items:
-          $ref: '#/$defs/BrowserSession'
-        description: List of browser sessions
-      total:
-        type: integer
-        description: Total number of sessions
-    required: [sessions, total]
-
-p1_system_close_browser_session:
-  displayName: Close Browser Session
-  inputSchema:
-    type: object
-    properties:
-      sessionId:
-        type: string
-        description: ID of the browser session to close
-    required: [sessionId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the session was closed successfully
-      sessionId:
-        type: string
-        description: ID of the closed session
-    required: [success]
-
-# =============================================================================
-# Desktop Session Tools (cross-profile)
-# =============================================================================
-
-p1_system_list_desktop_sessions:
-  displayName: List Desktop Sessions
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: Optional profile ID to filter sessions
-      appIds:
-        type: array
-        items:
-          type: string
-        description: Optional app bundle IDs to filter sessions
-    required: []
-  outputSchema:
-    type: object
-    properties:
+        description: Desktop app resources (for get_resources)
       sessions:
         type: array
         items:
           $ref: '#/$defs/DesktopSession'
-        description: List of desktop sessions
-      total:
+        description: Desktop sessions (for list_sessions)
+      closedCount:
         type: integer
-        description: Total number of sessions
-    required: [sessions, total]
-
-p1_system_close_desktop_session:
-  displayName: Close Desktop Session
-  inputSchema:
-    type: object
-    properties:
-      sessionId:
-        type: string
-        description: ID of the desktop session to close
-    required: [sessionId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the session was closed successfully
-      sessionId:
-        type: string
-        description: ID of the closed session
-    required: [success]
-
-# =============================================================================
-# Terminal Session Tools (cross-profile)
-# =============================================================================
-
-p1_system_list_terminal_sessions:
-  displayName: List Terminal Sessions
-  inputSchema:
-    type: object
-    properties:
-      profileId:
-        type: string
-        description: Optional profile ID to filter sessions
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      sessions:
+        description: Number of resources closed (for close_resources)
+      closedResources:
         type: array
         items:
-          $ref: '#/$defs/TerminalSession'
-        description: List of terminal sessions
-      total:
-        type: integer
-        description: Total number of sessions
-    required: [sessions, total]
-
-p1_system_close_terminal_session:
-  displayName: Close Terminal Session
-  inputSchema:
-    type: object
-    properties:
+          type: string
+        description: IDs of closed resources (for close_resources)
       sessionId:
         type: string
-        description: ID of the terminal session to close
-    required: [sessionId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the session was closed successfully
-      sessionId:
+        description: ID of the closed session (for close_session)
+      message:
         type: string
-        description: ID of the closed session
+        description: Status or result message
     required: [success]
 
+# Legacy desktop app profile and session tools removed - consolidated into p1_system_desktop_app_profile
+
+# Terminal Session Tools removed - consolidated into p1_system_terminal_profile
 # NOTE: Terminal session history removed - use /terminal/sessions/:windowId/stream with replay instead
 
 # =============================================================================
@@ -1648,202 +1482,118 @@ p1_system_create_api_key:
         description: When the key was created
     required: [agentId, keyId, name, key, createdAt]
 
-p1_system_publish_public_chat:
-  displayName: Publish Public Chat
+p1_system_public_chat:
+  displayName: Public Chat
+  description: Manage public chat publication. Use action to publish or unpublish.
   inputSchema:
     type: object
     properties:
+      action:
+        type: string
+        enum: [publish, unpublish]
+        x_enum_presentation:
+          publish: Publish a public chat link.
+          unpublish: Disable the public chat link.
+        description: The action to perform
       agentId:
         type: string
-        description: The ID of the agent to publish. If not provided, uses the current agent context.
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: Agent ID
-      publicChatUrl:
-        type: string
-        description: Public chat URL that can be shared
-      tunnelUrl:
-        type: string
-        description: Tunnel URL for the public chat
-      status:
-        type: string
-        enum: [published]
-        description: Publication status
-    required: [agentId, publicChatUrl, status]
-
-p1_system_unpublish_public_chat:
-  displayName: Unpublish Public Chat
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: The ID of the agent to unpublish. If not provided, uses the current agent context.
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: Agent ID
-      status:
-        type: string
-        enum: [unpublished]
-        description: Publication status
-    required: [agentId, status]
-
-p1_system_publish_local_agent:
-  displayName: Publish Local Agent
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: The ID of the agent to publish. If not provided, uses the current agent context.
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: Local agent ID
-      publicAgentId:
-        type: string
-        description: Public agent ID assigned by the store
-      shareUrl:
-        type: string
-        description: URL that can be shared for others to import the agent
-      pageUrl:
-        type: string
-        description: URL to the agent's page in the store
-      status:
-        type: string
-        enum: [published]
-        description: Publication status
-    required: [agentId, publicAgentId, shareUrl, status]
-
-p1_system_unpublish_local_agent:
-  displayName: Unpublish Local Agent
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: The local agent ID. If not provided, uses the current agent context.
-      publicAgentId:
-        type: string
-        description: The public agent ID that was returned when the agent was published. This is required to identify which published agent to remove.
-    required: [publicAgentId]
-  outputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: Agent ID
-      publicAgentId:
-        type: string
-        description: The public agent ID that was unpublished
-      status:
-        type: string
-        enum: [unpublished]
-        description: Publication status
-    required: [agentId, status]
-
-# =============================================================================
-# Agent Builder Tools
-# =============================================================================
-
-p1_system_create_or_update_tool:
-  displayName: Create/Update Tool
-  description: Create/update custom tool. Provide toolId to update, cloneFrom to clone. Tools are shell scripts under ~/.aglit-ai/tools/.
-  inputSchema:
-    type: object
-    additionalProperties: false
-    properties:
-      toolId:
-        type: string
-        description: ID of an existing tool to update. If omitted, creates a new tool.
-      cloneFrom:
-        type: string
-        description: ID of a tool to clone from. The new tool will inherit settings from this tool with your overrides applied.
-      name:
-        type: string
-        description: Display name for the tool (required for new tools).
-      description:
-        type: string
-        description: Detailed explanation of tool behaviour (required for new tools).
-      categories:
-        type: array
-        items:
-          type: string
-        description: Tool categories.
-        minItems: 1
-      inputSchema:
-        type: object
-        description: JSON schema describing the tool inputs (required for new tools).
-      outputSchema:
-        type: object
-        description: JSON schema describing the tool outputs (required for new tools).
-    required: []
+        description: The ID of the agent. If not provided, uses the current agent context.
+    required: [action]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Operation success status
-      operation:
+        description: Whether operation succeeded
+      agentId:
         type: string
-        enum: [created, updated, cloned]
-        description: Operation performed
-      toolId:
+        description: Agent ID
+      publicChatUrl:
         type: string
-        description: Tool ID
-      toolPath:
+        description: Public chat URL (for publish)
+      tunnelUrl:
         type: string
-        description: Absolute path where the tool files are
-      entryPoint:
+        description: Tunnel URL (for publish)
+      status:
         type: string
-        description: Primary script (main.sh)
-      commitId:
-        type: string
-        description: Git commit ID for this version
-    required: [success, operation, toolId]
+        enum: [published, unpublished]
+        description: Publication status
+    required: [agentId, status]
 
-p1_system_test_tool:
-  displayName: Test Tool
-  description: Test a custom tool by executing its entry script. Provide toolId, or toolId+commitId for versioned test; captures stdout/stderr/exit code.
+# p1_system_agent_store - REMOVED (consolidated into p1_system_agent with publish/unpublish actions)
+
+# =============================================================================
+# Agent Builder Tools
+# =============================================================================
+
+p1_system_tool:
+  displayName: Tool
+  description: |
+    Unified custom tool management. Actions: create, update, delete, clone, test.
+    Tools are shell scripts under ~/.aglit-ai/tools/.
   inputSchema:
     type: object
+    additionalProperties: false
     properties:
+      action:
+        type: string
+        enum: [create, update, delete, clone, test]
+        description: Operation to perform
+        x_enum_presentation:
+          create: Create a new custom tool.
+          update: Update an existing tool.
+          delete: Delete a tool.
+          clone: Clone a tool.
+          test: Test a tool execution.
       toolId:
         type: string
-        description: Tool ID (folder name under ~/.aglit-ai/tools/<session-id>/)
+        description: Tool ID (required for update/delete/clone/test)
+      cloneFrom:
+        type: string
+        description: ID of tool to clone from (for clone action)
+      name:
+        type: string
+        description: Display name (required for create)
+      description:
+        type: string
+        description: Tool description (required for create)
+      categories:
+        type: array
+        items:
+          type: string
+        description: Tool categories
+        minItems: 1
+      inputSchema:
+        type: object
+        description: JSON schema for inputs (required for create)
+      outputSchema:
+        type: object
+        description: JSON schema for outputs (required for create)
+      script:
+        type: string
+        description: Shell script for main.sh (optional for create)
       commitId:
         type: string
-        description: Git commit ID to test. If provided, creates/uses a worktree at versions/v<commit-id>/
+        description: Git commit ID for versioned test (test action)
       toolDefinition:
         type: object
-        description: Raw tool definition from create_tool for immediate testing (alternative to toolId+commitId)
+        description: Raw tool definition for immediate testing
         properties:
           toolPath:
             type: string
             description: Path to tool directory
-      action:
+      testAction:
         type: string
-        description: Action/command to pass to the tool (e.g., "add", "view", "search")
+        description: Action/command to pass to tool (test action)
       args:
         type: object
-        description: Arguments to pass to the tool (will be converted to command-line flags)
+        description: Arguments for tool test (converted to CLI flags)
       timeout:
         type: number
-        description: Execution timeout in milliseconds (default 30000)
+        description: Test timeout in ms (default 30000)
       proposedTool:
         type: object
-        description: Proposed tool update payload to evaluate before calling update_tool
+        description: Proposed update to evaluate before committing
         properties:
           toolId:
             type: string
@@ -1861,227 +1611,96 @@ p1_system_test_tool:
             type: object
           files:
             type: object
-            description: Map of relative file paths to their proposed contents
-    required: []
+            description: Map of relative paths to contents
+    required: [action]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Test execution success status
+        description: Operation success status
+      operation:
+        type: string
+        enum: [created, updated, cloned, deleted]
+        description: Operation performed (CRUD actions)
       toolId:
         type: string
-        description: Tested tool ID
+        description: Tool ID
+      toolPath:
+        type: string
+        description: Tool directory path
+      entryPoint:
+        type: string
+        description: Primary script (main.sh)
       commitId:
         type: string
-        description: Git commit ID if testing a specific version
+        description: Git commit ID
+      scriptIncluded:
+        type: boolean
+        description: Whether script was included in creation
+      clonedFrom:
+        type: string
+        description: Source tool ID (for clone)
       exitCode:
         type: number
-        description: Process exit code
+        description: Test exit code (test action)
       stdout:
         type: string
-        description: Standard output
+        description: Test stdout (test action)
       stderr:
         type: string
-        description: Standard error
+        description: Test stderr (test action)
       executionTime:
         type: number
-        description: Execution time in milliseconds
-    required: [success, toolId, exitCode, stdout, stderr]
+        description: Test execution time in ms (test action)
+    required: [success, toolId]
 
-p1_system_test_agent:
-  displayName: Test Agent
-  description: Test an agent configuration by running a chat via the hidden system test agent. Clones the provided agent config into the hidden agent (with its own version), then dispatches prompts through the existing create_chat flow.
+p1_system_mcp:
+  displayName: MCP
+  description: |
+    Manage MCP (Model Context Protocol) servers. Actions:
+    - search: Search MCP server registries (Claude, Rube.dev, GitHub)
+    - integrate: Connect to an MCP server (handles OAuth, registers provider, discovers tools)
   inputSchema:
     type: object
     properties:
-      agentId:
+      action:
         type: string
-        description: Existing agent ID to test
-      agentConfig:
-        type: object
-        description: Full agent configuration to test without persisting
-      updates:
-        type: object
-        description: Partial updates to apply on top of the referenced agent before testing
-      prompts:
-        type: array
-        items:
-          type: string
-        description: Explicit list of prompts to test. Defaults to example phrases on the agent.
-      sessionId:
-        type: string
-        description: Optional session ID to reuse
-      maxPrompts:
-        type: number
-        minimum: 1
-        maximum: 5
-        description: Maximum number of prompts to execute (defaults to 1)
-      waitSeconds:
-        type: number
-        minimum: 10
-        description: Suggest how long the LLM should sleep before checking results (defaults to 45 seconds)
-        default: 45
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether test completed successfully
-      agentId:
-        type: string
-        description: Agent ID tested
-      agentVersion:
-        type: number
-        description: Version of the hidden test agent used for the run
-      sessionId:
-        type: string
-        description: Session ID for viewing results
-      provider:
-        type: string
-        description: Provider used for testing
-      promptsTested:
-        type: array
-        items:
-          type: string
-        description: List of prompts that were tested
-      exitCode:
-        type: number
-        description: Exit code from the test run
-      duration:
-        type: number
-        description: Duration of the test in milliseconds
-      outputPreview:
-        type: string
-        description: Preview of the output
-      events:
-        type: array
-        items:
-          type: object
-        description: Events captured during the test
-    required: [success, agentId, sessionId, provider, promptsTested]
-
-p1_system_view_session:
-  displayName: View Session
-  description: Retrieve a recorded session for an agent test, including conversation summaries and tool executions.
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: Agent ID associated with the session
-      sessionId:
-        type: string
-        description: Session identifier returned by test_agent
-      includeMessages:
-        type: boolean
-        description: Include full message transcript
-      includeToolExecutions:
-        type: boolean
-        description: Include recorded MCP tool executions
-    required: [agentId, sessionId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether session was retrieved successfully
-      agentId:
-        type: string
-        description: Agent ID
-      sessionId:
-        type: string
-        description: Session ID
-      summary:
-        type: string
-        description: Summary of the session
-      messageCount:
-        type: number
-        description: Number of messages in the session
-      lastActivity:
-        type: string
-        format: date-time
-        description: Last activity timestamp
-      conversation:
-        type: object
-        description: Conversation data including messages and tool executions
-    required: [success, agentId, sessionId, summary]
-
-p1_system_integrate_with_mcp:
-  displayName: Integrate with MCP
-  description: Connect to an MCP server. Handles OAuth (waits up to 3min), registers provider, discovers tools. Returns tool list on success.
-  inputSchema:
-    type: object
-    properties:
-      name:
-        type: string
-        description: Friendly name for the MCP server (e.g., "Notion", "GitHub MCP")
-      url:
-        type: string
-        description: Base URL of the MCP server (e.g., "https://mcp.notion.com")
-      description:
-        type: string
-        description: Optional description of what this MCP server provides
-      connectionType:
-        type: string
-        enum: [http, sse, streamable-http, stdio]
-        description: Connection type. Defaults to "http" if not specified.
-    required: [name, url]
-  outputSchema:
-    type: object
-    properties:
-      providerId:
-        type: string
-        description: ID of the registered MCP provider
-      status:
-        type: string
-        enum: [connected, authenticating, disconnected, error]
-        description: Connection status
-      requiresAuth:
-        type: boolean
-        description: Whether OAuth authentication is required
-      toolsDiscovered:
-        type: number
-        description: Number of tools discovered from the MCP server
-      tools:
-        type: array
-        items:
-          type: object
-          properties:
-            name:
-              type: string
-            description:
-              type: string
-        description: List of available tools from the MCP server
-      errorMessage:
-        type: string
-        description: Error message if connection failed
-      oauthUrl:
-        type: string
-        description: OAuth URL for authentication (when status is authenticating)
-    required: [providerId, status]
-
-p1_system_search_mcp_servers:
-  displayName: Search MCP Servers
-  description: Search MCP server registries (Claude, Rube.dev, GitHub). Returns servers with URLs and connection details.
-  inputSchema:
-    type: object
-    properties:
+        enum: [search, integrate]
+        description: The action to perform
+        x_enum_presentation:
+          search: Search MCP server registries.
+          integrate: Integrate with an MCP server.
+      # Search action parameters
       query:
         type: string
-        description: Search query (e.g., "notion", "github", "slack"). Leave empty to list all available servers.
+        description: Search query for servers (for search action)
       registry:
         type: string
         enum: [all, claude, rube, github]
-        description: 'Registry to search: "all", "claude", "rube", or "github"'
+        description: Registry to search (for search action)
       limit:
         type: number
-        description: 'Maximum number of results to return (default: 10)'
-    required: []
+        description: Maximum number of results (for search action)
+      # Integrate action parameters
+      name:
+        type: string
+        description: Friendly name for the MCP server (for integrate action)
+      url:
+        type: string
+        description: Base URL of the MCP server (for integrate action)
+      description:
+        type: string
+        description: Optional description (for integrate action)
+      connectionType:
+        type: string
+        enum: [http, sse, streamable-http, stdio]
+        description: Connection type (for integrate action)
+    required: [action]
   outputSchema:
     type: object
     properties:
+      # Search response
       servers:
         type: array
         items:
@@ -2103,42 +1722,90 @@ p1_system_search_mcp_servers:
               type: array
               items:
                 type: string
-        description: List of MCP servers matching the search query
+        description: List of MCP servers (for search)
       totalResults:
         type: number
-        description: Total number of results found
+        description: Total results found (for search)
       searchQuery:
         type: string
-        description: The search query used
-    required: [servers, totalResults]
+        description: Search query used (for search)
+      # Integrate response
+      providerId:
+        type: string
+        description: ID of the registered provider (for integrate)
+      status:
+        type: string
+        enum: [connected, authenticating, disconnected, error]
+        description: Connection status (for integrate)
+      requiresAuth:
+        type: boolean
+        description: Whether OAuth is required (for integrate)
+      toolsDiscovered:
+        type: number
+        description: Number of tools discovered (for integrate)
+      tools:
+        type: array
+        items:
+          type: object
+          properties:
+            name:
+              type: string
+            description:
+              type: string
+        description: Available tools (for integrate)
+      errorMessage:
+        type: string
+        description: Error message if failed (for integrate)
+      oauthUrl:
+        type: string
+        description: OAuth URL (for integrate with auth)
 
-p1_system_get_evaluation:
-  displayName: Get Evaluation
-  description: Retrieve evaluation entries (suggestions, issues) for an agent or tool. Filter by targetType (agent/tool) and targetId.
+p1_system_evaluation:
+  displayName: Evaluation
+  description: |
+    Manage evaluation entries (suggestions, issues) for agents or tools. Actions:
+    - get: Retrieve evaluation entries
+    - clear: Mark evaluation entries as addressed
   inputSchema:
     type: object
     properties:
+      action:
+        type: string
+        enum: [get, clear]
+        description: The action to perform
+        x_enum_presentation:
+          get: Get evaluation entries.
+          clear: Mark evaluation entries as addressed.
       targetType:
         type: string
         enum: [agent, tool]
-        description: Whether to get evaluation for an agent or a tool
+        description: Whether to get evaluation for an agent or tool (for get action)
       targetId:
         type: string
-        description: The ID of the agent or tool to get evaluation for
+        description: The ID of the agent or tool (for get action)
       includeAddressed:
         type: boolean
-        description: Whether to include evaluation that has already been addressed. Default is true.
+        description: Whether to include addressed evaluation (for get action)
         default: true
       limit:
         type: number
-        description: Maximum number of evaluation entries to return
-    required: [targetType, targetId]
+        description: Maximum entries to return (for get action)
+      evaluationIds:
+        type: array
+        items:
+          type: string
+        description: Evaluation IDs to mark as addressed (for clear action)
+    required: [action]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Whether evaluation was retrieved successfully
+        description: Whether operation succeeded
+      operation:
+        type: string
+        enum: [retrieved, cleared]
+        description: Type of operation performed
       evaluation:
         type: array
         items:
@@ -2160,7 +1827,7 @@ p1_system_get_evaluation:
               type: string
             metadata:
               type: object
-        description: Array of evaluation entries
+        description: Array of evaluation entries (for get)
       summary:
         type: object
         properties:
@@ -2170,104 +1837,29 @@ p1_system_get_evaluation:
             type: number
           addressed:
             type: number
-        description: Summary of evaluation counts
+        description: Summary of evaluation counts (for get)
       examplePhrase:
         type: string
-        description: Example phrase from the most recent unaddressed evaluation
-    required: [success, evaluation, summary]
-
-p1_system_clear_evaluation:
-  displayName: Clear Evaluation
-  description: Mark evaluation entries as addressed after incorporating into agent/tool updates.
-  inputSchema:
-    type: object
-    properties:
-      evaluationIds:
-        type: array
-        items:
-          type: string
-        description: Array of evaluation IDs to mark as addressed
-    required: [evaluationIds]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether evaluation was marked as addressed successfully
+        description: Example phrase from most recent unaddressed (for get)
       updated:
         type: number
-        description: Number of evaluation entries marked as addressed
+        description: Number of entries marked as addressed (for clear)
       errors:
         type: array
         items:
           type: string
-        description: Any errors encountered while marking evaluation
+        description: Any errors encountered (for clear)
       message:
         type: string
         description: Summary message
-    required: [success, updated, errors, message]
+    required: [success]
 
 # =============================================================================
 # Agent Management Tools
 # =============================================================================
 
-p1_system_delete_agent:
-  displayName: Delete Agent
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: The ID of the agent to delete
-    required: [agentId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the agent was deleted successfully
-      agentId:
-        type: string
-        description: The ID of the deleted agent
-      cleanedUpRemoteAccess:
-        type: boolean
-        description: Whether remote access resources were cleaned up
-    required: [success, agentId]
-
-p1_system_import_agent:
-  displayName: Import Agent
-  inputSchema:
-    type: object
-    properties:
-      url:
-        type: string
-        description: The share URL of the agent to import
-      ownerId:
-        type: string
-        description: The owner ID of the published agent (alternative to url)
-      agentId:
-        type: string
-        description: The public agent ID (alternative to url)
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the import was successful
-      agents:
-        type: array
-        items:
-          type: object
-          properties:
-            id:
-              type: string
-            name:
-              type: string
-            description:
-              type: string
-        description: The imported agents
-    required: [success, agents]
+# p1_system_delete_agent - REMOVED (use create_or_update_agent with delete=true)
+# p1_system_import_agent - REMOVED (use create_or_update_agent with importUrl/importOwnerId+importAgentId)
 
 p1_system_preview_agent:
   displayName: Preview Agent
@@ -2324,369 +1916,125 @@ p1_system_preview_agent:
         description: Profiles included in the agent package
     required: [success, agents]
 
-p1_system_get_agent_versions:
-  displayName: Get Agent Versions
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: The ID of the agent to get version history for
-    required: [agentId]
-  outputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: The agent ID
-      versions:
-        type: array
-        items:
-          type: object
-          properties:
-            version:
-              type: number
-            createdAt:
-              type: string
-            description:
-              type: string
-        description: List of versions
-      currentVersion:
-        type: number
-        description: The current/latest version number
-    required: [agentId, versions]
-
-p1_system_get_agent_version:
-  displayName: Get Agent Version
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: The ID of the agent
-      versionId:
-        type: number
-        description: The version number to retrieve
-    required: [agentId, versionId]
-  outputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: The agent ID
-      version:
-        type: number
-        description: The version number
-      agent:
-        type: object
-        description: The agent configuration at this version
-      found:
-        type: boolean
-        description: Whether the version was found
-    required: [agentId, found]
-
-p1_system_compare_agent_versions:
-  displayName: Compare Agent Versions
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: The ID of the agent
-      fromVersion:
-        type: number
-        description: The source version number to compare from
-      toVersion:
-        type: number
-        description: The target version number to compare to
-    required: [agentId, fromVersion, toVersion]
-  outputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: The agent ID
-      fromVersion:
-        type: number
-        description: The source version
-      toVersion:
-        type: number
-        description: The target version
-      delta:
-        type: object
-        description: The differences between versions
-        properties:
-          added:
-            type: object
-          removed:
-            type: object
-          changed:
-            type: object
-    required: [agentId, fromVersion, toVersion]
+# p1_system_agent_version - REMOVED (consolidated into p1_system_agent with list_versions/get_version/compare_versions actions)
 
 # =============================================================================
 # Entity Memory Tools (App and Website Memories)
 # =============================================================================
 
-p1_system_list_app_memories:
-  displayName: List App Memories
+# Consolidated memory tools (replaced 10 individual CRUD tools with 2 action-based tools)
+# REMOVED: p1_system_list_app_memories, p1_system_get_app_memories, p1_system_create_app_memory,
+#          p1_system_update_app_memory, p1_system_delete_app_memory
+# REMOVED: p1_system_list_website_memories, p1_system_get_website_memories, p1_system_create_website_memory,
+#          p1_system_update_website_memory, p1_system_delete_website_memory
+
+p1_system_app_memory:
+  displayName: App Memory
+  description: Manage app-specific memories. Use action to list, get, create, update, or delete memories.
   inputSchema:
     type: object
     properties:
+      action:
+        type: string
+        enum: [list, get, create, update, delete]
+        description: The operation to perform
+        x_enum_presentation:
+          list: List memories.
+          get: Get a memory by ID.
+          create: Create a new memory.
+          update: Update an existing memory.
+          delete: Delete a memory.
       agentId:
         type: string
-        description: ID of the agent to list memories for
+        description: ID of the agent
       appId:
         type: string
-        description: Optional app bundle ID to filter by (returns all if omitted)
-    required: [agentId]
+        description: Bundle ID of the application (required for get/create/update/delete, optional for list)
+      memoryId:
+        type: string
+        description: ID of the memory (required for update/delete)
+      content:
+        type: string
+        description: Memory content text (required for create/update)
+    required: [action, agentId]
   outputSchema:
     type: object
     properties:
+      success:
+        type: boolean
+        description: Whether the operation succeeded
+      operation:
+        type: string
+        enum: [listed, retrieved, created, updated, deleted]
+        description: The operation that was performed
       memories:
         type: object
-        description: Map of appId to array of memories
+        description: Map of appId to array of memories (for list action)
         additionalProperties:
           type: array
           items:
             $ref: '#/$defs/EntityMemory'
+      memory:
+        $ref: '#/$defs/EntityMemory'
+        description: The affected memory (for get/create/update)
       total:
         type: integer
-        description: Total number of memories across all apps
-    required: [memories, total]
+        description: Total number of memories (for list action)
+    required: [success, operation]
 
-p1_system_get_app_memories:
-  displayName: Get App Memories
+p1_system_website_memory:
+  displayName: Website Memory
+  description: Manage website-specific memories. Use action to list, get, create, update, or delete memories.
   inputSchema:
     type: object
     properties:
-      agentId:
+      action:
         type: string
-        description: ID of the agent to get memories for
-      appId:
-        type: string
-        description: Bundle ID of the application
-    required: [agentId, appId]
-  outputSchema:
-    type: object
-    properties:
-      appId:
-        type: string
-        description: The app bundle ID
-      memories:
-        type: array
-        items:
-          $ref: '#/$defs/EntityMemory'
-        description: Array of memories for this app
-    required: [appId, memories]
-
-p1_system_create_app_memory:
-  displayName: Create App Memory
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: ID of the agent to create memory for
-      appId:
-        type: string
-        description: Bundle ID of the application
-      content:
-        type: string
-        description: Memory content text
-    required: [agentId, appId, content]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the memory was created
-      memory:
-        $ref: '#/$defs/EntityMemory'
-        description: The created memory
-    required: [success, memory]
-
-p1_system_update_app_memory:
-  displayName: Update App Memory
-  inputSchema:
-    type: object
-    properties:
+        enum: [list, get, create, update, delete]
+        description: The operation to perform
+        x_enum_presentation:
+          list: List memories.
+          get: Get a memory by ID.
+          create: Create a new memory.
+          update: Update an existing memory.
+          delete: Delete a memory.
       agentId:
         type: string
         description: ID of the agent
-      appId:
-        type: string
-        description: Bundle ID of the application
-      memoryId:
-        type: string
-        description: ID of the memory to update
-      content:
-        type: string
-        description: New memory content
-    required: [agentId, appId, memoryId, content]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the memory was updated
-      memory:
-        $ref: '#/$defs/EntityMemory'
-        description: The updated memory (null if not found)
-    required: [success]
-
-p1_system_delete_app_memory:
-  displayName: Delete App Memory
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: ID of the agent
-      appId:
-        type: string
-        description: Bundle ID of the application
-      memoryId:
-        type: string
-        description: ID of the memory to delete
-    required: [agentId, appId, memoryId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the memory was deleted
-    required: [success]
-
-p1_system_list_website_memories:
-  displayName: List Website Memories
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: ID of the agent to list memories for
       domain:
         type: string
-        description: Optional domain to filter by (returns all if omitted)
-    required: [agentId]
+        description: Domain name e.g. "github.com" (required for get/create/update/delete, optional for list)
+      memoryId:
+        type: string
+        description: ID of the memory (required for update/delete)
+      content:
+        type: string
+        description: Memory content text (required for create/update)
+    required: [action, agentId]
   outputSchema:
     type: object
     properties:
+      success:
+        type: boolean
+        description: Whether the operation succeeded
+      operation:
+        type: string
+        enum: [listed, retrieved, created, updated, deleted]
+        description: The operation that was performed
       memories:
         type: object
-        description: Map of domain to array of memories
+        description: Map of domain to array of memories (for list action)
         additionalProperties:
           type: array
           items:
             $ref: '#/$defs/EntityMemory'
+      memory:
+        $ref: '#/$defs/EntityMemory'
+        description: The affected memory (for get/create/update)
       total:
         type: integer
-        description: Total number of memories across all domains
-    required: [memories, total]
-
-p1_system_get_website_memories:
-  displayName: Get Website Memories
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: ID of the agent to get memories for
-      domain:
-        type: string
-        description: Domain name (e.g., "github.com")
-    required: [agentId, domain]
-  outputSchema:
-    type: object
-    properties:
-      domain:
-        type: string
-        description: The domain
-      memories:
-        type: array
-        items:
-          $ref: '#/$defs/EntityMemory'
-        description: Array of memories for this domain
-    required: [domain, memories]
-
-p1_system_create_website_memory:
-  displayName: Create Website Memory
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: ID of the agent to create memory for
-      domain:
-        type: string
-        description: Domain name (e.g., "github.com")
-      content:
-        type: string
-        description: Memory content text
-    required: [agentId, domain, content]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the memory was created
-      memory:
-        $ref: '#/$defs/EntityMemory'
-        description: The created memory
-    required: [success, memory]
-
-p1_system_update_website_memory:
-  displayName: Update Website Memory
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: ID of the agent
-      domain:
-        type: string
-        description: Domain name
-      memoryId:
-        type: string
-        description: ID of the memory to update
-      content:
-        type: string
-        description: New memory content
-    required: [agentId, domain, memoryId, content]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the memory was updated
-      memory:
-        $ref: '#/$defs/EntityMemory'
-        description: The updated memory (null if not found)
-    required: [success]
-
-p1_system_delete_website_memory:
-  displayName: Delete Website Memory
-  inputSchema:
-    type: object
-    properties:
-      agentId:
-        type: string
-        description: ID of the agent
-      domain:
-        type: string
-        description: Domain name
-      memoryId:
-        type: string
-        description: ID of the memory to delete
-    required: [agentId, domain, memoryId]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the memory was deleted
-    required: [success]
+        description: Total number of memories (for list action)
+    required: [success, operation]
 
 # =============================================================================
 # Shared Definitions

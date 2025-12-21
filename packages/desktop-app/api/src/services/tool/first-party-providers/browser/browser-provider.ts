@@ -18,22 +18,8 @@ import {
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { ElectronLogsTool } from './tools/electron-logs';
-import { ExecuteJavaScriptTool } from './tools/execute-javascript';
-import { ListTabsTool } from './tools/list-tabs';
-import { ListBrowsersTool } from './tools/list-browsers';
-
-import { BrowserDownloadTool } from './tools/browser-download-tool';
-import { BrowserCheckDownloadProgressTool } from './tools/browser-check-download-progress-tool';
-import { NavigateTool } from './tools/navigate';
-import { NavigateWithDebuggerTool } from './tools/navigate-with-debugger';
-import { NavigateWithNetworkLogsTool } from './tools/navigate-with-network-logs';
-import { OpenElectronTool } from './tools/open-electron';
-import { OpenTabTool } from './tools/open-tab';
-import { CloseTabTool } from './tools/close-tab';
-import { SwitchTabTool } from './tools/switch-tab';
-import { ViewBrowserLogsTool } from './tools/view-logs';
-import { BrowserSelectFileTool } from './tools/select-file';
+import { BrowserActionTool } from './tools/browser-action';
+import { BrowserSessionTool } from './tools/browser-session';
 import { GlobalToolLock } from '../desktop/utils/app-focus-lock';
 
 @singleton()
@@ -80,24 +66,7 @@ export class BrowserProvider {
     });
 
     // Register all browser tools
-    this.registerTools([
-      OpenElectronTool,
-      NavigateTool,
-      NavigateWithDebuggerTool,
-      NavigateWithNetworkLogsTool,
-      ExecuteJavaScriptTool,
-      // Tab management helpers
-      ListTabsTool,
-      ListBrowsersTool,
-      OpenTabTool,
-      CloseTabTool,
-      SwitchTabTool,
-      ViewBrowserLogsTool,
-      ElectronLogsTool,
-      BrowserDownloadTool,
-      BrowserCheckDownloadProgressTool,
-      BrowserSelectFileTool,
-    ]);
+    this.registerTools([BrowserSessionTool, BrowserActionTool]);
 
     console.log(
       `🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`
@@ -255,8 +224,16 @@ export class BrowserProvider {
               })
               .catch(() => false)
           : false;
+      const sessionOperation =
+        toolName === 'p1_browser_session' && typeof toolArgs.operation === 'string'
+          ? toolArgs.operation
+          : undefined;
+      const isSessionNavigationOperation =
+        sessionOperation === 'navigate' ||
+        sessionOperation === 'navigate_with_debugger' ||
+        sessionOperation === 'navigate_with_network_logs';
       const desktopToolAllowsImplicitBrowserId =
-        toolName === 'p1_browser_navigate' || toolName === 'p1_browser_navigate_with_network_logs';
+        toolName === 'p1_browser_session' && isSessionNavigationOperation;
 
       const trimmedInput =
         typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0
@@ -393,9 +370,7 @@ export class BrowserProvider {
               : typeof metaWindowId === 'number'
                 ? String(metaWindowId)
                 : undefined) ??
-            (typeof contextWindowId === 'string'
-              ? contextWindowId
-              : undefined) ??
+            (typeof contextWindowId === 'string' ? contextWindowId : undefined) ??
             (typeof argsWindowId === 'string'
               ? argsWindowId
               : typeof argsWindowId === 'number'
@@ -407,10 +382,7 @@ export class BrowserProvider {
         }
 
         // Register browser resource with profile service for tools that create/navigate browsers
-        const isNavigationTool =
-          toolName === 'p1_browser_navigate' ||
-          toolName === 'p1_browser_navigate_with_network_logs' ||
-          toolName === 'p1_browser_open_electron';
+        const isNavigationTool = toolName === 'p1_browser_session' && isSessionNavigationOperation;
         if (isNavigationTool && browserProfileId && resolvedSessionId) {
           const finalBrowserId =
             (result._meta as any)?.windowId ?? executionContext.windowId ?? resolvedBrowserId;

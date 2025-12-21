@@ -48,12 +48,9 @@ if (providerFilter && providerFilter.length > 0) {
 }
 
 const TERMINAL_TOOL_IDS = [
-  'p1_terminal_open_terminal',
-  'p1_terminal_type',
-  'p1_terminal_view_terminal',
+  'p1_terminal_session',
   'p1_terminal_file_write',
   'p1_terminal_file_update',
-  'p1_terminal_close_terminal',
 ] as const;
 
 const CHAT_TOOL_IDS = [

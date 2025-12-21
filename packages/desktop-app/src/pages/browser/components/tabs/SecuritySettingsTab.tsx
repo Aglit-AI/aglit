@@ -103,8 +103,9 @@ export function SecuritySettingsTab({
         .map(origin => origin.trim())
         .filter(origin => origin.length > 0);
 
-      await systemTools.createOrUpdateBrowserProfile(
+      await systemTools.browserProfile(
         {
+          action: 'update',
           profileId: item.id,
           securitySettings: {
             ...(item.settings?.securitySettings || {}),

@@ -324,8 +324,18 @@ export function AppSessionHistory({
       await closeSession(session);
     } else {
       // Default: use desktop close tool with windowId
-      await desktopTools.close(
-        { appId: session.appId, windowId: session.windowId },
+      const numericWindowId =
+        typeof session.windowId === 'number'
+          ? session.windowId
+          : typeof session.windowId === 'string' && session.windowId.trim().length > 0
+            ? Number.parseInt(session.windowId, 10)
+            : undefined;
+      await desktopTools.window(
+        {
+          action: 'close',
+          appId: session.appId,
+          windowId: Number.isFinite(numericWindowId) ? numericWindowId : undefined,
+        },
         `User closed ${session.windowName || 'app'} session from UI`
       );
     }

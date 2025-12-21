@@ -120,8 +120,11 @@
           "description": "Pre-filled arguments appended when the tool runs."
         },
         "autoExecute": {
-          "type": "boolean",
-          "description": "Allow the tool to run without explicit user confirmation."
+          "type": ["boolean", "array"],
+          "description": "Allow the tool to run without explicit user confirmation. Use a list of operation types to auto-execute specific actions.",
+          "items": {
+            "type": "string"
+          }
         },
         "securitySettings": {
           "type": "object",

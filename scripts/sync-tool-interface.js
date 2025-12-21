@@ -470,7 +470,8 @@ const generateToolSchemas = () => {
         // Resolve $ref for Gemini compatibility (Gemini doesn't support $ref in function declarations)
         inputSchema: toolDef.inputSchema ? resolveRefs(toolDef.inputSchema, allDefs) : null,
         outputSchema: toolDef.outputSchema ? resolveRefs(toolDef.outputSchema, allDefs) : null,
-        provider: providerName
+        provider: providerName,
+        isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false
       };
       providerSchemas[providerName][toolId] = allTools[toolId];
     }
@@ -567,6 +568,8 @@ const generateToolSchemas = () => {
     '  inputSchema: Record<string, any> | null;',
     '  outputSchema: Record<string, any> | null;',
     '  provider: string;',
+    '  /** If true, this tool is only available via remote MCP and should not be included in local agent toolIds */',
+    '  isRemoteMCPOnly: boolean;',
     '}',
     '',
     '/**',
@@ -619,12 +622,20 @@ const generateToolSchemas = () => {
  * Convert tool ID to a friendly method name
  * e.g., p1_system_list_browser_profiles -> listBrowserProfiles
  * e.g., p1_browser_navigate -> navigate
+ * e.g., p1_file -> file (consolidated tools use provider name)
  */
 const toolIdToMethodName = (toolId) => {
-  // Remove provider prefix (e.g., p1_system_, p1_browser_, etc.)
-  const withoutPrefix = toolId.replace(/^p1_[a-z]+[-_]?/, '');
+  // Match p1_<provider>_<rest> or just p1_<provider>
+  const match = toolId.match(/^p1_([a-z]+)(?:_(.+))?$/);
+  if (!match) return toolId;
+
+  const [, provider, rest] = match;
+
+  // If no sub-name (consolidated tool), use provider name as method name
+  if (!rest) return provider;
+
   // Convert snake_case to camelCase
-  return withoutPrefix
+  return rest
     .split('_')
     .map((part, i) => i === 0 ? part : part.charAt(0).toUpperCase() + part.slice(1))
     .join('');

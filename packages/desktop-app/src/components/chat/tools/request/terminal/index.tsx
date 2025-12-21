@@ -8,7 +8,7 @@ import { ToolRequestProps } from '../../shared';
 export { OpenTerminalRequest } from './OpenTerminalRequest';
 export { TerminalTypeRequest } from './TerminalTypeRequest';
 
-// p1_terminal_close_terminal
+// p1_terminal_session (close)
 export const CloseTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = args.windowId as string | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
@@ -25,10 +25,10 @@ export const CloseTerminalRequest = memo(({ args }: ToolRequestProps) => {
 });
 CloseTerminalRequest.displayName = 'CloseTerminalRequest';
 
-// p1_terminal_view_terminal
+// p1_terminal_session (list)
 export const ViewTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = args.windowId as string | undefined;
-  const listSessions = args.listSessions as boolean | undefined;
+  const listSessions = !windowId;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
     <div className="space-y-2">

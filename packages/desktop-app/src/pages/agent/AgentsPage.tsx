@@ -23,7 +23,6 @@ import {
 } from '@aglit-ai/types';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  BookOpen,
   Bot,
   Brain,
   Copy,
@@ -40,6 +39,7 @@ import {
 
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
+import { DocsButton } from '../../components/DocsButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { DocsExamples } from '../../components/docs/DocsExamples';
 import {
@@ -1405,17 +1405,18 @@ export function AgentsPage() {
   // Import handler - actually imports the agent
   const handleImportAgent = useCallback(async (url: string): Promise<AgentConfig[]> => {
     const result = await executeTool({
-      toolName: 'p1_system_import_agent',
-      args: { url },
+      toolName: 'p1_system_agent',
+      args: { action: 'import', importUrl: url },
       agentId: ROOT_AGENT_ID, // System tools must use root-agent
       reason: 'UI: Import agent from URL',
     });
 
-    if (result.isError || !result.data?.success) {
+    if (result.isError || !(result.data as any)?.success) {
       throw new Error(result.error || 'Failed to import agent');
     }
 
-    const data = result.data as { success: boolean; agents: AgentConfig[] };
+    // Type assertion: the tool returns full AgentConfig objects but schema only defines minimal fields
+    const data = result.data as unknown as { success: boolean; agents: AgentConfig[] };
     if (!data.agents) {
       throw new Error('Failed to import agent');
     }
@@ -1482,16 +1483,7 @@ export function AgentsPage() {
   );
 
   const docsButton = useMemo(
-    () => (
-      <button
-        type="button"
-        onClick={handleOpenAgentDocs}
-        className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-2 py-1 text-xs font-medium text-slate-400 transition hover:text-slate-200 hover:bg-slate-800 hover:border-slate-500/60"
-        title="Documentation"
-      >
-        <BookOpen size={12} /> Docs
-      </button>
-    ),
+    () => <DocsButton onClick={handleOpenAgentDocs} />,
     [handleOpenAgentDocs]
   );
 
@@ -1522,8 +1514,8 @@ export function AgentsPage() {
     setIsLocalPublishLoading(true);
     try {
       const result = await executeTool({
-        toolName: 'p1_system_publish_local_agent',
-        args: { agentId },
+        toolName: 'p1_system_agent',
+        args: { action: 'publish', agentId },
         reason: 'UI: Publish local agent',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
@@ -1532,7 +1524,8 @@ export function AgentsPage() {
         throw new Error(result.error || 'Failed to publish agent');
       }
 
-      const { shareUrl, pageUrl, publicAgentId } = result.data;
+      const data = result.data as { shareUrl?: string; pageUrl?: string; publicAgentId?: string };
+      const { shareUrl, pageUrl, publicAgentId } = data;
       toast.success('Agent published successfully.');
       if (agentId) {
         setLocalPublishStates(prev => ({
@@ -1573,8 +1566,8 @@ export function AgentsPage() {
     setIsLocalUnpublishLoading(true);
     try {
       const result = await executeTool({
-        toolName: 'p1_system_unpublish_local_agent',
-        args: { agentId, publicAgentId },
+        toolName: 'p1_system_agent',
+        args: { action: 'unpublish', agentId, publicAgentId },
         reason: 'UI: Unpublish local agent',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
@@ -3250,9 +3243,9 @@ export function AgentsPage() {
                 onClick={async () => {
                   if (!current) return;
                   try {
-                    // Use the create_or_update_agent tool in clone mode
-                    const result = await systemTools.createOrUpdateAgent(
-                      { cloneFrom: current.id },
+                    // Use the agent tool in clone mode
+                    const result = await systemTools.agent(
+                      { action: 'clone', cloneFrom: current.id },
                       'Cloning agent from Agents page UI',
                       { agentId: ROOT_AGENT_ID, userInitiated: true }
                     );
@@ -3533,11 +3526,9 @@ export function AgentsPage() {
                 <p className="text-xs text-slate-400">
                   When automating chat creation, pass a{' '}
                   <code className="font-mono text-[11px] text-sky-200">context</code> string to
-                  <code className="mx-1 font-mono text-[11px] text-sky-200">
-                    p1_system_create_chat
-                  </code>{' '}
-                  so the provider receives hidden guidance (the session docs in the chat header show
-                  a verbatim payload).
+                  <code className="mx-1 font-mono text-[11px] text-sky-200">p1_system_chat</code> so
+                  the provider receives hidden guidance (the session docs in the chat header show a
+                  verbatim payload).
                 </p>
                 <section className="space-y-2">
                   <h3 className="text-base font-semibold text-sky-200">

@@ -1,7 +1,10 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
-import { BrowserConsoleLogSnapshot, BrowserService } from '../../../../core/browser/browser-automation-service';
+import {
+  BrowserConsoleLogSnapshot,
+  BrowserService,
+} from '../../../../core/browser/browser-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
@@ -84,7 +87,7 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
         this.browserService.resolveSessionIdForAgent(agentId, context?.sessionId, windowId);
       if (!resolvedSessionId) {
         throw new Error(
-          `No active browser session is available for console inspection (windowId "${windowId}"). Start a session with \`p1_browser_navigate\` first.`
+          `No active browser session is available for console inspection (windowId "${windowId}"). Start a session with \`p1_browser_session\` and \`operation: "navigate"\` first.`
         );
       }
     } catch (error) {

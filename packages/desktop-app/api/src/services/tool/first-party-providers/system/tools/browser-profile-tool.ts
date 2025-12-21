@@ -1,0 +1,468 @@
+import { CallToolResult, getToolSchema, ExtendedJSONSchema } from '@aglit-ai/types';
+import { container } from 'tsyringe';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
+
+// Service interfaces (resolved at runtime)
+interface BrowserProfileService {
+  listProfiles(): Promise<any[]>;
+  getProfile(id: string): Promise<any>;
+  createProfile(config: any): Promise<any>;
+  updateProfile(id: string, updates: any): Promise<any>;
+  deleteProfile(id: string): Promise<void>;
+  markProfileAsUsed(id: string): Promise<void>;
+  getResourcesForSession(sessionId: string): any[];
+  getActiveResources(profileId: string): any[];
+  unregisterResource(profileId: string, resourceId: string): void;
+}
+
+interface BrowserService {
+  generateBrowserId(): string;
+  getOrCreateSession(sessionId: string, options: any, source: string, windowId: string): Promise<any>;
+  navigateToUrl(sessionId: string, windowId: string, url: string, options: any, source: string): Promise<any>;
+  getSessionsForProfile(profileId: string): Promise<any[]>;
+  closeSession(sessionId: string, resourceId?: string): Promise<void>;
+}
+
+/**
+ * Unified browser profile tool that consolidates all browser profile operations.
+ * Actions: list, get, create, update, delete, launch, list_sessions, get_sessions,
+ *          get_resources, close_resources, close_session
+ */
+export class BrowserProfileTool extends BaseAgentBuilderTool {
+  private profileService?: BrowserProfileService;
+  private browserService?: BrowserService;
+  get id(): string {
+    return 'p1_system_browser_profile';
+  }
+
+  get name(): string {
+    return 'p1_system_browser_profile';
+  }
+
+  get displayName(): string {
+    return 'Browser Profile';
+  }
+
+  get description(): string {
+    return 'Unified browser profile management. Use action parameter to list, get, create, update, delete profiles, launch sessions, and manage resources.';
+  }
+
+  get inputSchema(): ExtendedJSONSchema {
+    const schema = getToolSchema('p1_system_browser_profile')?.inputSchema;
+    return schema ?? { type: 'object', properties: {}, required: [] };
+  }
+
+  get outputSchema(): ExtendedJSONSchema | undefined {
+    return getToolSchema('p1_system_browser_profile')?.outputSchema ?? undefined;
+  }
+
+  get autoExecute(): string[] {
+    return ['list', 'get', 'list_sessions', 'get_sessions', 'get_resources'];
+  }
+
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const { action, profileId, sessionId, name, description, securitySettings, settings, cloneFrom, url, headless } = args;
+
+    if (!action) {
+      return this.createErrorResult('action is required');
+    }
+
+    try {
+      switch (action) {
+        case 'list':
+          return await this.listProfiles();
+
+        case 'get':
+          if (!profileId) {
+            return this.createErrorResult('profileId is required for get action');
+          }
+          return await this.getProfile(profileId);
+
+        case 'create':
+          if (!name) {
+            return this.createErrorResult('name is required for create action');
+          }
+          return await this.createProfile({ name, description, securitySettings, settings, cloneFrom });
+
+        case 'update':
+          if (!profileId) {
+            return this.createErrorResult('profileId is required for update action');
+          }
+          return await this.updateProfile(profileId, { name, description, securitySettings, settings });
+
+        case 'delete':
+          if (!profileId) {
+            return this.createErrorResult('profileId is required for delete action');
+          }
+          return await this.deleteProfile(profileId);
+
+        case 'launch':
+          if (!profileId) {
+            return this.createErrorResult('profileId is required for launch action');
+          }
+          return await this.launchProfile(profileId, url, headless);
+
+        case 'list_sessions':
+          return await this.listSessions(profileId);
+
+        case 'get_sessions':
+          if (!profileId) {
+            return this.createErrorResult('profileId is required for get_sessions action');
+          }
+          return await this.getProfileSessions(profileId);
+
+        case 'get_resources':
+          if (!profileId) {
+            return this.createErrorResult('profileId is required for get_resources action');
+          }
+          return await this.getResources(profileId, sessionId);
+
+        case 'close_resources':
+          if (!profileId) {
+            return this.createErrorResult('profileId is required for close_resources action');
+          }
+          return await this.closeResources(profileId, sessionId);
+
+        case 'close_session':
+          if (!sessionId) {
+            return this.createErrorResult('sessionId is required for close_session action');
+          }
+          return await this.closeSession(sessionId);
+
+        default:
+          return this.createErrorResult(
+            `Invalid action: ${action}. Use list, get, create, update, delete, launch, list_sessions, get_sessions, get_resources, close_resources, or close_session.`
+          );
+      }
+    } catch (error) {
+      return this.createErrorResult(`Browser profile operation failed: ${error}`);
+    }
+  }
+
+  private async listProfiles(): Promise<CallToolResult> {
+    const service = this.ensureService();
+    const profiles = await service.listProfiles();
+    const serializedProfiles = profiles.map(profile => this.serializeProfile(profile));
+    return this.createSuccessResult({
+      success: true,
+      operation: 'listed',
+      profiles: serializedProfiles,
+      total: serializedProfiles.length,
+    });
+  }
+
+  private async getProfile(profileId: string): Promise<CallToolResult> {
+    const service = this.ensureService();
+    const profile = await service.getProfile(profileId);
+    if (!profile) {
+      return this.createErrorResult(`Profile not found: ${profileId}`);
+    }
+    return this.createSuccessResult({
+      success: true,
+      operation: 'retrieved',
+      profile: this.serializeProfile(profile),
+    });
+  }
+
+  private async createProfile(config: {
+    name: string;
+    description?: string;
+    securitySettings?: any;
+    settings?: any;
+    cloneFrom?: string;
+  }): Promise<CallToolResult> {
+    const service = this.ensureService();
+
+    let baseSettings = {};
+    if (config.cloneFrom) {
+      const sourceProfile = await service.getProfile(config.cloneFrom);
+      if (sourceProfile) {
+        baseSettings = { ...sourceProfile.settings };
+      }
+    }
+
+    const profileSettings = {
+      ...baseSettings,
+      ...config.settings,
+      securitySettings: config.securitySettings || config.settings?.securitySettings,
+    };
+
+    const profile = await service.createProfile({
+      name: config.name,
+      description: config.description,
+      settings: profileSettings,
+    });
+
+    return this.createSuccessResult({
+      success: true,
+      operation: 'created',
+      profile: this.serializeProfile(profile),
+    });
+  }
+
+  private async updateProfile(
+    profileId: string,
+    updates: { name?: string; description?: string; securitySettings?: any; settings?: any }
+  ): Promise<CallToolResult> {
+    const service = this.ensureService();
+    const existing = await service.getProfile(profileId);
+    if (!existing) {
+      return this.createErrorResult(`Profile not found: ${profileId}`);
+    }
+
+    const updatedSettings = {
+      ...existing.settings,
+      ...updates.settings,
+      securitySettings: updates.securitySettings || updates.settings?.securitySettings || existing.settings?.securitySettings,
+    };
+
+    const profile = await service.updateProfile(profileId, {
+      name: updates.name,
+      description: updates.description,
+      settings: updatedSettings,
+    });
+
+    return this.createSuccessResult({
+      success: true,
+      operation: 'updated',
+      profile: this.serializeProfile(profile),
+    });
+  }
+
+  private async deleteProfile(profileId: string): Promise<CallToolResult> {
+    const service = this.ensureService();
+    await service.deleteProfile(profileId);
+    return this.createSuccessResult({
+      success: true,
+      operation: 'deleted',
+      message: `Profile ${profileId} deleted`,
+    });
+  }
+
+  private async launchProfile(
+    profileId: string,
+    url?: string,
+    headless?: boolean
+  ): Promise<CallToolResult> {
+    const profileService = this.ensureService();
+    const browserService = this.ensureBrowserService();
+
+    const profile = await profileService.getProfile(profileId);
+    if (!profile) {
+      return this.createErrorResult(`Profile not found: ${profileId}`);
+    }
+
+    // Mark profile as used
+    await profileService.markProfileAsUsed(profileId);
+
+    // Get security settings from profile
+    const securitySettings = profile.settings?.securitySettings;
+    const allowedOrigins = securitySettings?.allowedOrigins;
+
+    const options = {
+      headless: Boolean(headless),
+      allowedOrigins,
+      browserProfileId: profileId,
+      timeoutMs: 30000,
+      forkProfile: false,
+    };
+
+    // Generate unique session ID while associating with profile
+    const sessionId = `${profileId}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+    const windowId = browserService.generateBrowserId();
+    const session = await browserService.getOrCreateSession(
+      sessionId,
+      options,
+      'browser-profile-manager',
+      windowId
+    );
+
+    // If URL provided, navigate to it
+    let navigation;
+    if (url && typeof url === 'string') {
+      try {
+        navigation = await browserService.navigateToUrl(
+          sessionId,
+          windowId,
+          url,
+          options,
+          'browser-profile-manager'
+        );
+      } catch (navError) {
+        navigation = { error: String(navError) };
+      }
+    }
+
+    return this.createSuccessResult({
+      success: true,
+      operation: 'launched',
+      profile: { id: profile.id, name: profile.name, description: profile.description },
+      session: {
+        sessionId: session.sessionId,
+        browserProfileId: session.browserProfileId,
+        agentId: session.agentId,
+        windowId,
+        createdAt: session.createdAt,
+      },
+      securitySettings: {
+        allowedOrigins: allowedOrigins || null,
+        hasRestrictions: Boolean(allowedOrigins?.length),
+      },
+      navigation,
+    });
+  }
+
+  private async listSessions(profileId?: string): Promise<CallToolResult> {
+    const browserService = this.ensureBrowserService();
+
+    // If profileId provided, get sessions for that profile
+    if (profileId) {
+      const sessions = await browserService.getSessionsForProfile(profileId);
+      return this.createSuccessResult({
+        success: true,
+        operation: 'sessions_listed',
+        sessions,
+        total: sessions.length,
+      });
+    }
+
+    // Otherwise, we don't have a getAllSessions method, so return empty
+    return this.createSuccessResult({
+      success: true,
+      operation: 'sessions_listed',
+      sessions: [],
+      total: 0,
+      message: 'Provide profileId to list sessions for a specific profile',
+    });
+  }
+
+  private async getProfileSessions(profileId: string): Promise<CallToolResult> {
+    const profileService = this.ensureService();
+    const browserService = this.ensureBrowserService();
+
+    // Verify profile exists
+    const profile = await profileService.getProfile(profileId);
+    if (!profile) {
+      return this.createErrorResult(`Profile not found: ${profileId}`);
+    }
+
+    const sessions = await browserService.getSessionsForProfile(profileId);
+    return this.createSuccessResult({
+      success: true,
+      operation: 'sessions_listed',
+      sessions,
+      total: sessions.length,
+    });
+  }
+
+  private async getResources(profileId: string, sessionId?: string): Promise<CallToolResult> {
+    const profileService = this.ensureService();
+
+    let resources;
+    if (sessionId) {
+      resources = profileService.getResourcesForSession(sessionId);
+    } else {
+      resources = profileService.getActiveResources(profileId);
+    }
+
+    return this.createSuccessResult({
+      success: true,
+      operation: 'resources_listed',
+      resources,
+      total: resources.length,
+    });
+  }
+
+  private async closeResources(profileId: string, sessionId?: string): Promise<CallToolResult> {
+    const profileService = this.ensureService();
+    const browserService = this.ensureBrowserService();
+
+    let resources;
+    if (sessionId) {
+      resources = profileService.getResourcesForSession(sessionId);
+    } else {
+      resources = profileService.getActiveResources(profileId);
+    }
+
+    const closedResources: string[] = [];
+    const failedResources: Array<{ resourceId: string; error: string }> = [];
+
+    for (const resource of resources) {
+      try {
+        await browserService.closeSession(resource.sessionId, resource.resourceId);
+        profileService.unregisterResource(profileId, resource.resourceId);
+        closedResources.push(resource.resourceId);
+      } catch (error) {
+        failedResources.push({
+          resourceId: resource.resourceId,
+          error: error instanceof Error ? error.message : 'Unknown error',
+        });
+      }
+    }
+
+    return this.createSuccessResult({
+      success: failedResources.length === 0,
+      operation: 'resources_closed',
+      closedCount: closedResources.length,
+      closedResources,
+      failedResources,
+    });
+  }
+
+  private async closeSession(sessionId: string): Promise<CallToolResult> {
+    const browserService = this.ensureBrowserService();
+
+    try {
+      await browserService.closeSession(sessionId);
+      return this.createSuccessResult({
+        success: true,
+        operation: 'session_closed',
+        sessionId,
+      });
+    } catch (error) {
+      return this.createErrorResult(`Failed to close session: ${error}`);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // HELPER METHODS
+  // ─────────────────────────────────────────────────────────────
+
+  private ensureService(): BrowserProfileService {
+    if (!this.profileService) {
+      try {
+        this.profileService = container.resolve<BrowserProfileService>('BrowserProfileService');
+      } catch {
+        throw new Error('BrowserProfileService not available');
+      }
+    }
+    return this.profileService;
+  }
+
+  private ensureBrowserService(): BrowserService {
+    if (!this.browserService) {
+      try {
+        this.browserService = container.resolve<BrowserService>('BrowserService');
+      } catch {
+        throw new Error('BrowserService not available');
+      }
+    }
+    return this.browserService;
+  }
+
+  private serializeProfile(profile: any): any {
+    return {
+      id: profile.id,
+      name: profile.name,
+      description: profile.description,
+      createdAt: profile.createdAt,
+      updatedAt: profile.updatedAt,
+      lastUsedAt: profile.lastUsedAt,
+      settings: profile.settings,
+    };
+  }
+}

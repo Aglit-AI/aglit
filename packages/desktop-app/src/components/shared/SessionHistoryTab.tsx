@@ -261,8 +261,8 @@ export function SessionHistoryTab({
                 setSessions([]);
                 return;
               }
-              const browserResult = await systemTools.getBrowserProfileSessions(
-                { profileId },
+              const browserResult = await systemTools.browserProfile(
+                { action: 'get_sessions', profileId },
                 'UI: Get browser profile sessions for history tab'
               );
               if (browserResult.success && browserResult.data) {
@@ -275,8 +275,8 @@ export function SessionHistoryTab({
                 setSessions([]);
                 return;
               }
-              const terminalResult = await systemTools.getTerminalProfileSessions(
-                { profileId },
+              const terminalResult = await systemTools.terminalProfile(
+                { action: 'get_sessions', profileId },
                 'UI: Get terminal profile sessions for history tab'
               );
               if (terminalResult.success && terminalResult.data) {
@@ -448,16 +448,16 @@ export function SessionHistoryTab({
       switch (sessionType) {
         case 'browser':
           if (profileId) {
-            await systemTools.closeBrowserProfileResources(
-              { profileId },
+            await systemTools.browserProfile(
+              { action: 'close_resources', profileId },
               'UI: Close all browser profile resources'
             );
           }
           break;
         case 'terminal':
           if (profileId) {
-            await systemTools.closeTerminalProfileResources(
-              { profileId },
+            await systemTools.terminalProfile(
+              { action: 'close_resources', profileId },
               'UI: Close all terminal profile resources'
             );
           }

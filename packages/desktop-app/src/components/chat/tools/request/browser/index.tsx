@@ -4,7 +4,6 @@ import { memo } from 'react';
 import {
   ArrowRight,
   Code,
-  Cpu,
   Download,
   FileText,
   Layers,
@@ -20,7 +19,7 @@ import { ToolRequestProps } from '../../shared';
 
 export { BrowserNavigateRequest } from './BrowserNavigateRequest';
 
-// p1_browser_navigate_with_network_logs
+// p1_browser_session (operation=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequestProps) => {
   const url = (args.url as string) || '';
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
@@ -39,7 +38,7 @@ export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequest
 });
 BrowserNavigateWithNetworkLogsRequest.displayName = 'BrowserNavigateWithNetworkLogsRequest';
 
-// p1_browser_execute_javascript
+// p1_browser_action (operation=execute_javascript)
 export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps) => {
   const code = ((args.code || args.script) as string) || '';
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
@@ -58,7 +57,7 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
 });
 BrowserExecuteJavascriptRequest.displayName = 'BrowserExecuteJavascriptRequest';
 
-// p1_browser_list_tabs
+// p1_browser_action (operation=list_tabs)
 export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = args.windowId as string | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
@@ -79,7 +78,7 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserListTabsRequest.displayName = 'BrowserListTabsRequest';
 
-// p1_browser_select_file
+// p1_browser_action (operation=select_file)
 export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
   const filePath = args.filePath as string | undefined;
   const selector = args.selector as string | undefined;
@@ -103,7 +102,7 @@ export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserSelectFileRequest.displayName = 'BrowserSelectFileRequest';
 
-// p1_browser_open_tab
+// p1_browser_action (operation=open_tab)
 export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
   const url = args.url as string | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
@@ -124,7 +123,7 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserOpenTabRequest.displayName = 'BrowserOpenTabRequest';
 
-// p1_browser_close_tab
+// p1_browser_action (operation=close_tab)
 export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
   const tabIndex = args.tabIndex as number | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
@@ -142,7 +141,7 @@ export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserCloseTabRequest.displayName = 'BrowserCloseTabRequest';
 
-// p1_browser_switch_tab
+// p1_browser_action (operation=switch_tab)
 export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
   const tabIndex = args.tabIndex as number | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
@@ -160,7 +159,7 @@ export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserSwitchTabRequest.displayName = 'BrowserSwitchTabRequest';
 
-// p1_browser_list_browsers
+// p1_browser_session (operation=list)
 export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
@@ -175,7 +174,7 @@ export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserListBrowsersRequest.displayName = 'BrowserListBrowsersRequest';
 
-// p1_browser_view_logs
+// p1_browser_action (operation=view_logs)
 export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
   const levels = args.levels as string[] | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
@@ -194,45 +193,7 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserViewLogsRequest.displayName = 'BrowserViewLogsRequest';
 
-// p1_browser_open_electron
-export const BrowserOpenElectronRequest = memo(({ args }: ToolRequestProps) => {
-  const mainEntryPath = args.mainEntryPath as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-purple-300">
-        <Cpu size={14} />
-        <span className="font-medium text-sm">Open Electron App</span>
-      </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {mainEntryPath && (
-        <div className="px-3 py-2 rounded bg-slate-800 border border-slate-700/60">
-          <code className="text-xs text-slate-300 break-all">{mainEntryPath}</code>
-        </div>
-      )}
-    </div>
-  );
-});
-BrowserOpenElectronRequest.displayName = 'BrowserOpenElectronRequest';
-
-// p1_browser_electron_logs
-export const BrowserElectronLogsRequest = memo(({ args }: ToolRequestProps) => {
-  const stream = args.stream as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <FileText size={14} className="text-purple-400" />
-        <span className="font-medium text-sm">View Electron Logs</span>
-      </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {stream && <div className="text-xs text-slate-500">Stream: {stream}</div>}
-    </div>
-  );
-});
-BrowserElectronLogsRequest.displayName = 'BrowserElectronLogsRequest';
-
-// p1_browser_download_file
+// p1_browser_action (operation=download_file)
 export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
   const url = args.url as string | undefined;
   const fileName = args.file_name as string | undefined;
@@ -255,7 +216,7 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserDownloadFileRequest.displayName = 'BrowserDownloadFileRequest';
 
-// p1_browser_check_download_progress
+// p1_browser_action (operation=check_download_progress)
 export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestProps) => {
   const streamId = args.streamId as string | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;

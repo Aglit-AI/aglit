@@ -10,40 +10,7 @@
 # To regenerate after editing: node scripts/sync-tool-interface.js
 # =============================================================================
 
-p1_app_execute_applescript:
-  displayName: Execute AppleScript
-  description: Run custom AppleScript with optional return type and timeout.
-  inputSchema:
-    type: object
-    properties:
-      script:
-        type: string
-        description: The Apple Script code to execute
-      returnType:
-        type: string
-        enum: [string, json, boolean, number]
-        description: Expected return type for result parsing (default string)
-      timeout:
-        type: number
-        description: Execution timeout in milliseconds (1000-60000)
-        minimum: 1000
-        maximum: 60000
-    required: [script]
-  outputSchema:
-    type: object
-    properties:
-      result:
-        description: Script execution result
-      returnType:
-        type: string
-        description: Type of the returned value
-      executionTime:
-        type: number
-        description: Execution time in milliseconds
-      scriptLength:
-        type: integer
-        description: Length of the executed script
-    required: [result]
+# p1_app_execute_applescript - REMOVED (use terminal tools instead)
 
 p1_app_calendar:
   displayName: Calendar
@@ -55,6 +22,11 @@ p1_app_calendar:
         type: string
         enum: [list, create, update, delete]
         description: Calendar action to perform
+        x_enum_presentation:
+          list: List events on a calendar.
+          create: Create a new calendar event.
+          update: Update an existing event.
+          delete: Delete an event.
       calendarName:
         type: string
         description: Name of the calendar
@@ -98,35 +70,54 @@ p1_app_calendar:
       success:
         type: boolean
         description: Whether action completed successfully
-    required: [success]
+      operation:
+        type: string
+        description: The operation that was performed (list, create, update, delete)
+    required: [success, operation]
 
 p1_app_reminders:
   displayName: Reminders
-  description: Manage reminders (list/create/complete/delete) in the Reminders app.
+  description: Manage reminders and lists (list/create/search/complete/delete) in the Reminders app.
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [list, create, complete, delete]
-        description: Reminders action to perform
+        enum: [list, create, search, complete, delete, list_lists, create_list]
+        description: "Reminders action: list (reminders in a list), create (new reminder), search (find reminders), complete (mark done), delete, list_lists (show all lists), create_list (new list)"
+        x_enum_presentation:
+          list: List reminders in a list.
+          create: Create a new reminder.
+          search: Search reminders by query.
+          complete: Mark a reminder done.
+          delete: Delete a reminder.
+          list_lists: List all reminder lists.
+          create_list: Create a new reminder list.
       listName:
         type: string
-        description: Name of the reminders list
-      reminderTitle:
+        description: Name of the reminders list (default 'Reminders')
+      title:
         type: string
-        description: Title of the reminder
+        description: Title/name of the reminder (for create/complete/delete)
+      query:
+        type: string
+        description: Search query (for search action)
       dueDate:
         type: string
-        description: Due date (ISO 8601)
+        description: Due date (ISO 8601 or natural language)
       notes:
         type: string
         description: Reminder notes
       priority:
+        type: string
+        enum: [none, low, medium, high]
+        description: Priority level
+      showCompleted:
+        type: boolean
+        description: Include completed reminders in list/search
+      limit:
         type: integer
-        minimum: 0
-        maximum: 9
-        description: Priority level (0 = none, 1 = high, 5 = medium, 9 = low)
+        description: Maximum reminders to return (default 20)
     required: [action]
   outputSchema:
     type: object
@@ -150,27 +141,47 @@ p1_app_reminders:
       success:
         type: boolean
         description: Whether action completed successfully
-    required: [success]
+      operation:
+        type: string
+        description: The operation that was performed (list, create, search, complete, delete, etc.)
+    required: [success, operation]
 
 p1_app_notes:
   displayName: Notes
-  description: Manage Notes entries and folders (list/create/update/delete/search).
+  description: Manage Notes entries and folders (list/create/read/update/delete/search) in the Notes app.
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [list, create, read, update, delete]
-        description: Notes action to perform
-      folderName:
+        enum: [list, create, read, update, delete, search, list_folders]
+        description: "Notes action: list (notes in folder), create (new note), read (get content), update, delete, search (find notes), list_folders"
+        x_enum_presentation:
+          list: List notes in a folder.
+          create: Create a new note.
+          read: Read a note by name.
+          update: Update an existing note.
+          delete: Delete a note.
+          search: Search notes by text.
+          list_folders: List note folders.
+      folder:
         type: string
-        description: Name of the notes folder
-      noteTitle:
+        description: Name of the notes folder (default 'Notes')
+      title:
         type: string
         description: Title of the note
-      noteBody:
+      content:
         type: string
         description: Body content of the note
+      note_name:
+        type: string
+        description: Name of existing note (for read/update/delete)
+      query:
+        type: string
+        description: Search query (for search action)
+      limit:
+        type: integer
+        description: Maximum notes to return (default 10)
     required: [action]
   outputSchema:
     type: object
@@ -196,7 +207,10 @@ p1_app_notes:
       success:
         type: boolean
         description: Whether action completed successfully
-    required: [success]
+      operation:
+        type: string
+        description: The operation that was performed (list, create, read, update, delete, search)
+    required: [success, operation]
 
 p1_app_mail:
   displayName: Mail
@@ -208,6 +222,10 @@ p1_app_mail:
         type: string
         enum: [list, send, read]
         description: Mail action to perform
+        x_enum_presentation:
+          list: List recent messages.
+          send: Send a new email.
+          read: Read a message by ID.
       to:
         type: array
         items:
@@ -260,7 +278,10 @@ p1_app_mail:
       success:
         type: boolean
         description: Whether action completed successfully
-    required: [success]
+      operation:
+        type: string
+        description: The operation that was performed (read_inbox, read_message, search, send, list_mailboxes)
+    required: [success, operation]
 
 p1_app_messages:
   displayName: Messages
@@ -272,6 +293,9 @@ p1_app_messages:
         type: string
         enum: [send, list]
         description: Messages action to perform
+        x_enum_presentation:
+          send: Send a new message.
+          list: List recent messages.
       recipient:
         type: string
         description: Recipient phone number or email
@@ -304,7 +328,10 @@ p1_app_messages:
       success:
         type: boolean
         description: Whether action completed successfully
-    required: [success]
+      operation:
+        type: string
+        description: The operation that was performed (send, list)
+    required: [success, operation]
 
 p1_app_contacts:
   displayName: Contacts
@@ -316,6 +343,10 @@ p1_app_contacts:
         type: string
         enum: [list, search, create]
         description: Contacts action to perform
+        x_enum_presentation:
+          list: List contacts.
+          search: Search contacts by query.
+          create: Create a new contact.
       searchQuery:
         type: string
         description: Search query for contacts
@@ -354,7 +385,10 @@ p1_app_contacts:
       success:
         type: boolean
         description: Whether action completed successfully
-    required: [success]
+      operation:
+        type: string
+        description: The operation that was performed (list, search, create)
+    required: [success, operation]
 
 p1_app_photos:
   displayName: Photos
@@ -366,6 +400,10 @@ p1_app_photos:
         type: string
         enum: [list_albums, list_photos, export]
         description: Photos action to perform
+        x_enum_presentation:
+          list_albums: List photo albums.
+          list_photos: List photos in an album.
+          export: Export photos to disk.
       albumName:
         type: string
         description: Name of the album
@@ -410,7 +448,10 @@ p1_app_photos:
       success:
         type: boolean
         description: Whether action completed successfully
-    required: [success]
+      operation:
+        type: string
+        description: The operation that was performed (list_albums, list_photos, export)
+    required: [success, operation]
 
 p1_app_maps:
   displayName: Maps
@@ -422,6 +463,10 @@ p1_app_maps:
         type: string
         enum: [search, directions, open_location]
         description: Maps action to perform
+        x_enum_presentation:
+          search: Search for a location.
+          directions: Get directions between locations.
+          open_location: Open a location in Maps.
       query:
         type: string
         description: Search query or address
@@ -472,25 +517,57 @@ p1_app_maps:
       success:
         type: boolean
         description: Whether action completed successfully
-    required: [success]
+      operation:
+        type: string
+        description: The operation that was performed (search_location, get_directions, open_location, search_nearby)
+    required: [success, operation]
 
-p1_app_make_call:
-  displayName: Make Call
-  description: Place a phone or FaceTime call via the macOS Phone/FaceTime apps.
+p1_app_call:
+  displayName: Call
+  description: Manage phone calls with live transcription. Use start to initiate, view to see live text, end to stop and get final transcription.
   inputSchema:
     type: object
     properties:
+      operation:
+        type: string
+        enum: [start, view, end]
+        description: "Operation: start (initiate call), view (see transcription), end (stop and get final)"
+        x_enum_presentation:
+          start: Start a call and begin recording.
+          view: View the current transcription.
+          end: Stop recording and return the final transcript.
       phoneNumber:
         type: string
-        description: Phone number to call
-    required: [phoneNumber]
+        description: Phone number to call (required for start, e.g., +15555550100)
+    required: [operation]
   outputSchema:
     type: object
     properties:
-      success:
-        type: boolean
-        description: Whether call was initiated
       phoneNumber:
         type: string
         description: Phone number called
-    required: [success]
+      status:
+        type: string
+        description: Call status (active, ended)
+      durationSeconds:
+        type: number
+        description: Call duration in seconds
+      transcription:
+        type: string
+        description: Transcribed text from the call
+      language:
+        type: string
+        description: Detected language code
+      segments:
+        type: array
+        items:
+          type: object
+          properties:
+            start:
+              type: number
+            end:
+              type: number
+            text:
+              type: string
+        description: Timestamped transcription segments
+    required: [phoneNumber]

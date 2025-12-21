@@ -29,6 +29,7 @@ import {
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
 
 import { DesktopService } from '../core/desktop-automation-service';
+import { CameraCaptureService } from '../core/camera/camera-capture-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
 import { WindowRecordingService } from '../core/window/window-recording-service';
@@ -819,6 +820,20 @@ async function stopLiveStreamsForSession(agentId: string, sessionId: string): Pr
       } catch (error) {
         console.warn(
           `⚠️ [stopLiveStreamsForSession] Failed to stop DesktopCapturer sessions for ${sessionId}:`,
+          error
+        );
+      }
+    }
+
+    const cameraService = container.isRegistered(CameraCaptureService)
+      ? container.resolve(CameraCaptureService)
+      : null;
+    if (cameraService) {
+      try {
+        await cameraService.stopStreamsForSession(agentId, sessionId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [stopLiveStreamsForSession] Failed to stop camera streams for ${sessionId}:`,
           error
         );
       }
@@ -2606,6 +2621,21 @@ export class ChatOrchestratorService {
       }
     } else {
       console.log(`   ⚠️ DesktopService not available, skipping stream cleanup`);
+    }
+
+    const cameraService = this.resolveOptionalService<CameraCaptureService>(
+      'CameraCaptureService',
+      CameraCaptureService
+    );
+    if (cameraService) {
+      try {
+        await cameraService.stopStreamsForSession(agentId, sessionId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [ChatOrchestratorService] Failed to stop camera streams for session ${sessionId}:`,
+          error
+        );
+      }
     }
 
     // Clear the streaming interceptor's active keys so streams can restart after session restart

@@ -168,14 +168,14 @@ export const KeyValueRow = memo(({ label, value, mono }: KeyValueRowProps) => {
   const displayValue = typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
 
   return (
-    <div className="flex items-center gap-2 text-sm">
-      <span className="text-slate-500">{label}:</span>
+    <div className="flex items-baseline gap-2 text-sm">
+      <span className="text-slate-500 shrink-0">{label}:</span>
       {mono ? (
-        <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+        <code className="px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-300 font-mono text-xs break-all">
           {displayValue}
         </code>
       ) : (
-        <span className="text-slate-300">{displayValue}</span>
+        <span className="text-slate-300 break-words">{displayValue}</span>
       )}
     </div>
   );

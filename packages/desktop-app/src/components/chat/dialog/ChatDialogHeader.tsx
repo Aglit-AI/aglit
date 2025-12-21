@@ -1,8 +1,9 @@
 import { memo } from 'react';
 
-import { BookOpen, Bot, MoreVertical } from 'lucide-react';
+import { Bot, MoreVertical } from 'lucide-react';
 
 import { GradientButton } from '../../GradientButton';
+import { DocsButton } from '../../DocsButton';
 import type { ChatAgentSummary } from './types';
 
 type ChatDialogHeaderProps = {
@@ -132,14 +133,7 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
         {showDocsButton || showPublishButton ? (
           <div className="flex items-center gap-2">
             {showDocsButton ? (
-              <button
-                type="button"
-                onClick={onDocsClick}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-              >
-                <BookOpen className="h-4 w-4" />
-                Docs
-              </button>
+              <DocsButton onClick={onDocsClick} variant="header" />
             ) : null}
             {showPublishButton ? (
               <GradientButton

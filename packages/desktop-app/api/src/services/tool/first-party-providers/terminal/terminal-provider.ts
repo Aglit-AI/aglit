@@ -26,10 +26,9 @@ import {
     ToolExecutionContext,
     deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { CloseTerminalTool } from './tools/close-terminal';
+import { TerminalSessionTool } from './tools/terminal-session-tool';
 import { OpenTerminalTool } from './tools/open-terminal';
-import { TypeTool } from './tools/type-tool';
-import { ViewTerminalTool } from './tools/view-terminal';
+import { TERMINAL_SESSION_TOOL_ID } from './tools/terminal-tool-utils';
 
 @singleton()
 export class TerminalProvider {
@@ -55,12 +54,7 @@ export class TerminalProvider {
 
     // Register all terminal tools dynamically, passing DesktopService to tools that need it
     // Note: File operations (read, write, update) are now handled by the dedicated FileProvider
-    this.registerTools([
-      OpenTerminalTool,
-      TypeTool,
-      CloseTerminalTool,
-      { class: ViewTerminalTool, params: [desktopService] },
-    ]);
+    this.registerTools([TerminalSessionTool]);
 
     logger.log(
       `🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`
@@ -309,8 +303,8 @@ export class TerminalProvider {
         ).windowId;
       }
 
-      // Register terminal resource with profile service for open_terminal tool
-      const isOpenTerminal = toolName === 'p1_terminal_open_terminal';
+      const action = typeof toolArgs.action === 'string' ? toolArgs.action : undefined;
+      const isOpenTerminal = toolName === TERMINAL_SESSION_TOOL_ID && action === 'open';
       if (isOpenTerminal && !result.isError && terminalProfileId && context?.sessionId) {
         const terminalIdFromResult = (result._meta as Record<string, any>)?.windowId;
         if (terminalIdFromResult && context.agentId) {
@@ -325,7 +319,7 @@ export class TerminalProvider {
       }
 
       // Unregister terminal resource when closed
-      const isCloseTerminal = toolName === 'p1_terminal_close_terminal';
+      const isCloseTerminal = toolName === TERMINAL_SESSION_TOOL_ID && action === 'close';
       if (isCloseTerminal && !result.isError && terminalProfileId) {
         const closedTerminalId = toolArgs.windowId || context?.windowId;
         if (closedTerminalId) {
@@ -400,7 +394,10 @@ export class TerminalProvider {
         providerType,
         providerName,
         requiresAuth: false,
-        autoExecute: typeof tool.autoExecute === 'boolean' ? tool.autoExecute : undefined,
+        autoExecute:
+          typeof tool.autoExecute === 'boolean' || Array.isArray(tool.autoExecute)
+            ? tool.autoExecute
+            : undefined,
         inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
         outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
       };

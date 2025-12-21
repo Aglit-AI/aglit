@@ -80,20 +80,19 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
           systemPrompt:
             'Specialist for validating FreeCAD workflows via generic desktop automation tools.',
           toolIds: [
-            'p1_desktop_open',
-            'p1_desktop_visual_analysis',
-            'p1_desktop_select_menu',
-            'p1_desktop_click',
-            'p1_desktop_type',
+            'p1_desktop_app',
+            'p1_desktop_window',
+            'p1_desktop_input',
+            'p1_desktop_input',
             'p1_app_accessibility_tree',
-            'p1_desktop_get_displays',
-            'p1_desktop_get_cursor_position',
-            'p1_terminal_open_terminal',
-            'p1_terminal_type',
+            'p1_desktop_window',
+            'p1_desktop_input',
+            'p1_terminal_session',
+            'p1_terminal_session',
             'p1_terminal_file_write',
             'p1_terminal_file_update',
-            'p1_terminal_view_terminal',
-            'p1_terminal_close_terminal',
+            'p1_terminal_session',
+            'p1_terminal_session',
           ],
         }),
       });
@@ -108,9 +107,10 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_open',
+        toolName: 'p1_desktop_app',
         args: {
-          bundleId: freecadBundleId,
+          action: 'open',
+          appId: freecadBundleId,
           appName: FREECAD_APP_NAME,
           waitForLaunch: true,
           activateApp: true,
@@ -119,15 +119,15 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
 
       const openMeta = openResult?.result?._meta ?? {};
       expect(openMeta.success).toBe(true);
-      expect(openMeta.bundleId || openMeta.desktopAppleBundleId).toBeTruthy();
+      expect(openMeta.appId || openMeta.desktopAppleBundleId).toBeTruthy();
 
       // Capture window info and retrieve windowId for targeted typing
       const initialView = await callTool({
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_visual_analysis',
-        args: { bundleId: freecadBundleId, format: 'png' },
+        toolName: 'p1_desktop_window',
+        args: { action: 'view', appId: freecadBundleId, format: 'png' },
       });
 
       const viewMeta = initialView?.result?._meta as any;
@@ -142,11 +142,12 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_select_menu',
+        toolName: 'p1_desktop_window',
         args: {
-          bundleId: freecadBundleId,
+          action: 'select_menu',
+          appId: freecadBundleId,
           menuPath: ['View', 'Panels', 'Python console'],
-          focusWindowId: windowId,
+          windowId,
           timeoutMs: 15000,
         },
       });
@@ -157,9 +158,10 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_type',
+        toolName: 'p1_desktop_input',
         args: {
-          bundleId: freecadBundleId,
+          action: 'type',
+          appId: freecadBundleId,
           windowId,
           text: `${buildPythonMacro()}\r`,
           delay: 25,
@@ -190,8 +192,8 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_visual_analysis',
-        args: { bundleId: freecadBundleId, format: 'png' },
+        toolName: 'p1_desktop_window',
+        args: { action: 'view', appId: freecadBundleId, format: 'png' },
       });
 
       const finalMeta = finalView?.result?._meta as any;

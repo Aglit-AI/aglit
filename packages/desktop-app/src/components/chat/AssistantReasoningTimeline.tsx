@@ -8,7 +8,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { AlertCircle, Clock, ExternalLink, Wrench } from 'lucide-react';
+import { AlertCircle, Bot, Clock, ExternalLink, Globe, Terminal, Wrench } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../MarkdownRenderer';
@@ -18,9 +18,38 @@ import {
 } from './FormattedToolRequestAndResponse';
 import { stripPastedTags } from './PastedContentInput';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from './toolIdentifiers';
-import { resolveToolAppIcon, resolveToolDisplayName } from './utils/toolDisplay';
+import {
+  resolveToolAppIcon,
+  resolveToolDisplayName,
+  resolveToolOperationLabel,
+} from './utils/toolDisplay';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 import { resolveToolReason } from './utils/toolReason';
+
+const getSpecialSystemIcon = (toolId: string): React.ReactNode | null => {
+  const normalized = toolId.toLowerCase();
+  if (!normalized.startsWith('p1_system_')) {
+    return null;
+  }
+  const iconClass = 'h-3.5 w-3.5 text-sky-300';
+  if (
+    normalized.includes('create_or_update_tool') ||
+    normalized.includes('publish_local_agent_tool') ||
+    normalized.includes('unpublish_local_agent_tool')
+  ) {
+    return <Wrench className={iconClass} />;
+  }
+  if (normalized.includes('browser_profile')) {
+    return <Globe className={iconClass} />;
+  }
+  if (normalized.includes('terminal_profile') || normalized.includes('container_profile')) {
+    return <Terminal className={iconClass} />;
+  }
+  if (normalized.includes('agent')) {
+    return <Bot className={iconClass} />;
+  }
+  return null;
+};
 
 const LazyPreview = ({
   children,
@@ -351,8 +380,12 @@ export const AssistantReasoningTimeline = memo(
               ? computeClickOverlay(args, preview.frame)
               : null;
           const toolReason = resolveToolReason(tool);
-          const toolDisplayName =
+          const baseToolDisplayName =
             resolveToolDisplayName(tool) || tool.displayName || tool.toolName || 'Tool';
+          const operationLabel = resolveToolOperationLabel(tool);
+          const toolDisplayName = operationLabel
+            ? `${baseToolDisplayName}: ${operationLabel}`
+            : baseToolDisplayName;
           const rowText = toolReason || `Executed ${toolDisplayName}`;
           const reasonKey = resolveToolExecutionKey(tool, `${baseKey}-tool-${toolIndex}`);
 
@@ -491,11 +524,15 @@ export const AssistantReasoningTimeline = memo(
               toolRow.toolDisplayName.length > 26
                 ? `${toolRow.toolDisplayName.slice(0, 23)}…`
                 : toolRow.toolDisplayName;
-            const toolIcon =
-              resolveToolAppIcon(toolRow.tool) ||
-              toolRow.streamIcon ||
-              toolRow.stream?.appIcon ||
-              null;
+            const toolName =
+              typeof toolRow.tool?.toolName === 'string' ? toolRow.tool.toolName : '';
+            const specialSystemIcon = toolName ? getSpecialSystemIcon(toolName) : null;
+            const toolIcon = specialSystemIcon
+              ? null
+              : resolveToolAppIcon(toolRow.tool) ||
+                toolRow.streamIcon ||
+                toolRow.stream?.appIcon ||
+                null;
 
             // Determine pill styling based on error/timeout state
             const getPillStyleClass = (): string => {
@@ -524,7 +561,9 @@ export const AssistantReasoningTimeline = memo(
 
             const pillContent = (
               <>
-                {toolIcon ? (
+                {specialSystemIcon ? (
+                  specialSystemIcon
+                ) : toolIcon ? (
                   <img
                     src={toolIcon}
                     alt=""

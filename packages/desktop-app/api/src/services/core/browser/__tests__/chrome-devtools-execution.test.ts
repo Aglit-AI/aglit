@@ -23,10 +23,9 @@ const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const TEST_AGENT_ID = 'test-chrome-devtools';
 
 const BROWSER_TOOLS = [
-  'p1_browser_navigate',
-  'p1_browser_execute_javascript',
-  'p1_browser_list_browsers',
-  'p1_desktop_view',
+  'p1_browser_session',
+  'p1_browser_action',
+  'p1_desktop_window',
   'p1_system_finalize_message',
 ] as const;
 
@@ -294,7 +293,8 @@ describe('Chrome DevTools JavaScript Execution', () => {
 
       // Navigate to a test page
       console.log('🌐 Navigating to test page...');
-      const navResult = await executeToolAPI('p1_browser_navigate', {
+      const navResult = await executeToolAPI('p1_browser_session', {
+        operation: 'navigate',
         url: 'https://example.com',
         browserType: 'chrome',
         x_aglit_ai_tool_reason: 'Test navigation',
@@ -302,9 +302,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
 
       if (navResult.success) {
         // Extract windowId from _meta or from the structured JSON response
-        browserWindowId =
-          navResult.rawResult?._meta?.windowId ||
-          navResult.rawResult?.windowId;
+        browserWindowId = navResult.rawResult?._meta?.windowId || navResult.rawResult?.windowId;
 
         // If not found, try to parse from the text response
         if (!browserWindowId && navResult.response) {
@@ -328,7 +326,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
         }
       } else {
         console.log(`❌ Navigation failed: ${navResult.error}`);
-        console.log(`   Raw result: ${JSON.stringify(navResult.rawResult, null, 2)?.slice(0, 500)}`);
+        console.log(
+          `   Raw result: ${JSON.stringify(navResult.rawResult, null, 2)?.slice(0, 500)}`
+        );
       }
 
       await sleep(2000);
@@ -346,8 +346,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
       }
 
       const jsResult = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return 1 + 1',
           x_aglit_ai_tool_reason: 'Test simple math',
@@ -378,8 +379,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
       }
 
       const jsResult = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return document.querySelector("h1")?.textContent',
           x_aglit_ai_tool_reason: 'Test DOM query',
@@ -409,8 +411,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
       }
 
       const jsResult = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId: browserWindowId,
           code: 'throw new Error("Test error")',
           x_aglit_ai_tool_reason: 'Test error handling',
@@ -446,8 +449,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
       }
 
       const jsResult = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId: browserWindowId,
           code: `
             const links = Array.from(document.querySelectorAll('a'));
@@ -463,8 +467,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
 
       expect(jsResult.success).toBe(true);
       const responseContainsCount =
-        jsResult.response.includes('count') ||
-        JSON.stringify(jsResult.rawResult).includes('count');
+        jsResult.response.includes('count') || JSON.stringify(jsResult.rawResult).includes('count');
       expect(responseContainsCount).toBe(true);
     });
   });
@@ -487,8 +490,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
 
       // Execute JS - this should open DevTools if needed
       await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return "first"',
           x_aglit_ai_tool_reason: 'First execution',
@@ -500,8 +504,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
 
       // Execute JS again - this should NOT close DevTools
       const secondResult = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return "second"',
           x_aglit_ai_tool_reason: 'Second execution',
@@ -533,8 +538,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
       // Execute multiple JS commands in quick succession
       const results = await Promise.all([
         executeToolAPI(
-          'p1_browser_execute_javascript',
+          'p1_browser_action',
           {
+            operation: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 1',
             x_aglit_ai_tool_reason: 'Rapid test 1',
@@ -542,8 +548,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
           sessionId
         ),
         executeToolAPI(
-          'p1_browser_execute_javascript',
+          'p1_browser_action',
           {
+            operation: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 2',
             x_aglit_ai_tool_reason: 'Rapid test 2',
@@ -551,8 +558,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
           sessionId
         ),
         executeToolAPI(
-          'p1_browser_execute_javascript',
+          'p1_browser_action',
           {
+            operation: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 3',
             x_aglit_ai_tool_reason: 'Rapid test 3',

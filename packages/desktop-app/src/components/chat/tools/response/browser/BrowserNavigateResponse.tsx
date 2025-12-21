@@ -13,7 +13,7 @@ interface CapturedFrame {
   streamId?: string;
 }
 
-/** Response preview for p1_browser_navigate - shows the navigated page with screenshot */
+/** Response preview for p1_browser_session (operation=navigate) */
 export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   // _meta contains both the tool result and captured frames from the streaming interceptor
   const url = (_meta?.url as string) || args.url || '';

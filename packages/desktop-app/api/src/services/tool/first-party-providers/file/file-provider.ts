@@ -11,16 +11,10 @@ import {
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 
-// Import file-specific tools
-import { ImageAnalysisTool } from './tools/file-image-analysis-tool';
-import { FileAnnotateTool } from './tools/file-annotate-tool';
-import { FileDeleteTool } from './tools/file-delete';
-import { FileSearchTool } from './tools/file-search-tool';
-import { FileUpdateTool } from './tools/file-update-tool';
-import { FileWriteTool } from './tools/file-write-tool';
-import { ViewFileTool } from './tools/view-file';
+// Import consolidated file tool
+import { FileTool } from './tools/file-tool';
 
-export interface FileTool {
+export interface FileToolInterface {
   id: string;
   name: string;
   displayName?: string;
@@ -28,7 +22,7 @@ export interface FileTool {
   shortDescription?: string;
   categories?: string[];
   providerId?: string;
-  autoExecute?: boolean;
+  autoExecute?: boolean | string[];
   inputSchema?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   execute(
@@ -52,23 +46,15 @@ export interface FileTool {
 export class FileProvider implements FirstPartyToolProvider {
   name = 'file';
   requiresAuth = false;
-  private tools: Map<string, FileTool> = new Map();
+  private tools: Map<string, FileToolInterface> = new Map();
 
   constructor(
     @inject('TerminalService') private terminalService: TerminalService,
     @inject(LiveStreamControllerService)
     private liveStreamControllerService: LiveStreamControllerService
   ) {
-    // Register all file-specific tools
-    this.registerTools([
-      FileWriteTool,
-      FileUpdateTool,
-      ViewFileTool,
-      FileDeleteTool,
-      FileSearchTool,
-      ImageAnalysisTool,
-      FileAnnotateTool,
-    ]);
+    // Register consolidated file tool (delegates to individual implementations)
+    this.registerTools([FileTool]);
 
     logger.log(`📁 [FileProvider] Initialized with ${this.tools.size} file operation tools`);
   }
@@ -87,11 +73,7 @@ export class FileProvider implements FirstPartyToolProvider {
         const tool = new ToolClass();
 
         // Validate that tool implements the FileTool interface properly
-        if (
-          !tool.id ||
-          !tool.name ||
-          typeof tool.execute !== 'function'
-        ) {
+        if (!tool.id || !tool.name || typeof tool.execute !== 'function') {
           throw new Error(
             `Tool ${ToolClass.name} does not implement the required FileTool interface`
           );
@@ -116,10 +98,11 @@ export class FileProvider implements FirstPartyToolProvider {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
       const spec = getToolSchema(tool.id);
       const description = spec?.description || tool.description || '';
-      const shortDescription = description
-        .split(/\r?\n/g)
-        .map(line => line.trim())
-        .filter(Boolean)[0] || '';
+      const shortDescription =
+        description
+          .split(/\r?\n/g)
+          .map(line => line.trim())
+          .filter(Boolean)[0] || '';
 
       return {
         id: tool.id,

@@ -54,11 +54,11 @@ node simple-mcp-server.js
   ```
   Set `PWDEBUG=1` to pause with the Playwright Inspector while driving the Yahoo flow.
 
-- **Automation toolchain**  
-  Use the first-party browser tools to steer the packaged desktop app:
-  1. `p1_browser_open_electron` – launch the Electron bundle under Playwright control.
-  2. `p1_browser_execute_javascript`, `p1_desktop_click`, `p1_desktop_type` – drive the renderer UI.
-  3. `p1_browser_electron_logs` – stream Electron main-process stdout/stderr back into the agent conversation.
+- **Automation toolchain**
+  Use the first-party browser and desktop tools to steer the packaged desktop app:
+  1. `p1_desktop_app` – launch and focus desktop applications.
+  2. `p1_browser_execute_javascript`, `p1_desktop_input` (action=click/type) – drive the renderer UI.
+  3. `p1_browser_view_logs` – view browser console logs.
 
 # Start the app (in another terminal)
 pnpm run dev

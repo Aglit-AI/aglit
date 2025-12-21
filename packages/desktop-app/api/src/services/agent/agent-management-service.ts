@@ -14,8 +14,10 @@ import {
   AgentVersionHistory,
   CallToolResult,
   ALWAYS_ENABLED_TOOL_IDS,
+  getToolSchema,
   isFinalizationTool,
   JSONRPCResponse,
+  SessionSecuritySnapshot,
   VersionChange,
 } from '@aglit-ai/types';
 import os from 'os';
@@ -52,6 +54,9 @@ import { SystemSettingsService } from '../system-settings-service';
 import { UserInformationService } from '../user/user-information-service';
 import { DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
+import { BrowserProfileService } from '../profile/browser-profile-service';
+import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
+import { TerminalProfileService } from '../profile/terminal-profile-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -1304,7 +1309,11 @@ export class AgentManagementService {
       const firstPartyTools = tools.filter(tool => {
         const providerType =
           typeof tool.providerType === 'string' ? tool.providerType.toLowerCase() : '';
-        return providerType === 'p1';
+        if (providerType !== 'p1') return false;
+        // Filter out remote-MCP-only tools (they should not be in agent toolIds)
+        const schema = getToolSchema(tool.id);
+        if (schema?.isRemoteMCPOnly) return false;
+        return true;
       });
 
       const toolIds = Array.from(new Set(firstPartyTools.map(tool => tool.id as ToolId))).sort();
@@ -1745,7 +1754,9 @@ export class AgentManagementService {
       );
 
       if (hasDisallowedUpdates) {
-        const disallowedKeys = updateKeys.filter(key => !allowedDefaultOverrideFields.includes(key));
+        const disallowedKeys = updateKeys.filter(
+          key => !allowedDefaultOverrideFields.includes(key)
+        );
         throw new Error(
           `Cannot modify root-agent fields: ${disallowedKeys.join(', ')}. ` +
             `Allowed fields: ${allowedDefaultOverrideFields.join(', ')}`
@@ -1862,7 +1873,6 @@ export class AgentManagementService {
 
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
-
       const now = new Date().toISOString();
       const existingOverride = this.userCreatedAgents.get(agentId);
       const tombstone: AgentConfig = {
@@ -2051,11 +2061,16 @@ export class AgentManagementService {
           }
 
           // Validate auto-execute setting
-          if (
-            toolContext.autoExecute !== undefined &&
-            typeof toolContext.autoExecute !== 'boolean'
-          ) {
-            errors.push(`toolIdToAgentSpecificToolContext.${toolId}.autoExecute must be boolean`);
+          if (toolContext.autoExecute !== undefined) {
+            const isBoolean = typeof toolContext.autoExecute === 'boolean';
+            const isStringList =
+              Array.isArray(toolContext.autoExecute) &&
+              toolContext.autoExecute.every(value => typeof value === 'string');
+            if (!isBoolean && !isStringList) {
+              errors.push(
+                `toolIdToAgentSpecificToolContext.${toolId}.autoExecute must be boolean or string[]`
+              );
+            }
           }
 
           // Validate security settings
@@ -2282,7 +2297,7 @@ export class AgentManagementService {
 
       const approvalBypassed = this.isApprovalBypassed(_meta);
       // Check both static agent config AND dynamic args for approval requirement
-      const staticRequiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName);
+      const staticRequiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName, args);
       const dynamicRequiresApproval = args.x_aglit_ai_requires_approval === true;
       const requiresApproval = staticRequiresApproval || dynamicRequiresApproval;
 
@@ -3115,6 +3130,91 @@ export class AgentManagementService {
         (existingProviderSettings.chatModel as string | undefined) ||
         agentConfig.providerSettings?.chatModel ||
         null;
+      const snapshotToolIds =
+        Array.isArray(existing?.toolIds) && (existing.toolIds as unknown[]).length > 0
+          ? (existing.toolIds as string[])
+          : [
+              ...new Set([
+                ...(Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds : []),
+                ...ALWAYS_ENABLED_TOOL_IDS,
+              ]),
+            ];
+      const snapshotProfiles =
+        existing?.profiles && typeof existing.profiles === 'object'
+          ? existing.profiles
+          : agentConfig.securityConfig
+            ? {
+                browserProfileId: agentConfig.securityConfig.browserProfileId,
+                terminalProfileId: agentConfig.securityConfig.terminalProfileId,
+                desktopAppProfileId: agentConfig.securityConfig.desktopAppProfileId,
+              }
+            : undefined;
+      let securitySnapshot: SessionSecuritySnapshot | undefined;
+      if (existing?.securitySnapshot && typeof existing.securitySnapshot === 'object') {
+        securitySnapshot = existing.securitySnapshot as SessionSecuritySnapshot;
+      } else if (agentConfig.securityConfig) {
+        const browserProfileId = agentConfig.securityConfig.browserProfileId;
+        const terminalProfileId = agentConfig.securityConfig.terminalProfileId;
+        const desktopAppProfileId = agentConfig.securityConfig.desktopAppProfileId;
+        try {
+          const browserProfileService = container.resolve(BrowserProfileService);
+          const terminalProfileService = container.resolve(TerminalProfileService);
+          const desktopProfileService = container.resolve(DesktopAppProfileService);
+          const [browserProfile, terminalProfile, desktopProfile] = await Promise.all([
+            browserProfileId ? browserProfileService.getProfile(browserProfileId) : null,
+            terminalProfileId ? terminalProfileService.getProfile(terminalProfileId) : null,
+            desktopAppProfileId ? desktopProfileService.getProfile(desktopAppProfileId) : null,
+          ]);
+          securitySnapshot = {
+            ...(browserProfile
+              ? {
+                  browserProfile: {
+                    id: browserProfile.id,
+                    name: browserProfile.name,
+                    description: browserProfile.description,
+                    allowedOrigins: browserProfile.settings?.securitySettings?.allowedOrigins,
+                  },
+                }
+              : browserProfileId
+                ? { browserProfile: { id: browserProfileId } }
+                : {}),
+            ...(terminalProfile
+              ? {
+                  terminalProfile: {
+                    id: terminalProfile.id,
+                    name: terminalProfile.name,
+                    description: terminalProfile.description,
+                    allowedCommands: terminalProfile.settings?.securitySettings?.allowedCommands,
+                    allowedReadDirectories:
+                      terminalProfile.settings?.securitySettings?.allowedReadDirectories,
+                    allowedWriteDirectories:
+                      terminalProfile.settings?.securitySettings?.allowedWriteDirectories,
+                  },
+                }
+              : terminalProfileId
+                ? { terminalProfile: { id: terminalProfileId } }
+                : {}),
+            ...(desktopProfile
+              ? {
+                  desktopAppProfile: {
+                    id: desktopProfile.id,
+                    name: desktopProfile.name,
+                    description: desktopProfile.description,
+                    allowedAppIds: desktopProfile.settings?.securitySettings?.allowedAppIds,
+                  },
+                }
+              : desktopAppProfileId
+                ? { desktopAppProfile: { id: desktopAppProfileId } }
+                : {}),
+          };
+        } catch (error) {
+          securitySnapshot = {
+            ...(browserProfileId ? { browserProfile: { id: browserProfileId } } : {}),
+            ...(terminalProfileId ? { terminalProfile: { id: terminalProfileId } } : {}),
+            ...(desktopAppProfileId ? { desktopAppProfile: { id: desktopAppProfileId } } : {}),
+          };
+        }
+      }
 
       const nextConfig: Record<string, unknown> = {
         ...(existing ?? {}),
@@ -3133,6 +3233,10 @@ export class AgentManagementService {
             systemVisionModel ??
             null,
         },
+        ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
+        ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
+        ...(securitySnapshot ? { securitySnapshot } : {}),
+        ...(typeof agentConfig.version === 'number' ? { agentVersion: agentConfig.version } : {}),
         // Legacy fields are intentionally omitted to avoid flattening
         createdAt: existing?.createdAt ?? timestamp,
         updatedAt: timestamp,
@@ -3337,16 +3441,43 @@ export class AgentManagementService {
     return false;
   }
 
+  private getToolOperation(args: Record<string, any> | undefined): string | undefined {
+    if (!args) {
+      return undefined;
+    }
+    const rawOperation = args.operation ?? args.action;
+    if (typeof rawOperation !== 'string') {
+      return undefined;
+    }
+    const normalized = rawOperation.trim();
+    return normalized.length > 0 ? normalized : undefined;
+  }
+
+  private resolveAutoExecuteSetting(setting: unknown, operation?: string): boolean | undefined {
+    if (typeof setting === 'boolean') {
+      return setting;
+    }
+    if (Array.isArray(setting)) {
+      if (!operation) {
+        return false;
+      }
+      return setting.includes(operation);
+    }
+    return undefined;
+  }
+
   private toolRequiresApproval(
     agentConfig: AgentConfig,
     tool: ProviderTool,
-    requestedToolName: string
+    requestedToolName: string,
+    args?: Record<string, any>
   ): boolean {
     const contexts: Record<string, AgentToolContext | undefined> =
       agentConfig.toolIdToAgentSpecificToolContext || {};
 
     const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
     const defaultOverride = contexts.__default__;
+    const operation = this.getToolOperation(args);
 
     if (override?.x_aglit_ai_requires_approval === true) {
       return true;
@@ -3364,12 +3495,14 @@ export class AgentManagementService {
       return false;
     }
 
-    if (override && typeof override.autoExecute === 'boolean') {
-      return override.autoExecute === false;
+    const overrideAutoExecute = this.resolveAutoExecuteSetting(override?.autoExecute, operation);
+    if (overrideAutoExecute !== undefined) {
+      return overrideAutoExecute === false;
     }
 
-    if (tool?.autoExecute === false) {
-      return true;
+    const toolAutoExecute = this.resolveAutoExecuteSetting(tool?.autoExecute, operation);
+    if (toolAutoExecute !== undefined) {
+      return toolAutoExecute === false;
     }
 
     return false;

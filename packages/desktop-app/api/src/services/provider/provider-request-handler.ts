@@ -3,7 +3,13 @@ import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import type { AgentConfig, Provider } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types';
+import type {
+  AgentConfig,
+  Provider,
+  ProviderModelSettings,
+  SessionSecuritySnapshot,
+} from '@aglit-ai/types';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
@@ -17,7 +23,9 @@ import {
   buildSystemPromptWithAssets,
   type OpenAppInfo,
 } from '../agent/agent-system-prompt-service';
+import type { BrowserProfileService } from '../profile/browser-profile-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
+import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
@@ -76,6 +84,8 @@ export interface ProviderRequestHandlerDependencies {
   sessionTodoService: SessionTodoService;
   systemSettingsService?: SystemSettingsService;
   desktopAppProfileService?: DesktopAppProfileService;
+  browserProfileService?: BrowserProfileService;
+  terminalProfileService?: TerminalProfileService;
 }
 
 export const createProviderRequestHandler = (deps: ProviderRequestHandlerDependencies) => {
@@ -92,6 +102,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     toolsProviderService,
     desktopService,
     desktopAppProfileService,
+    browserProfileService,
+    terminalProfileService,
   } = deps;
 
   /**
@@ -149,6 +161,108 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       console.warn('⚠️ [ProviderRequestHandler] Failed to get filtered open apps:', error);
       return [];
     }
+  };
+
+  const getPersistedProviderSettings = async (
+    agentId: string
+  ): Promise<ProviderModelSettings | null> => {
+    try {
+      const agents = (await storageManager.get<AgentConfig[]>('agents', 'list')) || [];
+      const match = agents.find(agent => agent?.id === agentId);
+      return match?.providerSettings ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  const buildSecuritySnapshot = async (
+    agentConfig: AgentConfig | null,
+    existingConfig: Record<string, any>
+  ): Promise<SessionSecuritySnapshot | undefined> => {
+    if (existingConfig.securitySnapshot && typeof existingConfig.securitySnapshot === 'object') {
+      return existingConfig.securitySnapshot as SessionSecuritySnapshot;
+    }
+    if (!agentConfig?.securityConfig) {
+      return undefined;
+    }
+
+    const browserProfileId = agentConfig.securityConfig.browserProfileId;
+    const terminalProfileId = agentConfig.securityConfig.terminalProfileId;
+    const desktopAppProfileId = agentConfig.securityConfig.desktopAppProfileId;
+
+    const browserProfile = browserProfileId
+      ? await (async () => {
+          if (!browserProfileService) {
+            return { id: browserProfileId };
+          }
+          try {
+            const profile = await browserProfileService.getProfile(browserProfileId);
+            if (!profile) {
+              return { id: browserProfileId };
+            }
+            return {
+              id: profile.id,
+              name: profile.name,
+              description: profile.description,
+              allowedOrigins: profile.settings?.securitySettings?.allowedOrigins,
+            };
+          } catch {
+            return { id: browserProfileId };
+          }
+        })()
+      : undefined;
+
+    const terminalProfile = terminalProfileId
+      ? await (async () => {
+          if (!terminalProfileService) {
+            return { id: terminalProfileId };
+          }
+          try {
+            const profile = await terminalProfileService.getProfile(terminalProfileId);
+            if (!profile) {
+              return { id: terminalProfileId };
+            }
+            return {
+              id: profile.id,
+              name: profile.name,
+              description: profile.description,
+              allowedCommands: profile.settings?.securitySettings?.allowedCommands,
+              allowedReadDirectories: profile.settings?.securitySettings?.allowedReadDirectories,
+              allowedWriteDirectories: profile.settings?.securitySettings?.allowedWriteDirectories,
+            };
+          } catch {
+            return { id: terminalProfileId };
+          }
+        })()
+      : undefined;
+
+    const desktopAppProfile = desktopAppProfileId
+      ? await (async () => {
+          if (!desktopAppProfileService) {
+            return { id: desktopAppProfileId };
+          }
+          try {
+            const profile = await desktopAppProfileService.getProfile(desktopAppProfileId);
+            if (!profile) {
+              return { id: desktopAppProfileId };
+            }
+            return {
+              id: profile.id,
+              name: profile.name,
+              description: profile.description,
+              allowedAppIds: profile.settings?.securitySettings?.allowedAppIds,
+            };
+          } catch {
+            return { id: desktopAppProfileId };
+          }
+        })()
+      : undefined;
+
+    return {
+      ...(browserProfile ? { browserProfile } : {}),
+      ...(terminalProfile ? { terminalProfile } : {}),
+      ...(desktopAppProfile ? { desktopAppProfile } : {}),
+    };
   };
 
   const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
@@ -538,21 +652,28 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
+      const persistedProviderSettings = await getPersistedProviderSettings(agentId);
+      const effectiveAgentProviderSettings =
+        agentConfig?.providerSettings ?? persistedProviderSettings ?? undefined;
+
       // Provider/Model Precedence: agent config > system settings > error
       // The backend is the source of truth - provider is determined by agentId, not passed by frontend.
-      const agentProvider = agentConfig?.providerSettings?.chatProvider as Provider | undefined;
-      const agentModel = agentConfig?.providerSettings?.chatModel;
+      const agentProvider = effectiveAgentProviderSettings?.chatProvider as Provider | undefined;
+      const agentModel = effectiveAgentProviderSettings?.chatModel;
       const systemDefaultModel = await getSystemDefaultModel();
       const systemDefaultProvider = await getSystemDefaultProvider();
 
       let effectiveProviderForAgent: Provider;
+      let providerSource: 'agent' | 'system' | null = null;
       if (agentProvider) {
         effectiveProviderForAgent = normalizeProvider(agentProvider) as Provider;
+        providerSource = 'agent';
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Using agent provider: ${effectiveProviderForAgent}`
         );
       } else if (systemDefaultProvider) {
         effectiveProviderForAgent = systemDefaultProvider;
+        providerSource = 'system';
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Using system default provider: ${systemDefaultProvider}`
         );
@@ -565,12 +686,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return;
       }
 
-      // Model Precedence: agent config > system settings > null (let provider pick default)
+      // Model must come from the same source as the provider to avoid mismatches.
       let effectiveModelForAgent: string | null = null;
-      if (agentModel) {
+      if (providerSource === 'agent' && agentModel) {
         effectiveModelForAgent = agentModel;
         verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent model: ${agentModel}`);
-      } else if (systemDefaultModel) {
+      } else if (providerSource === 'system' && systemDefaultModel) {
         effectiveModelForAgent = systemDefaultModel;
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Using system default model: ${systemDefaultModel}`
@@ -578,41 +699,47 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // Vision Provider/Model Resolution (same precedence as chat)
-      const agentVisionProvider = agentConfig?.providerSettings?.visionProvider as
+      const agentVisionProvider = effectiveAgentProviderSettings?.visionProvider as
         | Provider
         | undefined;
-      const agentVisionModel = agentConfig?.providerSettings?.visionModel;
+      const agentVisionModel = effectiveAgentProviderSettings?.visionModel;
       const systemDefaultVisionModel = await getSystemDefaultVisionModel();
       const systemDefaultVisionProvider = await getSystemDefaultVisionProvider();
 
       let effectiveVisionProvider: Provider | null = null;
+      let visionProviderSource: 'agent' | 'system' | 'chat' = 'chat';
       if (agentVisionProvider) {
         effectiveVisionProvider = normalizeProvider(agentVisionProvider) as Provider;
+        visionProviderSource = 'agent';
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Using agent vision provider: ${effectiveVisionProvider}`
         );
       } else if (systemDefaultVisionProvider) {
         effectiveVisionProvider = systemDefaultVisionProvider;
+        visionProviderSource = 'system';
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Using system default vision provider: ${systemDefaultVisionProvider}`
         );
       } else {
         // Fall back to chat provider if no vision provider configured
         effectiveVisionProvider = effectiveProviderForAgent;
+        visionProviderSource = 'chat';
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Using chat provider for vision: ${effectiveProviderForAgent}`
         );
       }
 
       let effectiveVisionModel: string | null = null;
-      if (agentVisionModel) {
+      if (visionProviderSource === 'agent' && agentVisionModel) {
         effectiveVisionModel = agentVisionModel;
         verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent vision model: ${agentVisionModel}`);
-      } else if (systemDefaultVisionModel) {
+      } else if (visionProviderSource === 'system' && systemDefaultVisionModel) {
         effectiveVisionModel = systemDefaultVisionModel;
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Using system default vision model: ${systemDefaultVisionModel}`
         );
+      } else if (visionProviderSource === 'chat' && effectiveModelForAgent) {
+        effectiveVisionModel = effectiveModelForAgent;
       }
 
       const toolCatalogSection = await chatContextBuilder.buildToolCatalogSection(agentConfig);
@@ -713,6 +840,33 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
         }
 
+        const snapshotToolIds =
+          Array.isArray(existingConfig.toolIds) && existingConfig.toolIds.length > 0
+            ? existingConfig.toolIds
+            : [
+                ...new Set([
+                  ...(Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : []),
+                  ...ALWAYS_ENABLED_TOOL_IDS,
+                ]),
+              ];
+        const snapshotProfiles =
+          existingConfig.profiles && typeof existingConfig.profiles === 'object'
+            ? existingConfig.profiles
+            : agentConfig?.securityConfig
+              ? {
+                  browserProfileId: agentConfig.securityConfig.browserProfileId,
+                  terminalProfileId: agentConfig.securityConfig.terminalProfileId,
+                  desktopAppProfileId: agentConfig.securityConfig.desktopAppProfileId,
+                }
+              : undefined;
+        const securitySnapshot = await buildSecuritySnapshot(agentConfig ?? null, existingConfig);
+        const snapshotAgentVersion =
+          typeof existingConfig.agentVersion === 'number'
+            ? existingConfig.agentVersion
+            : typeof agentConfig?.version === 'number'
+              ? agentConfig.version
+              : undefined;
+
         const now = new Date().toISOString();
         const updatedConfig: Record<string, any> = {
           ...existingConfig,
@@ -722,6 +876,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             visionProvider: effectiveVisionProvider,
             visionModel: effectiveVisionModel,
           },
+          ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
+          ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
+          ...(securitySnapshot ? { securitySnapshot } : {}),
+          ...(snapshotAgentVersion !== undefined ? { agentVersion: snapshotAgentVersion } : {}),
           updatedAt: now,
           // Preserve createdAt if it exists, otherwise set it now
           createdAt: existingConfig.createdAt || now,

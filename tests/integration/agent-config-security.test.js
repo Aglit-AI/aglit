@@ -412,7 +412,7 @@ describe('Agent Config Security', () => {
       ownerId: 'user-abc-456',
       uploadedAt: new Date().toISOString(),
       shortDescription: 'A test agent for unit tests',
-      toolIds: ['p1_browser_navigate', 'p1_terminal_run'],
+      toolIds: ['p1_browser_session', 'p1_terminal_run'],
       categories: ['testing', 'development'],
       examplePhrases: [{ phrase: 'Run the tests' }, { phrase: 'Check the build' }],
     };

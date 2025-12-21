@@ -81,7 +81,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
 
     // Determine browser type from session info
     const sessionInfo = this.browserService.getSessionInfo(sessionId);
-    const browserType = (sessionInfo?.browserType as 'chrome' | 'safari' | 'edge' | 'firefox') || 'chrome';
+    const browserType =
+      (sessionInfo?.browserType as 'chrome' | 'safari' | 'edge' | 'firefox') || 'chrome';
 
     // Register the download for tracking
     const { streamId, expectedFileName } = this.downloadManager.registerDownload({
@@ -124,7 +125,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `✅ Download started. Saved as ${savedFile.fileName}\n\nStream ID: ${streamId}\n\nThe file will be saved to this session's downloads folder. Use p1_browser_check_download_progress with this stream ID to check progress.`,
+              text: `✅ Download started. Saved as ${savedFile.fileName}\n\nStream ID: ${streamId}\n\nThe file will be saved to this session's downloads folder. Use p1_browser_action with operation "check_download_progress" and this stream ID to check progress.`,
             },
           ],
           isError: false,
@@ -272,8 +273,11 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     }
 
     const resolvedFileName =
-      this.deriveFileNameFromHeadersAndUrl(payload.headers ?? {}, payload.finalUrl ?? url, expectedFileName) ||
-      expectedFileName;
+      this.deriveFileNameFromHeadersAndUrl(
+        payload.headers ?? {},
+        payload.finalUrl ?? url,
+        expectedFileName
+      ) || expectedFileName;
 
     const sessionPath = this.downloadManager.prepareSessionFilePath(streamId, resolvedFileName);
     const buffer = Buffer.from(payload.base64, 'base64');
@@ -294,18 +298,22 @@ export class BrowserDownloadTool extends BaseBrowserTool {
   ): Promise<{ filePath: string; fileName: string; size: number } | null> {
     const downloadPromise = page.waitForEvent('download', { timeout: 45000 }).catch(() => null);
     let navigationError: Error | null = null;
-    await page
-      .goto(url, { timeout: 60000, waitUntil: 'domcontentloaded' })
-      .catch(error => {
-        navigationError = error instanceof Error ? error : new Error(String(error));
-      });
+    await page.goto(url, { timeout: 60000, waitUntil: 'domcontentloaded' }).catch(error => {
+      navigationError = error instanceof Error ? error : new Error(String(error));
+    });
 
     const download = await downloadPromise;
     if (download) {
       return await this.savePlaywrightDownload(streamId, download, expectedFileName);
     }
 
-    return await this.fetchViaBrowserContext(page, url, streamId, expectedFileName, navigationError);
+    return await this.fetchViaBrowserContext(
+      page,
+      url,
+      streamId,
+      expectedFileName,
+      navigationError
+    );
   }
 
   private async savePlaywrightDownload(
@@ -366,7 +374,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     const disposition = headers['content-disposition'];
     if (disposition) {
       const match =
-        disposition.match(/filename\*=UTF-8''([^;]+)/i) ?? disposition.match(/filename=\"?([^\";]+)\"?/i);
+        disposition.match(/filename\*=UTF-8''([^;]+)/i) ??
+        disposition.match(/filename=\"?([^\";]+)\"?/i);
       if (match && match[1]) {
         try {
           return decodeURIComponent(match[1]);
@@ -392,7 +401,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     const disposition = headers['content-disposition'];
     if (disposition) {
       const match =
-        disposition.match(/filename\*=UTF-8''([^;]+)/i) ?? disposition.match(/filename=\"?([^\";]+)\"?/i);
+        disposition.match(/filename\*=UTF-8''([^;]+)/i) ??
+        disposition.match(/filename=\"?([^\";]+)\"?/i);
       if (match && match[1]) {
         try {
           return decodeURIComponent(match[1]);
@@ -414,15 +424,11 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     try {
       const client = url.startsWith('https') ? https : http;
       return await new Promise(resolve => {
-        const req = client.request(
-          url,
-          { method: 'HEAD', timeout: 8000 },
-          res => {
-            const header = res.headers['content-length'];
-            const parsed = header ? Number(header) : NaN;
-            resolve(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
-          }
-        );
+        const req = client.request(url, { method: 'HEAD', timeout: 8000 }, res => {
+          const header = res.headers['content-length'];
+          const parsed = header ? Number(header) : NaN;
+          resolve(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
+        });
         req.on('error', () => resolve(null));
         req.on('timeout', () => {
           req.destroy();
