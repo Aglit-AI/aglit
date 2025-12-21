@@ -633,10 +633,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     return currentFrame;
   }, [fileFrames, selectedFrameIndex, currentFrame]);
 
-  const textSpanMetadataList = useMemo(
-    () => extractTextSpanMetadata(activeFrame),
-    [activeFrame]
-  );
+  const textSpanMetadataList = useMemo(() => extractTextSpanMetadata(activeFrame), [activeFrame]);
 
   // Get latest annotation for footer
   const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
@@ -719,7 +716,12 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     };
 
     const highlights = textSpanMetadataList.reduce<
-      Array<{ startLine: number; endLine: number; color: string; lineSegments?: Array<{ line: number; startColumn?: number; endColumn?: number }> }>
+      Array<{
+        startLine: number;
+        endLine: number;
+        color: string;
+        lineSegments?: Array<{ line: number; startColumn?: number; endColumn?: number }>;
+      }>
     >((acc, span) => {
       const range = resolveRange(span);
       if (!range) {
@@ -754,7 +756,10 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               ? [span.snippet]
               : null;
           return (
-            <div key={span.id ?? `${span.label}-${rangeLabel ?? 'range'}`} className="flex flex-col gap-1">
+            <div
+              key={span.id ?? `${span.label}-${rangeLabel ?? 'range'}`}
+              className="flex flex-col gap-1"
+            >
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-200">
                 <span
                   className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
@@ -766,7 +771,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 >
                   {span.label ?? 'Text span'}
                 </span>
-                {rangeLabel ? <span className="text-[11px] text-slate-400">{rangeLabel}</span> : null}
+                {rangeLabel ? (
+                  <span className="text-[11px] text-slate-400">{rangeLabel}</span>
+                ) : null}
               </div>
               {contextLines ? (
                 <pre className="rounded bg-slate-950/60 px-2 py-1 text-[11px] text-slate-300 whitespace-pre-wrap">
@@ -802,8 +809,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
     setIsSaving(true);
     try {
-      await fileTools.update(
+      await fileTools.session(
         {
+          action: 'update',
           file_path: filePath,
           content: editedContent,
           // No line_numbers = replace entire file

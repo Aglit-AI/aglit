@@ -5,7 +5,6 @@ import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } f
 import type { AgentExamplePhrase, Provider, SessionConversation } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY, normalizeExamplePhrase } from '@aglit-ai/types';
 import {
-  BookOpen,
   Copy,
   Earth as Globe,
   History,
@@ -18,6 +17,7 @@ import {
 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
+import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
@@ -614,7 +614,7 @@ export function BrowserPage() {
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const result = await systemTools.listBrowserProfiles('Loading browser profiles');
+      const result = await systemTools.browserProfile({ action: 'list' }, 'Loading browser profiles');
 
       if (!result.success || !result.data) {
         console.error('Failed to load browser profiles:', result.error);
@@ -622,16 +622,16 @@ export function BrowserPage() {
         return;
       }
 
-      const profileList = (result.data.profiles || []).map(profile =>
-        normalizeProfile(profile as BrowserProfile)
+      const profileList = ((result.data as any).profiles || []).map((profile: BrowserProfile) =>
+        normalizeProfile(profile)
       );
       // Sort profiles by name alphabetically
-      profileList.sort((a, b) => a.name.localeCompare(b.name));
+      profileList.sort((a: BrowserProfile, b: BrowserProfile) => a.name.localeCompare(b.name));
       setProfiles(profileList);
 
       // Only clear selection if currently selected profile no longer exists
       setSelectedProfileId(prev => {
-        if (prev && profileList.some(profile => profile.id === prev)) {
+        if (prev && profileList.some((profile: BrowserProfile) => profile.id === prev)) {
           return prev;
         }
         return null;
@@ -666,8 +666,9 @@ export function BrowserPage() {
       settings.metadata = { categories: payload.categories };
     }
 
-    const result = await systemTools.createOrUpdateBrowserProfile(
+    const result = await systemTools.browserProfile(
       {
+        action: 'create',
         name: payload.name,
         description: payload.description,
         settings: Object.keys(settings).length > 0 ? settings : undefined,
@@ -707,8 +708,8 @@ export function BrowserPage() {
     }
 
     try {
-      const result = await systemTools.createOrUpdateBrowserProfile(
-        { name: candidateName, description: '' },
+      const result = await systemTools.browserProfile(
+        { action: 'create', name: candidateName, description: '' },
         'Quick creating browser profile'
       );
 
@@ -843,8 +844,9 @@ export function BrowserPage() {
       };
 
       try {
-        const result = await systemTools.createOrUpdateBrowserProfile(
+        const result = await systemTools.browserProfile(
           {
+            action: 'update',
             profileId,
             name: trimmedName,
             description: trimmedDescription,
@@ -950,8 +952,9 @@ export function BrowserPage() {
   const handleLaunchProfile = async (profileId: string) => {
     setLaunchingProfiles(prev => new Set(prev).add(profileId));
     try {
-      const result = await systemTools.launchBrowserProfile(
+      const result = await systemTools.browserProfile(
         {
+          action: 'launch',
           profileId,
           url: 'https://google.com', // Navigate to Google automatically
           headless: false,
@@ -991,8 +994,8 @@ export function BrowserPage() {
       confirm('Are you sure you want to delete this browser profile? This action cannot be undone.')
     ) {
       try {
-        const result = await systemTools.deleteBrowserProfile(
-          { profileId: selectedProfile.id },
+        const result = await systemTools.browserProfile(
+          { action: 'delete', profileId: selectedProfile.id },
           'User deleted browser profile from UI'
         );
 
@@ -1079,8 +1082,9 @@ export function BrowserPage() {
         clonedSettings.metadata = restMetadata;
       }
 
-      const result = await systemTools.createOrUpdateBrowserProfile(
+      const result = await systemTools.browserProfile(
         {
+          action: 'create',
           name: cloneName,
           description: selectedProfile.description || '',
           settings: clonedSettings,
@@ -1224,8 +1228,8 @@ export function BrowserPage() {
 
       if (selectedProfileId) {
         // Close browser resources for the selected profile
-        const result = await systemTools.closeBrowserProfileResources(
-          { profileId: selectedProfileId },
+        const result = await systemTools.browserProfile(
+          { action: 'close_resources', profileId: selectedProfileId },
           'User closed browser resources from UI'
         );
         if (!result.success) {
@@ -1235,8 +1239,8 @@ export function BrowserPage() {
         // Close resources for all profiles
         for (const profile of profiles) {
           await systemTools
-            .closeBrowserProfileResources(
-              { profileId: profile.id },
+            .browserProfile(
+              { action: 'close_resources', profileId: profile.id },
               'User closed all browser resources from UI'
             )
             .catch(error => {
@@ -1321,14 +1325,7 @@ export function BrowserPage() {
           pageTitle={BUILDER_SHORTCUT_COPY['build-browsers'].title}
           pageDescription={BUILDER_SHORTCUT_COPY['build-browsers'].description}
           titleAction={
-            <button
-              type="button"
-              onClick={handleOpenBrowserDocs}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-2 py-1 text-xs font-medium text-slate-400 transition hover:text-slate-200 hover:bg-slate-800 hover:border-slate-500/60"
-              title="Documentation"
-            >
-              <BookOpen size={12} /> Docs
-            </button>
+            <DocsButton onClick={handleOpenBrowserDocs} />
           }
           emptyStateTitle="No browser profiles yet"
           emptyStateDescription="Create your first browser profile"

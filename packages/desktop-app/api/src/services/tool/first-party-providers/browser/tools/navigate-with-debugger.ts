@@ -1,7 +1,10 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 
-import { type BrowserSecurityOptions, BrowserService } from '../../../../core/browser/browser-automation-service';
+import {
+  type BrowserSecurityOptions,
+  BrowserService,
+} from '../../../../core/browser/browser-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 
@@ -233,8 +236,8 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
         `Pause on exceptions: ${pauseOnExceptions}`,
         '',
         'Available commands:',
-        '• p1_browser_view_logs - View console output',
-        '• p1_browser_execute_javascript - Evaluate expression',
+        '• p1_browser_action (operation: view_logs) - View console output',
+        '• p1_browser_action (operation: execute_javascript) - Evaluate expression',
         '',
         '⚠️ Note: This is a sandboxed profile without your cookies/logins.',
       ];

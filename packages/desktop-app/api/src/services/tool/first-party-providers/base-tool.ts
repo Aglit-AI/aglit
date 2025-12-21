@@ -66,7 +66,7 @@ export abstract class BaseTool {
   /**
    * Default autoExecute setting - require explicit opt-in for read-only tools
    */
-  get autoExecute(): boolean {
+  get autoExecute(): boolean | string[] {
     return false;
   }
 

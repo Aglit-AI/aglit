@@ -325,7 +325,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
               agentId,
               sessionId,
               streamId,
-              appId: resolvedBundleId,
+              appId: resolvedBundleId || '',
               windowId: window.id,
               appName: resolvedAppName || undefined,
               windowName: window.title,

@@ -30,6 +30,7 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import { BaseResponsePreview, CodeBlock, KeyValueRow } from '../../components/BaseToolPreview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 export { AddTodosResponse } from './AddTodosResponse';
@@ -37,6 +38,20 @@ export { ViewTodosResponse } from './ViewTodosResponse';
 export { MarkTodoDoneResponse } from './MarkTodoDoneResponse';
 export { TodoListSnapshot, type TodoItem } from './TodoListSnapshot';
 export { WaitResponse } from './WaitResponse';
+
+const formatChangeValue = (value: unknown, maxLength = 80) => {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'string') {
+    return value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
+  }
+  try {
+    const json = JSON.stringify(value);
+    return json.length > maxLength ? `${json.slice(0, maxLength)}...` : json;
+  } catch {
+    return String(value);
+  }
+};
 
 // p1_system_finalize_message
 export const FinalizeMessageResponse = memo(({ args, isError }: ToolResponseProps) => {
@@ -196,24 +211,68 @@ export const GetAgentResponse = memo(({ args, isError, _meta }: ToolResponseProp
 GetAgentResponse.displayName = 'GetAgentResponse';
 
 // p1_system_create_or_update_agent
-export const CreateOrUpdateAgentResponse = memo(({ args, isError }: ToolResponseProps) => {
+export const CreateOrUpdateAgentResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const agentId = args.agentId as string | undefined;
   const name = args.name as string | undefined;
+  const result = extractTypedOutput<{
+    operation?: string;
+    agentId?: string;
+    changes?: Array<{ field?: string; action?: string; from?: unknown; to?: unknown }>;
+    clonedFrom?: string;
+    config?: Record<string, unknown>;
+  }>(_meta?.result, _meta);
+  const effectiveAgentId = result?.agentId || agentId;
+  const operation = result?.operation;
+  const title = isError
+    ? 'Agent Update Failed'
+    : operation === 'cloned'
+      ? 'Agent Cloned'
+      : operation === 'updated'
+        ? 'Agent Updated'
+        : 'Agent Created';
+  const changes = Array.isArray(result?.changes) ? result?.changes : [];
+  const nameFromResult = result?.config?.name as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Bot size={16} />}
-        <span className="font-medium">
-          {isError ? 'Failed' : agentId ? 'Agent Updated' : 'Agent Created'}:{' '}
-          {name || agentId || ''}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={title}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Bot size={16} />}
+    >
+      {(nameFromResult || name) && (
+        <KeyValueRow label="Name" value={(nameFromResult || name) as string} />
+      )}
+      {effectiveAgentId && <KeyValueRow label="Agent ID" value={effectiveAgentId} mono />}
+      {operation && <KeyValueRow label="Operation" value={operation} />}
+      {result?.clonedFrom && <KeyValueRow label="Cloned From" value={result.clonedFrom} mono />}
+      {changes.length > 0 && (
+        <div className="space-y-2">
+          <div className="text-xs text-slate-500">Changes</div>
+          <CodeBlock
+            code={changes
+              .slice(0, 8)
+              .map(change => {
+                const field = change.field || 'field';
+                if (change.action === 'removed') {
+                  return `${field}: removed (was ${formatChangeValue(change.from)})`;
+                }
+                if (change.action === 'updated') {
+                  return `${field}: ${formatChangeValue(change.from)} -> ${formatChangeValue(change.to)}`;
+                }
+                return `${field}: ${formatChangeValue(change.to ?? change.from)}`;
+              })
+              .join('\n')}
+          />
+          {changes.length > 8 && (
+            <div className="text-xs text-slate-500">+{changes.length - 8} more</div>
+          )}
+        </div>
+      )}
+    </BaseResponsePreview>
   );
 });
 CreateOrUpdateAgentResponse.displayName = 'CreateOrUpdateAgentResponse';
 
-// p1_system_delete_agent
+// Used for p1_system_create_or_update_agent with delete=true (operation: 'deleted')
 export const DeleteAgentResponse = memo(({ args, isError }: ToolResponseProps) => {
   const agentId = args.agentId as string | undefined;
   return (
@@ -227,22 +286,6 @@ export const DeleteAgentResponse = memo(({ args, isError }: ToolResponseProps) =
   );
 });
 DeleteAgentResponse.displayName = 'DeleteAgentResponse';
-
-// p1_system_import_agent
-export const ImportAgentResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const result = extractTypedOutput<{ name?: string }>(_meta?.result, _meta);
-  return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Download size={16} />}
-        <span className="font-medium">
-          {isError ? 'Import Failed' : `Agent Imported: ${result?.name || ''}`}
-        </span>
-      </div>
-    </div>
-  );
-});
-ImportAgentResponse.displayName = 'ImportAgentResponse';
 
 // p1_system_preview_agent
 export const PreviewAgentResponse = memo(({ isError }: ToolResponseProps) => {
@@ -344,14 +387,13 @@ ListBrowserProfilesResponse.displayName = 'ListBrowserProfilesResponse';
 export const GetBrowserProfileResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{ name?: string }>(_meta?.result, _meta);
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Globe size={16} />}
-        <span className="font-medium">
-          {isError ? 'Get Failed' : `Profile: ${result?.name || 'Unknown'}`}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Get Failed' : 'Profile Retrieved'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Globe size={16} />}
+    >
+      {result?.name && <KeyValueRow label="Name" value={result.name} />}
+    </BaseResponsePreview>
   );
 });
 GetBrowserProfileResponse.displayName = 'GetBrowserProfileResponse';
@@ -360,27 +402,24 @@ export const CreateOrUpdateBrowserProfileResponse = memo(({ args, isError }: Too
   const profileId = args.profileId as string | undefined;
   const name = args.name as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Globe size={16} />}
-        <span className="font-medium">
-          {isError ? 'Failed' : profileId ? 'Profile Updated' : 'Profile Created'}
-        </span>
-      </div>
-      {name && <div className="text-xs text-slate-400">{name}</div>}
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Failed' : profileId ? 'Profile Updated' : 'Profile Created'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Globe size={16} />}
+    >
+      {name && <KeyValueRow label="Name" value={name} />}
+    </BaseResponsePreview>
   );
 });
 CreateOrUpdateBrowserProfileResponse.displayName = 'CreateOrUpdateBrowserProfileResponse';
 
 export const DeleteBrowserProfileResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Trash2 size={16} />}
-        <span className="font-medium">{isError ? 'Delete Failed' : 'Profile Deleted'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Delete Failed' : 'Profile Deleted'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Trash2 size={16} />}
+    />
   );
 });
 DeleteBrowserProfileResponse.displayName = 'DeleteBrowserProfileResponse';
@@ -388,15 +427,13 @@ DeleteBrowserProfileResponse.displayName = 'DeleteBrowserProfileResponse';
 export const LaunchBrowserProfileResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{ sessionId?: string }>(_meta?.result, _meta);
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Globe size={16} />}
-        <span className="font-medium">{isError ? 'Launch Failed' : 'Browser Launched'}</span>
-      </div>
-      {result?.sessionId && (
-        <div className="text-xs text-slate-400">Session: {result.sessionId}</div>
-      )}
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Launch Failed' : 'Browser Launched'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Globe size={16} />}
+    >
+      {result?.sessionId && <KeyValueRow label="Session" value={result.sessionId} mono />}
+    </BaseResponsePreview>
   );
 });
 LaunchBrowserProfileResponse.displayName = 'LaunchBrowserProfileResponse';
@@ -405,38 +442,33 @@ export const GetBrowserProfileSessionsResponse = memo(({ isError, _meta }: ToolR
   const result = extractTypedOutput<{ sessions?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.sessions) ? result.sessions.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Layers size={16} />}
-        <span className="font-medium">
-          {isError ? 'Failed' : `${count} Session${count !== 1 ? 's' : ''}`}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Failed' : `${count} Session${count !== 1 ? 's' : ''}`}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Layers size={16} />}
+    />
   );
 });
 GetBrowserProfileSessionsResponse.displayName = 'GetBrowserProfileSessionsResponse';
 
 export const GetBrowserProfileResourcesResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Settings size={16} />}
-        <span className="font-medium">{isError ? 'Failed' : 'Resources Retrieved'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Failed' : 'Resources Retrieved'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Settings size={16} />}
+    />
   );
 });
 GetBrowserProfileResourcesResponse.displayName = 'GetBrowserProfileResourcesResponse';
 
 export const CloseBrowserProfileResourcesResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">{isError ? 'Close Failed' : 'Resources Closed'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Close Failed' : 'Resources Closed'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+    />
   );
 });
 CloseBrowserProfileResourcesResponse.displayName = 'CloseBrowserProfileResourcesResponse';
@@ -446,14 +478,11 @@ export const ListTerminalProfilesResponse = memo(({ isError, _meta }: ToolRespon
   const result = extractTypedOutput<{ profiles?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.profiles) ? result.profiles.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Terminal size={16} />}
-        <span className="font-medium">
-          {isError ? 'List Failed' : `${count} Profile${count !== 1 ? 's' : ''}`}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'List Failed' : `${count} Profile${count !== 1 ? 's' : ''}`}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Terminal size={16} />}
+    />
   );
 });
 ListTerminalProfilesResponse.displayName = 'ListTerminalProfilesResponse';
@@ -461,47 +490,39 @@ ListTerminalProfilesResponse.displayName = 'ListTerminalProfilesResponse';
 export const GetTerminalProfileResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{ name?: string }>(_meta?.result, _meta);
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Terminal size={16} />}
-        <span className="font-medium">
-          {isError ? 'Get Failed' : `Profile: ${result?.name || 'Unknown'}`}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Get Failed' : 'Profile Retrieved'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Terminal size={16} />}
+    >
+      {result?.name && <KeyValueRow label="Name" value={result.name} />}
+    </BaseResponsePreview>
   );
 });
 GetTerminalProfileResponse.displayName = 'GetTerminalProfileResponse';
 
-export const CreateOrUpdateTerminalProfileResponse = memo(
-  ({ args, isError }: ToolResponseProps) => {
-    const profileId = args.profileId as string | undefined;
-    const name = args.name as string | undefined;
-    return (
-      <div className="space-y-2">
-        <div
-          className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
-          {isError ? <XCircle size={16} /> : <Terminal size={16} />}
-          <span className="font-medium">
-            {isError ? 'Failed' : profileId ? 'Profile Updated' : 'Profile Created'}
-          </span>
-        </div>
-        {name && <div className="text-xs text-slate-400">{name}</div>}
-      </div>
-    );
-  }
-);
+export const CreateOrUpdateTerminalProfileResponse = memo(({ args, isError }: ToolResponseProps) => {
+  const profileId = args.profileId as string | undefined;
+  const name = args.name as string | undefined;
+  return (
+    <BaseResponsePreview
+      title={isError ? 'Failed' : profileId ? 'Profile Updated' : 'Profile Created'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Terminal size={16} />}
+    >
+      {name && <KeyValueRow label="Name" value={name} />}
+    </BaseResponsePreview>
+  );
+});
 CreateOrUpdateTerminalProfileResponse.displayName = 'CreateOrUpdateTerminalProfileResponse';
 
 export const DeleteTerminalProfileResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Trash2 size={16} />}
-        <span className="font-medium">{isError ? 'Delete Failed' : 'Profile Deleted'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Delete Failed' : 'Profile Deleted'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Trash2 size={16} />}
+    />
   );
 });
 DeleteTerminalProfileResponse.displayName = 'DeleteTerminalProfileResponse';
@@ -509,15 +530,13 @@ DeleteTerminalProfileResponse.displayName = 'DeleteTerminalProfileResponse';
 export const LaunchTerminalProfileResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{ sessionId?: string }>(_meta?.result, _meta);
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Terminal size={16} />}
-        <span className="font-medium">{isError ? 'Launch Failed' : 'Terminal Launched'}</span>
-      </div>
-      {result?.sessionId && (
-        <div className="text-xs text-slate-400">Session: {result.sessionId}</div>
-      )}
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Launch Failed' : 'Terminal Launched'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Terminal size={16} />}
+    >
+      {result?.sessionId && <KeyValueRow label="Session" value={result.sessionId} mono />}
+    </BaseResponsePreview>
   );
 });
 LaunchTerminalProfileResponse.displayName = 'LaunchTerminalProfileResponse';
@@ -526,38 +545,33 @@ export const GetTerminalProfileSessionsResponse = memo(({ isError, _meta }: Tool
   const result = extractTypedOutput<{ sessions?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.sessions) ? result.sessions.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Layers size={16} />}
-        <span className="font-medium">
-          {isError ? 'Failed' : `${count} Session${count !== 1 ? 's' : ''}`}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Failed' : `${count} Session${count !== 1 ? 's' : ''}`}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Layers size={16} />}
+    />
   );
 });
 GetTerminalProfileSessionsResponse.displayName = 'GetTerminalProfileSessionsResponse';
 
 export const GetTerminalProfileResourcesResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Settings size={16} />}
-        <span className="font-medium">{isError ? 'Failed' : 'Resources Retrieved'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Failed' : 'Resources Retrieved'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Settings size={16} />}
+    />
   );
 });
 GetTerminalProfileResourcesResponse.displayName = 'GetTerminalProfileResourcesResponse';
 
 export const CloseTerminalProfileResourcesResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">{isError ? 'Close Failed' : 'Resources Closed'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Close Failed' : 'Resources Closed'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+    />
   );
 });
 CloseTerminalProfileResourcesResponse.displayName = 'CloseTerminalProfileResourcesResponse';
@@ -567,14 +581,11 @@ export const ListDesktopAppProfilesResponse = memo(({ isError, _meta }: ToolResp
   const result = extractTypedOutput<{ profiles?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.profiles) ? result.profiles.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Monitor size={16} />}
-        <span className="font-medium">
-          {isError ? 'List Failed' : `${count} Profile${count !== 1 ? 's' : ''}`}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'List Failed' : `${count} Profile${count !== 1 ? 's' : ''}`}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Monitor size={16} />}
+    />
   );
 });
 ListDesktopAppProfilesResponse.displayName = 'ListDesktopAppProfilesResponse';
@@ -582,71 +593,61 @@ ListDesktopAppProfilesResponse.displayName = 'ListDesktopAppProfilesResponse';
 export const GetDesktopAppProfileResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{ name?: string }>(_meta?.result, _meta);
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Monitor size={16} />}
-        <span className="font-medium">
-          {isError ? 'Get Failed' : `Profile: ${result?.name || 'Unknown'}`}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Get Failed' : 'Profile Retrieved'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Monitor size={16} />}
+    >
+      {result?.name && <KeyValueRow label="Name" value={result.name} />}
+    </BaseResponsePreview>
   );
 });
 GetDesktopAppProfileResponse.displayName = 'GetDesktopAppProfileResponse';
 
-export const CreateOrUpdateDesktopAppProfileResponse = memo(
-  ({ args, isError }: ToolResponseProps) => {
-    const profileId = args.profileId as string | undefined;
-    const name = args.name as string | undefined;
-    return (
-      <div className="space-y-2">
-        <div
-          className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
-          {isError ? <XCircle size={16} /> : <Monitor size={16} />}
-          <span className="font-medium">
-            {isError ? 'Failed' : profileId ? 'Profile Updated' : 'Profile Created'}
-          </span>
-        </div>
-        {name && <div className="text-xs text-slate-400">{name}</div>}
-      </div>
-    );
-  }
-);
+export const CreateOrUpdateDesktopAppProfileResponse = memo(({ args, isError }: ToolResponseProps) => {
+  const profileId = args.profileId as string | undefined;
+  const name = args.name as string | undefined;
+  return (
+    <BaseResponsePreview
+      title={isError ? 'Failed' : profileId ? 'Profile Updated' : 'Profile Created'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Monitor size={16} />}
+    >
+      {name && <KeyValueRow label="Name" value={name} />}
+    </BaseResponsePreview>
+  );
+});
 CreateOrUpdateDesktopAppProfileResponse.displayName = 'CreateOrUpdateDesktopAppProfileResponse';
 
 export const DeleteDesktopAppProfileResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Trash2 size={16} />}
-        <span className="font-medium">{isError ? 'Delete Failed' : 'Profile Deleted'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Delete Failed' : 'Profile Deleted'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Trash2 size={16} />}
+    />
   );
 });
 DeleteDesktopAppProfileResponse.displayName = 'DeleteDesktopAppProfileResponse';
 
 export const GetDesktopAppProfileResourcesResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Settings size={16} />}
-        <span className="font-medium">{isError ? 'Failed' : 'Resources Retrieved'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Failed' : 'Resources Retrieved'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Settings size={16} />}
+    />
   );
 });
 GetDesktopAppProfileResourcesResponse.displayName = 'GetDesktopAppProfileResourcesResponse';
 
 export const CloseDesktopAppProfileResourcesResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">{isError ? 'Close Failed' : 'Resources Closed'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Close Failed' : 'Resources Closed'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+    />
   );
 });
 CloseDesktopAppProfileResourcesResponse.displayName = 'CloseDesktopAppProfileResourcesResponse';
@@ -656,26 +657,22 @@ export const ListBrowserSessionsResponse = memo(({ isError, _meta }: ToolRespons
   const result = extractTypedOutput<{ sessions?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.sessions) ? result.sessions.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Layers size={16} />}
-        <span className="font-medium">
-          {isError ? 'List Failed' : `${count} Browser Session${count !== 1 ? 's' : ''}`}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'List Failed' : `${count} Browser Session${count !== 1 ? 's' : ''}`}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Layers size={16} />}
+    />
   );
 });
 ListBrowserSessionsResponse.displayName = 'ListBrowserSessionsResponse';
 
 export const CloseBrowserSessionResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">{isError ? 'Close Failed' : 'Browser Session Closed'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Close Failed' : 'Browser Session Closed'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+    />
   );
 });
 CloseBrowserSessionResponse.displayName = 'CloseBrowserSessionResponse';
@@ -684,26 +681,22 @@ export const ListDesktopSessionsResponse = memo(({ isError, _meta }: ToolRespons
   const result = extractTypedOutput<{ sessions?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.sessions) ? result.sessions.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Layers size={16} />}
-        <span className="font-medium">
-          {isError ? 'List Failed' : `${count} Desktop Session${count !== 1 ? 's' : ''}`}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'List Failed' : `${count} Desktop Session${count !== 1 ? 's' : ''}`}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Layers size={16} />}
+    />
   );
 });
 ListDesktopSessionsResponse.displayName = 'ListDesktopSessionsResponse';
 
 export const CloseDesktopSessionResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">{isError ? 'Close Failed' : 'Desktop Session Closed'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Close Failed' : 'Desktop Session Closed'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+    />
   );
 });
 CloseDesktopSessionResponse.displayName = 'CloseDesktopSessionResponse';
@@ -712,26 +705,22 @@ export const ListTerminalSessionsResponse = memo(({ isError, _meta }: ToolRespon
   const result = extractTypedOutput<{ sessions?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.sessions) ? result.sessions.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Layers size={16} />}
-        <span className="font-medium">
-          {isError ? 'List Failed' : `${count} Terminal Session${count !== 1 ? 's' : ''}`}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'List Failed' : `${count} Terminal Session${count !== 1 ? 's' : ''}`}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Layers size={16} />}
+    />
   );
 });
 ListTerminalSessionsResponse.displayName = 'ListTerminalSessionsResponse';
 
 export const CloseTerminalSessionResponse = memo(({ isError }: ToolResponseProps) => {
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">{isError ? 'Close Failed' : 'Terminal Session Closed'}</span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? 'Close Failed' : 'Terminal Session Closed'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+    />
   );
 });
 CloseTerminalSessionResponse.displayName = 'CloseTerminalSessionResponse';
@@ -807,18 +796,38 @@ export const UnpublishLocalAgentResponse = memo(({ isError }: ToolResponseProps)
 UnpublishLocalAgentResponse.displayName = 'UnpublishLocalAgentResponse';
 
 // Tools and MCP responses
-export const CreateOrUpdateToolResponse = memo(({ args, isError }: ToolResponseProps) => {
+export const CreateOrUpdateToolResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const toolId = args.toolId as string | undefined;
   const name = args.name as string | undefined;
+  const result = extractTypedOutput<{
+    operation?: string;
+    toolId?: string;
+    toolPath?: string;
+    entryPoint?: string;
+    commitId?: string;
+    updatedFiles?: string[];
+    clonedFrom?: string;
+  }>(_meta?.result, _meta);
+  const operation = result?.operation;
+  const effectiveToolId = result?.toolId || toolId;
+  const title = isError
+    ? 'Tool Update Failed'
+    : operation === 'cloned'
+      ? 'Tool Cloned'
+      : operation === 'updated'
+        ? 'Tool Updated'
+        : 'Tool Created';
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Wrench size={16} />}
-        <span className="font-medium">
-          {isError ? 'Failed' : toolId ? 'Tool Updated' : 'Tool Created'}: {name || ''}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={title}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <Wrench size={16} />}
+    >
+      {name && <KeyValueRow label="Name" value={name} />}
+      {effectiveToolId && <KeyValueRow label="Tool ID" value={effectiveToolId} mono />}
+      {result?.clonedFrom && <KeyValueRow label="Cloned From" value={result.clonedFrom} mono />}
+      {result?.toolPath && <KeyValueRow label="Location" value={result.toolPath} />}
+    </BaseResponsePreview>
   );
 });
 CreateOrUpdateToolResponse.displayName = 'CreateOrUpdateToolResponse';
@@ -826,36 +835,51 @@ CreateOrUpdateToolResponse.displayName = 'CreateOrUpdateToolResponse';
 export const TestToolResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const toolId = args.toolId as string | undefined;
   const result = extractTypedOutput<{ success?: boolean }>(_meta?.result, _meta);
+  const didFail = isError || result?.success === false;
   return (
-    <div className="space-y-2">
-      <div
-        className={`flex items-center gap-2 ${isError || result?.success === false ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
-        {isError ? <XCircle size={16} /> : <TestTube size={16} />}
-        <span className="font-medium">
-          {isError ? 'Test Failed' : result?.success === false ? 'Test Failed' : 'Test Passed'}
-        </span>
-      </div>
-      {toolId && <div className="text-xs text-slate-400">Tool: {toolId}</div>}
-    </div>
+    <BaseResponsePreview
+      title={didFail ? 'Tool Test Failed' : 'Tool Test Passed'}
+      isError={didFail}
+      icon={didFail ? <XCircle size={16} /> : <TestTube size={16} />}
+    >
+      {toolId && <KeyValueRow label="Tool ID" value={toolId} mono />}
+    </BaseResponsePreview>
   );
 });
 TestToolResponse.displayName = 'TestToolResponse';
 
 export const TestAgentResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const agentId = args.agentId as string | undefined;
-  const result = extractTypedOutput<{ sessionId?: string }>(_meta?.result, _meta);
+  const result = extractTypedOutput<{ sessionId?: string; promptsTested?: string[] }>(
+    _meta?.result,
+    _meta
+  );
+  const promptsTested = Array.isArray(result?.promptsTested)
+    ? result?.promptsTested.filter(prompt => typeof prompt === 'string' && prompt.length > 0)
+    : [];
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <TestTube size={16} />}
-        <span className="font-medium">{isError ? 'Test Failed' : 'Agent Test Complete'}</span>
-      </div>
-      {agentId && <div className="text-xs text-slate-400">Agent: {agentId}</div>}
-      {result?.sessionId && (
-        <div className="text-xs text-slate-500">Session: {result.sessionId}</div>
+    <BaseResponsePreview
+      title={isError ? 'Agent Test Failed' : 'Agent Test Complete'}
+      isError={isError}
+      icon={isError ? <XCircle size={16} /> : <TestTube size={16} />}
+    >
+      {agentId && <KeyValueRow label="Agent ID" value={agentId} mono />}
+      {result?.sessionId && <KeyValueRow label="Session" value={result.sessionId} mono />}
+      {promptsTested.length > 0 && (
+        <div className="space-y-2">
+          <div className="text-xs text-slate-500">Prompts tested</div>
+          <CodeBlock
+            code={promptsTested
+              .slice(0, 6)
+              .map(prompt => `- ${prompt}`)
+              .join('\n')}
+          />
+          {promptsTested.length > 6 && (
+            <div className="text-xs text-slate-500">+{promptsTested.length - 6} more</div>
+          )}
+        </div>
       )}
-    </div>
+    </BaseResponsePreview>
   );
 });
 TestAgentResponse.displayName = 'TestAgentResponse';

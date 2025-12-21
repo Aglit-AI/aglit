@@ -18,17 +18,10 @@ import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 // Import individual tool classes - BUILDER tools only (CRUD operations)
 // System runtime tools (list_tools, execute_tool, execute_tools) are in SystemToolsProvider
 import { ChatHistoryService } from '../../../chat/chat-history-service';
-import { ClearEvaluationTool } from './tools/clear-evaluation';
-import { CreateOrUpdateAgentTool } from './tools/create-or-update-agent';
-import { CreateOrUpdateToolTool } from './tools/create-or-update-tool';
-import { GetAgentTool } from './tools/get-agent';
-import { GetEvaluationTool } from './tools/get-evaluation';
-import { IntegrateWithMcpTool } from './tools/integrate-with-mcp';
-import { ListAgentsTool } from './tools/list-agents';
-import { SearchMcpServersTool } from './tools/search-mcp-servers';
-import { TestAgentTool } from './tools/test-agent';
-import { TestToolTool } from './tools/test-tool';
-import { ViewSessionTool } from './tools/view-session';
+import { AgentTool } from './tools/agent-tool';
+import { EvaluationTool } from './tools/evaluation-tool';
+import { McpTool } from './tools/mcp-tool';
+import { ToolTool } from './tools/tool-tool';
 
 const ensureObjectSchema = (
   schema?: ExtendedJSONSchema
@@ -72,17 +65,10 @@ export class AgentBuilderProvider {
     // Register BUILDER tools only (CRUD operations for agents, tools, profiles, etc.)
     // System runtime tools (list_tools, execute_tool, execute_tools) are in SystemToolsProvider
     this.registerTools([
-      CreateOrUpdateAgentTool,
-      ListAgentsTool,
-      GetAgentTool,
-      CreateOrUpdateToolTool,
-      TestToolTool,
-      TestAgentTool,
-      ViewSessionTool,
-      IntegrateWithMcpTool,
-      SearchMcpServersTool,
-      GetEvaluationTool,
-      ClearEvaluationTool,
+      AgentTool,          // Unified: create, update, delete, clone, import, get, list, test
+      ToolTool,           // Unified: create, update, delete, clone, test
+      McpTool,
+      EvaluationTool,
     ]);
 
     logger.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);

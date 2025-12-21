@@ -1,5 +1,6 @@
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
+import { ChatLiveStreamWindow } from './ChatLiveStreamWindow';
 import { FileLiveStreamWindow } from './FileLiveStreamWindow';
 import { type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
 import { TerminalLiveStreamWindow } from './TerminalLiveStreamWindow';
@@ -22,6 +23,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  * stream-type-specific window based on the event's appId.
  *
  * - terminal → TerminalLiveStreamWindow
+ * - chat → ChatLiveStreamWindow
  * - browser/desktop/app (appId) → VisualLiveStreamWindow
  * - file → FileLiveStreamWindow (handles all file types: code, images, PDFs, etc.)
  */
@@ -59,6 +61,26 @@ export function LiveStreamWindow({
           onExpand={onExpand}
           showControls={showControls}
           onInput={onTerminalInput}
+          className={className}
+          hideUserActionsFromAgent={hideUserActionsFromAgent}
+          startFrame={startFrame}
+          zIndex={zIndex}
+          compact={compact}
+        />
+      );
+
+    case WELL_KNOWN_APP_IDS.CHAT:
+      return (
+        <ChatLiveStreamWindow
+          event={event}
+          fitPreviewToContent={fitPreviewToContent}
+          browserProfileId={browserProfileId}
+          variant={variant}
+          placement={placement}
+          onClose={onClose}
+          onMinimize={onMinimize}
+          onExpand={onExpand}
+          showControls={showControls}
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
           startFrame={startFrame}

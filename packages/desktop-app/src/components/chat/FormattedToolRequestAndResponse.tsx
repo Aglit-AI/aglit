@@ -39,8 +39,6 @@ import {
   AddTodosResponse,
   BrowserCloseTabRequest,
   BrowserCloseTabResponse,
-  BrowserElectronLogsRequest,
-  BrowserElectronLogsResponse,
   BrowserListBrowsersRequest,
   BrowserListBrowsersResponse,
   BrowserListTabsRequest,
@@ -50,8 +48,8 @@ import {
   BrowserNavigateResponse,
   BrowserNavigateWithNetworkLogsRequest,
   BrowserNavigateWithNetworkLogsResponse,
-  BrowserOpenElectronRequest,
-  BrowserOpenElectronResponse,
+  BrowserOpenTabRequest,
+  BrowserOpenTabResponse,
   BrowserSelectFileRequest,
   BrowserSelectFileResponse,
   BrowserSwitchTabRequest,
@@ -64,14 +62,8 @@ import {
   CloseBrowserProfileResourcesResponse,
   CloseBrowserSessionRequest,
   CloseBrowserSessionResponse,
-  CloseDesktopAppProfileResourcesRequest,
-  CloseDesktopAppProfileResourcesResponse,
-  CloseTerminalProfileResourcesRequest,
-  CloseTerminalProfileResourcesResponse,
   CloseTerminalRequest,
   CloseTerminalResponse,
-  CloseTerminalSessionRequest,
-  CloseTerminalSessionResponse,
   CompareAgentVersionsRequest,
   CompareAgentVersionsResponse,
   ContactsRequest,
@@ -83,53 +75,22 @@ import {
   CreateOrUpdateAgentResponse,
   CreateOrUpdateBrowserProfileRequest,
   CreateOrUpdateBrowserProfileResponse,
-  CreateOrUpdateDesktopAppProfileRequest,
-  CreateOrUpdateDesktopAppProfileResponse,
   // System (tasks)
   CreateOrUpdateTaskRequest,
   CreateOrUpdateTaskResponse,
-  CreateOrUpdateTerminalProfileRequest,
-  CreateOrUpdateTerminalProfileResponse,
   // System (tools and MCP)
   CreateOrUpdateToolRequest,
   CreateOrUpdateToolResponse,
-  DeleteAgentRequest,
-  DeleteAgentResponse,
-  DeleteBrowserProfileRequest,
-  DeleteBrowserProfileResponse,
-  DeleteDesktopAppProfileRequest,
-  DeleteDesktopAppProfileResponse,
   DeleteTaskRequest,
   DeleteTaskResponse,
-  DeleteTerminalProfileRequest,
-  DeleteTerminalProfileResponse,
   // Desktop
-  DesktopCloseRequest,
-  DesktopCloseResponse,
-  DesktopFocusWindowRequest,
-  DesktopFocusWindowResponse,
-  DesktopGetCursorPositionRequest,
-  DesktopGetCursorPositionResponse,
-  DesktopGetDisplaysRequest,
-  DesktopGetDisplaysResponse,
-  DesktopListOpenApplicationsRequest,
-  DesktopListOpenApplicationsResponse,
-  DesktopMenuStructureRequest,
-  DesktopMenuStructureResponse,
-  DesktopSelectMenuRequest,
-  DesktopSelectMenuResponse,
-  DesktopSetBoundsRequest,
-  DesktopSetBoundsResponse,
-  DesktopStartRecordingRequest,
-  DesktopStartRecordingResponse,
-  DesktopStopRecordingRequest,
-  DesktopStopRecordingResponse,
-  // App
-  ExecuteApplescriptRequest,
-  ExecuteApplescriptResponse,
+  DesktopAppRequest,
+  DesktopAppResponse,
+  DesktopInputRequest,
+  DesktopInputResponse,
+  DesktopWindowRequest,
+  DesktopWindowResponse,
   // System (execute tools)
-  ExecuteToolRequest,
-  ExecuteToolResponse,
   ExecuteToolsRequest,
   ExecuteToolsResponse,
   FileAnnotateRequest,
@@ -152,52 +113,25 @@ import {
   GetBrowserProfileResponse,
   GetBrowserProfileSessionsRequest,
   GetBrowserProfileSessionsResponse,
-  GetDesktopAppProfileRequest,
-  GetDesktopAppProfileResourcesRequest,
-  GetDesktopAppProfileResourcesResponse,
-  GetDesktopAppProfileResponse,
   // System (evaluation)
   GetEvaluationRequest,
   GetEvaluationResponse,
-  GetTerminalProfileRequest,
-  GetTerminalProfileResourcesRequest,
-  GetTerminalProfileResourcesResponse,
-  GetTerminalProfileResponse,
-  GetTerminalProfileSessionsRequest,
-  GetTerminalProfileSessionsResponse,
-  ImportAgentRequest,
-  ImportAgentResponse,
   IntegrateWithMcpRequest,
   IntegrateWithMcpResponse,
   LaunchBrowserProfileRequest,
   LaunchBrowserProfileResponse,
-  LaunchTerminalProfileRequest,
-  LaunchTerminalProfileResponse,
   // System (agents)
   ListAgentsRequest,
   ListAgentsResponse,
   // System (browser profiles)
   ListBrowserProfilesRequest,
   ListBrowserProfilesResponse,
-  // System (session management)
-  ListBrowserSessionsRequest,
-  ListBrowserSessionsResponse,
-  // System (desktop app profiles)
-  ListDesktopAppProfilesRequest,
-  ListDesktopAppProfilesResponse,
   ListTasksRequest,
   ListTasksResponse,
-  // System (terminal profiles)
-  ListTerminalProfilesRequest,
-  ListTerminalProfilesResponse,
-  ListTerminalSessionsRequest,
-  ListTerminalSessionsResponse,
   ListToolNamesRequest,
   ListToolNamesResponse,
   ListToolsRequest,
   ListToolsResponse,
-  MakeCallRequest,
-  MakeCallResponse,
   MapsRequest,
   MapsResponse,
   MarkTodoDoneRequest,
@@ -238,6 +172,8 @@ import {
   ViewSessionResponse,
   ViewTaskRequest,
   ViewTaskResponse,
+  ViewTerminalRequest,
+  ViewTerminalResponse,
   ViewTodosRequest,
   ViewTodosResponse,
   WaitRequest,
@@ -479,88 +415,261 @@ function FormattedToolRequestAndResponseComponent({
     return null;
   }, [result]);
 
+  // Extract action for consolidated file tool
+  const fileAction = args.action as string | undefined;
+
+  const renderBrowserExecuteJavascript = () => {
+    if (showResponse) {
+      let stdout: string | null = null;
+      let stderr: string | null = null;
+
+      const metaResult = previewMeta?.result as Record<string, unknown> | undefined;
+      if (metaResult) {
+        stdout = (metaResult.stdout as string) ?? (metaResult.result as string) ?? null;
+        stderr = (metaResult.stderr as string) ?? (metaResult.error as string) ?? null;
+      } else if (result && typeof result === 'object') {
+        const r = result as Record<string, unknown>;
+        if (Array.isArray(r.content)) {
+          const textItem = r.content.find(
+            (c: unknown) =>
+              c && typeof c === 'object' && (c as Record<string, unknown>).type === 'text'
+          ) as Record<string, unknown> | undefined;
+          if (textItem?.text && typeof textItem.text === 'string') {
+            try {
+              const parsed = JSON.parse(textItem.text);
+              stdout = parsed.stdout ?? parsed.result ?? null;
+              stderr = parsed.stderr ?? parsed.error ?? null;
+            } catch {
+              stdout = textItem.text;
+            }
+          }
+        }
+      } else if (typeof result === 'string') {
+        try {
+          const parsed = JSON.parse(result);
+          stdout = parsed.stdout ?? parsed.result ?? null;
+          stderr = parsed.stderr ?? parsed.error ?? null;
+        } catch {
+          stdout = result;
+        }
+      }
+
+      return <BrowserJavaScriptResponsePreview stdout={stdout} stderr={stderr} />;
+    }
+    return <BrowserJavaScriptPreview code={args.script || args.code || ''} reason={args.reason} />;
+  };
+
+  const renderBrowserDownloadPreview = () => {
+    const meta = (
+      result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
+    ) as Record<string, unknown> | undefined;
+    const isError =
+      (result && typeof result === 'object' && (result as Record<string, unknown>).isError) ===
+      true;
+    const errorText =
+      result && typeof result === 'object'
+        ? ((result as Record<string, unknown>).content as Array<{ type: string; text: string }>)
+            ?.find(c => c.type === 'text')
+            ?.text?.replace(/^❌\s*/, '')
+        : undefined;
+    return (
+      <BrowserDownloadPreview
+        url={args.url || ''}
+        fileName={(meta?.fileName as string | undefined) || args.file_name}
+        reason={args.reason || args.x_aglit_ai_tool_reason}
+        streamId={meta?.streamId as string | undefined}
+        filePath={meta?.filePath as string | undefined}
+        isError={isError}
+        errorMessage={isError ? errorText : undefined}
+      />
+    );
+  };
+
+  const renderBrowserCheckDownloadProgressPreview = () => {
+    const meta = (
+      result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
+    ) as Record<string, unknown> | undefined;
+    const isError =
+      (result && typeof result === 'object' && (result as Record<string, unknown>).isError) ===
+      true;
+    const errorText =
+      isError && result && typeof result === 'object'
+        ? ((result as Record<string, unknown>).content as Array<{ type: string; text: string }>)
+            ?.find(c => c.type === 'text')
+            ?.text?.replace(/^❌\s*/, '')
+        : undefined;
+    return (
+      <BrowserCheckDownloadProgressPreview
+        streamId={args.streamId || (meta?.streamId as string) || ''}
+        status={meta?.status as 'running' | 'completed' | 'error' | undefined}
+        progress={meta?.progress as number | undefined}
+        fileName={meta?.fileName as string | undefined}
+        filePath={meta?.filePath as string | undefined}
+        errorMessage={errorText}
+      />
+    );
+  };
+
   switch (toolId) {
-    // File Tools
-    case 'p1_file_write':
-      if (!filePath) return null;
-      return <FileWritePreview filePath={filePath} content={content || ''} language={language} />;
-
-    case 'p1_file_update':
-      if (!filePath) return null;
-      return (
-        <FileUpdatePreview filePath={filePath} diff={diff} content={content} language={language} />
-      );
-
-    case 'p1_file_delete':
-      if (!filePath) return null;
-      return <FileDeletePreview filePath={filePath} />;
-
-    case 'p1_file_view':
-      if (!filePath) return null;
-      return (
-        <FileViewPreview
-          filePath={filePath}
-          content={showResponse ? (resultContent ?? undefined) : undefined}
-          language={language}
-        />
-      );
-
-    // Terminal Tools - use blob-based approach where components handle their own typing
-    case 'p1_terminal_open_terminal':
-      if (showResponse) {
-        return (
-          <OpenTerminalResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+    // Consolidated File Tool (p1_file_session with action parameter)
+    case 'p1_file_session':
+      if (!filePath && fileAction !== 'search') return null;
+      switch (fileAction) {
+        case 'write':
+          return (
+            <FileWritePreview filePath={filePath!} content={content || ''} language={language} />
+          );
+        case 'update':
+          return (
+            <FileUpdatePreview
+              filePath={filePath!}
+              diff={diff}
+              content={content}
+              language={language}
+            />
+          );
+        case 'delete':
+          return <FileDeletePreview filePath={filePath!} />;
+        case 'view':
+          return (
+            <FileViewPreview
+              filePath={filePath!}
+              content={showResponse ? (resultContent ?? undefined) : undefined}
+              language={language}
+            />
+          );
+        case 'image_analyze':
+          if (showResponse) {
+            return (
+              <FileImageAnalyzeResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <FileImageAnalyzeRequest args={args} />;
+        case 'annotate':
+          if (showResponse) {
+            return (
+              <FileAnnotateResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <FileAnnotateRequest args={args} />;
+        default:
+          return null;
       }
-      return <OpenTerminalRequest args={args} />;
 
-    case 'p1_terminal_type':
-      if (showResponse) {
-        return (
-          <TerminalTypeResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <TerminalTypeRequest args={args} />;
-
-    case 'p1_terminal_view_terminal': {
+    // Terminal Tools - unified session tool
+    case 'p1_terminal_session': {
       const meta = (
         result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
       ) as Record<string, unknown> | undefined;
-      return (
-        <TerminalSnapshotPreview
-          reason={args.reason}
-          commandCount={meta?.commandCount as number | undefined}
-          windowId={args.windowId || args.windowId || (meta?.windowId as string | undefined)}
-        />
-      );
+      const action =
+        (typeof args.action === 'string' && args.action) ||
+        (previewMeta?.action as string | undefined) ||
+        (meta?.action as string | undefined);
+
+      switch (action) {
+        case 'open':
+          if (showResponse) {
+            return (
+              <OpenTerminalResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <OpenTerminalRequest args={args} />;
+        case 'type':
+          if (showResponse) {
+            return (
+              <TerminalTypeResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <TerminalTypeRequest args={args} />;
+        case 'close':
+          if (showResponse) {
+            return (
+              <CloseTerminalResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <CloseTerminalRequest args={args} />;
+        case 'list':
+        default: {
+          const windowId =
+            (args.windowId as string | undefined) || (meta?.windowId as string | undefined);
+          if (windowId) {
+            return (
+              <TerminalSnapshotPreview
+                reason={args.reason}
+                commandCount={meta?.commandCount as number | undefined}
+                windowId={windowId}
+              />
+            );
+          }
+          if (showResponse) {
+            return (
+              <ViewTerminalResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <ViewTerminalRequest args={args} />;
+        }
+      }
     }
 
-    case 'p1_terminal_close_terminal':
-      if (showResponse) {
-        return (
-          <CloseTerminalResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <CloseTerminalRequest args={args} />;
-
     // Browser Tools
-    case 'p1_browser_navigate':
-    case 'p1_browser_open_tab':
+    case 'p1_browser_session': {
+      const operation = args.operation as string | undefined;
+      if (operation === 'list') {
+        if (showResponse) {
+          return (
+            <BrowserListBrowsersResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <BrowserListBrowsersRequest args={args} />;
+      }
+      if (operation === 'navigate_with_network_logs') {
+        if (showResponse) {
+          return (
+            <BrowserNavigateWithNetworkLogsResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <BrowserNavigateWithNetworkLogsRequest args={args} />;
+      }
       if (showResponse) {
         return (
           <BrowserNavigateResponse
@@ -572,110 +681,106 @@ function FormattedToolRequestAndResponseComponent({
         );
       }
       return <BrowserNavigateRequest args={args} />;
+    }
 
-    case 'p1_browser_execute_javascript': {
-      if (showResponse) {
-        // Response tab: show only stdout/stderr from the execution
-        let stdout: string | null = null;
-        let stderr: string | null = null;
-
-        // Try multiple sources for the result data:
-        // 1. previewMeta.result (first-party tools nest data in _meta.result)
-        // 2. result.content array (MCP format)
-        // 3. result as string (direct text)
-        const metaResult = previewMeta?.result as Record<string, unknown> | undefined;
-        if (metaResult) {
-          stdout = (metaResult.stdout as string) ?? (metaResult.result as string) ?? null;
-          stderr = (metaResult.stderr as string) ?? (metaResult.error as string) ?? null;
-        } else if (result && typeof result === 'object') {
-          const r = result as Record<string, unknown>;
-          // Check for content array (MCP format) and parse the JSON text
-          if (Array.isArray(r.content)) {
-            const textItem = r.content.find(
-              (c: unknown) =>
-                c && typeof c === 'object' && (c as Record<string, unknown>).type === 'text'
-            ) as Record<string, unknown> | undefined;
-            if (textItem?.text && typeof textItem.text === 'string') {
-              try {
-                const parsed = JSON.parse(textItem.text);
-                stdout = parsed.stdout ?? parsed.result ?? null;
-                stderr = parsed.stderr ?? parsed.error ?? null;
-              } catch {
-                stdout = textItem.text;
-              }
-            }
+    case 'p1_browser_action': {
+      const operation = args.operation as string | undefined;
+      switch (operation) {
+        case 'execute_javascript':
+          return renderBrowserExecuteJavascript();
+        case 'list_tabs':
+          if (showResponse) {
+            return (
+              <BrowserListTabsResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
           }
-        } else if (typeof result === 'string') {
-          // result might be the text directly
-          try {
-            const parsed = JSON.parse(result);
-            stdout = parsed.stdout ?? parsed.result ?? null;
-            stderr = parsed.stderr ?? parsed.error ?? null;
-          } catch {
-            stdout = result;
+          return <BrowserListTabsRequest args={args} />;
+        case 'open_tab':
+          if (showResponse) {
+            return (
+              <BrowserOpenTabResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
           }
-        }
-
-        return <BrowserJavaScriptResponsePreview stdout={stdout} stderr={stderr} />;
+          return <BrowserOpenTabRequest args={args} />;
+        case 'close_tab':
+          if (showResponse) {
+            return (
+              <BrowserCloseTabResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <BrowserCloseTabRequest args={args} />;
+        case 'switch_tab':
+          if (showResponse) {
+            return (
+              <BrowserSwitchTabResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <BrowserSwitchTabRequest args={args} />;
+        case 'view_logs':
+          if (showResponse) {
+            return (
+              <BrowserViewLogsResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <BrowserViewLogsRequest args={args} />;
+        case 'select_file':
+          if (showResponse) {
+            return (
+              <BrowserSelectFileResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <BrowserSelectFileRequest args={args} />;
+        case 'download_file':
+          return renderBrowserDownloadPreview();
+        case 'check_download_progress':
+          return renderBrowserCheckDownloadProgressPreview();
+        default:
+          if (showResponse) {
+            return (
+              <BrowserViewLogsResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <BrowserViewLogsRequest args={args} />;
       }
-      // Request tab: show only the code
-      return (
-        <BrowserJavaScriptPreview code={args.script || args.code || ''} reason={args.reason} />
-      );
     }
 
-    case 'p1_browser_download_file': {
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
-      const isError =
-        (result && typeof result === 'object' && (result as Record<string, unknown>).isError) ===
-        true;
-      const errorText =
-        result && typeof result === 'object'
-          ? ((result as Record<string, unknown>).content as Array<{ type: string; text: string }>)
-              ?.find(c => c.type === 'text')
-              ?.text?.replace(/^❌\s*/, '')
-          : undefined;
-      return (
-        <BrowserDownloadPreview
-          url={args.url || ''}
-          fileName={(meta?.fileName as string | undefined) || args.file_name}
-          reason={args.reason || args.x_aglit_ai_tool_reason}
-          streamId={meta?.streamId as string | undefined}
-          filePath={meta?.filePath as string | undefined}
-          isError={isError}
-          errorMessage={isError ? errorText : undefined}
-        />
-      );
-    }
-
-    case 'p1_browser_check_download_progress': {
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
-      const isError =
-        (result && typeof result === 'object' && (result as Record<string, unknown>).isError) ===
-        true;
-      const errorText =
-        isError && result && typeof result === 'object'
-          ? ((result as Record<string, unknown>).content as Array<{ type: string; text: string }>)
-              ?.find(c => c.type === 'text')
-              ?.text?.replace(/^❌\s*/, '')
-          : undefined;
-      return (
-        <BrowserCheckDownloadProgressPreview
-          streamId={args.streamId || (meta?.streamId as string) || ''}
-          status={meta?.status as 'running' | 'completed' | 'error' | undefined}
-          progress={meta?.progress as number | undefined}
-          fileName={meta?.fileName as string | undefined}
-          filePath={meta?.filePath as string | undefined}
-          errorMessage={errorText}
-        />
-      );
-    }
-
-    case 'p1_desktop_open': {
+    case 'p1_desktop_app': {
+      const desktopAction = args.action as string | undefined;
       const reason =
         (args.reason as string | undefined) || (args.x_aglit_ai_tool_reason as string | undefined);
       const waitForLaunchArg =
@@ -696,131 +801,182 @@ function FormattedToolRequestAndResponseComponent({
         ((args as Record<string, unknown>).app_id as string | undefined);
       const argumentAppName = args.appName as string | undefined;
 
-      if (!showResponse) {
+      if (desktopAction === 'open') {
+        if (!showResponse) {
+          return (
+            <AppOpenRequestPreview
+              appId={argumentAppId}
+              appName={argumentAppName}
+              reason={reason}
+              waitForLaunch={waitForLaunchArg ?? true}
+              activateApp={activateAppArg ?? false}
+            />
+          );
+        }
+
+        const resultRecord =
+          result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+        const meta =
+          (resultRecord?._meta as Record<string, unknown> | undefined) ??
+          (execution.metadata as Record<string, unknown> | undefined);
+        const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
+        const frameSrc =
+          previewFrame && typeof previewFrame.path === 'string'
+            ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+            : undefined;
+        const summary = extractTextSummary(result);
+        const launchConfirmed = meta?.launchConfirmed as boolean | undefined;
+        const frontmost = meta?.frontmost as boolean | null | undefined;
+        const resolvedAppId =
+          (meta?.appId as string | undefined) ||
+          (meta?.desktopAppleBundleId as string | undefined) ||
+          argumentAppId;
+        const resolvedAppName = (meta?.appName as string | undefined) || argumentAppName;
+        const success =
+          (meta?.success as boolean | undefined) ??
+          (execution?.isError ? false : undefined) ??
+          true;
+        const liveStreamEnabled = Boolean(
+          meta?.desktopAppleBundleId || meta?.appId || argumentAppId
+        );
+        const message =
+          typeof meta?.message === 'string'
+            ? meta.message
+            : typeof resultRecord?.message === 'string'
+              ? (resultRecord.message as string)
+              : undefined;
         return (
-          <AppOpenRequestPreview
-            appId={argumentAppId}
-            appName={argumentAppName}
-            reason={reason}
-            waitForLaunch={waitForLaunchArg ?? true}
+          <AppOpenResponsePreview
+            appId={resolvedAppId}
+            appName={resolvedAppName}
             activateApp={activateAppArg ?? false}
+            liveStreamEnabled={liveStreamEnabled}
+            launchConfirmed={launchConfirmed}
+            frontmost={frontmost}
+            success={success}
+            summary={summary}
+            message={message}
+            screenshotUrl={screenshotUrl}
+            streamFrameSrc={frameSrc ?? screenshotUrl}
+            streamOverlay={null}
+            streamLabel={previewStreamLabel}
+            streamIcon={previewStreamIcon}
           />
         );
       }
 
-      const resultRecord =
-        result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
-      const meta =
-        (resultRecord?._meta as Record<string, unknown> | undefined) ??
-        (execution.metadata as Record<string, unknown> | undefined);
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      const frameSrc =
-        previewFrame && typeof previewFrame.path === 'string'
-          ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-          : undefined;
-      const summary = extractTextSummary(result);
-      const launchConfirmed = meta?.launchConfirmed as boolean | undefined;
-      const frontmost = meta?.frontmost as boolean | null | undefined;
-      const resolvedAppId =
-        (meta?.appId as string | undefined) ||
-        (meta?.desktopAppleBundleId as string | undefined) ||
-        argumentAppId;
-      const resolvedAppName = (meta?.appName as string | undefined) || argumentAppName;
-      const success =
-        (meta?.success as boolean | undefined) ?? (execution?.isError ? false : undefined) ?? true;
-      const liveStreamEnabled = Boolean(meta?.desktopAppleBundleId || meta?.appId || argumentAppId);
-      const message =
-        typeof meta?.message === 'string'
-          ? meta.message
-          : typeof resultRecord?.message === 'string'
-            ? (resultRecord.message as string)
-            : undefined;
-      return (
-        <AppOpenResponsePreview
-          appId={resolvedAppId}
-          appName={resolvedAppName}
-          activateApp={activateAppArg ?? false}
-          liveStreamEnabled={liveStreamEnabled}
-          launchConfirmed={launchConfirmed}
-          frontmost={frontmost}
-          success={success}
-          summary={summary}
-          message={message}
-          screenshotUrl={screenshotUrl}
-          streamFrameSrc={frameSrc ?? screenshotUrl}
-          streamOverlay={null}
-          streamLabel={previewStreamLabel}
-          streamIcon={previewStreamIcon}
-        />
-      );
+      if (showResponse) {
+        return (
+          <DesktopAppResponse
+            args={args}
+            result={result}
+            isError={execution.isError}
+            _meta={previewMeta}
+          />
+        );
+      }
+      return <DesktopAppRequest args={args} />;
     }
 
-    // Desktop & App visual tools share the same tool identifiers now.
-    case 'p1_desktop_view':
-    case 'p1_desktop_screenshot': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
-      const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
-      const appName = meta?.appName as string | undefined;
-      const windowTitle = meta?.windowTitle as string | undefined;
-      if (appId || appName || windowTitle) {
+    case 'p1_desktop_window': {
+      const desktopAction = args.action as string | undefined;
+      if (desktopAction === 'view' || desktopAction === 'screenshot') {
+        const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
+        const meta = (
+          result && typeof result === 'object'
+            ? (result as Record<string, unknown>)._meta
+            : undefined
+        ) as Record<string, unknown> | undefined;
+        const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
+        const appName = meta?.appName as string | undefined;
+        const windowTitle = meta?.windowTitle as string | undefined;
+        if (appId || appName || windowTitle) {
+          return (
+            <AppViewPreview
+              appId={appId}
+              appName={appName}
+              reason={args.reason}
+              screenshotUrl={screenshotUrl}
+              windowTitle={windowTitle}
+            />
+          );
+        }
         return (
-          <AppViewPreview
-            appId={appId}
-            appName={appName}
+          <DesktopViewPreview
             reason={args.reason}
             screenshotUrl={screenshotUrl}
-            windowTitle={windowTitle}
+            displayId={meta?.displayId as number | undefined}
           />
         );
       }
-      return (
-        <DesktopViewPreview
-          reason={args.reason}
-          screenshotUrl={screenshotUrl}
-          displayId={meta?.displayId as number | undefined}
-        />
-      );
+
+      if (showResponse) {
+        return (
+          <DesktopWindowResponse
+            args={args}
+            result={result}
+            isError={execution.isError}
+            _meta={previewMeta}
+          />
+        );
+      }
+      return <DesktopWindowRequest args={args} />;
     }
 
-    case 'p1_desktop_click': {
-      const meta =
-        previewMeta ??
-        ((result && typeof result === 'object'
-          ? (result as Record<string, unknown>)._meta
-          : undefined) as Record<string, unknown> | undefined);
-      // For click tools, prefer beforeFrame to show WHERE the click happened
-      const beforeFrame = meta?.beforeFrame as VisualFrame | undefined;
-      const latestFrame = (meta?.latestFrame || meta?.frame) as VisualFrame | undefined;
-      const frameForPreview: VisualFrame | null =
-        previewFrame ?? beforeFrame ?? latestFrame ?? null;
-      const frameSrc =
-        frameForPreview && typeof frameForPreview.path === 'string'
-          ? (resolveSessionAssetSrc([frameForPreview.path]) ?? frameForPreview.path)
-          : undefined;
-      const overlay = frameForPreview ? computeClickOverlay(argsRecord, frameForPreview) : null;
-      const screenshotUrl = frameSrc ? undefined : extractScreenshotUrl(result, execution.metadata);
-      const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
-      const appName = (meta?.appName as string | undefined) ?? previewStream?.appName ?? undefined;
-      const streamLabel =
-        previewStreamLabel ?? (meta?.windowTitle as string | undefined) ?? appName ?? undefined;
-      const streamIcon = previewStreamIcon ?? (meta?.appIcon as string | undefined) ?? undefined;
-      const x = typeof args.x === 'number' ? args.x : 0;
-      const y = typeof args.y === 'number' ? args.y : 0;
-      const clickType =
-        (args.click_type as string | undefined) ||
-        (args.clickType as string | undefined) ||
-        (args.button as string | undefined);
-      if (appId || appName) {
+    case 'p1_desktop_input': {
+      const desktopAction = args.action as string | undefined;
+      if (desktopAction === 'click') {
+        const meta =
+          previewMeta ??
+          ((result && typeof result === 'object'
+            ? (result as Record<string, unknown>)._meta
+            : undefined) as Record<string, unknown> | undefined);
+        const beforeFrame = meta?.beforeFrame as VisualFrame | undefined;
+        const latestFrame = (meta?.latestFrame || meta?.frame) as VisualFrame | undefined;
+        const frameForPreview: VisualFrame | null =
+          previewFrame ?? beforeFrame ?? latestFrame ?? null;
+        const frameSrc =
+          frameForPreview && typeof frameForPreview.path === 'string'
+            ? (resolveSessionAssetSrc([frameForPreview.path]) ?? frameForPreview.path)
+            : undefined;
+        const overlay = frameForPreview ? computeClickOverlay(argsRecord, frameForPreview) : null;
+        const screenshotUrl = frameSrc
+          ? undefined
+          : extractScreenshotUrl(result, execution.metadata);
+        const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
+        const appName =
+          (meta?.appName as string | undefined) ?? previewStream?.appName ?? undefined;
+        const streamLabel =
+          previewStreamLabel ?? (meta?.windowTitle as string | undefined) ?? appName ?? undefined;
+        const streamIcon = previewStreamIcon ?? (meta?.appIcon as string | undefined) ?? undefined;
+        const x = typeof args.x === 'number' ? args.x : 0;
+        const y = typeof args.y === 'number' ? args.y : 0;
+        const clickType =
+          (args.click_type as string | undefined) ||
+          (args.clickType as string | undefined) ||
+          (args.button as string | undefined);
+        if (appId || appName) {
+          return (
+            <AppClickPreview
+              appId={appId}
+              appName={appName}
+              reason={args.reason}
+              x={x}
+              y={y}
+              screenshotUrl={screenshotUrl}
+              frameSrc={frameSrc ?? null}
+              overlay={overlay ?? null}
+              streamLabel={streamLabel}
+              streamIcon={streamIcon}
+            />
+          );
+        }
         return (
-          <AppClickPreview
-            appId={appId}
-            appName={appName}
+          <DesktopClickPreview
             reason={args.reason}
             x={x}
             y={y}
+            clickType={clickType}
             screenshotUrl={screenshotUrl}
             frameSrc={frameSrc ?? null}
             overlay={overlay ?? null}
@@ -829,44 +985,38 @@ function FormattedToolRequestAndResponseComponent({
           />
         );
       }
-      return (
-        <DesktopClickPreview
-          reason={args.reason}
-          x={x}
-          y={y}
-          clickType={clickType}
-          screenshotUrl={screenshotUrl}
-          frameSrc={frameSrc ?? null}
-          overlay={overlay ?? null}
-          streamLabel={streamLabel}
-          streamIcon={streamIcon}
-        />
-      );
-    }
 
-    case 'p1_desktop_scroll': {
-      const meta =
-        previewMeta ??
-        ((result && typeof result === 'object'
-          ? (result as Record<string, unknown>)._meta
-          : undefined) as Record<string, unknown> | undefined);
-      // For scroll tools, prefer beforeFrame to show where scroll started
-      const beforeFrame = meta?.beforeFrame as VisualFrame | undefined;
-      const latestFrame = (meta?.latestFrame || meta?.frame) as VisualFrame | undefined;
-      const frameForPreview = beforeFrame ?? latestFrame;
-      const frameSrc = frameForPreview?.path
-        ? (resolveSessionAssetSrc([frameForPreview.path]) ?? frameForPreview.path)
-        : undefined;
-      const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, execution.metadata);
-      const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
-      const appName = meta?.appName as string | undefined;
-      const direction = args.direction as string | undefined;
-      const amount = (args.amount as number | undefined) ?? (args.distance as number | undefined);
-      if (appId || appName) {
+      if (desktopAction === 'scroll') {
+        const meta =
+          previewMeta ??
+          ((result && typeof result === 'object'
+            ? (result as Record<string, unknown>)._meta
+            : undefined) as Record<string, unknown> | undefined);
+        const beforeFrame = meta?.beforeFrame as VisualFrame | undefined;
+        const latestFrame = (meta?.latestFrame || meta?.frame) as VisualFrame | undefined;
+        const frameForPreview = beforeFrame ?? latestFrame;
+        const frameSrc = frameForPreview?.path
+          ? (resolveSessionAssetSrc([frameForPreview.path]) ?? frameForPreview.path)
+          : undefined;
+        const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, execution.metadata);
+        const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
+        const appName = meta?.appName as string | undefined;
+        const direction = args.direction as string | undefined;
+        const amount = (args.amount as number | undefined) ?? (args.distance as number | undefined);
+        if (appId || appName) {
+          return (
+            <AppScrollPreview
+              appId={appId}
+              appName={appName}
+              reason={args.reason}
+              direction={direction}
+              amount={amount}
+              screenshotUrl={screenshotUrl}
+            />
+          );
+        }
         return (
-          <AppScrollPreview
-            appId={appId}
-            appName={appName}
+          <DesktopScrollPreview
             reason={args.reason}
             direction={direction}
             amount={amount}
@@ -874,62 +1024,54 @@ function FormattedToolRequestAndResponseComponent({
           />
         );
       }
-      return (
-        <DesktopScrollPreview
-          reason={args.reason}
-          direction={direction}
-          amount={amount}
-          screenshotUrl={screenshotUrl}
-        />
-      );
-    }
 
-    case 'p1_desktop_type': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      const meta = (
-        result && typeof result === 'object' ? (result as Record<string, unknown>)._meta : undefined
-      ) as Record<string, unknown> | undefined;
-      const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
-      return (
-        <AppTypePreview
-          appId={appId}
-          appName={meta?.appName as string | undefined}
-          text={(args.text as string | undefined) || (args.value as string | undefined) || ''}
-          reason={args.reason}
-          screenshotUrl={screenshotUrl}
-        />
-      );
-    }
+      if (desktopAction === 'type') {
+        const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
+        const meta = (
+          result && typeof result === 'object'
+            ? (result as Record<string, unknown>)._meta
+            : undefined
+        ) as Record<string, unknown> | undefined;
+        const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
+        return (
+          <AppTypePreview
+            appId={appId}
+            appName={meta?.appName as string | undefined}
+            text={(args.text as string | undefined) || (args.value as string | undefined) || ''}
+            reason={args.reason}
+            screenshotUrl={screenshotUrl}
+          />
+        );
+      }
 
-    case 'p1_desktop_drag': {
-      const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
-      return (
-        <DesktopDragPreview
-          reason={args.reason}
-          startX={args.start_x ?? args.startX ?? args.from_x ?? args.fromX}
-          startY={args.start_y ?? args.startY ?? args.from_y ?? args.fromY}
-          endX={args.end_x ?? args.endX ?? args.to_x ?? args.toX}
-          endY={args.end_y ?? args.endY ?? args.to_y ?? args.toY}
-          screenshotUrl={screenshotUrl}
-        />
-      );
-    }
+      if (desktopAction === 'drag') {
+        const screenshotUrl = extractScreenshotUrl(result, execution.metadata);
+        return (
+          <DesktopDragPreview
+            reason={args.reason}
+            startX={args.start_x ?? args.startX ?? args.from_x ?? args.fromX}
+            startY={args.start_y ?? args.startY ?? args.from_y ?? args.fromY}
+            endX={args.end_x ?? args.endX ?? args.to_x ?? args.toX}
+            endY={args.end_y ?? args.endY ?? args.to_y ?? args.toY}
+            screenshotUrl={screenshotUrl}
+          />
+        );
+      }
 
-    case 'p1_desktop_move_cursor':
-      return (
-        <DesktopClickPreview
-          reason={args.reason}
-          x={typeof args.x === 'number' ? args.x : 0}
-          y={typeof args.y === 'number' ? args.y : 0}
-          screenshotUrl={undefined}
-        />
-      );
+      if (desktopAction === 'move_cursor') {
+        return (
+          <DesktopClickPreview
+            reason={args.reason}
+            x={typeof args.x === 'number' ? args.x : 0}
+            y={typeof args.y === 'number' ? args.y : 0}
+            screenshotUrl={undefined}
+          />
+        );
+      }
 
-    // Todo Tools - use blob-based approach where components handle their own typing
-    case 'p1_system_add_todos':
       if (showResponse) {
         return (
-          <AddTodosResponse
+          <DesktopInputResponse
             args={args}
             result={result}
             isError={execution.isError}
@@ -937,33 +1079,54 @@ function FormattedToolRequestAndResponseComponent({
           />
         );
       }
-      return <AddTodosRequest args={args} />;
+      return <DesktopInputRequest args={args} />;
+    }
 
-    case 'p1_system_view_todos':
-      if (showResponse) {
-        return (
-          <ViewTodosResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+    // Todo Tools (unified) - route by action
+    case 'p1_system_todo': {
+      const todoAction = (args as { action?: string }).action;
+      if (todoAction === 'add') {
+        if (showResponse) {
+          return (
+            <AddTodosResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <AddTodosRequest args={args} />;
       }
-      return <ViewTodosRequest args={args} />;
-
-    case 'p1_system_mark_todo_done':
-      if (showResponse) {
-        return (
-          <MarkTodoDoneResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+      if (todoAction === 'view') {
+        if (showResponse) {
+          return (
+            <ViewTodosResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <ViewTodosRequest args={args} />;
       }
-      return <MarkTodoDoneRequest args={args} />;
+      if (todoAction === 'mark_done') {
+        if (showResponse) {
+          return (
+            <MarkTodoDoneResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <MarkTodoDoneRequest args={args} />;
+      }
+      // Fallback for unknown action
+      return null;
+    }
 
     case 'p1_system_wait':
       if (showResponse) {
@@ -1006,19 +1169,6 @@ function FormattedToolRequestAndResponseComponent({
       return <SpeakRequest args={args} />;
 
     // System - Execute Tools
-    case 'p1_system_execute_tool':
-      if (showResponse) {
-        return (
-          <ExecuteToolResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <ExecuteToolRequest args={args} />;
-
     case 'p1_system_execute_tools':
       if (showResponse) {
         return (
@@ -1058,71 +1208,136 @@ function FormattedToolRequestAndResponseComponent({
       }
       return <ListToolNamesRequest args={args} />;
 
-    // System - Agents
-    case 'p1_system_list_agents':
-      if (showResponse) {
-        return (
-          <ListAgentsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+    // System - Agent (unified: create, update, delete, clone, import, get, list, test)
+    case 'p1_system_agent': {
+      const agentAction = (args as { action?: string }).action;
+      if (agentAction === 'list') {
+        if (showResponse) {
+          return (
+            <ListAgentsResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <ListAgentsRequest args={args} />;
       }
-      return <ListAgentsRequest args={args} />;
-
-    case 'p1_system_get_agent':
-      if (showResponse) {
-        return (
-          <GetAgentResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+      if (agentAction === 'get') {
+        if (showResponse) {
+          return (
+            <GetAgentResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <GetAgentRequest args={args} />;
       }
-      return <GetAgentRequest args={args} />;
-
-    case 'p1_system_create_or_update_agent':
-      if (showResponse) {
-        return (
-          <CreateOrUpdateAgentResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+      if (
+        agentAction === 'create' ||
+        agentAction === 'update' ||
+        agentAction === 'delete' ||
+        agentAction === 'clone' ||
+        agentAction === 'import'
+      ) {
+        if (showResponse) {
+          return (
+            <CreateOrUpdateAgentResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <CreateOrUpdateAgentRequest args={args} />;
       }
-      return <CreateOrUpdateAgentRequest args={args} />;
-
-    case 'p1_system_delete_agent':
-      if (showResponse) {
-        return (
-          <DeleteAgentResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+      if (agentAction === 'test') {
+        if (showResponse) {
+          return (
+            <TestAgentResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <TestAgentRequest args={args} />;
       }
-      return <DeleteAgentRequest args={args} />;
-
-    case 'p1_system_import_agent':
-      if (showResponse) {
-        return (
-          <ImportAgentResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+      // Version actions (consolidated from p1_system_agent_version)
+      if (agentAction === 'list_versions') {
+        if (showResponse) {
+          return (
+            <GetAgentVersionsResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <GetAgentVersionsRequest args={args} />;
       }
-      return <ImportAgentRequest args={args} />;
+      if (agentAction === 'get_version') {
+        if (showResponse) {
+          return (
+            <GetAgentVersionResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <GetAgentVersionRequest args={args} />;
+      }
+      if (agentAction === 'compare_versions') {
+        if (showResponse) {
+          return (
+            <CompareAgentVersionsResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <CompareAgentVersionsRequest args={args} />;
+      }
+      // Store actions (consolidated from p1_system_agent_store)
+      if (agentAction === 'publish') {
+        if (showResponse) {
+          return (
+            <PublishLocalAgentResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <PublishLocalAgentRequest args={args} />;
+      }
+      if (agentAction === 'unpublish') {
+        if (showResponse) {
+          return (
+            <UnpublishLocalAgentResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <UnpublishLocalAgentRequest args={args} />;
+      }
+      return null;
+    }
 
     case 'p1_system_preview_agent':
       if (showResponse) {
@@ -1136,45 +1351,6 @@ function FormattedToolRequestAndResponseComponent({
         );
       }
       return <PreviewAgentRequest args={args} />;
-
-    case 'p1_system_get_agent_versions':
-      if (showResponse) {
-        return (
-          <GetAgentVersionsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <GetAgentVersionsRequest args={args} />;
-
-    case 'p1_system_get_agent_version':
-      if (showResponse) {
-        return (
-          <GetAgentVersionResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <GetAgentVersionRequest args={args} />;
-
-    case 'p1_system_compare_agent_versions':
-      if (showResponse) {
-        return (
-          <CompareAgentVersionsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <CompareAgentVersionsRequest args={args} />;
 
     // System - Update System
     case 'p1_system_update_system':
@@ -1190,347 +1366,128 @@ function FormattedToolRequestAndResponseComponent({
       }
       return <UpdateSystemRequest args={args} />;
 
-    // System - Browser Profiles
-    case 'p1_system_list_browser_profiles':
-      if (showResponse) {
-        return (
-          <ListBrowserProfilesResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <ListBrowserProfilesRequest args={args} />;
-
-    case 'p1_system_get_browser_profile':
-      if (showResponse) {
-        return (
-          <GetBrowserProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <GetBrowserProfileRequest args={args} />;
-
-    case 'p1_system_create_or_update_browser_profile':
-      if (showResponse) {
-        return (
-          <CreateOrUpdateBrowserProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <CreateOrUpdateBrowserProfileRequest args={args} />;
-
-    case 'p1_system_delete_browser_profile':
-      if (showResponse) {
-        return (
-          <DeleteBrowserProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DeleteBrowserProfileRequest args={args} />;
-
-    case 'p1_system_launch_browser_profile':
-      if (showResponse) {
-        return (
-          <LaunchBrowserProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <LaunchBrowserProfileRequest args={args} />;
-
-    case 'p1_system_get_browser_profile_sessions':
-      if (showResponse) {
-        return (
-          <GetBrowserProfileSessionsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <GetBrowserProfileSessionsRequest args={args} />;
-
-    case 'p1_system_get_browser_profile_resources':
-      if (showResponse) {
-        return (
-          <GetBrowserProfileResourcesResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <GetBrowserProfileResourcesRequest args={args} />;
-
-    case 'p1_system_close_browser_profile_resources':
-      if (showResponse) {
-        return (
-          <CloseBrowserProfileResourcesResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <CloseBrowserProfileResourcesRequest args={args} />;
-
-    // System - Terminal Profiles
-    case 'p1_system_list_terminal_profiles':
-      if (showResponse) {
-        return (
-          <ListTerminalProfilesResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <ListTerminalProfilesRequest args={args} />;
-
-    case 'p1_system_get_terminal_profile':
-      if (showResponse) {
-        return (
-          <GetTerminalProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <GetTerminalProfileRequest args={args} />;
-
-    case 'p1_system_create_or_update_terminal_profile':
-      if (showResponse) {
-        return (
-          <CreateOrUpdateTerminalProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <CreateOrUpdateTerminalProfileRequest args={args} />;
-
-    case 'p1_system_delete_terminal_profile':
-      if (showResponse) {
-        return (
-          <DeleteTerminalProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DeleteTerminalProfileRequest args={args} />;
-
-    case 'p1_system_launch_terminal_profile':
-      if (showResponse) {
-        return (
-          <LaunchTerminalProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <LaunchTerminalProfileRequest args={args} />;
-
-    case 'p1_system_get_terminal_profile_sessions':
-      if (showResponse) {
-        return (
-          <GetTerminalProfileSessionsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <GetTerminalProfileSessionsRequest args={args} />;
-
-    case 'p1_system_get_terminal_profile_resources':
-      if (showResponse) {
-        return (
-          <GetTerminalProfileResourcesResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <GetTerminalProfileResourcesRequest args={args} />;
-
-    case 'p1_system_close_terminal_profile_resources':
-      if (showResponse) {
-        return (
-          <CloseTerminalProfileResourcesResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <CloseTerminalProfileResourcesRequest args={args} />;
-
-    // System - Desktop App Profiles
-    case 'p1_system_list_desktop_app_profiles':
-      if (showResponse) {
-        return (
-          <ListDesktopAppProfilesResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <ListDesktopAppProfilesRequest args={args} />;
-
-    case 'p1_system_get_desktop_app_profile':
-      if (showResponse) {
-        return (
-          <GetDesktopAppProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <GetDesktopAppProfileRequest args={args} />;
-
-    case 'p1_system_create_or_update_desktop_app_profile':
-      if (showResponse) {
-        return (
-          <CreateOrUpdateDesktopAppProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <CreateOrUpdateDesktopAppProfileRequest args={args} />;
-
-    case 'p1_system_delete_desktop_app_profile':
-      if (showResponse) {
-        return (
-          <DeleteDesktopAppProfileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DeleteDesktopAppProfileRequest args={args} />;
-
-    case 'p1_system_get_desktop_app_profile_resources':
-      if (showResponse) {
-        return (
-          <GetDesktopAppProfileResourcesResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <GetDesktopAppProfileResourcesRequest args={args} />;
-
-    case 'p1_system_close_desktop_app_profile_resources':
-      if (showResponse) {
-        return (
-          <CloseDesktopAppProfileResourcesResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <CloseDesktopAppProfileResourcesRequest args={args} />;
-
-    // System - Session Management
-    case 'p1_system_list_browser_sessions':
-      if (showResponse) {
-        return (
-          <ListBrowserSessionsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <ListBrowserSessionsRequest args={args} />;
-
-    case 'p1_system_close_browser_session':
-      if (showResponse) {
-        return (
-          <CloseBrowserSessionResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <CloseBrowserSessionRequest args={args} />;
-
-    case 'p1_system_list_terminal_sessions':
-      if (showResponse) {
-        return (
-          <ListTerminalSessionsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <ListTerminalSessionsRequest args={args} />;
-
-    case 'p1_system_close_terminal_session':
-      if (showResponse) {
-        return (
-          <CloseTerminalSessionResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <CloseTerminalSessionRequest args={args} />;
+    // System - Browser Profiles (unified)
+    case 'p1_system_browser_profile': {
+      const browserAction = (args as { action?: string }).action;
+      const actionComponents: Record<
+        string,
+        { request: React.ReactNode; response: React.ReactNode }
+      > = {
+        list: {
+          request: <ListBrowserProfilesRequest args={args} />,
+          response: (
+            <ListBrowserProfilesResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        get: {
+          request: <GetBrowserProfileRequest args={args} />,
+          response: (
+            <GetBrowserProfileResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        create: {
+          request: <CreateOrUpdateBrowserProfileRequest args={args} />,
+          response: (
+            <CreateOrUpdateBrowserProfileResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        update: {
+          request: <CreateOrUpdateBrowserProfileRequest args={args} />,
+          response: (
+            <CreateOrUpdateBrowserProfileResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        launch: {
+          request: <LaunchBrowserProfileRequest args={args} />,
+          response: (
+            <LaunchBrowserProfileResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        list_sessions: {
+          request: <GetBrowserProfileSessionsRequest args={args} />,
+          response: (
+            <GetBrowserProfileSessionsResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        get_sessions: {
+          request: <GetBrowserProfileSessionsRequest args={args} />,
+          response: (
+            <GetBrowserProfileSessionsResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        get_resources: {
+          request: <GetBrowserProfileResourcesRequest args={args} />,
+          response: (
+            <GetBrowserProfileResourcesResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        close_resources: {
+          request: <CloseBrowserProfileResourcesRequest args={args} />,
+          response: (
+            <CloseBrowserProfileResourcesResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        close_session: {
+          request: <CloseBrowserSessionRequest args={args} />,
+          response: (
+            <CloseBrowserSessionResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+      };
+      const component = browserAction ? actionComponents[browserAction] : null;
+      if (!component) return null;
+      return (showResponse ? component.response : component.request) as React.ReactElement | null;
+    }
 
     // System - Publishing
     case 'p1_system_create_api_key':
@@ -1546,60 +1503,55 @@ function FormattedToolRequestAndResponseComponent({
       }
       return <CreateApiKeyRequest args={args} />;
 
-    case 'p1_system_publish_public_chat':
-      if (showResponse) {
-        return (
-          <PublishPublicChatResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+    // Public Chat Tools (unified) - route by action
+    case 'p1_system_public_chat': {
+      const publicChatAction = (args as { action?: string }).action;
+      if (publicChatAction === 'publish') {
+        if (showResponse) {
+          return (
+            <PublishPublicChatResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <PublishPublicChatRequest args={args} />;
       }
-      return <PublishPublicChatRequest args={args} />;
-
-    case 'p1_system_unpublish_public_chat':
-      if (showResponse) {
-        return (
-          <UnpublishPublicChatResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+      if (publicChatAction === 'unpublish') {
+        if (showResponse) {
+          return (
+            <UnpublishPublicChatResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <UnpublishPublicChatRequest args={args} />;
       }
-      return <UnpublishPublicChatRequest args={args} />;
+      return null;
+    }
 
-    case 'p1_system_publish_local_agent':
-      if (showResponse) {
-        return (
-          <PublishLocalAgentResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+    // System - Tool (unified: create, update, delete, clone, test)
+    case 'p1_system_tool': {
+      const toolAction = (args as { action?: string }).action;
+      if (toolAction === 'test') {
+        if (showResponse) {
+          return (
+            <TestToolResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <TestToolRequest args={args} />;
       }
-      return <PublishLocalAgentRequest args={args} />;
-
-    case 'p1_system_unpublish_local_agent':
-      if (showResponse) {
-        return (
-          <UnpublishLocalAgentResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <UnpublishLocalAgentRequest args={args} />;
-
-    // System - Tools and Testing
-    case 'p1_system_create_or_update_tool':
+      // For create/update/delete/clone, use CreateOrUpdateTool components
       if (showResponse) {
         return (
           <CreateOrUpdateToolResponse
@@ -1611,102 +1563,139 @@ function FormattedToolRequestAndResponseComponent({
         );
       }
       return <CreateOrUpdateToolRequest args={args} />;
+    }
 
-    case 'p1_system_test_tool':
-      if (showResponse) {
-        return (
-          <TestToolResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+    // System - Chat (unified: send_message, send_messages, view)
+    case 'p1_system_chat': {
+      const chatAction = (args as { action?: string }).action;
+      // For 'view' action, use the ViewSession components
+      if (chatAction === 'view') {
+        if (showResponse) {
+          return (
+            <ViewSessionResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <ViewSessionRequest args={args} />;
       }
-      return <TestToolRequest args={args} />;
+      // For send_message/send_messages, use BaseToolPreview
+      return null;
+    }
 
-    case 'p1_system_test_agent':
-      if (showResponse) {
-        return (
-          <TestAgentResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+    // System - MCP (unified)
+    case 'p1_system_mcp': {
+      const mcpAction = (args as { action?: string }).action;
+      if (mcpAction === 'integrate') {
+        if (showResponse) {
+          return (
+            <IntegrateWithMcpResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <IntegrateWithMcpRequest args={args} />;
       }
-      return <TestAgentRequest args={args} />;
-
-    case 'p1_system_view_session':
-      if (showResponse) {
-        return (
-          <ViewSessionResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+      if (mcpAction === 'search') {
+        if (showResponse) {
+          return (
+            <SearchMcpServersResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <SearchMcpServersRequest args={args} />;
       }
-      return <ViewSessionRequest args={args} />;
+      return null;
+    }
 
-    // System - MCP
-    case 'p1_system_integrate_with_mcp':
-      if (showResponse) {
-        return (
-          <IntegrateWithMcpResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+    // System - Evaluation (unified)
+    case 'p1_system_evaluation': {
+      const evalAction = (args as { action?: string }).action;
+      if (evalAction === 'get') {
+        if (showResponse) {
+          return (
+            <GetEvaluationResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <GetEvaluationRequest args={args} />;
       }
-      return <IntegrateWithMcpRequest args={args} />;
-
-    case 'p1_system_search_mcp_servers':
-      if (showResponse) {
-        return (
-          <SearchMcpServersResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+      if (evalAction === 'clear') {
+        if (showResponse) {
+          return (
+            <ClearEvaluationResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <ClearEvaluationRequest args={args} />;
       }
-      return <SearchMcpServersRequest args={args} />;
+      return null;
+    }
 
-    // System - Evaluation
-    case 'p1_system_get_evaluation':
-      if (showResponse) {
-        return (
-          <GetEvaluationResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+    // System - Task (unified: create, update, delete, clone, list, get)
+    case 'p1_system_task': {
+      const taskAction = (args as { action?: string }).action;
+      // For list action
+      if (taskAction === 'list') {
+        if (showResponse) {
+          return (
+            <ListTasksResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <ListTasksRequest args={args} />;
       }
-      return <GetEvaluationRequest args={args} />;
-
-    case 'p1_system_clear_evaluation':
-      if (showResponse) {
-        return (
-          <ClearEvaluationResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+      // For get action
+      if (taskAction === 'get') {
+        if (showResponse) {
+          return (
+            <ViewTaskResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <ViewTaskRequest args={args} />;
       }
-      return <ClearEvaluationRequest args={args} />;
-
-    // System - Tasks
-    case 'p1_system_create_or_update_task':
+      // For delete action
+      if (taskAction === 'delete') {
+        if (showResponse) {
+          return (
+            <DeleteTaskResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <DeleteTaskRequest args={args} />;
+      }
+      // For create/update/clone, use CreateOrUpdateTask components
       if (showResponse) {
         return (
           <CreateOrUpdateTaskResponse
@@ -1718,165 +1707,9 @@ function FormattedToolRequestAndResponseComponent({
         );
       }
       return <CreateOrUpdateTaskRequest args={args} />;
-
-    case 'p1_system_list_tasks':
-      if (showResponse) {
-        return (
-          <ListTasksResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <ListTasksRequest args={args} />;
-
-    case 'p1_system_view_task':
-      if (showResponse) {
-        return (
-          <ViewTaskResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <ViewTaskRequest args={args} />;
-
-    case 'p1_system_delete_task':
-      if (showResponse) {
-        return (
-          <DeleteTaskResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DeleteTaskRequest args={args} />;
-
-    // Browser - Additional tools
-    case 'p1_browser_navigate_with_network_logs':
-      if (showResponse) {
-        return (
-          <BrowserNavigateWithNetworkLogsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <BrowserNavigateWithNetworkLogsRequest args={args} />;
-
-    case 'p1_browser_list_tabs':
-      if (showResponse) {
-        return (
-          <BrowserListTabsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <BrowserListTabsRequest args={args} />;
-
-    case 'p1_browser_close_tab':
-      if (showResponse) {
-        return (
-          <BrowserCloseTabResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <BrowserCloseTabRequest args={args} />;
-
-    case 'p1_browser_switch_tab':
-      if (showResponse) {
-        return (
-          <BrowserSwitchTabResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <BrowserSwitchTabRequest args={args} />;
-
-    case 'p1_browser_list_browsers':
-      if (showResponse) {
-        return (
-          <BrowserListBrowsersResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <BrowserListBrowsersRequest args={args} />;
-
-    case 'p1_browser_view_logs':
-      if (showResponse) {
-        return (
-          <BrowserViewLogsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <BrowserViewLogsRequest args={args} />;
-
-    case 'p1_browser_open_electron':
-      if (showResponse) {
-        return (
-          <BrowserOpenElectronResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <BrowserOpenElectronRequest args={args} />;
-
-    case 'p1_browser_electron_logs':
-      if (showResponse) {
-        return (
-          <BrowserElectronLogsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <BrowserElectronLogsRequest args={args} />;
+    }
 
     // App tools
-    case 'p1_app_execute_applescript':
-      if (showResponse) {
-        return (
-          <ExecuteApplescriptResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <ExecuteApplescriptRequest args={args} />;
-
     case 'p1_app_reminders':
       if (showResponse) {
         return (
@@ -1941,190 +1774,6 @@ function FormattedToolRequestAndResponseComponent({
         );
       }
       return <MapsRequest args={args} />;
-
-    case 'p1_app_make_call':
-      if (showResponse) {
-        return (
-          <MakeCallResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <MakeCallRequest args={args} />;
-
-    // Desktop - Additional tools
-    case 'p1_desktop_close':
-      if (showResponse) {
-        return (
-          <DesktopCloseResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DesktopCloseRequest args={args} />;
-
-    case 'p1_desktop_focus_window':
-      if (showResponse) {
-        return (
-          <DesktopFocusWindowResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DesktopFocusWindowRequest args={args} />;
-
-    case 'p1_desktop_get_cursor_position':
-      if (showResponse) {
-        return (
-          <DesktopGetCursorPositionResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DesktopGetCursorPositionRequest args={args} />;
-
-    case 'p1_desktop_get_displays':
-      if (showResponse) {
-        return (
-          <DesktopGetDisplaysResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DesktopGetDisplaysRequest args={args} />;
-
-    case 'p1_desktop_list_open_applications':
-      if (showResponse) {
-        return (
-          <DesktopListOpenApplicationsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DesktopListOpenApplicationsRequest args={args} />;
-
-    case 'p1_desktop_menu_structure':
-      if (showResponse) {
-        return (
-          <DesktopMenuStructureResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DesktopMenuStructureRequest args={args} />;
-
-    case 'p1_desktop_select_menu':
-      if (showResponse) {
-        return (
-          <DesktopSelectMenuResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DesktopSelectMenuRequest args={args} />;
-
-    case 'p1_browser_select_file':
-      if (showResponse) {
-        return (
-          <BrowserSelectFileResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <BrowserSelectFileRequest args={args} />;
-
-    case 'p1_desktop_set_bounds':
-      if (showResponse) {
-        return (
-          <DesktopSetBoundsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DesktopSetBoundsRequest args={args} />;
-
-    case 'p1_desktop_start_recording':
-      if (showResponse) {
-        return (
-          <DesktopStartRecordingResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DesktopStartRecordingRequest args={args} />;
-
-    case 'p1_desktop_stop_recording':
-      if (showResponse) {
-        return (
-          <DesktopStopRecordingResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <DesktopStopRecordingRequest args={args} />;
-
-    // File - Additional tools
-    case 'p1_file_image_analyze':
-      if (showResponse) {
-        return (
-          <FileImageAnalyzeResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <FileImageAnalyzeRequest args={args} />;
-
-    case 'p1_file_annotate':
-      if (showResponse) {
-        return (
-          <FileAnnotateResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <FileAnnotateRequest args={args} />;
 
     default:
       return null;

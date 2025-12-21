@@ -170,8 +170,8 @@ export function useDeleteAgent() {
   return useMutation({
     mutationFn: async (agentId: string): Promise<void> => {
       const result = await executeTool({
-        toolName: 'p1_system_delete_agent',
-        args: { agentId },
+        toolName: 'p1_system_agent',
+        args: { action: 'delete', agentId },
         agentId,
         reason: 'UI: Delete agent',
       });

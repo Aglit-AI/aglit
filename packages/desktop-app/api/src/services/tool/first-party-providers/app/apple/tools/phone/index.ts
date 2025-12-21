@@ -1,2 +1,2 @@
 export { ListPhoneCallsTool } from './list-calls';
-export { GetMyNumberTool } from './get-my-number';
+export { CallTool } from './call-transcription';

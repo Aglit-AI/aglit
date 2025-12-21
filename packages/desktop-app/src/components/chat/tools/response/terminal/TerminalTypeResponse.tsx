@@ -1,15 +1,15 @@
 import { memo, useMemo } from 'react';
 
-import { P1TerminalTypeOutput } from '@aglit-ai/types';
+import { P1TerminalSessionOutput } from '@aglit-ai/types';
 import { CheckCircle2, Terminal } from 'lucide-react';
 
 import { CodePreview } from '../../../live-stream/CodePreview';
 import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '../../shared';
 
-/** Response preview for p1_terminal_type - shows both command and output */
+/** Response preview for p1_terminal_session (type) - shows both command and output */
 export const TerminalTypeResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
   // Extract typed output from execution._meta (preferred) or result._meta
-  const typedResult = extractTypedOutput<P1TerminalTypeOutput>(result, _meta);
+  const typedResult = extractTypedOutput<P1TerminalSessionOutput>(result, _meta);
 
   const command = args.text;
   const output = typedResult?.output;

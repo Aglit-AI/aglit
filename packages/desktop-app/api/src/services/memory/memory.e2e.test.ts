@@ -13,7 +13,10 @@
  *   SERVER_PORT=49118 pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/memory/memory.e2e.test.ts --runInBand
  */
 
-import { TestHarness, ToolExecutionResult } from '../../../../../../tests/integration/helpers/tool-test-harness';
+import {
+  TestHarness,
+  ToolExecutionResult,
+} from '../../../../../../tests/integration/helpers/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 120000;
 
@@ -41,9 +44,9 @@ function parseToolResult(result: ToolExecutionResult): any {
 // Tools needed for memory testing
 const MEMORY_TEST_TOOL_IDS = [
   'p1_system_finalize_message',
-  'p1_browser_navigate',
-  'p1_desktop_view',
-  'p1_desktop_open',
+  'p1_browser_session',
+  'p1_desktop_window',
+  'p1_desktop_app',
 ] as const;
 
 describe('Memory Services E2E Tests', () => {
@@ -84,68 +87,72 @@ describe('Memory Services E2E Tests', () => {
     const TEST_URL_KEY = 'httpbin.org/html'; // domain + path
     const TEST_MEMORY_CONTENT = 'httpbin.org/html returns test HTML responses for testing';
 
-    it('should store website memories via finalize and return them in navigate response', async () => {
-      if (!serverAvailable) {
-        console.log('⏭️ Skipping - server not available');
-        return;
-      }
-
-      // Step 1: Create a memory for the test URL via finalize tool
-      console.log(`   📝 Creating website memory for ${TEST_URL_KEY} via finalize tool...`);
-      const finalizeResult = await harness.executeTool(
-        'p1_system_finalize_message',
-        {
-          summary: 'Creating website memory for testing',
-          memories: 'Test memory', // Required field when memoryEnabled
-          bugs: [],
-          websiteSpecificMemories: [
-            {
-              urlKey: TEST_URL_KEY,
-              memories: [{ content: TEST_MEMORY_CONTENT }],
-            },
-          ],
-        },
-        testAgentId,
-        { timeout: 30000 }
-      );
-
-      expect(finalizeResult.success).toBe(true);
-      console.log('   ✅ Finalize tool executed successfully');
-
-      // Step 2: Navigate to the URL and check for memories in response
-      console.log(`   🌐 Navigating to ${TEST_URL}...`);
-      const navigateResult = await harness.executeTool(
-        'p1_browser_navigate',
-        { url: TEST_URL },
-        testAgentId,
-        { timeout: 60000 }
-      );
-
-      // Navigate may fail for various reasons (browser not available, etc.)
-      if (!navigateResult.success) {
-        if (harness.looksLikeProviderMisconfiguration(navigateResult)) {
-          console.log('   ⚠️ Browser not available, skipping navigate assertion');
-        } else {
-          console.log(`   ⚠️ Navigate failed: ${navigateResult.error}`);
+    it(
+      'should store website memories via finalize and return them in navigate response',
+      async () => {
+        if (!serverAvailable) {
+          console.log('⏭️ Skipping - server not available');
+          return;
         }
-        // Don't fail the test if browser is not available
-        return;
-      }
 
-      // Check if memories field is present in the response
-      const navData = parseToolResult(navigateResult);
-      console.log('   📋 Navigate response memories:', navData?.memories);
+        // Step 1: Create a memory for the test URL via finalize tool
+        console.log(`   📝 Creating website memory for ${TEST_URL_KEY} via finalize tool...`);
+        const finalizeResult = await harness.executeTool(
+          'p1_system_finalize_message',
+          {
+            summary: 'Creating website memory for testing',
+            memories: 'Test memory', // Required field when memoryEnabled
+            bugs: [],
+            websiteSpecificMemories: [
+              {
+                urlKey: TEST_URL_KEY,
+                memories: [{ content: TEST_MEMORY_CONTENT }],
+              },
+            ],
+          },
+          testAgentId,
+          { timeout: 30000 }
+        );
 
-      if (navData?.memories) {
-        expect(Array.isArray(navData.memories)).toBe(true);
-        const foundMemory = navData.memories.find((m: any) => m.content === TEST_MEMORY_CONTENT);
-        expect(foundMemory).toBeTruthy();
-        console.log('   ✅ Website memories returned in navigate response');
-      } else {
-        console.log('   ℹ️ No memories field in navigate response');
-        // This may indicate the memory wasn't stored properly
-      }
-    }, TEST_TIMEOUT_MS);
+        expect(finalizeResult.success).toBe(true);
+        console.log('   ✅ Finalize tool executed successfully');
+
+        // Step 2: Navigate to the URL and check for memories in response
+        console.log(`   🌐 Navigating to ${TEST_URL}...`);
+        const navigateResult = await harness.executeTool(
+          'p1_browser_session',
+          { operation: 'navigate', url: TEST_URL },
+          testAgentId,
+          { timeout: 60000 }
+        );
+
+        // Navigate may fail for various reasons (browser not available, etc.)
+        if (!navigateResult.success) {
+          if (harness.looksLikeProviderMisconfiguration(navigateResult)) {
+            console.log('   ⚠️ Browser not available, skipping navigate assertion');
+          } else {
+            console.log(`   ⚠️ Navigate failed: ${navigateResult.error}`);
+          }
+          // Don't fail the test if browser is not available
+          return;
+        }
+
+        // Check if memories field is present in the response
+        const navData = parseToolResult(navigateResult);
+        console.log('   📋 Navigate response memories:', navData?.memories);
+
+        if (navData?.memories) {
+          expect(Array.isArray(navData.memories)).toBe(true);
+          const foundMemory = navData.memories.find((m: any) => m.content === TEST_MEMORY_CONTENT);
+          expect(foundMemory).toBeTruthy();
+          console.log('   ✅ Website memories returned in navigate response');
+        } else {
+          console.log('   ℹ️ No memories field in navigate response');
+          // This may indicate the memory wasn't stored properly
+        }
+      },
+      TEST_TIMEOUT_MS
+    );
   });
 
   describe('View Application Tool Returns App Memories', () => {
@@ -153,133 +160,141 @@ describe('Memory Services E2E Tests', () => {
     const TEST_APP_ID = 'com.apple.finder';
     const TEST_MEMORY_CONTENT = 'Finder sidebar shows favorites on the left side';
 
-    it('should store app memories via finalize and return them in view-application response', async () => {
-      if (!serverAvailable) {
-        console.log('⏭️ Skipping - server not available');
-        return;
-      }
-
-      // Step 1: Create a memory for the test app via finalize tool
-      console.log(`   📝 Creating app memory for ${TEST_APP_ID} via finalize tool...`);
-      const finalizeResult = await harness.executeTool(
-        'p1_system_finalize_message',
-        {
-          summary: 'Creating app memory for testing',
-          memories: 'Test memory', // Required field when memoryEnabled
-          bugs: [],
-          appSpecificMemories: [
-            {
-              appId: TEST_APP_ID,
-              memories: [{ content: TEST_MEMORY_CONTENT }],
-            },
-          ],
-        },
-        testAgentId,
-        { timeout: 30000 }
-      );
-
-      expect(finalizeResult.success).toBe(true);
-      console.log('   ✅ Finalize tool executed successfully');
-
-      // Step 2: View the application and check for memories in response
-      console.log(`   🖥️ Viewing application ${TEST_APP_ID}...`);
-      const viewResult = await harness.executeTool(
-        'p1_desktop_view',
-        { appId: TEST_APP_ID },
-        testAgentId,
-        { timeout: 60000 }
-      );
-
-      if (!viewResult.success) {
-        if (harness.looksLikeProviderMisconfiguration(viewResult)) {
-          console.log('   ⚠️ Desktop automation not available, skipping view assertion');
-        } else {
-          console.log(`   ⚠️ View failed: ${viewResult.error}`);
+    it(
+      'should store app memories via finalize and return them in view-application response',
+      async () => {
+        if (!serverAvailable) {
+          console.log('⏭️ Skipping - server not available');
+          return;
         }
-        // Don't fail the test if desktop automation is not available
-        return;
-      }
 
-      // Check if memories field is present in the response
-      const viewData = parseToolResult(viewResult);
-      console.log('   📋 View response memories:', viewData?.memories);
+        // Step 1: Create a memory for the test app via finalize tool
+        console.log(`   📝 Creating app memory for ${TEST_APP_ID} via finalize tool...`);
+        const finalizeResult = await harness.executeTool(
+          'p1_system_finalize_message',
+          {
+            summary: 'Creating app memory for testing',
+            memories: 'Test memory', // Required field when memoryEnabled
+            bugs: [],
+            appSpecificMemories: [
+              {
+                appId: TEST_APP_ID,
+                memories: [{ content: TEST_MEMORY_CONTENT }],
+              },
+            ],
+          },
+          testAgentId,
+          { timeout: 30000 }
+        );
 
-      if (viewData?.memories) {
-        expect(Array.isArray(viewData.memories)).toBe(true);
-        const foundMemory = viewData.memories.find((m: any) => m.content === TEST_MEMORY_CONTENT);
-        expect(foundMemory).toBeTruthy();
-        console.log('   ✅ App memories returned in view-application response');
-      } else {
-        console.log('   ℹ️ No memories field in view response');
-      }
-    }, TEST_TIMEOUT_MS);
+        expect(finalizeResult.success).toBe(true);
+        console.log('   ✅ Finalize tool executed successfully');
+
+        // Step 2: View the application and check for memories in response
+        console.log(`   🖥️ Viewing application ${TEST_APP_ID}...`);
+        const viewResult = await harness.executeTool(
+          'p1_desktop_window',
+          { action: 'view', appId: TEST_APP_ID },
+          testAgentId,
+          { timeout: 60000 }
+        );
+
+        if (!viewResult.success) {
+          if (harness.looksLikeProviderMisconfiguration(viewResult)) {
+            console.log('   ⚠️ Desktop automation not available, skipping view assertion');
+          } else {
+            console.log(`   ⚠️ View failed: ${viewResult.error}`);
+          }
+          // Don't fail the test if desktop automation is not available
+          return;
+        }
+
+        // Check if memories field is present in the response
+        const viewData = parseToolResult(viewResult);
+        console.log('   📋 View response memories:', viewData?.memories);
+
+        if (viewData?.memories) {
+          expect(Array.isArray(viewData.memories)).toBe(true);
+          const foundMemory = viewData.memories.find((m: any) => m.content === TEST_MEMORY_CONTENT);
+          expect(foundMemory).toBeTruthy();
+          console.log('   ✅ App memories returned in view-application response');
+        } else {
+          console.log('   ℹ️ No memories field in view response');
+        }
+      },
+      TEST_TIMEOUT_MS
+    );
   });
 
   describe('Multiple Memories via Finalize', () => {
     const TEST_APP_ID = 'com.apple.calculator';
     const TEST_URL_KEY = 'example-multi-test.com/page';
 
-    it('should store multiple memories in a single finalize call', async () => {
-      if (!serverAvailable) {
-        console.log('⏭️ Skipping - server not available');
-        return;
-      }
-
-      // Create multiple memories in one finalize call
-      console.log('   📝 Creating multiple memories via single finalize call...');
-      const finalizeResult = await harness.executeTool(
-        'p1_system_finalize_message',
-        {
-          summary: 'Test multiple memories',
-          memories: 'Test memory for multiple memory test', // Required field when memoryEnabled
-          bugs: [],
-          appSpecificMemories: [
-            {
-              appId: TEST_APP_ID,
-              memories: [
-                { content: 'Calculator has basic mode' },
-                { content: 'Calculator has scientific mode' },
-              ],
-            },
-          ],
-          websiteSpecificMemories: [
-            {
-              urlKey: TEST_URL_KEY,
-              memories: [
-                { content: 'Example URL memory 1' },
-                { content: 'Example URL memory 2' },
-              ],
-            },
-          ],
-        },
-        testAgentId,
-        { timeout: 30000 }
-      );
-
-      expect(finalizeResult.success).toBe(true);
-      console.log('   ✅ Finalize with multiple memories succeeded');
-
-      // Verify by viewing the Calculator app
-      console.log(`   🖥️ Viewing ${TEST_APP_ID} to verify memories...`);
-      const viewResult = await harness.executeTool(
-        'p1_desktop_view',
-        { appId: TEST_APP_ID },
-        testAgentId,
-        { timeout: 60000 }
-      );
-
-      if (viewResult.success) {
-        const viewData = parseToolResult(viewResult);
-        if (viewData?.memories) {
-          console.log(`   📋 Found ${viewData.memories.length} memories for Calculator`);
-          expect(viewData.memories.length).toBeGreaterThanOrEqual(2);
-          console.log('   ✅ Multiple app memories verified');
-        } else {
-          console.log('   ℹ️ No memories in view response (may need server rebuild)');
+    it(
+      'should store multiple memories in a single finalize call',
+      async () => {
+        if (!serverAvailable) {
+          console.log('⏭️ Skipping - server not available');
+          return;
         }
-      } else {
-        console.log('   ⚠️ Desktop view not available, skipping verification');
-      }
-    }, TEST_TIMEOUT_MS);
+
+        // Create multiple memories in one finalize call
+        console.log('   📝 Creating multiple memories via single finalize call...');
+        const finalizeResult = await harness.executeTool(
+          'p1_system_finalize_message',
+          {
+            summary: 'Test multiple memories',
+            memories: 'Test memory for multiple memory test', // Required field when memoryEnabled
+            bugs: [],
+            appSpecificMemories: [
+              {
+                appId: TEST_APP_ID,
+                memories: [
+                  { content: 'Calculator has basic mode' },
+                  { content: 'Calculator has scientific mode' },
+                ],
+              },
+            ],
+            websiteSpecificMemories: [
+              {
+                urlKey: TEST_URL_KEY,
+                memories: [
+                  { content: 'Example URL memory 1' },
+                  { content: 'Example URL memory 2' },
+                ],
+              },
+            ],
+          },
+          testAgentId,
+          { timeout: 30000 }
+        );
+
+        expect(finalizeResult.success).toBe(true);
+        console.log('   ✅ Finalize with multiple memories succeeded');
+
+        // Verify by viewing the Calculator app
+        console.log(`   🖥️ Viewing ${TEST_APP_ID} to verify memories...`);
+        const viewResult = await harness.executeTool(
+          'p1_desktop_window',
+          { action: 'view', appId: TEST_APP_ID },
+          testAgentId,
+          { timeout: 60000 }
+        );
+
+        if (viewResult.success) {
+          const viewData = parseToolResult(viewResult);
+          if (viewData?.memories) {
+            console.log(`   📋 Found ${viewData.memories.length} memories for Calculator`);
+            expect(viewData.memories.length).toBeGreaterThanOrEqual(2);
+            console.log('   ✅ Multiple app memories verified');
+          } else {
+            console.log('   ℹ️ No memories in view response (may need server rebuild)');
+          }
+        } else {
+          console.log('   ⚠️ Desktop view not available, skipping verification');
+        }
+      },
+      TEST_TIMEOUT_MS
+    );
   });
 });

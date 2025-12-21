@@ -110,7 +110,7 @@ export class ProviderProcessManagerService {
       }
     }
 
-    let child;
+    let child: ReturnType<typeof spawn>;
     try {
       // Note: spawn() uses streaming pipes so there's no maxBuffer limit like exec()
       // The pipes automatically handle backpressure, so we don't need to worry about buffer overflow

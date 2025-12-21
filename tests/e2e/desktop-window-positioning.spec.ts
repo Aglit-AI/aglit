@@ -67,12 +67,10 @@ test.describe('Desktop window positioning and menu selection', () => {
           systemPrompt:
             'Specialist for testing desktop window positioning and menu automation tools.',
           toolIds: [
-            'p1_desktop_open',
-            'p1_desktop_visual_analysis',
-            'p1_desktop_set_bounds',
-            'p1_desktop_select_menu',
-            'p1_desktop_click',
-            'p1_desktop_menu_structure',
+            'p1_desktop_app',
+            'p1_desktop_window',
+            'p1_desktop_input',
+            'p1_desktop_window',
           ],
         }),
       });
@@ -88,12 +86,13 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_open',
+        toolName: 'p1_desktop_app',
         args: {
-          bundleId: freecadBundleId,
+          action: 'open',
+          appId: freecadBundleId,
           appName: FREECAD_APP_NAME,
           waitForLaunch: true,
-          activate: true,
+          activateApp: true,
         },
       });
 
@@ -109,8 +108,8 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_visual_analysis',
-        args: { bundleId: freecadBundleId, format: 'png' },
+        toolName: 'p1_desktop_window',
+        args: { action: 'view', appId: freecadBundleId, format: 'png' },
       });
 
       const viewMeta = viewResult?.result?._meta as any;
@@ -135,9 +134,10 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_set_bounds',
+        toolName: 'p1_desktop_window',
         args: {
-          bundleId: freecadBundleId,
+          action: 'update_bounds',
+          appId: freecadBundleId,
           windowId: windowId,
           x: newX,
           y: newY,
@@ -147,8 +147,9 @@ test.describe('Desktop window positioning and menu selection', () => {
 
       expect(moveResult?.result?.isError).not.toBe(true);
       const moveMeta = moveResult?.result?._meta ?? {};
-      expect(moveMeta.newBounds).toBeDefined();
-      console.log(`✅ Window moved to: x:${moveMeta.newBounds.x}, y:${moveMeta.newBounds.y}`);
+      const movedBounds = moveMeta.result?.bounds ?? moveMeta.newBounds;
+      expect(movedBounds).toBeDefined();
+      console.log(`✅ Window moved to: x:${movedBounds.x}, y:${movedBounds.y}`);
 
       // Verify window actually moved (allowing for ensureVisible adjustments)
       expect(moveMeta.newBounds.x).toBeGreaterThanOrEqual(0);
@@ -162,8 +163,8 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_visual_analysis',
-        args: { bundleId: freecadBundleId, format: 'png' },
+        toolName: 'p1_desktop_window',
+        args: { action: 'view', appId: freecadBundleId, format: 'png' },
       });
 
       const verifyMeta = verifyResult?.result?._meta as any;
@@ -181,9 +182,10 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_click',
+        toolName: 'p1_desktop_input',
         args: {
-          bundleId: freecadBundleId,
+          action: 'click',
+          appId: freecadBundleId,
           windowId: windowId,
           x: 100,
           y: 80,
@@ -204,9 +206,10 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_menu_structure',
+        toolName: 'p1_desktop_window',
         args: {
-          bundleId: freecadBundleId,
+          action: 'get_menu',
+          appId: freecadBundleId,
           maxDepth: 2,
         },
       });
@@ -221,9 +224,10 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_select_menu',
+        toolName: 'p1_desktop_window',
         args: {
-          bundleId: freecadBundleId,
+          action: 'select_menu',
+          appId: freecadBundleId,
           menuPath: ['File', 'Open...'],
           windowId: windowId,
         },
@@ -288,9 +292,8 @@ test.describe('Desktop window positioning and menu selection', () => {
           name: testAgentName,
           systemPrompt: 'Specialist for testing window resizing.',
           toolIds: [
-            'p1_desktop_open',
-            'p1_desktop_visual_analysis',
-            'p1_desktop_set_bounds',
+            'p1_desktop_app',
+            'p1_desktop_window',
           ],
         }),
       });
@@ -304,9 +307,10 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_open',
+        toolName: 'p1_desktop_app',
         args: {
-          bundleId: freecadBundleId,
+          action: 'open',
+          appId: freecadBundleId,
           waitForLaunch: true,
         },
       });
@@ -319,8 +323,8 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_visual_analysis',
-        args: { bundleId: freecadBundleId },
+        toolName: 'p1_desktop_window',
+        args: { action: 'view', appId: freecadBundleId },
       });
 
       const viewMeta = viewResult?.result?._meta as any;
@@ -336,9 +340,10 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_set_bounds',
+        toolName: 'p1_desktop_window',
         args: {
-          bundleId: freecadBundleId,
+          action: 'update_bounds',
+          appId: freecadBundleId,
           windowId: windowId,
           width: newWidth,
           height: newHeight,
@@ -348,20 +353,21 @@ test.describe('Desktop window positioning and menu selection', () => {
 
       expect(resizeResult?.result?.isError).not.toBe(true);
       const resizeMeta = resizeResult?.result?._meta ?? {};
-      expect(resizeMeta.newBounds).toBeDefined();
+      const resizedBounds = resizeMeta.result?.bounds ?? resizeMeta.newBounds;
+      expect(resizedBounds).toBeDefined();
 
       // Verify dimensions (allowing for ensureVisible constraints)
-      expect(resizeMeta.newBounds.width).toBeLessThanOrEqual(newWidth + 100);
-      expect(resizeMeta.newBounds.height).toBeLessThanOrEqual(newHeight + 100);
-      console.log(`✅ Window resized to: ${resizeMeta.newBounds.width}x${resizeMeta.newBounds.height}`);
+      expect(resizedBounds.width).toBeLessThanOrEqual(newWidth + 100);
+      expect(resizedBounds.height).toBeLessThanOrEqual(newHeight + 100);
+      console.log(`✅ Window resized to: ${resizedBounds.width}x${resizedBounds.height}`);
 
       // Verify by viewing again
       const verifyResult = await callTool({
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_visual_analysis',
-        args: { bundleId: freecadBundleId },
+        toolName: 'p1_desktop_window',
+        args: { action: 'view', appId: freecadBundleId },
       });
 
       const verifyMeta = verifyResult?.result?._meta as any;

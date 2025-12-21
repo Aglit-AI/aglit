@@ -11,6 +11,7 @@ import type { CallToolResult } from './api';
  *
  * Well-known appIds:
  * - "terminal": terminal/shell (windowId = terminalSessionId, windowName = shell/cwd)
+ * - "chat": chat transcript stream (windowId = sessionId, windowName = user ask)
  * - "file": file editor (windowId = filePath, windowName = filename)
  * - "desktop": full screen capture (windowId = displayId, windowName = "Display #N")
  * - Any appId: native macOS app (windowId = windowId, windowName = window title)
@@ -29,6 +30,7 @@ import type { CallToolResult } from './api';
  */
 export const WELL_KNOWN_APP_IDS = {
   TERMINAL: 'terminal',
+  CHAT: 'chat',
   FILE: 'file',
   DESKTOP: 'desktop',
 } as const;
@@ -144,6 +146,7 @@ export type LiveStreamType =
 export const getStreamTypeFromAppId = (appId: string): LiveStreamType => {
   switch (appId) {
     case WELL_KNOWN_APP_IDS.TERMINAL:
+    case WELL_KNOWN_APP_IDS.CHAT:
       return 'terminal';
     case WELL_KNOWN_APP_IDS.FILE:
       return 'file';

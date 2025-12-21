@@ -10,25 +10,58 @@
 # To regenerate after editing: node scripts/sync-tool-interface.js
 # =============================================================================
 
-p1_terminal_open_terminal:
-  displayName: Open Terminal
+p1_terminal_session:
+  displayName: Terminal
   description: |
-    Open a new PTY terminal session and return IDs for follow-up commands.
+    Unified terminal session management. Actions:
+    - open: Open a new PTY terminal session
+    - type: Send text/keystrokes to a terminal session and optionally press Enter
+    - list: List active sessions or show the latest buffer for a session
+    - close: Close a terminal session (or all sessions for a chat)
 
-    **Note:** The terminal starts in the session working directory, not your home directory. Use absolute paths (starting with "/") when accessing files outside the session directory.
+    **Notes:**
+    - Use absolute paths (starting with "/") when accessing files outside the session directory
+    - For file edits, prefer p1_file_write/p1_file_update over shell redirections
   inputSchema:
     type: object
     properties:
+      action:
+        type: string
+        enum: [open, type, list, close]
+        description: The action to perform
+        x_enum_presentation:
+          open: Open a new terminal session.
+          type: Send text or keystrokes to a session.
+          list: List sessions or show a session buffer.
+          close: Close a terminal session.
+      text:
+        type: string
+        description: The command or keystrokes to send (type action). Use absolute paths for reliability
+      submit_command:
+        type: boolean
+        description: Set to true to execute the command (type action)
+      windowId:
+        type: string
+        description: Target terminal ID (type/list/close actions)
+      close_all_for_session:
+        type: boolean
+        description: If true, close all terminals for the session (close action)
+      terminalProfileId:
+        type: string
+        description: Terminal profile ID override (open/list actions)
       reason:
         type: string
-        description: Brief explanation for why this terminal is being opened
-    required: []
+        description: Brief explanation for this action
+    required: [action]
   outputSchema:
     type: object
     properties:
+      success:
+        type: boolean
+        description: Whether the action succeeded
       windowId:
         type: string
-        description: Terminal session ID for subsequent operations
+        description: Terminal session ID
       sessionId:
         type: string
         description: Session identifier for log grouping
@@ -41,118 +74,42 @@ p1_terminal_open_terminal:
       executionMode:
         type: string
         description: Execution mode (native, container)
-    required: [windowId, sessionId]
-
-p1_terminal_type:
-  displayName: Type in Terminal
-  description: |
-    Send text/keystrokes to a terminal session and optionally press Enter.
-
-    **Tips:**
-    - For creating/updating files, prefer p1_file_write/p1_file_update over heredocs or shell redirections
-    - When using file paths in commands, use absolute paths (starting with "/") for reliability
-    - Avoid using "~" in paths within quoted strings as shell expansion may not occur
-    - The terminal's working directory is the session directory by default
-  inputSchema:
-    type: object
-    properties:
-      text:
-        type: string
-        description: The command or keystrokes to send. Use absolute paths for reliability
-      submit_command:
-        type: boolean
-        description: Set to true to execute the command (presses Enter after typing)
-      windowId:
-        type: string
-        description: Target terminal ID
-      reason:
-        type: string
-        description: Brief explanation for this command
-    required: [text, submit_command]
-  outputSchema:
-    type: object
-    properties:
-      windowId:
-        type: string
-        description: Terminal session ID
       output:
         type: string
-        description: Terminal output after command
+        description: Terminal output after command (type action)
       exitCode:
         type: integer
-        description: Command exit code (if available)
-      processStatus:
-        type: string
-        enum: [running, idle]
-        description: Whether a command is still running in the terminal. "running" means a process is active (e.g., dev server, watcher). "idle" means the shell is ready for new input.
-      isProcessRunning:
-        type: boolean
-        description: True if a command is still executing. Do NOT send additional commands when this is true unless intentionally stopping the process.
-    required: [windowId, processStatus]
-
-p1_terminal_view_terminal:
-  displayName: View Terminal
-  description: Show the latest terminal buffer or list active terminal sessions.
-  inputSchema:
-    type: object
-    properties:
-      windowId:
-        type: string
-        description: Terminal session ID to view
-      listSessions:
-        type: boolean
-        description: Set to true to list all active terminal sessions
-      reason:
-        type: string
-        description: Brief explanation for viewing
-    required: []
-  outputSchema:
-    type: object
-    properties:
-      windowId:
-        type: string
-        description: Terminal session ID
+        description: Command exit code (type action)
       content:
         type: string
-        description: Current terminal buffer content
+        description: Current terminal buffer content (list action)
       rows:
         type: integer
-        description: Terminal rows
+        description: Terminal rows (list action)
       cols:
         type: integer
-        description: Terminal columns
+        description: Terminal columns (list action)
       processStatus:
         type: string
         enum: [running, idle]
-        description: Whether a command is still running. "running" means wait or Ctrl+C before sending new commands.
+        description: Whether a command is still running in the terminal
       isProcessRunning:
         type: boolean
-        description: True if a process is actively running in this terminal
-    required: [windowId, content]
-
-p1_terminal_close_terminal:
-  displayName: Close Terminal
-  description: Close a terminal session (or all sessions for a chat) and clean up PTY resources.
-  inputSchema:
-    type: object
-    properties:
-      windowId:
-        type: string
-        description: Target terminal ID to close
-      close_all_for_session:
-        type: boolean
-        description: If true, close all terminals for the session
-      reason:
-        type: string
-        description: Brief explanation for closing
+        description: True if a command is still executing
+      sessions:
+        type: array
+        items:
+          type: object
+          properties:
+            sessionId:
+              type: string
+            windowId:
+              type: string
+            isActive:
+              type: boolean
+            agentId:
+              type: string
+            headless:
+              type: boolean
+        description: Active terminal sessions (list action without windowId)
     required: []
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the terminal was closed successfully
-      windowId:
-        type: string
-        description: Closed terminal ID
-    required: [success]

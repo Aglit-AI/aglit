@@ -14,6 +14,7 @@ import {
   buildWorkingDirectoryMetadata,
   extractReasonFromArgs,
   formatWorkingDirectoryForDisplay,
+  TERMINAL_SESSION_TOOL_ID,
 } from './terminal-tool-utils';
 
 /**
@@ -55,11 +56,11 @@ const formatTerminalEvent = (event: TerminalEvent): string | null => {
 export class ViewTerminalTool {
   constructor() {}
   get name(): string {
-    return 'p1_terminal_view_terminal';
+    return TERMINAL_SESSION_TOOL_ID;
   }
 
   get id(): string {
-    return 'p1_terminal_view_terminal';
+    return TERMINAL_SESSION_TOOL_ID;
   }
 
   get autoExecute(): boolean {
@@ -133,18 +134,21 @@ export class ViewTerminalTool {
           content: [
             {
               type: 'text',
-              text: 'windowId is required. Call `open_terminal` first or pass the terminal id explicitly.',
+          text: 'windowId is required. Call `p1_terminal_session` with `{"action":"open"}` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
           _meta: {
-            toolName: 'view_terminal',
-            action: 'view_terminal',
+            toolName: 'terminal_session',
+            action: 'list',
             reason,
             toolReason: reason,
+            toolId: TERMINAL_SESSION_TOOL_ID,
           },
         };
-        applyTerminalReasonMetadata(missingTerminalResult, reason, 'view_terminal');
+        applyTerminalReasonMetadata(missingTerminalResult, reason, 'list', {
+          toolId: TERMINAL_SESSION_TOOL_ID,
+        });
         return missingTerminalResult;
       }
 
@@ -193,21 +197,24 @@ export class ViewTerminalTool {
 Terminal ID \`${windowId}\` does not exist or has been closed.
 
 **Available terminals:**
-Use \`view_terminal\` with \`{"listSessions": true}\` to list active terminals.`,
+Use \`p1_terminal_session\` with \`{"action":"list"}\` to list active terminals.`,
             },
           ],
           isError: true,
           _meta: {
             error: 'Session not found',
-            toolName: 'view_terminal',
+            toolName: 'terminal_session',
             sessionId: resolvedSessionId,
             windowId,
-            action: 'view_terminal',
+            action: 'list',
             reason,
             toolReason: reason,
+            toolId: TERMINAL_SESSION_TOOL_ID,
           },
         };
-        applyTerminalReasonMetadata(notFoundResult, reason, 'view_terminal');
+        applyTerminalReasonMetadata(notFoundResult, reason, 'list', {
+          toolId: TERMINAL_SESSION_TOOL_ID,
+        });
         return notFoundResult;
       }
 
@@ -241,19 +248,22 @@ Use \`{"listSessions": true}\` to list available terminals.`,
         isError: true,
         _meta: {
           error: error.message,
-          toolName: 'view_terminal',
+          toolName: 'terminal_session',
           sessionId: context?.sessionId,
           windowId:
             typeof args?.windowId === 'string' && args.windowId.trim().length > 0
               ? args.windowId.trim()
               : context?.windowId,
-          action: 'view_terminal',
+          action: 'list',
           reason,
           toolReason: reason,
+          toolId: TERMINAL_SESSION_TOOL_ID,
         },
       };
 
-      applyTerminalReasonMetadata(errorResult, reason, 'view_terminal');
+      applyTerminalReasonMetadata(errorResult, reason, 'list', {
+        toolId: TERMINAL_SESSION_TOOL_ID,
+      });
       return errorResult;
     }
   }
@@ -271,21 +281,24 @@ Use \`{"listSessions": true}\` to list available terminals.`,
 No terminal sessions are currently running.
 
 **To create a session:**
-1. Use \`open_terminal\` to start a headless terminal stream
-2. Use \`terminal_type\` to send commands (include \\n for Enter). For file edits, call \`terminal_file_write\` or \`terminal_file_update\`.
+1. Use \`p1_terminal_session\` with \`{"action":"open"}\` to start a headless terminal stream
+2. Use \`p1_terminal_session\` with \`{"action":"type"}\` to send commands (include \\n for Enter). For file edits, call \`p1_file_write\` or \`p1_file_update\`.
 3. Check back here to view terminal output`,
           },
         ],
         isError: false,
         _meta: {
-          toolName: 'view_terminal',
-          action: 'list_sessions',
+          toolName: 'terminal_session',
+          action: 'list',
           sessionCount: 0,
           reason,
           toolReason: reason,
+          toolId: TERMINAL_SESSION_TOOL_ID,
         },
       };
-      applyTerminalReasonMetadata(emptyResult, reason, 'view_terminal');
+      applyTerminalReasonMetadata(emptyResult, reason, 'list', {
+        toolId: TERMINAL_SESSION_TOOL_ID,
+      });
       return emptyResult;
     }
 
@@ -323,7 +336,7 @@ No terminal sessions are currently running.
 ${sessionList}
 
 **To view terminal output:**
-Use \`view_terminal\` with \`{"windowId": "<terminal-id>"}\` to pull the latest headless stream snapshot.
+Use \`p1_terminal_session\` with \`{"action":"list","windowId":"<terminal-id>"}\` to pull the latest headless stream snapshot.
 
 **Note:**
 - Inactive sessions show their last state before closing.
@@ -334,8 +347,8 @@ Use \`view_terminal\` with \`{"windowId": "<terminal-id>"}\` to pull the latest 
       ],
       isError: false,
       _meta: {
-        toolName: 'view_terminal',
-        action: 'list_sessions',
+        toolName: 'terminal_session',
+        action: 'list',
         sessionCount: sessions.length,
         sessions: sessions.map((s: TerminalSession) => ({
           sessionId: s.sessionId,
@@ -346,9 +359,12 @@ Use \`view_terminal\` with \`{"windowId": "<terminal-id>"}\` to pull the latest 
         })),
         reason,
         toolReason: reason,
+        toolId: TERMINAL_SESSION_TOOL_ID,
       },
     };
-    applyTerminalReasonMetadata(sessionsResult, reason, 'view_terminal');
+    applyTerminalReasonMetadata(sessionsResult, reason, 'list', {
+      toolId: TERMINAL_SESSION_TOOL_ID,
+    });
     return sessionsResult;
   }
 
@@ -374,7 +390,7 @@ The headless stream remains the source of truth. Please recreate the session wit
         ],
         isError: false,
         _meta: {
-          toolName: 'view_terminal',
+          toolName: 'terminal_session',
           sessionId,
           windowId,
           headless: session.headless,
@@ -500,7 +516,7 @@ _Source: persisted backlog_
           ],
           isError: false,
           _meta: {
-            toolName: 'view_terminal',
+            toolName: 'terminal_session',
             sessionId,
             windowId,
             headless: true,
@@ -532,12 +548,12 @@ _Source: persisted backlog_
 
 Session ID \`${sessionId}\` | Terminal ID \`${windowId}\` is active but no commands have been executed yet.
 
-Use \`terminal_type\` to send input (include \\n for Enter), or call \`terminal_file_write\`/\`terminal_file_update\` for file edits. Then re-run \`view_terminal\`.`,
+Use \`p1_terminal_session\` with \`{"action":"type"}\` to send input (include \\n for Enter), or call \`p1_file_write\`/\`p1_file_update\` for file edits. Then re-run \`p1_terminal_session\` with \`{"action":"list"}\`.`,
           },
         ],
         isError: false,
         _meta: {
-          toolName: 'view_terminal',
+          toolName: 'terminal_session',
           sessionId,
           windowId,
           headless: true,
@@ -573,12 +589,12 @@ Session ID \`${sessionId}\` | Terminal ID \`${windowId}\`
 
 No new terminal output has been produced since the last view (${lastView}).
 
-Run another command or wait for more output before calling \`view_terminal\` again.`,
+Run another command or wait for more output before calling \`p1_terminal_session\` with \`{"action":"list"}\` again.`,
           },
         ],
         isError: false,
         _meta: {
-          toolName: 'view_terminal',
+          toolName: 'terminal_session',
           sessionId,
           windowId,
           headless: true,
@@ -682,7 +698,7 @@ Run another command or wait for more output before calling \`view_terminal\` aga
       ],
       isError: false,
       _meta: {
-        toolName: 'view_terminal',
+        toolName: 'terminal_session',
         sessionId,
         windowId,
         headless: true,
@@ -761,20 +777,23 @@ Run another command or wait for more output before calling \`view_terminal\` aga
 
 Terminal \`${terminalIdOrSessionId}\` is not an active OSA terminal session.
 
-Use \`list_open_terminals\` to find available terminals, then attach with the appropriate tool.${availableText}`,
+Use \`p1_terminal_session\` with \`{"action":"list"}\` to find available terminals, then attach with the appropriate tool.${availableText}`,
           },
         ],
         isError: true,
         _meta: {
-          toolName: 'view_terminal',
+          toolName: 'terminal_session',
           windowId: terminalIdOrSessionId,
-          action: 'view_terminal',
+          action: 'list',
           reason,
           toolReason: reason,
+          toolId: TERMINAL_SESSION_TOOL_ID,
           providerType: 'osa',
         },
       };
-      applyTerminalReasonMetadata(result, reason, 'view_terminal');
+      applyTerminalReasonMetadata(result, reason, 'list', {
+        toolId: TERMINAL_SESSION_TOOL_ID,
+      });
       return result;
     }
 
@@ -802,16 +821,19 @@ Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
         ],
         isError: true,
         _meta: {
-          toolName: 'view_terminal',
+          toolName: 'terminal_session',
           sessionId: sessionInfo.sessionId,
           windowId: sessionInfo.windowId,
-          action: 'view_terminal',
+          action: 'list',
           reason,
           toolReason: reason,
+          toolId: TERMINAL_SESSION_TOOL_ID,
           providerType: 'osa',
         },
       };
-      applyTerminalReasonMetadata(errorResult, reason, 'view_terminal');
+      applyTerminalReasonMetadata(errorResult, reason, 'list', {
+        toolId: TERMINAL_SESSION_TOOL_ID,
+      });
       return errorResult;
     }
 
@@ -838,12 +860,12 @@ Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
 ${displayContent || '(terminal is empty)'}
 \`\`\`
 
-**Note:** This is a live external terminal. Use \`terminal_type\` to send keystrokes.`,
+**Note:** This is a live external terminal. Use \`p1_terminal_session\` with \`{"action":"type"}\` to send keystrokes.`,
         },
       ],
       isError: false,
       _meta: {
-        toolName: 'view_terminal',
+        toolName: 'terminal_session',
         sessionId: sessionInfo.sessionId,
         windowId: sessionInfo.windowId,
         terminalApp: sessionInfo.terminalApp,
@@ -851,13 +873,16 @@ ${displayContent || '(terminal is empty)'}
         lineCount,
         truncated: isTruncated,
         contentSize: content.length,
-        action: 'view_terminal',
+        action: 'list',
         reason,
         toolReason: reason,
+        toolId: TERMINAL_SESSION_TOOL_ID,
         providerType: 'osa',
       },
     };
-    applyTerminalReasonMetadata(successResult, reason, 'view_terminal');
+    applyTerminalReasonMetadata(successResult, reason, 'list', {
+      toolId: TERMINAL_SESSION_TOOL_ID,
+    });
     return successResult;
   }
 
@@ -868,9 +893,12 @@ ${displayContent || '(terminal is empty)'}
     sessionAgentId: string | undefined,
     reason: string,
     context?: ToolExecutionContext,
-    action = 'view_terminal'
+    action = 'list'
   ): Promise<CallToolResult> {
-    applyTerminalReasonMetadata(baseResult, reason, action);
+    applyTerminalReasonMetadata(baseResult, reason, action, {
+      toolId: TERMINAL_SESSION_TOOL_ID,
+      windowId,
+    });
 
     const augmentedResult = augmentResultWithTerminalHistory(
       baseResult,

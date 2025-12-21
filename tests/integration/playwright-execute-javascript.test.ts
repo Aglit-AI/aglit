@@ -41,11 +41,7 @@ const SANDBOXED_BROWSER_PROFILE = {
   },
 };
 
-const BROWSER_TOOL_IDS = [
-  'p1_browser_navigate',
-  'p1_browser_execute_javascript',
-  'p1_browser_list_browsers',
-] as const;
+const BROWSER_TOOL_IDS = ['p1_browser_session', 'p1_browser_action'] as const;
 
 interface ToolResult {
   success: boolean;
@@ -292,7 +288,8 @@ describe('Playwright JavaScript Execution', () => {
 
     // Navigate to test page to establish Playwright session
     console.log('🌐 Navigating to test page (this creates a Playwright session)...');
-    const navResult = await executeToolAPI('p1_browser_navigate', {
+    const navResult = await executeToolAPI('p1_browser_session', {
+      operation: 'navigate',
       url: 'https://example.com',
       x_aglit_ai_tool_reason: 'Navigate to test page for Playwright JS execution',
     });
@@ -345,8 +342,9 @@ describe('Playwright JavaScript Execution', () => {
       requireServerAndSession();
 
       const result = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'return 2 + 2',
           x_aglit_ai_tool_reason: 'Test simple arithmetic in Playwright',
@@ -367,8 +365,9 @@ describe('Playwright JavaScript Execution', () => {
       requireServerAndSession();
 
       const result = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'return document.querySelector("h1")?.textContent',
           x_aglit_ai_tool_reason: 'Test DOM query in Playwright',
@@ -390,8 +389,9 @@ describe('Playwright JavaScript Execution', () => {
       requireServerAndSession();
 
       const result = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: `
             return {
@@ -418,8 +418,9 @@ describe('Playwright JavaScript Execution', () => {
       requireServerAndSession();
 
       const result = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: `
             return await new Promise(resolve => {
@@ -442,8 +443,9 @@ describe('Playwright JavaScript Execution', () => {
       requireServerAndSession();
 
       const result = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'throw new Error("Intentional test error from Playwright")',
           x_aglit_ai_tool_reason: 'Test error handling in Playwright',
@@ -465,8 +467,9 @@ describe('Playwright JavaScript Execution', () => {
       requireServerAndSession();
 
       const undefinedResult = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'return undefined',
           x_aglit_ai_tool_reason: 'Test undefined return in Playwright',
@@ -476,8 +479,9 @@ describe('Playwright JavaScript Execution', () => {
       expect(undefinedResult.success).toBe(true);
 
       const nullResult = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'return null',
           x_aglit_ai_tool_reason: 'Test null return in Playwright',
@@ -491,8 +495,9 @@ describe('Playwright JavaScript Execution', () => {
       requireServerAndSession();
 
       const result = await executeToolAPI(
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: `
             const links = Array.from(document.querySelectorAll('a'));
@@ -528,8 +533,9 @@ describe('Playwright JavaScript Execution', () => {
       requireServerAndSession();
 
       const result = await executeToolAPI(
-        'p1_browser_list_browsers',
+        'p1_browser_session',
         {
+          operation: 'list',
           x_aglit_ai_tool_reason: 'Verify Playwright session exists',
         },
         sessionId

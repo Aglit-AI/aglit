@@ -1,5 +1,5 @@
 /**
- * Integration test for p1_browser_download_file + p1_browser_check_download_progress.
+ * Integration test for p1_browser_action download_file + check_download_progress.
  *
  * Prerequisites:
  *   - Desktop dev server running locally (pnpm run dev)
@@ -34,18 +34,15 @@ describe('Browser download file E2E', () => {
 
       const agent = await harness.createTestAgent({
         name: `Test Browser Download (${Date.now()})`,
-        toolIds: [
-          'p1_browser_navigate',
-          'p1_browser_download_file',
-          'p1_browser_check_download_progress',
-        ],
+        toolIds: ['p1_browser_session', 'p1_browser_action'],
       });
 
       const sessionId = `download-e2e-${Date.now()}`;
 
       const navigate = await harness.executeTool(
-        'p1_browser_navigate',
+        'p1_browser_session',
         {
+          operation: 'navigate',
           url: 'https://example.com',
           browserType: 'chrome',
           reason: 'Create a browser window for download test',
@@ -67,8 +64,9 @@ describe('Browser download file E2E', () => {
         'https://upload.wikimedia.org/wikipedia/commons/1/15/Cat_August_2010-4.jpg';
 
       const download = await harness.executeTool(
-        'p1_browser_download_file',
+        'p1_browser_action',
         {
+          operation: 'download_file',
           windowId,
           url,
           file_name: `cat-e2e-${Date.now()}.jpg`,
@@ -96,8 +94,8 @@ describe('Browser download file E2E', () => {
 
       while (Date.now() - start < timeoutMs) {
         const progress = await harness.executeTool(
-          'p1_browser_check_download_progress',
-          { streamId },
+          'p1_browser_action',
+          { operation: 'check_download_progress', streamId },
           agent.id,
           { sessionId, timeout: 30000 }
         );
@@ -130,4 +128,3 @@ describe('Browser download file E2E', () => {
     120000
   );
 });
-

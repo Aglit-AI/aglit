@@ -4,9 +4,8 @@ import { memo } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
-  FileCheck,
-  Cpu,
   Download,
+  FileCheck,
   FileText,
   Layers,
   List,
@@ -26,7 +25,7 @@ interface CapturedFrame {
   streamId?: string;
 }
 
-// p1_browser_navigate_with_network_logs
+// p1_browser_session (operation=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsResponse = memo(
   ({ args, isError, _meta }: ToolResponseProps) => {
     const url = (_meta?.url as string) || args.url || '';
@@ -58,7 +57,7 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
 );
 BrowserNavigateWithNetworkLogsResponse.displayName = 'BrowserNavigateWithNetworkLogsResponse';
 
-// p1_browser_execute_javascript
+// p1_browser_action (operation=execute_javascript)
 export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{ stdout?: string; stderr?: string; result?: unknown }>(
     _meta?.result,
@@ -87,7 +86,7 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
 });
 BrowserExecuteJavascriptResponse.displayName = 'BrowserExecuteJavascriptResponse';
 
-// p1_browser_list_tabs
+// p1_browser_action (operation=list_tabs)
 export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
     tabs?: Array<{ title?: string; url?: string; active?: boolean }>;
@@ -121,7 +120,7 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
 });
 BrowserListTabsResponse.displayName = 'BrowserListTabsResponse';
 
-// p1_browser_select_file
+// p1_browser_action (operation=select_file)
 export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const filePath = (args.filePath || args.fileName) as string | undefined;
   const fileName = (_meta?.fileName as string) || (args.fileName as string) || undefined;
@@ -132,9 +131,7 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <FileCheck size={16} />}
-        <span className="font-medium">
-          {isError ? 'Upload Failed' : 'File Uploaded to Input'}
-        </span>
+        <span className="font-medium">{isError ? 'Upload Failed' : 'File Uploaded to Input'}</span>
       </div>
       {summary && <div className="text-xs text-slate-400 break-all">{summary}</div>}
       {fileType && <div className="text-xs text-slate-500">{fileType}</div>}
@@ -149,10 +146,10 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
 });
 BrowserSelectFileResponse.displayName = 'BrowserSelectFileResponse';
 
-// p1_browser_open_tab - reuse BrowserNavigateResponse
+// p1_browser_action (operation=open_tab) - reuse BrowserNavigateResponse
 export { BrowserNavigateResponse as BrowserOpenTabResponse } from './BrowserNavigateResponse';
 
-// p1_browser_close_tab
+// p1_browser_action (operation=close_tab)
 export const BrowserCloseTabResponse = memo(({ args, isError }: ToolResponseProps) => {
   const tabIndex = args.tabIndex as number | undefined;
   return (
@@ -168,7 +165,7 @@ export const BrowserCloseTabResponse = memo(({ args, isError }: ToolResponseProp
 });
 BrowserCloseTabResponse.displayName = 'BrowserCloseTabResponse';
 
-// p1_browser_switch_tab
+// p1_browser_action (operation=switch_tab)
 export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const tabIndex = args.tabIndex as number | undefined;
   const title = _meta?.title as string | undefined;
@@ -186,7 +183,7 @@ export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResp
 });
 BrowserSwitchTabResponse.displayName = 'BrowserSwitchTabResponse';
 
-// p1_browser_list_browsers
+// p1_browser_session (operation=list)
 export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{ browsers?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.browsers) ? result.browsers.length : 0;
@@ -203,7 +200,7 @@ export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolRespons
 });
 BrowserListBrowsersResponse.displayName = 'BrowserListBrowsersResponse';
 
-// p1_browser_view_logs
+// p1_browser_action (operation=view_logs)
 export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{ logs?: Array<{ level?: string; text?: string }> }>(
     _meta?.result,
@@ -235,46 +232,7 @@ export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponsePro
 });
 BrowserViewLogsResponse.displayName = 'BrowserViewLogsResponse';
 
-// p1_browser_open_electron
-export const BrowserOpenElectronResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const windowId = _meta?.windowId as string | undefined;
-  return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-purple-300'}`}>
-        {isError ? <XCircle size={16} /> : <Cpu size={16} />}
-        <span className="font-medium">Electron App {isError ? 'Failed' : 'Opened'}</span>
-      </div>
-      {windowId && (
-        <div className="text-xs text-slate-500">
-          Window: <code className="text-amber-300">{windowId}</code>
-        </div>
-      )}
-    </div>
-  );
-});
-BrowserOpenElectronResponse.displayName = 'BrowserOpenElectronResponse';
-
-// p1_browser_electron_logs
-export const BrowserElectronLogsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const result = extractTypedOutput<{ logs?: string[] }>(_meta?.result, _meta);
-  const logs = result?.logs || [];
-  return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-purple-300'}`}>
-        {isError ? <XCircle size={16} /> : <FileText size={16} />}
-        <span className="font-medium">Electron Logs ({logs.length})</span>
-      </div>
-      {logs.length > 0 && (
-        <pre className="px-3 py-2 rounded bg-slate-900 border border-slate-700/60 text-xs text-slate-300 font-mono overflow-x-auto max-h-[150px]">
-          {logs.slice(0, 20).join('\n')}
-        </pre>
-      )}
-    </div>
-  );
-});
-BrowserElectronLogsResponse.displayName = 'BrowserElectronLogsResponse';
-
-// p1_browser_download_file
+// p1_browser_action (operation=download_file)
 export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const fileName = _meta?.fileName as string | undefined;
   const filePath = _meta?.filePath as string | undefined;
@@ -291,7 +249,7 @@ export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolRespons
 });
 BrowserDownloadFileResponse.displayName = 'BrowserDownloadFileResponse';
 
-// p1_browser_check_download_progress
+// p1_browser_action (operation=check_download_progress)
 export const BrowserCheckDownloadProgressResponse = memo(
   ({ isError, _meta }: ToolResponseProps) => {
     const status = _meta?.status as string | undefined;

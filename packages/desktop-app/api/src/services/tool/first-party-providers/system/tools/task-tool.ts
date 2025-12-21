@@ -1,0 +1,355 @@
+/**
+ * Unified Task Tool - Consolidated automation task management
+ * Combines: create_or_update_task, delete_task, list_tasks, view_task
+ *
+ * Actions:
+ * - create: Create a new automation task
+ * - update: Update an existing automation task
+ * - delete: Delete an automation task
+ * - clone: Clone an automation task
+ * - list: List all automation tasks
+ * - get: Get a single automation task
+ */
+
+import {
+  CallToolResult,
+  CreateTaskRequest,
+  Task,
+  TaskStatus,
+  UpdateTaskRequest,
+} from '@aglit-ai/types';
+
+import { TaskService } from '../../../../task/task-service';
+import { BaseTool } from '../../base-tool';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+
+type TaskAction = 'create' | 'update' | 'delete' | 'clone' | 'list' | 'get';
+
+/**
+ * Deep merge utility that:
+ * - Merges objects recursively
+ * - Uses null to explicitly remove/unset fields
+ * - Overrides only the deepest level (leaf values)
+ * - Arrays are replaced, not merged
+ */
+function deepMergeWithNull<T extends Record<string, any>>(
+  base: T,
+  updates: Record<string, any>
+): T {
+  const result = { ...base };
+
+  for (const [key, value] of Object.entries(updates)) {
+    if (value === null) {
+      delete (result as any)[key];
+    } else if (
+      value !== undefined &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      value !== null &&
+      typeof (result as any)[key] === 'object' &&
+      !Array.isArray((result as any)[key]) &&
+      (result as any)[key] !== null
+    ) {
+      (result as any)[key] = deepMergeWithNull((result as any)[key], value);
+    } else if (value !== undefined) {
+      (result as any)[key] = value;
+    }
+  }
+
+  return result;
+}
+
+export class TaskTool extends BaseTool {
+  constructor(private readonly taskService: TaskService) {
+    super();
+  }
+
+  get id(): string {
+    return 'p1_system_task';
+  }
+
+  get displayName(): string {
+    return 'Task';
+  }
+
+  get description(): string {
+    return 'Unified automation task management. Actions: create, update, delete, clone, list, get.';
+  }
+
+  get shortDescription(): string {
+    return 'Manage automation tasks (CRUD)';
+  }
+
+  get categories(): string[] {
+    return ['System'];
+  }
+
+  get autoExecute(): string[] {
+    return ['get', 'list'];
+  }
+
+  async execute(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const { action } = args;
+
+    if (!action) {
+      return this.createErrorResult(
+        'action is required. Valid actions: create, update, delete, clone, list, get'
+      );
+    }
+
+    try {
+      switch (action as TaskAction) {
+        case 'create':
+          return await this.createTask(args);
+        case 'update':
+          return await this.updateTask(args);
+        case 'delete':
+          return await this.deleteTask(args);
+        case 'clone':
+          return await this.cloneTask(args);
+        case 'list':
+          return await this.listTasks(args);
+        case 'get':
+          return await this.getTask(args);
+        default:
+          return this.createErrorResult(
+            `Invalid action: ${action}. Valid actions: create, update, delete, clone, list, get`
+          );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to execute task ${action}: ${message}`);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // CREATE
+  // ─────────────────────────────────────────────────────────────
+
+  private async createTask(args: Record<string, any>): Promise<CallToolResult> {
+    const { name, description, categories, status, trigger, sequence } = args;
+
+    if (!name) {
+      return this.createErrorResult('name is required for creating a new task.');
+    }
+
+    const payload: CreateTaskRequest = {
+      name: String(name),
+      description: description ? String(description) : undefined,
+      categories: Array.isArray(categories) ? categories.map(String) : undefined,
+      status: status as TaskStatus | undefined,
+      trigger,
+      sequence,
+    };
+
+    const task = await this.taskService.createTask(payload);
+    return this.createSuccessResult(
+      { success: true, operation: 'created', task },
+      `Task created (${task.status}): ${task.name} [${task.id}]`
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // UPDATE
+  // ─────────────────────────────────────────────────────────────
+
+  private async updateTask(args: Record<string, any>): Promise<CallToolResult> {
+    const { taskId, ...updates } = args;
+
+    if (!taskId) {
+      return this.createErrorResult('taskId is required for update action');
+    }
+
+    const existingTask = await this.taskService.getTask(taskId);
+    if (!existingTask) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
+    }
+
+    // Filter out action from updates
+    const { action: _, ...cleanUpdates } = updates;
+
+    const updateRequest: UpdateTaskRequest = {};
+    if (cleanUpdates.name !== undefined) updateRequest.name = String(cleanUpdates.name);
+    if (cleanUpdates.description !== undefined)
+      updateRequest.description = String(cleanUpdates.description);
+    if (Array.isArray(cleanUpdates.categories))
+      updateRequest.categories = cleanUpdates.categories.map(String);
+    if (cleanUpdates.status !== undefined)
+      updateRequest.status = cleanUpdates.status as TaskStatus;
+    if (cleanUpdates.trigger !== undefined) updateRequest.trigger = cleanUpdates.trigger;
+    if (cleanUpdates.sequence !== undefined) updateRequest.sequence = cleanUpdates.sequence;
+    if (cleanUpdates.nextRunAt !== undefined) {
+      updateRequest.nextRunAt =
+        cleanUpdates.nextRunAt === null ? null : String(cleanUpdates.nextRunAt);
+    }
+
+    if (Object.keys(updateRequest).length === 0) {
+      return this.createErrorResult('Provide at least one field to update.');
+    }
+
+    const task = await this.taskService.updateTask(taskId, updateRequest);
+    return this.createSuccessResult(
+      { success: true, operation: 'updated', task },
+      `Task updated (${task.status}): ${task.name} [${task.id}]`
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // DELETE
+  // ─────────────────────────────────────────────────────────────
+
+  private async deleteTask(args: Record<string, any>): Promise<CallToolResult> {
+    const { taskId } = args;
+
+    if (!taskId) {
+      return this.createErrorResult('taskId is required for delete action');
+    }
+
+    const task = await this.taskService.getTask(taskId);
+    if (!task) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
+    }
+
+    await this.taskService.deleteTask(taskId);
+    return this.createSuccessResult(
+      { success: true, operation: 'deleted', taskId },
+      `Task deleted: ${task.name || taskId}`
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // CLONE
+  // ─────────────────────────────────────────────────────────────
+
+  private async cloneTask(args: Record<string, any>): Promise<CallToolResult> {
+    const { cloneFrom, ...overrides } = args;
+
+    if (!cloneFrom) {
+      return this.createErrorResult('cloneFrom is required for clone action');
+    }
+
+    const sourceTask = await this.taskService.getTask(cloneFrom);
+    if (!sourceTask) {
+      return this.createErrorResult(`Source task not found: ${cloneFrom}`);
+    }
+
+    // Filter out action from overrides
+    const { action: _, ...cleanOverrides } = overrides;
+
+    const mergedConfig = deepMergeWithNull(
+      {
+        name: sourceTask.name,
+        description: sourceTask.description,
+        categories: sourceTask.categories,
+        status: sourceTask.status,
+        trigger: sourceTask.trigger,
+        sequence: sourceTask.sequence,
+      },
+      {
+        ...cleanOverrides,
+        name: cleanOverrides.name ?? `${sourceTask.name} (Copy)`,
+      }
+    );
+
+    const payload: CreateTaskRequest = {
+      name: String(mergedConfig.name),
+      description: mergedConfig.description ? String(mergedConfig.description) : undefined,
+      categories: Array.isArray(mergedConfig.categories)
+        ? mergedConfig.categories.map(String)
+        : undefined,
+      status: (cleanOverrides.status ?? sourceTask.status) as TaskStatus | undefined,
+      trigger: mergedConfig.trigger,
+      sequence: mergedConfig.sequence,
+    };
+
+    const task = await this.taskService.createTask(payload);
+    return this.createSuccessResult(
+      { success: true, operation: 'cloned', task, clonedFrom: cloneFrom },
+      `Task cloned (${task.status}): ${task.name} [${task.id}]\nCloned from: ${sourceTask.name} [${cloneFrom}]`
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // LIST
+  // ─────────────────────────────────────────────────────────────
+
+  private async listTasks(args: Record<string, any>): Promise<CallToolResult> {
+    const statusFilter = args.status as TaskStatus | undefined;
+    const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
+
+    const tasks = await this.taskService.listTasks();
+    const filtered = tasks.filter(task => {
+      const matchesStatus = statusFilter ? task.status === statusFilter : true;
+      if (!matchesStatus) return false;
+      if (!search) return true;
+      return (
+        (task.name || '').toLowerCase().includes(search) ||
+        (task.description || '').toLowerCase().includes(search)
+      );
+    });
+
+    return this.createSuccessResult(
+      { success: true, tasks: filtered },
+      this.formatListSummary(filtered)
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // GET
+  // ─────────────────────────────────────────────────────────────
+
+  private async getTask(args: Record<string, any>): Promise<CallToolResult> {
+    const { taskId } = args;
+
+    if (!taskId) {
+      return this.createErrorResult('taskId is required for get action');
+    }
+
+    const task = await this.taskService.getTask(taskId);
+    if (!task) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
+    }
+
+    return this.createSuccessResult({ success: true, task }, this.formatTaskSummary(task));
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // HELPERS
+  // ─────────────────────────────────────────────────────────────
+
+  private formatListSummary(tasks: Task[]): string {
+    if (tasks.length === 0) {
+      return 'No tasks matched the requested filters.';
+    }
+
+    const lines = tasks.map(task => {
+      const trigger = task.trigger as Record<string, any>;
+      const schedule = trigger?.timeOfDay
+        ? `${trigger.frequency || 'once'} @ ${trigger.timeOfDay}`
+        : trigger?.frequency || 'custom trigger';
+      return `- ${task.name || 'Untitled task'} (${task.status}) - ${schedule} [${task.id}]`;
+    });
+
+    return ['Tasks found:', ...lines].join('\n');
+  }
+
+  private formatTaskSummary(task: Task): string {
+    const trigger = task.trigger as Record<string, any>;
+    const schedule = trigger?.timeOfDay
+      ? `${trigger.frequency || 'once'} @ ${trigger.timeOfDay} ${trigger.timezone || 'UTC'}`
+      : trigger?.frequency || 'custom trigger';
+
+    return [
+      `Task: ${task.name || task.id} (${task.status})`,
+      task.description ? `Description: ${task.description}` : undefined,
+      `Schedule: ${schedule}`,
+      `Next run: ${task.nextRunAt || 'unscheduled'}`,
+      `Categories: ${(task.categories || []).join(', ') || 'none'}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+}

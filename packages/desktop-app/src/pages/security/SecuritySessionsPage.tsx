@@ -8,7 +8,6 @@ import {
   RemoteTwoFactorChallenge,
 } from '@aglit-ai/types';
 import {
-  BookOpen,
   Key,
   Laptop,
   MapPin,
@@ -21,6 +20,7 @@ import {
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
+import { DocsButton } from '../../components/DocsButton';
 import { DocsExamples } from '../../components/docs/DocsExamples';
 import {
   ActionConfig,
@@ -665,14 +665,7 @@ export function SecuritySessionsPage() {
           noResultsTitle="No sessions match your search"
           noResultsDescription="Try a different device name or email address."
           titleAction={
-            <button
-              type="button"
-              onClick={handleOpenSessionDocs}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-2 py-1 text-xs font-medium text-slate-400 transition hover:text-slate-200 hover:bg-slate-800 hover:border-slate-500/60"
-              title="Documentation"
-            >
-              <BookOpen size={12} /> Docs
-            </button>
+            <DocsButton onClick={handleOpenSessionDocs} />
           }
           headerActions={
             <button

@@ -879,7 +879,10 @@ type ErrorPageContent = {
   actions?: ErrorPageAction[];
 };
 
-const buildErrorHtml = (content: ErrorPageContent, appBaseUrl: string = 'https://app.aglit.ai'): string => {
+const buildErrorHtml = (
+  content: ErrorPageContent,
+  appBaseUrl: string = 'https://app.aglit.ai'
+): string => {
   const actions = (content.actions ?? [])
     .map(action => {
       const attrs = [
@@ -1907,7 +1910,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
   const agentId = agentIdFromQuery || agentIdFromCookie;
   const env = getRemoteEnv(c);
-  const appBaseUrl = getAppBaseUrl(env);
   const requestOrigin = c.req.header('Origin');
 
   if (scopeInfo?.prefix) {

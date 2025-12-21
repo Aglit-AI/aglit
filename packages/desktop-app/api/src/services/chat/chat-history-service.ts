@@ -10,6 +10,7 @@ import {
   SessionMessageAttachment,
   SessionMetadata,
   SessionPausedAction,
+  SessionSecuritySnapshot,
   ToolExecutionRecord,
   normalizeProviderInput,
   sanitizeBugReports,
@@ -81,7 +82,10 @@ type ExtractedLLMInfo = {
   profiles?: {
     browserProfileId?: string;
     terminalProfileId?: string;
+    desktopAppProfileId?: string;
   };
+  toolIds?: string[];
+  securitySnapshot?: SessionSecuritySnapshot;
   channel?: 'task';
   contextText?: string | null;
   autoApproveTools?: boolean;
@@ -441,6 +445,8 @@ export class ChatHistoryService {
       agentVersion,
       profiles,
       title: titleOverride,
+      toolIds,
+      securitySnapshot,
       autoApproveTools,
     } = extractedInfo;
 
@@ -587,6 +593,8 @@ ${toolsList}
       ...(agentVersion ? { agentVersion } : {}),
       hasPendingApproval,
       ...(profiles ? { profiles } : {}),
+      ...(toolIds ? { toolIds } : {}),
+      ...(securitySnapshot ? { securitySnapshot } : {}),
       ...(channel ? { channel } : {}),
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
     };
@@ -1233,6 +1241,13 @@ ${toolsList}
   private async extractLLMInfo(sessionPath: string): Promise<ExtractedLLMInfo> {
     const sessionConfig = readSessionConfig(sessionPath);
     const configProfiles = sessionConfig?.profiles;
+    const configToolIds = Array.isArray(sessionConfig?.toolIds)
+      ? (sessionConfig?.toolIds as string[]).filter(id => typeof id === 'string' && id.trim())
+      : undefined;
+    const configSecuritySnapshot =
+      sessionConfig?.securitySnapshot && typeof sessionConfig.securitySnapshot === 'object'
+        ? (sessionConfig.securitySnapshot as SessionSecuritySnapshot)
+        : undefined;
     const contextText =
       typeof sessionConfig?.context === 'string' && sessionConfig.context.trim().length > 0
         ? sessionConfig.context.trim()
@@ -1282,6 +1297,8 @@ ${toolsList}
           ...(agentVersion ? { agentVersion } : {}),
           ...(configTitle ? { title: configTitle } : {}),
           ...(configProfiles ? { profiles: configProfiles } : {}),
+          ...(configToolIds ? { toolIds: configToolIds } : {}),
+          ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
           ...(contextText ? { contextText } : {}),
           ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
           ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -1315,6 +1332,8 @@ ${toolsList}
                 },
                 ...(configTitle ? { title: configTitle } : {}),
                 ...(configProfiles ? { profiles: configProfiles } : {}),
+                ...(configToolIds ? { toolIds: configToolIds } : {}),
+                ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
                 ...(contextText ? { contextText } : {}),
                 ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
                 ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -1337,6 +1356,8 @@ ${toolsList}
         ...(visionModel ? { visionModel } : {}),
       },
       ...(configProfiles ? { profiles: configProfiles } : {}),
+      ...(configToolIds ? { toolIds: configToolIds } : {}),
+      ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
     };
   }
@@ -1705,6 +1726,7 @@ ${toolsList}
 export interface SessionConfigProfiles {
   browserProfileId?: string;
   terminalProfileId?: string;
+  desktopAppProfileId?: string;
 }
 
 export interface SessionConfigPayload {
@@ -1715,6 +1737,8 @@ export interface SessionConfigPayload {
   prewarmed?: boolean;
   title?: string | null;
   profiles?: SessionConfigProfiles;
+  toolIds?: string[];
+  securitySnapshot?: SessionSecuritySnapshot;
   context?: string | null;
   /** Agent mode: auto-approve tools without user confirmation */
   autoApproveTools?: boolean;
@@ -1731,8 +1755,8 @@ export async function updateSessionProfiles(
     return;
   }
 
-  const { browserProfileId, terminalProfileId } = updates;
-  if (!browserProfileId && !terminalProfileId) {
+  const { browserProfileId, terminalProfileId, desktopAppProfileId } = updates;
+  if (!browserProfileId && !terminalProfileId && !desktopAppProfileId) {
     return;
   }
 
@@ -1761,6 +1785,10 @@ export async function updateSessionProfiles(
     }
     if (terminalProfileId && nextProfiles.terminalProfileId !== terminalProfileId) {
       nextProfiles.terminalProfileId = terminalProfileId;
+      changed = true;
+    }
+    if (desktopAppProfileId && nextProfiles.desktopAppProfileId !== desktopAppProfileId) {
+      nextProfiles.desktopAppProfileId = desktopAppProfileId;
       changed = true;
     }
 

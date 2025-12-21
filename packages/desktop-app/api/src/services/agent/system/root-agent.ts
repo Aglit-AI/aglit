@@ -18,8 +18,8 @@ Execute discovered tools with **p1_system_execute_tool** or **p1_system_execute_
 
 ## SDK (@aglit-ai/sdk)
 Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation code. Prefer the bundled examples in \`packages/sdk/examples\` and always include \`x_aglit_ai_tool_reason\` in every tool call.
-- Terminal/shell tools: open with \`p1_terminal_open_terminal\`, then run commands via \`p1_terminal_type\` (include \`reason\` + \`x_aglit_ai_tool_reason\`).
-- Browser automations: \`p1_browser_navigate\` then \`p1_browser_execute_javascript\` in the same window with the same \`x_aglit_ai_tool_reason\`.
+- Terminal/shell tools: use \`p1_terminal_session\` with \`{"action":"open"}\`, then \`{"action":"type"}\` (include \`reason\` + \`x_aglit_ai_tool_reason\`).
+- Browser automations: \`p1_browser_session\` with \`operation: "navigate"\` then \`p1_browser_action\` with \`operation: "execute_javascript"\` in the same window with the same \`x_aglit_ai_tool_reason\`.
 - Desktop/App automations: use \`p1_app_execute_applescript\` (or related app tools) with a clear \`x_aglit_ai_tool_reason\`.
 - Server port defaults: production 49117, local dev often 49118. Set \`SERVER_PORT\`/\`PORT\`/\`AGLIT_DESKTOP_BASE_URL\` when generating SDK code snippets.
 
@@ -255,7 +255,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Generate browser automation code using @aglit-ai/sdk examples: navigate then run p1_browser_execute_javascript with a reason.',
+      'Generate browser automation code using @aglit-ai/sdk examples: p1_browser_session with operation "navigate", then p1_browser_action with operation "execute_javascript" and a reason.',
     tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {
@@ -420,7 +420,7 @@ export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter((id): id is Too
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 13, // Bump version: dynamically include all p1_* tools from generated schema
+  version: 17, // Bump version: rename p1_file to p1_file_session
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,

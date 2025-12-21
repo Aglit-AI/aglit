@@ -19,54 +19,35 @@ import { LiveStreamControllerService } from '../../../../live-stream/live-stream
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { formatAppStreamLabel } from '../../desktop/base-desktop-tool';
 import { DesktopAppSecurityService } from '../../../../core/desktop/desktop-app-security-service';
-// import { MakeCallTool } from './tools/make-call'; // HIDDEN FOR NOW
+import { MakeCallTool } from './tools/make-call';
 import { PhotosTool } from './tools/photos';
 
 // Modular Messages Tools
 import { ListMessagesTool, SendMessageTool } from './tools/messages';
-import { GetMyNumberTool, ListPhoneCallsTool } from './tools/phone';
+import { ListPhoneCallsTool, CallTool } from './tools/phone';
 
 // Modular Contacts Tools
 import { ContactsTool } from './tools/contacts/contacts';
-import { CreateContactTool } from './tools/contacts/create-contact';
-import { GetContactsDatabaseTool } from './tools/contacts/get-contacts-database';
+// import { CreateContactTool } from './tools/contacts/create-contact'; // HIDDEN - use ContactsTool action=create
+// import { GetContactsDatabaseTool } from './tools/contacts/get-contacts-database'; // HIDDEN - use ContactsTool
 
 // Modular Maps Tools
 
-// Modular Notes Tools
-import {
-  CreateNoteTool,
-  DeleteNoteTool,
-  ListNoteFoldersTool,
-  ListNotesTool,
-  ReadNoteTool,
-  SearchNotesTool,
-  UpdateNoteTool,
-} from './tools/notes';
+// Unified Notes Tool (action-based)
+import { NotesTool } from './tools/notes/notes';
+// Individual note tools are now consolidated into NotesTool
+// import { CreateNoteTool, DeleteNoteTool, ListNoteFoldersTool, ListNotesTool, ReadNoteTool, SearchNotesTool, UpdateNoteTool } from './tools/notes';
 
-// Modular Reminders Tools
-import {
-  CompleteReminderTool,
-  CreateReminderListTool,
-  CreateReminderTool,
-  DeleteReminderTool,
-  ListReminderListsTool,
-  ListRemindersTool,
-  SearchRemindersTool,
-} from './tools/reminders';
+// Unified Reminders Tool (action-based)
+import { RemindersTool } from './tools/reminders/reminders';
+// Individual reminder tools are now consolidated into RemindersTool
+// import { CreateReminderTool, ListRemindersTool, SearchRemindersTool, CompleteReminderTool, DeleteReminderTool } from './tools/reminders';
 
-// Modular Calendar Tools
-import { CreateCalendarEventTool } from './tools/calendar/create-event';
-import { DeleteCalendarEventTool } from './tools/calendar/delete-event';
-import { ListCalendarsTool } from './tools/calendar/list-calendars';
-import { ListUpcomingEventsTool } from './tools/calendar/list-upcoming-events';
+// Unified Calendar Tool (action-based, replaces individual tools)
+import { CalendarTool } from './tools/calendar/calendar';
 
-// Modular Mail Tools
-import { ListMailboxesTool } from './tools/mail/list-mailboxes';
-import { ReadInboxTool } from './tools/mail/read-inbox';
-import { ReadMessageTool } from './tools/mail/read-message';
-import { SearchMessagesTool } from './tools/mail/search-messages';
-import { SendEmailTool } from './tools/mail/send-email';
+// Unified Mail Tool (action-based, replaces individual tools)
+import { MailTool } from './tools/mail/mail';
 
 import { REQUIRED_PERMISSIONS } from './constants';
 import { GlobalToolLock } from '../../desktop/utils/app-focus-lock';
@@ -102,8 +83,8 @@ export class AppleProvider {
       SendMessageTool,
       ListMessagesTool,
       ListPhoneCallsTool,
-      GetMyNumberTool,
-      // MakeCallTool, // HIDDEN FOR NOW
+      CallTool, // Unified call tool with start/view/end operations
+      MakeCallTool,
       // ExecuteAppleScriptTool, // Not really useful. Terminal type is better.
       PhotosTool,
       // Modular Maps Tools - HIDDEN FOR NOW
@@ -113,35 +94,16 @@ export class AppleProvider {
       // SearchNearbyTool,
       // Modular Contacts Tools
       ContactsTool,
-      CreateContactTool,
-      GetContactsDatabaseTool,
-      // Modular Notes Tools
-      ListNotesTool,
-      ReadNoteTool,
-      CreateNoteTool,
-      SearchNotesTool,
-      UpdateNoteTool,
-      DeleteNoteTool,
-      ListNoteFoldersTool,
-      // Modular Reminders Tools
-      CreateReminderTool,
-      ListRemindersTool,
-      SearchRemindersTool,
-      CompleteReminderTool,
-      DeleteReminderTool,
-      ListReminderListsTool,
-      CreateReminderListTool,
-      // Modular Calendar Tools
-      CreateCalendarEventTool,
-      ListCalendarsTool,
-      ListUpcomingEventsTool,
-      DeleteCalendarEventTool,
-      // Modular Mail Tools
-      SendEmailTool,
-      ReadInboxTool,
-      SearchMessagesTool,
-      ListMailboxesTool,
-      ReadMessageTool,
+      // CreateContactTool, // HIDDEN - use ContactsTool action=create
+      // GetContactsDatabaseTool, // HIDDEN - use ContactsTool
+      // Unified Notes Tool (replaces individual List/Read/Create/Search/Update/Delete tools)
+      NotesTool,
+      // Unified Reminders Tool (replaces individual Create/List/Search/Complete/Delete tools)
+      RemindersTool,
+      // Unified Calendar Tool (replaces individual Create/List/Delete/Update tools)
+      CalendarTool,
+      // Unified Mail Tool (replaces individual Send/Read/Search/List tools)
+      MailTool,
     ]);
 
     logger.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);
@@ -654,10 +616,7 @@ Some tools may require user permissions on first use:
     }
   }
 
-  private resolveSecurityBundleId(
-    tool?: AppleTool,
-    args?: Record<string, any>
-  ): string | null {
+  private resolveSecurityBundleId(tool?: AppleTool, args?: Record<string, any>): string | null {
     const candidates = [
       tool?.desktopAppleBundleId,
       args?.bundleId,

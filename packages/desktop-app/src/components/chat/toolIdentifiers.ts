@@ -2,13 +2,7 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 
 import { resolveToolId } from './tool-previews/helpers';
 
-const VISUAL_DESKTOP_TOOL_IDS = new Set<string>([
-  'p1_desktop_click',
-  'p1_desktop_scroll',
-  'p1_desktop_type',
-  'p1_desktop_move_cursor',
-  'p1_desktop_drag',
-]);
+const VISUAL_DESKTOP_TOOL_IDS = new Set<string>(['p1_desktop_input']);
 
 /**
  * Canonicalizes a tool identifier by trimming, lowercasing, and removing any

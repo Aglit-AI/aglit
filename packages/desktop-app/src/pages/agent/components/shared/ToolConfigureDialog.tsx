@@ -198,6 +198,27 @@ export function ToolConfigureDialog({
     [deepClone, tool, toolContext.toolMetadata]
   );
 
+  const actionOptions = useMemo(() => {
+    const schema = (toolContext.toolMetadata?.inputSchema ?? tool?.inputSchema) as any;
+    const properties = schema?.properties ?? {};
+    const candidate = properties.action ?? properties.operation;
+    const enumValues = candidate?.enum;
+    if (!Array.isArray(enumValues)) {
+      return [];
+    }
+    const presentation = candidate?.x_enum_presentation as Record<string, unknown> | undefined;
+    return enumValues
+      .filter((value): value is string => typeof value === 'string')
+      .map(value => ({
+        name: value,
+        label: value.replace(/_/g, ' '),
+        description:
+          typeof presentation?.[value] === 'string'
+            ? String(presentation[value]).trim()
+            : undefined,
+      }));
+  }, [toolContext.toolMetadata?.inputSchema, tool?.inputSchema]);
+
   const handleDelegateTargetToggle = useCallback(
     (agent: { id: string; name: string }) => {
       setLocalToolContext(prev => {
@@ -274,7 +295,34 @@ export function ToolConfigureDialog({
       typeof toolContext.x_aglit_ai_requires_approval === 'boolean'
         ? toolContext.x_aglit_ai_requires_approval
         : undefined;
-    const approvalFlag = contextApproval !== undefined ? contextApproval : defaultRequireApproval;
+    let normalizedAutoExecute: boolean | string[] | undefined = toolContext.autoExecute as
+      | boolean
+      | string[]
+      | undefined;
+    if (actionOptions.length > 0) {
+      if (normalizedAutoExecute === true) {
+        normalizedAutoExecute = actionOptions.map(option => option.name);
+      } else if (normalizedAutoExecute === false || normalizedAutoExecute === undefined) {
+        normalizedAutoExecute = [];
+      } else if (Array.isArray(normalizedAutoExecute)) {
+        normalizedAutoExecute = normalizedAutoExecute.filter(option =>
+          actionOptions.some(entry => entry.name === option)
+        );
+      }
+      if (contextApproval === true) {
+        normalizedAutoExecute = [];
+      } else if (contextApproval === false) {
+        normalizedAutoExecute = actionOptions.map(option => option.name);
+      }
+    }
+
+    const approvalFlag =
+      contextApproval !== undefined
+        ? contextApproval
+        : actionOptions.length > 0
+          ? !Array.isArray(normalizedAutoExecute) ||
+            normalizedAutoExecute.length !== actionOptions.length
+          : defaultRequireApproval;
 
     const contextReason = toolContext.x_aglit_ai_tool_reason;
     const reasonFlag =
@@ -289,7 +337,13 @@ export function ToolConfigureDialog({
       ? deepClone(toolContext.toolMetadata)
       : undefined;
 
-    const initialAutoExecute = toolContext.autoExecute ?? !approvalFlag;
+    const autoExecuteSetting = normalizedAutoExecute ?? toolContext.autoExecute;
+    const initialAutoExecute =
+      typeof autoExecuteSetting === 'boolean'
+        ? autoExecuteSetting
+        : Array.isArray(autoExecuteSetting)
+          ? autoExecuteSetting.length > 0
+          : !approvalFlag;
 
     // Extract description overrides from metadata
     const existingToolDesc =
@@ -300,14 +354,17 @@ export function ToolConfigureDialog({
     const metaProps = (metadataSource?.inputSchema as any)?.properties || {};
     const toolProps = (tool.inputSchema as any)?.properties || {};
     for (const key of Object.keys(metaProps)) {
-      if (metaProps[key]?.description && metaProps[key].description !== toolProps[key]?.description) {
+      if (
+        metaProps[key]?.description &&
+        metaProps[key].description !== toolProps[key]?.description
+      ) {
         existingFieldOverrides[key] = metaProps[key].description;
       }
     }
 
     setLocalToolContext({
       customDescription: toolContext.customDescription || '',
-      autoExecute: initialAutoExecute,
+      autoExecute: autoExecuteSetting ?? initialAutoExecute,
       toolMetadata: metadataSource,
       fixedInputs: toolContext.fixedInputs || {},
       tags: Array.isArray(toolContext.tags) ? [...toolContext.tags] : [],
@@ -324,6 +381,7 @@ export function ToolConfigureDialog({
   }, [
     tool,
     toolContext,
+    actionOptions,
     defaultRequireApproval,
     defaultRequireReason,
     deriveExistingDelegationTargets,
@@ -492,17 +550,49 @@ export function ToolConfigureDialog({
   const handleApprovalToggle = useCallback(() => {
     setApprovalRequired(prev => {
       const next = !prev;
-      setLocalToolContext(context => ({
-        ...context,
-        autoExecute: !next,
-      }));
+      setLocalToolContext(context => {
+        if (actionOptions.length > 0) {
+          return {
+            ...context,
+            autoExecute: next ? [] : actionOptions.map(option => option.name),
+          };
+        }
+        return {
+          ...context,
+          autoExecute: !next,
+        };
+      });
       if (!next) {
         setReasonRequired(false);
         setReasonText('');
       }
       return next;
     });
-  }, []);
+  }, [actionOptions]);
+
+  const handleActionAutoExecuteToggle = useCallback(
+    (actionName: string) => {
+      setLocalToolContext(context => {
+        const current = Array.isArray(context.autoExecute)
+          ? new Set(context.autoExecute)
+          : context.autoExecute === true
+            ? new Set(actionOptions.map(option => option.name))
+            : new Set<string>();
+        if (current.has(actionName)) {
+          current.delete(actionName);
+        } else {
+          current.add(actionName);
+        }
+        const nextList = Array.from(current);
+        setApprovalRequired(nextList.length !== actionOptions.length);
+        return {
+          ...context,
+          autoExecute: nextList,
+        };
+      });
+    },
+    [actionOptions]
+  );
 
   const handleReasonToggle = useCallback(() => {
     if (!approvalRequired) {
@@ -516,6 +606,19 @@ export function ToolConfigureDialog({
     setReasonRequired(true);
     setReasonText(reasonText.trim() || 'This tool needs approval because…');
   }, [approvalRequired, reasonRequired, reasonText]);
+
+  const autoExecuteActions = useMemo(() => {
+    if (actionOptions.length === 0) {
+      return new Set<string>();
+    }
+    if (Array.isArray(localToolContext.autoExecute)) {
+      return new Set(localToolContext.autoExecute);
+    }
+    if (localToolContext.autoExecute === true) {
+      return new Set(actionOptions.map(option => option.name));
+    }
+    return new Set<string>();
+  }, [actionOptions, localToolContext.autoExecute]);
 
   const renderSchemaTab = () => (
     <div className="space-y-6">
@@ -719,15 +822,18 @@ export function ToolConfigureDialog({
               </label>
               {Object.entries((tool.inputSchema as any).properties || {}).map(
                 ([key, schema]: [string, any]) => (
-                  <div key={key} className="rounded-lg border border-blue-800/30 bg-blue-950/30 p-3">
+                  <div
+                    key={key}
+                    className="rounded-lg border border-blue-800/30 bg-blue-950/30 p-3"
+                  >
                     <div className="flex items-center gap-2 mb-1.5">
                       <span className="text-sm font-medium text-slate-200">{key}</span>
-                      <span className="text-xs text-blue-400 font-mono">{schema.type || 'any'}</span>
+                      <span className="text-xs text-blue-400 font-mono">
+                        {schema.type || 'any'}
+                      </span>
                     </div>
                     {schema.description && (
-                      <p className="text-xs text-slate-500 mb-2">
-                        Default: {schema.description}
-                      </p>
+                      <p className="text-xs text-slate-500 mb-2">Default: {schema.description}</p>
                     )}
                     <input
                       type="text"
@@ -760,8 +866,11 @@ export function ToolConfigureDialog({
               of what the model attempts to pass. Clear the field to let the model control it.
             </p>
             <p className="text-xs text-amber-400/80 mt-2">
-              Template variables like <code className="px-1 py-0.5 rounded bg-amber-950/40 font-mono text-[11px]">{'${session.context.userId}'}</code> will
-              be substituted with real values from the session context.
+              Template variables like{' '}
+              <code className="px-1 py-0.5 rounded bg-amber-950/40 font-mono text-[11px]">
+                {'${session.context.userId}'}
+              </code>{' '}
+              will be substituted with real values from the session context.
             </p>
           </div>
           <div className="space-y-3">
@@ -775,10 +884,15 @@ export function ToolConfigureDialog({
                 const hasValue = currentValue !== '' && currentValue !== 'undefined';
 
                 return (
-                  <div key={paramKey} className="rounded-lg border border-blue-800/30 bg-blue-950/30 p-3">
+                  <div
+                    key={paramKey}
+                    className="rounded-lg border border-blue-800/30 bg-blue-950/30 p-3"
+                  >
                     <div className="flex items-center gap-2 mb-1.5">
                       <span className="text-sm font-medium text-slate-200">{paramKey}</span>
-                      <span className="text-xs text-blue-400 font-mono">{paramSchema.type || 'any'}</span>
+                      <span className="text-xs text-blue-400 font-mono">
+                        {paramSchema.type || 'any'}
+                      </span>
                       {inputSchema.required?.includes(paramKey) && (
                         <span className="rounded-full border border-rose-500/50 bg-rose-950/30 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-300">
                           Required
@@ -898,10 +1012,13 @@ export function ToolConfigureDialog({
         <div className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold text-sky-300">Require Approval</h3>
+              <h3 className="text-sm font-semibold text-sky-300">
+                {actionOptions.length > 0 ? 'Require Approval for All Actions' : 'Require Approval'}
+              </h3>
               <p className="text-xs text-slate-400 mt-1">
-                Pause execution and request human approval before this tool runs when it could
-                modify files, access production data, or trigger new agents.
+                {actionOptions.length > 0
+                  ? 'Toggle to require approval for every action. Otherwise, choose which actions can auto-execute below.'
+                  : 'Pause execution and request human approval before this tool runs when it could modify files, access production data, or trigger new agents.'}
               </p>
             </div>
             <button
@@ -926,6 +1043,57 @@ export function ToolConfigureDialog({
             </button>
           </div>
         </div>
+
+        {actionOptions.length > 0 && (
+          <div className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5">
+            <div>
+              <h3 className="text-sm font-semibold text-sky-300">Actions</h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Toggle approval requirements per action.
+              </p>
+            </div>
+            <div className="mt-4 grid gap-2">
+              {actionOptions.map(option => {
+                const requiresApproval = !autoExecuteActions.has(option.name);
+                return (
+                  <label
+                    key={option.name}
+                    className={`flex items-start justify-between gap-3 rounded-lg border px-3 py-2 ${
+                      readOnly
+                        ? 'border-blue-800/30 bg-blue-950/10 text-slate-500'
+                        : 'border-blue-800/40 bg-blue-950/30 text-slate-200'
+                    }`}
+                  >
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium capitalize">{option.label}</span>
+                        <span
+                          className={`text-[10px] uppercase tracking-wide ${
+                            requiresApproval ? 'text-amber-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {requiresApproval ? 'Approval Required' : 'Auto'}
+                        </span>
+                      </div>
+                      {option.description && (
+                        <p className="text-xs text-slate-400 mt-1">{option.description}</p>
+                      )}
+                    </div>
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-4 w-4 accent-sky-500"
+                      checked={requiresApproval}
+                      onChange={
+                        readOnly ? undefined : () => handleActionAutoExecuteToggle(option.name)
+                      }
+                      disabled={readOnly}
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div
           className={`rounded-xl border p-5 transition ${
@@ -1017,7 +1185,12 @@ export function ToolConfigureDialog({
       toolMetadata: metadata,
     };
 
-    nextContext.autoExecute = !approvalRequired;
+    const currentAutoExecute = localToolContext.autoExecute;
+    if (Array.isArray(currentAutoExecute)) {
+      nextContext.autoExecute = currentAutoExecute;
+    } else {
+      nextContext.autoExecute = !approvalRequired;
+    }
 
     if (approvalRequired) {
       nextContext.x_aglit_ai_requires_approval = true;

@@ -1815,7 +1815,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
       return 'p1_app_view_application';
     }
-    return 'p1_desktop_view_application';
+    return 'p1_desktop_window';
   }
 
   private extractLatestVisualFrame(stream: LiveStream | null | undefined): VisualFrame | null {
@@ -2146,6 +2146,14 @@ export class LiveStreamControllerService implements LiveStreamController {
         typeof entry.recording?.current?.turnIndex === 'number'
           ? entry.recording.current.turnIndex
           : undefined;
+
+      if (entry.appId === WELL_KNOWN_APP_IDS.CHAT) {
+        this.streamStateRepository.updateStream(agentId, sessionId, streamId, {
+          status: 'ended',
+          updatedAt: Date.now(),
+        });
+        continue;
+      }
 
       // Handle terminal streams specially with backlog
       if (streamType === 'terminal') {

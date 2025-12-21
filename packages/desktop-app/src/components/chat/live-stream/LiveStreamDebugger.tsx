@@ -420,8 +420,9 @@ const SettingsTab = memo(function SettingsTab({
     }
     setLaunching(true);
     try {
-      const result = await systemTools.launchBrowserProfile(
+      const result = await systemTools.browserProfile(
         {
+          action: 'launch',
           profileId: browserProfileId,
           headless: false,
         },

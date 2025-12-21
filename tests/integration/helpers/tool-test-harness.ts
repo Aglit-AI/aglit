@@ -8,9 +8,9 @@
  *   await harness.ensureServerAvailable();
  *   const agent = await harness.createTestAgent({
  *     name: 'My Test Agent',
- *     toolIds: ['p1_browser_navigate', 'p1_browser_execute_javascript'],
+ *     toolIds: ['p1_browser_session', 'p1_browser_action'],
  *   });
- *   const result = await harness.executeTool('p1_browser_navigate', { url: 'https://example.com' }, agent.id);
+ *   const result = await harness.executeTool('p1_browser_session', { operation: 'navigate', url: 'https://example.com' }, agent.id);
  */
 
 import type { paths } from '@aglit-ai/types';

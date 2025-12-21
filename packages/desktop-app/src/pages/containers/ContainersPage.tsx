@@ -13,7 +13,6 @@ import {
 } from '@aglit-ai/types';
 import { normalizeExamplePhrase } from '@aglit-ai/types';
 import {
-  BookOpen,
   Copy,
   History,
   Info,
@@ -26,6 +25,7 @@ import {
 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
+import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
@@ -823,7 +823,7 @@ export function ContainersPage() {
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const result = await systemTools.listTerminalProfiles('Loading terminal profiles');
+      const result = await systemTools.terminalProfile({ action: 'list' }, 'Loading terminal profiles');
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load profiles');
       }
@@ -862,8 +862,8 @@ export function ContainersPage() {
     };
 
     try {
-      const result = await systemTools.createOrUpdateTerminalProfile(
-        { name: candidateName, description: '', securitySettings: defaultSecurity },
+      const result = await systemTools.terminalProfile(
+        { action: 'create', name: candidateName, description: '', securitySettings: defaultSecurity },
         'Quick creating terminal profile'
       );
 
@@ -886,8 +886,9 @@ export function ContainersPage() {
 
   const createProfileFromDraft = useCallback(async () => {
     const body = creationReviewBody;
-    const result = await systemTools.createOrUpdateTerminalProfile(
+    const result = await systemTools.terminalProfile(
       {
+        action: 'create',
         name: body.name,
         description: body.description,
         securitySettings: body.settings?.securitySettings,
@@ -944,8 +945,8 @@ export function ContainersPage() {
         markProfileLaunching(profileId, true);
 
         // Use the dedicated terminal profile launch tool
-        const result = await systemTools.launchTerminalProfile(
-          { profileId },
+        const result = await systemTools.terminalProfile(
+          { action: 'launch', profileId },
           'Launching terminal profile'
         );
 
@@ -1083,8 +1084,8 @@ export function ContainersPage() {
     }
 
     try {
-      const result = await systemTools.deleteTerminalProfile(
-        { profileId },
+      const result = await systemTools.terminalProfile(
+        { action: 'delete', profileId },
         'Deleting terminal profile'
       );
       if (!result.success) {
@@ -1150,8 +1151,8 @@ export function ContainersPage() {
       };
 
       try {
-        const result = await systemTools.createOrUpdateTerminalProfile(
-          { profileId, securitySettings: securityPayload },
+        const result = await systemTools.terminalProfile(
+          { action: 'update', profileId, securitySettings: securityPayload },
           'Updating terminal profile security settings'
         );
 
@@ -1190,8 +1191,9 @@ export function ContainersPage() {
       const metadata = { ...existingMetadata, categories: details.categories };
 
       try {
-        const result = await systemTools.createOrUpdateTerminalProfile(
+        const result = await systemTools.terminalProfile(
           {
+            action: 'update',
             profileId,
             name: trimmedName,
             description: trimmedDescription,
@@ -1497,8 +1499,9 @@ export function ContainersPage() {
       // Extract security settings for the tool API
       const { securitySettings, ...otherSettings } = clonedSettings;
 
-      const result = await systemTools.createOrUpdateTerminalProfile(
+      const result = await systemTools.terminalProfile(
         {
+          action: 'create',
           name: cloneName,
           description: selectedProfile.description || '',
           securitySettings,
@@ -1530,8 +1533,8 @@ export function ContainersPage() {
     try {
       setIsClosingAllContainers(true);
 
-      const response = await systemTools.listTerminalSessions(
-        {},
+      const response = await systemTools.terminalProfile(
+        { action: 'list_sessions' },
         'UI: List terminal sessions for closing all containers'
       );
 
@@ -1568,7 +1571,7 @@ export function ContainersPage() {
       await Promise.all(
         Array.from(sessionIdsToClose).map(sessionId =>
           systemTools
-            .closeTerminalSession({ sessionId }, 'UI: Close container session')
+            .terminalProfile({ action: 'close_session', sessionId }, 'UI: Close container session')
             .catch(error => {
               failures += 1;
               console.error(`Failed to close container session ${sessionId}:`, error);
@@ -1683,14 +1686,7 @@ export function ContainersPage() {
         <SearchListLayout selectedId={selectedProfileId} onBack={() => setSelectedProfileId(null)}>
           <SearchList
             titleAction={
-              <button
-                type="button"
-                onClick={handleOpenContainerDocs}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-2 py-1 text-xs font-medium text-slate-400 transition hover:text-slate-200 hover:bg-slate-800 hover:border-slate-500/60"
-                title="Documentation"
-              >
-                <BookOpen size={12} /> Docs
-              </button>
+              <DocsButton onClick={handleOpenContainerDocs} />
             }
             headerActions={
               <button

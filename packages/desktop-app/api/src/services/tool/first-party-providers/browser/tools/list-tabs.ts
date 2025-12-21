@@ -59,7 +59,7 @@ export class ListTabsTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `❌ No active browser session found for windowId "${windowId}". Run the navigate tool first to create one.`,
+              text: `❌ No active browser session found for windowId "${windowId}". Run p1_browser_session with operation "navigate" to create one.`,
             },
           ],
           isError: true,

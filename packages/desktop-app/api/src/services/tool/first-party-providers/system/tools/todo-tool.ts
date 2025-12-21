@@ -1,0 +1,453 @@
+import type {
+  CallToolResult,
+  P1SystemTodoInput,
+  SessionTodoItem,
+  SessionTodoItemStatus,
+  SessionTodoProof,
+} from '@aglit-ai/types';
+
+import { ChatHistoryService } from '../../../../chat/chat-history-service';
+import { SessionTodoService } from '../../../../chat/session-todo-service';
+import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseTool } from '../../base-tool';
+
+/**
+ * Unified tool for session todo management
+ * Actions: add, mark_done, view
+ */
+export class TodoTool extends BaseTool {
+  constructor(
+    private todoService: SessionTodoService,
+    private chatHistoryService: ChatHistoryService
+  ) {
+    super();
+  }
+
+  get id(): string {
+    return 'p1_system_todo';
+  }
+
+  get displayName(): string {
+    return 'Todo';
+  }
+
+  get description(): string {
+    return 'Manage session todos. Add items, mark done/cancelled, or view list.';
+  }
+
+  get shortDescription(): string {
+    return 'Manage session todo list';
+  }
+
+  get categories(): string[] {
+    return ['System'];
+  }
+
+  get autoExecute(): string[] {
+    return ['view'];
+  }
+
+  async execute(args: P1SystemTodoInput, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const agentId = context?.agentId;
+    const sessionId = context?.sessionId;
+
+    if (!agentId || !sessionId) {
+      return this.createErrorResult('Missing agentId or sessionId in context', {
+        windowId: 'system',
+      });
+    }
+
+    switch (args.action) {
+      case 'add':
+        return this.addTodos(agentId, sessionId, args.items);
+      case 'mark_done':
+        return this.markDone(agentId, sessionId, args);
+      case 'view':
+        return this.viewTodos(agentId, sessionId, args.statusFilter, args.includeProofs);
+      default:
+        return this.createErrorResult(`Unknown action: ${(args as any).action}`, {
+          windowId: 'system',
+        });
+    }
+  }
+
+  private async addTodos(
+    agentId: string,
+    sessionId: string,
+    items?: string[]
+  ): Promise<CallToolResult> {
+    if (!Array.isArray(items) || items.length === 0) {
+      return this.createErrorResult('items must be a non-empty array of strings', {
+        windowId: 'system',
+      });
+    }
+
+    const validItems = items
+      .filter((item): item is string => typeof item === 'string')
+      .map(item => item.trim())
+      .filter(item => item.length > 0);
+
+    if (validItems.length === 0) {
+      return this.createErrorResult('No valid todo items provided', { windowId: 'system' });
+    }
+
+    try {
+      const { addedItems, allItems } = await this.todoService.addTodos(
+        agentId,
+        sessionId,
+        validItems
+      );
+
+      const addedList = addedItems
+        .map((item, idx) => `${idx + 1}. ${item.content} (id: ${item.id})`)
+        .join('\n');
+
+      const summary = {
+        total: allItems.length,
+        pending: allItems.filter(i => i.status === 'pending').length,
+        inProgress: allItems.filter(i => i.status === 'in_progress').length,
+        completed: allItems.filter(i => i.status === 'completed').length,
+        cancelled: allItems.filter(i => i.status === 'cancelled').length,
+      };
+
+      return this.createSuccessResult(
+        {
+          addedCount: addedItems.length,
+          addedItems: addedItems.map(i => ({ id: i.id, content: i.content })),
+          summary,
+        },
+        'system',
+        `Added ${addedItems.length} todo(s):\n${addedList}\n\nTotal todos: ${summary.total} (${summary.pending} pending, ${summary.inProgress} in progress, ${summary.completed} completed, ${summary.cancelled} cancelled)`
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to add todos: ${errorMessage}`, { windowId: 'system' });
+    }
+  }
+
+  private async markDone(
+    agentId: string,
+    sessionId: string,
+    args: P1SystemTodoInput
+  ): Promise<CallToolResult> {
+    const { todoId, toolExecutionId, windowId, cancelledType, cancelledReason, notes } = args;
+
+    if (typeof todoId !== 'string' || !todoId.trim()) {
+      return this.createErrorResult('todoId is required', { windowId: 'system' });
+    }
+
+    const hasToolProof = Boolean(toolExecutionId && toolExecutionId.trim().length > 0);
+    const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
+
+    const actionCount = [hasToolProof, hasCancellation].filter(Boolean).length;
+
+    if (actionCount === 0) {
+      return this.createErrorResult(
+        'Must provide either toolExecutionId (for completion) or cancelledType (for cancellation)',
+        { windowId: 'system' }
+      );
+    }
+
+    if (actionCount > 1) {
+      return this.createErrorResult(
+        'Provide only ONE of: toolExecutionId or cancelledType',
+        { windowId: 'system' }
+      );
+    }
+
+    if (hasCancellation && (!cancelledReason || cancelledReason.trim().length === 0)) {
+      return this.createErrorResult('cancelledReason is required when cancelledType is provided', {
+        windowId: 'system',
+      });
+    }
+
+    try {
+      const existingTodo = await this.todoService.getItem(agentId, sessionId, todoId);
+      if (!existingTodo) {
+        return this.createErrorResult(`Todo with id '${todoId}' not found`, { windowId: 'system' });
+      }
+
+      if (existingTodo.status === 'completed' || existingTodo.status === 'cancelled') {
+        return this.createErrorResult(
+          `Todo '${todoId}' is already ${existingTodo.status}. Cannot update resolved todos.`,
+          { windowId: 'system' }
+        );
+      }
+
+      // Handle cancellation
+      if (hasCancellation) {
+        const validTypes = [
+          'not_possible',
+          'no_longer_needed',
+          'blocked',
+          'error',
+          'other',
+        ] as const;
+        const typedCancelledType = validTypes.includes(cancelledType as (typeof validTypes)[number])
+          ? (cancelledType as (typeof validTypes)[number])
+          : 'other';
+
+        const updatedItem = await this.todoService.markCancelled(
+          agentId,
+          sessionId,
+          todoId,
+          typedCancelledType,
+          cancelledReason!.trim(),
+          notes
+        );
+
+        if (!updatedItem) {
+          return this.createErrorResult(`Failed to update todo '${todoId}'`, {
+            windowId: 'system',
+          });
+        }
+
+        const typeLabel = {
+          not_possible: 'not possible',
+          no_longer_needed: 'no longer needed',
+          blocked: 'blocked',
+          error: 'error',
+          other: 'cancelled',
+        }[typedCancelledType];
+
+        return this.createSuccessResult(
+          {
+            todoId: updatedItem.id,
+            content: updatedItem.content,
+            status: updatedItem.status,
+            cancelledType: updatedItem.cancelledType,
+            cancelledReason: updatedItem.cancelledReason,
+          },
+          'system',
+          `Marked todo as ${typeLabel}: "${updatedItem.content}"\nReason: ${updatedItem.cancelledReason}`
+        );
+      }
+
+      // Handle completion with proof
+      const proof = await this.resolveProof(
+        agentId,
+        sessionId,
+        toolExecutionId!,
+        undefined,
+        undefined,
+        windowId
+      );
+
+      if (!proof) {
+        return this.createErrorResult(
+          `Could not find tool execution '${toolExecutionId}' for proof. Ensure the ID is correct.`,
+          { windowId: 'system' }
+        );
+      }
+
+      const updatedItem = await this.todoService.markTodoDone(
+        agentId,
+        sessionId,
+        todoId,
+        proof,
+        notes
+      );
+
+      if (!updatedItem) {
+        return this.createErrorResult(`Failed to update todo '${todoId}'`);
+      }
+
+      const proofSummary = `Tool: ${proof.displayName || proof.toolName} (${proof.id})`;
+
+      return this.createSuccessResult(
+        {
+          todoId: updatedItem.id,
+          content: updatedItem.content,
+          status: updatedItem.status,
+          proof: {
+            id: proof.id,
+            toolName: proof.toolName,
+            displayName: proof.displayName,
+          },
+        },
+        'system',
+        `Marked todo as completed: "${updatedItem.content}"\nProof: ${proofSummary}`
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to mark todo as done: ${errorMessage}`, {
+        windowId: 'system',
+      });
+    }
+  }
+
+  private async viewTodos(
+    agentId: string,
+    sessionId: string,
+    statusFilter?: string,
+    includeProofs?: boolean
+  ): Promise<CallToolResult> {
+    const shouldIncludeProofs = includeProofs !== false;
+
+    try {
+      let items = await this.todoService.list(agentId, sessionId);
+      const summary = await this.todoService.getSummary(agentId, sessionId);
+
+      if (statusFilter) {
+        if (statusFilter === 'unresolved') {
+          items = items.filter(
+            i => i.status === 'pending' || i.status === 'in_progress' || i.status === 'processing'
+          );
+        } else if (statusFilter === 'resolved') {
+          items = items.filter(i => i.status === 'completed' || i.status === 'cancelled');
+        } else {
+          items = items.filter(i => i.status === statusFilter);
+        }
+      }
+
+      const formattedItems = items.map(item => this.formatTodoItem(item, shouldIncludeProofs));
+
+      const statusSymbols: Record<SessionTodoItemStatus, string> = {
+        pending: '○',
+        processing: '◔',
+        in_progress: '◐',
+        completed: '●',
+        cancelled: '✗',
+      };
+
+      const todoListText =
+        items.length === 0
+          ? '(No todos matching filter)'
+          : items
+              .map((item, idx) => {
+                const symbol = statusSymbols[item.status];
+                const typeLabel = item.type === 'message' ? '[msg]' : '[todo]';
+                let line = `${idx + 1}. ${symbol} ${typeLabel} [${item.status}] ${item.content}`;
+                line += ` (id: ${item.id})`;
+
+                if (item.status === 'completed' && item.proof && shouldIncludeProofs) {
+                  const proofSummary = `Tool: ${item.proof.displayName || item.proof.toolName} (${item.proof.id})`;
+                  line += `\n   Proof: ${proofSummary}`;
+                } else if (
+                  item.status === 'cancelled' &&
+                  (item.cancelledReason || item.reasonNotPossible)
+                ) {
+                  line += `\n   Reason: ${item.cancelledReason || item.reasonNotPossible}`;
+                }
+
+                return line;
+              })
+              .join('\n');
+
+      const summaryText = `\nSummary: ${summary.total} total | ${summary.pending} pending | ${summary.inProgress} in progress | ${summary.completed} completed | ${summary.cancelled} cancelled`;
+
+      const todoItems = items.filter(i => i.type === 'todo');
+      const unresolvedTodos = todoItems.filter(
+        i => i.status === 'pending' || i.status === 'in_progress'
+      );
+      const canFinalizeText =
+        unresolvedTodos.length === 0
+          ? '\n✓ All todos resolved - session can be finalized'
+          : `\n⚠ ${unresolvedTodos.length} unresolved todo(s) - must complete before finalizing`;
+
+      return this.createSuccessResult(
+        {
+          items: formattedItems,
+          summary,
+          canFinalize: unresolvedTodos.length === 0,
+        },
+        'system',
+        `Todo List:\n${todoListText}${summaryText}${canFinalizeText}`
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to view todos: ${errorMessage}`, {
+        windowId: 'system',
+      });
+    }
+  }
+
+  private async resolveProof(
+    agentId: string,
+    sessionId: string,
+    executionId: string,
+    fallbackDisplayName?: string,
+    fallbackToolName?: string,
+    fallbackWindowId?: string
+  ): Promise<SessionTodoProof | null> {
+    try {
+      const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
+      const execution = conversation?.toolExecutions?.find(t => t.id === executionId);
+
+      if (!execution) {
+        return null;
+      }
+
+      const meta = (execution as any)._meta || {};
+      const metadata = (execution.metadata as Record<string, unknown> | undefined) || {};
+      const timestamp =
+        execution.timestamp instanceof Date
+          ? execution.timestamp.getTime()
+          : new Date(execution.timestamp).getTime();
+
+      const streamId =
+        meta?.latestFrame?.streamId ||
+        meta?.afterFrame?.streamId ||
+        meta?.streamId ||
+        meta?.windowId ||
+        (metadata.windowId as string | undefined) ||
+        fallbackWindowId;
+
+      return {
+        id: executionId,
+        toolName: execution.toolName || fallbackToolName || 'unknown_tool',
+        displayName:
+          execution.displayName || (metadata.displayName as string | undefined) || fallbackDisplayName,
+        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+        description: (metadata.description as string | undefined) || undefined,
+        success: execution.isError === true ? false : true,
+        streamId,
+      };
+    } catch (error) {
+      console.warn('[TodoTool] Failed to resolve proof from toolExecutionId:', executionId, error);
+      return null;
+    }
+  }
+
+  private formatTodoItem(item: SessionTodoItem, includeProofs: boolean): Record<string, unknown> {
+    const formatted: Record<string, unknown> = {
+      id: item.id,
+      content: item.content,
+      status: item.status,
+      type: item.type || 'message',
+      order: item.order,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+    };
+
+    if (item.completedAt) {
+      formatted.completedAt = item.completedAt;
+    }
+
+    if (item.metadata?.notes) {
+      formatted.notes = item.metadata.notes;
+    }
+
+    if (item.status === 'cancelled') {
+      if (item.cancelledType) {
+        formatted.cancelledType = item.cancelledType;
+      }
+      if (item.cancelledReason || item.reasonNotPossible) {
+        formatted.cancelledReason = item.cancelledReason || item.reasonNotPossible;
+        formatted.reasonNotPossible = item.cancelledReason || item.reasonNotPossible;
+      }
+    }
+
+    if (item.status === 'completed' && item.proof && includeProofs) {
+      formatted.proof = {
+        id: item.proof.id,
+        toolName: item.proof.toolName,
+        displayName: item.proof.displayName,
+        description: item.proof.description,
+        timestamp: item.proof.timestamp,
+      };
+    }
+
+    return formatted;
+  }
+}

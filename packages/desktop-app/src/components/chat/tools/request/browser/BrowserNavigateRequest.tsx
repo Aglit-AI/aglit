@@ -4,7 +4,7 @@ import { ExternalLink, Globe } from 'lucide-react';
 
 import { ToolRequestProps } from '../../shared';
 
-/** Request preview for p1_browser_navigate - shows URL being navigated to */
+/** Request preview for p1_browser_session (operation=navigate) */
 export const BrowserNavigateRequest = memo(({ args }: ToolRequestProps) => {
   const url = args.url || '';
   const reason = args.reason || args.x_aglit_ai_tool_reason;

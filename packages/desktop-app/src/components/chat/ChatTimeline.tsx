@@ -31,10 +31,12 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Globe,
   Loader2,
   MessageCircle,
   Paperclip,
   Sparkles,
+  Terminal,
   User,
   Wrench,
 } from 'lucide-react';
@@ -65,6 +67,7 @@ import {
   doesExecutionMatchPendingApproval,
   resolveToolAppIcon,
   resolveToolDisplayName,
+  resolveToolOperationLabel,
 } from './utils/toolDisplay';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 import {
@@ -72,6 +75,31 @@ import {
   resolvePendingToolReason,
   resolveToolReason,
 } from './utils/toolReason';
+
+const getSpecialSystemIcon = (toolId: string): React.ReactNode | null => {
+  const normalized = toolId.toLowerCase();
+  if (!normalized.startsWith('p1_system_')) {
+    return null;
+  }
+  const iconClass = 'h-3.5 w-3.5 text-sky-200';
+  if (
+    normalized.includes('create_or_update_tool') ||
+    normalized.includes('publish_local_agent_tool') ||
+    normalized.includes('unpublish_local_agent_tool')
+  ) {
+    return <Wrench className={iconClass} />;
+  }
+  if (normalized.includes('browser_profile')) {
+    return <Globe className={iconClass} />;
+  }
+  if (normalized.includes('terminal_profile') || normalized.includes('container_profile')) {
+    return <Terminal className={iconClass} />;
+  }
+  if (normalized.includes('agent')) {
+    return <Bot className={iconClass} />;
+  }
+  return null;
+};
 
 const preserveCodexMarkerText = (text: string): string => {
   if (typeof text !== 'string' || text.length === 0) {
@@ -108,20 +136,14 @@ const stripCodexBoldWrapper = (text: string): string => {
   return text;
 };
 
-const TOOL_PREVIEW_BLACKLIST = new Set<string>([
-  'p1_desktop_list_terminals',
-  'p1_browser_navigate',
-  'p1_browser_navigate_with_debugger',
-  'p1_browser_navigate_with_network_logs',
-  'p1_terminal_open_terminal',
-]);
+const TOOL_PREVIEW_BLACKLIST = new Set<string>(['p1_desktop_list_terminals', 'p1_browser_session']);
 
 /**
  * Tools that are completely hidden from UI. These are wrapper tools that call
  * the internal tools/execute endpoint - the nested tools emit their own events
  * and will appear in the timeline, so we don't need to show the wrapper.
  */
-const HIDDEN_WRAPPER_TOOLS = new Set<string>(['p1_system_execute_tool', 'p1_system_execute_tools']);
+const HIDDEN_WRAPPER_TOOLS = new Set<string>(['p1_system_execute_tools']);
 
 const shouldSuppressToolPreview = (normalizedToolId?: string | null): boolean => {
   if (typeof normalizedToolId !== 'string' || normalizedToolId.length === 0) {
@@ -221,7 +243,7 @@ const userActionMessageToTool = (message: any): ToolExecutionRecord | null => {
   // Derive a user-friendly display name
   const displayName = (() => {
     const action = metadata.action as string | undefined;
-    if (action === 'terminal_type') {
+    if (action === 'type') {
       return 'Terminal Input';
     }
     if (action === 'desktop_click') {
@@ -1690,11 +1712,15 @@ const MessageItem = memo(
                     const streamTitle = matchedStream
                       ? deriveStreamTitle(matchedStream.appName, matchedStream.windowName)
                       : metadataLabel;
-                    const displayName =
+                    const baseDisplayName =
                       resolveToolDisplayName(tool, pendingToolApproval) ||
                       tool.displayName ||
                       tool.toolName ||
                       'Tool';
+                    const operationLabel = resolveToolOperationLabel(tool);
+                    const displayName = operationLabel
+                      ? `${baseDisplayName}: ${operationLabel}`
+                      : baseDisplayName;
                     const pillTitle = matchesPendingApproval
                       ? 'Approval Required - Click to review'
                       : streamTitle || displayName;
@@ -1709,6 +1735,7 @@ const MessageItem = memo(
                     const resolvedToolIcon = resolveToolAppIcon(tool, pendingToolApproval);
                     const streamAppIcon = matchedStream?.appIcon ?? null;
                     let toolAppIcon = resolvedToolIcon ?? streamAppIcon;
+                    const specialSystemIcon = getSpecialSystemIcon(normalizedToolId);
                     if (isSystemTool) {
                       toolAppIcon = TOOL_ICON_SYSTEM;
                     } else if (isBrowserTool) {
@@ -1799,7 +1826,9 @@ const MessageItem = memo(
                     ) : isError ? (
                       <AlertCircle className="h-3.5 w-3.5 text-red-300" />
                     ) : null;
-                    const leadingIcon = toolAppIcon ? (
+                    const leadingIcon = specialSystemIcon ? (
+                      specialSystemIcon
+                    ) : toolAppIcon ? (
                       <img
                         src={toolAppIcon}
                         alt=""
@@ -2508,7 +2537,12 @@ export const ChatTimeline = memo(function ChatTimeline({
     const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
     const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
     const toolId = resolveToolId(execution);
-    const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
+    const toolArgs = execution.arguments as Record<string, unknown> | undefined;
+    const terminalAction =
+      (typeof toolArgs?.action === 'string' && (toolArgs.action as string)) ||
+      (typeof executionMetadata?.action === 'string' && (executionMetadata.action as string)) ||
+      undefined;
+    const isOpenTerminalTool = toolId === 'p1_terminal_session' && terminalAction === 'open';
     const hasInteractiveTerminalSession =
       isTerminalTool &&
       typeof executionMetadata?.terminalSessionId === 'string' &&
@@ -3094,50 +3128,49 @@ export const ChatTimeline = memo(function ChatTimeline({
         const canonicalToolName = canonicalizeToolIdentifier(toolName);
         const args = execution.arguments as Record<string, unknown> | undefined;
 
-        if (canonicalToolName === 'p1_desktop_click') {
-          const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
-          const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
-          const targetLabel = describeActionTarget(execution);
-          if (x !== null && y !== null) {
-            return `Clicked ${targetLabel} at (${x}, ${y})`;
+        if (canonicalToolName === 'p1_desktop_input') {
+          const action = typeof args?.action === 'string' ? (args.action as string) : '';
+          if (action === 'click') {
+            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
+            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
+            const targetLabel = describeActionTarget(execution);
+            if (x !== null && y !== null) {
+              return `Clicked ${targetLabel} at (${x}, ${y})`;
+            }
+            return `Clicked ${targetLabel}`;
           }
-          return `Clicked ${targetLabel}`;
-        }
 
-        if (
-          canonicalToolName === 'p1_desktop_type' ||
-          canonicalToolName === 'p1_desktop_enter' ||
-          canonicalToolName === 'p1_desktop_enter_string'
-        ) {
-          const text = typeof args?.text === 'string' ? (args.text as string) : '';
-          const target = describeActionTarget(execution);
-          if (!text) {
-            return `Typed into ${target}`;
+          if (action === 'type') {
+            const text = typeof args?.text === 'string' ? (args.text as string) : '';
+            const target = describeActionTarget(execution);
+            if (!text) {
+              return `Typed into ${target}`;
+            }
+            const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
+            return `Typed “${preview}” into ${target}`;
           }
-          const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
-          return `Typed “${preview}” into ${target}`;
-        }
 
-        if (canonicalToolName === 'p1_desktop_scroll') {
-          const direction =
-            typeof args?.direction === 'string' ? (args.direction as string) : 'scroll';
-          const amount =
-            typeof args?.amount === 'number' ? Math.round(args.amount as number) : undefined;
-          const targetLabel = describeActionTarget(execution);
-          if (amount) {
-            return `Scrolled ${targetLabel} ${direction} ${amount}px`;
+          if (action === 'scroll') {
+            const direction =
+              typeof args?.direction === 'string' ? (args.direction as string) : 'scroll';
+            const amount =
+              typeof args?.amount === 'number' ? Math.round(args.amount as number) : undefined;
+            const targetLabel = describeActionTarget(execution);
+            if (amount) {
+              return `Scrolled ${targetLabel} ${direction} ${amount}px`;
+            }
+            return `Scrolled ${targetLabel} ${direction}`;
           }
-          return `Scrolled ${targetLabel} ${direction}`;
-        }
 
-        if (canonicalToolName === 'p1_desktop_move_cursor') {
-          const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
-          const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
-          const targetLabel = describeActionTarget(execution);
-          if (x !== null && y !== null) {
-            return `Moved cursor in ${targetLabel} to (${x}, ${y})`;
+          if (action === 'move_cursor') {
+            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
+            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
+            const targetLabel = describeActionTarget(execution);
+            if (x !== null && y !== null) {
+              return `Moved cursor in ${targetLabel} to (${x}, ${y})`;
+            }
+            return `Moved cursor in ${targetLabel}`;
           }
-          return `Moved cursor in ${targetLabel}`;
         }
 
         return null;
@@ -3296,7 +3329,12 @@ export const ChatTimeline = memo(function ChatTimeline({
     const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
     const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
     const toolId = resolveToolId(execution);
-    const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
+    const toolArgs = execution.arguments as Record<string, unknown> | undefined;
+    const terminalAction =
+      (typeof toolArgs?.action === 'string' && (toolArgs.action as string)) ||
+      (typeof executionMetadata?.action === 'string' && (executionMetadata.action as string)) ||
+      undefined;
+    const isOpenTerminalTool = toolId === 'p1_terminal_session' && terminalAction === 'open';
     const hasInteractiveTerminalSession =
       isTerminalTool &&
       typeof executionMetadata?.terminalSessionId === 'string' &&
@@ -3357,7 +3395,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       ]);
     }
 
-    // Don't show result for open_terminal - the live stream shows the empty terminal
+    // Don't show result for terminal_session open - the live stream shows the empty terminal
     const hasResult = (() => {
       if (isOpenTerminalTool) {
         return false;

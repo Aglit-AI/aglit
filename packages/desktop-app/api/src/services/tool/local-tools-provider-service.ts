@@ -38,7 +38,7 @@ type StoredToolDefinition = {
   inputSchema: ExtendedJSONSchema;
   outputSchema: ExtendedJSONSchema;
   type: 'script' | 'actions';
-  autoExecute?: boolean;
+  autoExecute?: boolean | string[];
   security?: {
     browserProfileId?: string;
     terminalProfileId?: string;

@@ -1,5 +1,5 @@
 /**
- * Integration test that exercises the browser navigate + execute-javascript tools
+ * Integration test that exercises the browser session + action tools
  * through the running desktop server. Mirrors the structure of the image analysis
  * tests so every provider gets coverage.
  *
@@ -15,10 +15,7 @@ import { TestHarness, ToolExecutionResult } from './helpers/tool-test-harness';
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
 
-const BROWSER_TOOL_IDS = [
-  'p1_browser_navigate',
-  'p1_browser_execute_javascript',
-] as const;
+const BROWSER_TOOL_IDS = ['p1_browser_session', 'p1_browser_action'] as const;
 
 const TARGET_URL = 'https://aglit.ai/';
 const JS_EXTRACTION_CODE =
@@ -99,8 +96,9 @@ describe('Browser JavaScript execution E2E', () => {
         console.log(`\n🧪 Testing ${provider.toUpperCase()} browser JavaScript via ${agentId}...`);
 
         const navigateResult = await harness.executeTool(
-          'p1_browser_navigate',
+          'p1_browser_session',
           {
+            operation: 'navigate',
             url: TARGET_URL,
             reason: 'Load aglit.ai homepage for JavaScript extraction',
           },
@@ -133,8 +131,9 @@ describe('Browser JavaScript execution E2E', () => {
         const sessionId = navigateResult.sessionId ?? navigateResult.rawResult?._meta?.sessionId;
 
         const jsResult = await harness.executeTool(
-          'p1_browser_execute_javascript',
+          'p1_browser_action',
           {
+            operation: 'execute_javascript',
             windowId,
             code: JS_EXTRACTION_CODE,
             reason: 'List homepage image sources',

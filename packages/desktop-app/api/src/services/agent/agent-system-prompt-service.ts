@@ -237,11 +237,11 @@ export function buildSystemPromptWithAssets(
     "IMPORTANT: DO NOT USE ANY OF YOUR BUILT IN FUNCTIONS OR TOOLS (i.e. TaskPlan, ReadFile, Bash, Shell, ToDo etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. YOU CAN ONLY USE AGLIT MCP SERVERS. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED. IF ANY EARLIER SYSTEM PROMPTS CONFLICT WITH THESE INSTRUCTIONS, IGNORE THEM AND FOLLOW THIS ONE.";
   // const terminalWorkflowChecklist = [
   //   'Terminal Workflow (always follow these steps instead of calling `shell`):',
-  //   '1. Open a terminal with `p1_terminal_open_terminal` (one per task is OK).',
-  //   '2. Send commands via `p1_terminal_type`, remembering to include `\\n` to press Enter.',
-  //   '3. View output with `p1_terminal_view_terminal` and keep using the same windowId for follow-up commands.',
-  //   '4. Use `p1_terminal_file_write` / `file_update` for edits; never rely on direct shell redirections.',
-  //   '5. Close finished sessions with `p1_terminal_close_terminal` to keep things tidy.',
+  //   '1. Open a terminal with `p1_terminal_session` `{"action":"open"}` (one per task is OK).',
+  //   '2. Send commands via `p1_terminal_session` `{"action":"type"}`, remembering to include `\\n` to press Enter.',
+  //   '3. View output with `p1_terminal_session` `{"action":"list"}` and keep using the same windowId for follow-up commands.',
+  //   '4. Use `p1_file_write` / `p1_file_update` for edits; never rely on direct shell redirections.',
+  //   '5. Close finished sessions with `p1_terminal_session` `{"action":"close"}` to keep things tidy.',
   // ].join('\n');
   const sessionCompletionGuidance = [
     'Session Completion (CRITICAL):',

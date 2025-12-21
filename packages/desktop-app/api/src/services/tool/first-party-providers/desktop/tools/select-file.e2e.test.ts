@@ -1,5 +1,5 @@
 /**
- * E2E tests for Browser Select File Tool (p1_browser_select_file)
+ * E2E tests for Browser Select File Tool (p1_browser_action operation=select_file)
  *
  * Tests setting files on input elements using the DataTransfer API.
  * Uses https://the-internet.herokuapp.com/upload as a test target.
@@ -35,14 +35,13 @@ type ToolApiResult = {
 };
 
 const TEST_TOOL_IDS = [
-  'p1_desktop_open',
-  'p1_desktop_close',
-  'p1_desktop_view',
-  'p1_desktop_click',
-  'p1_browser_select_file',
-  'p1_browser_navigate',
-  'p1_browser_execute_javascript',
-  'p1_desktop_screenshot',
+  'p1_desktop_app',
+  'p1_desktop_app',
+  'p1_desktop_window',
+  'p1_desktop_input',
+  'p1_browser_session',
+  'p1_browser_action',
+  'p1_desktop_window',
 ] as const;
 
 const TEST_AGENT_ID = 'test-select-file';
@@ -181,7 +180,7 @@ function extractWindowId(rawResult: any): string | null {
   return null;
 }
 
-describe('Browser Select File Tool (p1_browser_select_file) E2E', () => {
+describe('Browser Select File Tool (p1_browser_action select_file) E2E', () => {
   let serverAvailable = false;
   let agentCreated = false;
 
@@ -208,86 +207,95 @@ describe('Browser Select File Tool (p1_browser_select_file) E2E', () => {
     }
   });
 
-  it('should set a file on a file input element using DataTransfer API', async () => {
-    if (!serverAvailable || !agentCreated) {
-      console.log('   ⚠️ Skipping test - server not available');
-      return;
-    }
+  it(
+    'should set a file on a file input element using DataTransfer API',
+    async () => {
+      if (!serverAvailable || !agentCreated) {
+        console.log('   ⚠️ Skipping test - server not available');
+        return;
+      }
 
-    const sessionId = generateSessionId();
-    const CHROME_BUNDLE_ID = 'com.google.Chrome';
+      const sessionId = generateSessionId();
+      const CHROME_BUNDLE_ID = 'com.google.Chrome';
 
-    console.log('   Step 1: Opening Chrome...');
-    const openResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_desktop_open',
-      { appId: CHROME_BUNDLE_ID, x_aglit_ai_tool_reason: 'Open Chrome for file upload test' },
-      { sessionId }
-    );
-    if (!openResult.success) {
-      console.log(`   ⚠️ Failed to open Chrome: ${openResult.error}`);
-    }
-    await sleep(2000);
+      console.log('   Step 1: Opening Chrome...');
+      const openResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_desktop_app',
+        {
+          action: 'open',
+          appId: CHROME_BUNDLE_ID,
+          x_aglit_ai_tool_reason: 'Open Chrome for file upload test',
+        },
+        { sessionId }
+      );
+      if (!openResult.success) {
+        console.log(`   ⚠️ Failed to open Chrome: ${openResult.error}`);
+      }
+      await sleep(2000);
 
-    console.log('   Step 2: Navigating to upload test page...');
-    const navResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_navigate',
-      {
-        url: TEST_UPLOAD_URL,
-        browserBundleId: CHROME_BUNDLE_ID,
-        x_aglit_ai_tool_reason: 'Navigate to upload test page',
-      },
-      { sessionId }
-    );
-    if (!navResult.success) {
-      console.log(`   ⚠️ Failed to navigate: ${navResult.error}`);
-    }
-    await sleep(3000);
+      console.log('   Step 2: Navigating to upload test page...');
+      const navResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_session',
+        {
+          operation: 'navigate',
+          url: TEST_UPLOAD_URL,
+          browserBundleId: CHROME_BUNDLE_ID,
+          x_aglit_ai_tool_reason: 'Navigate to upload test page',
+        },
+        { sessionId }
+      );
+      if (!navResult.success) {
+        console.log(`   ⚠️ Failed to navigate: ${navResult.error}`);
+      }
+      await sleep(3000);
 
-    // Extract windowId from navigate result
-    const windowId = extractWindowId(navResult.rawResult);
-    console.log(`   Window ID: ${windowId}`);
+      // Extract windowId from navigate result
+      const windowId = extractWindowId(navResult.rawResult);
+      console.log(`   Window ID: ${windowId}`);
 
-    if (!windowId) {
-      console.log('   ⚠️ Could not extract windowId from navigate result');
-      console.log('   Raw result:', JSON.stringify(navResult.rawResult, null, 2));
-      // Try to continue with a fallback approach
-    }
+      if (!windowId) {
+        console.log('   ⚠️ Could not extract windowId from navigate result');
+        console.log('   Raw result:', JSON.stringify(navResult.rawResult, null, 2));
+        // Try to continue with a fallback approach
+      }
 
-    console.log('   Step 3: Setting file on input element using DataTransfer API...');
-    const selectResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_select_file',
-      {
-        filePath: TEST_FILE_PATH,
-        windowId: windowId || 'test-window', // Tool will fail with better error if windowId is wrong
-        selector: 'input[type="file"]',
-        x_aglit_ai_tool_reason: 'Set file on input element',
-      },
-      { sessionId }
-    );
+      console.log('   Step 3: Setting file on input element using DataTransfer API...');
+      const selectResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_action',
+        {
+          operation: 'select_file',
+          filePath: TEST_FILE_PATH,
+          windowId: windowId || 'test-window', // Tool will fail with better error if windowId is wrong
+          selector: 'input[type="file"]',
+          x_aglit_ai_tool_reason: 'Set file on input element',
+        },
+        { sessionId }
+      );
 
-    console.log(`   Result: ${selectResult.success ? 'SUCCESS' : 'FAILED'}`);
-    console.log(`   Response: ${selectResult.response}`);
+      console.log(`   Result: ${selectResult.success ? 'SUCCESS' : 'FAILED'}`);
+      console.log(`   Response: ${selectResult.response}`);
 
-    if (selectResult.success) {
-      expect(selectResult.response).toContain('File set successfully');
-      expect(selectResult.response).toContain(TEST_FILE_NAME);
-      console.log('   ✅ File set successfully via DataTransfer API');
-    } else {
-      // If windowId couldn't be determined, the test may fail - that's expected
-      console.log('   ⚠️ File set failed (may be due to missing windowId)');
-    }
+      if (selectResult.success) {
+        expect(selectResult.response).toContain('File set successfully');
+        expect(selectResult.response).toContain(TEST_FILE_NAME);
+        console.log('   ✅ File set successfully via DataTransfer API');
+      } else {
+        // If windowId couldn't be determined, the test may fail - that's expected
+        console.log('   ⚠️ File set failed (may be due to missing windowId)');
+      }
 
-    // Verify the file was actually set
-    console.log('   Step 4: Verifying file was set...');
-    const verifyResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_execute_javascript',
-      {
-        windowId: windowId,
-        code: `
+      // Verify the file was actually set
+      console.log('   Step 4: Verifying file was set...');
+      const verifyResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_action',
+        {
+          operation: 'execute_javascript',
+          windowId: windowId,
+          code: `
           const fileInput = document.querySelector('input[type="file"]');
           if (fileInput && fileInput.files && fileInput.files.length > 0) {
             JSON.stringify({
@@ -300,131 +308,150 @@ describe('Browser Select File Tool (p1_browser_select_file) E2E', () => {
             JSON.stringify({ selected: false, filesCount: fileInput?.files?.length || 0 });
           }
         `,
-        x_aglit_ai_tool_reason: 'Verify file was set',
-      },
-      { sessionId }
-    );
+          x_aglit_ai_tool_reason: 'Verify file was set',
+        },
+        { sessionId }
+      );
 
-    console.log(`   Verification: ${verifyResult.response}`);
+      console.log(`   Verification: ${verifyResult.response}`);
 
-    // Take a screenshot for visual verification
-    console.log('   Step 5: Taking screenshot for verification...');
-    await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_desktop_screenshot',
-      {
-        appId: CHROME_BUNDLE_ID,
-        x_aglit_ai_tool_reason: 'Screenshot after file selection',
-      },
-      { sessionId }
-    );
+      // Take a screenshot for visual verification
+      console.log('   Step 5: Taking screenshot for verification...');
+      await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_desktop_window',
+        {
+          action: 'view',
+          appId: CHROME_BUNDLE_ID,
+          x_aglit_ai_tool_reason: 'Screenshot after file selection',
+        },
+        { sessionId }
+      );
 
-    console.log('   ✅ Select file test completed');
-  }, TEST_TIMEOUT_MS);
+      console.log('   ✅ Select file test completed');
+    },
+    TEST_TIMEOUT_MS
+  );
 
-  it('should report error when file does not exist', async () => {
-    if (!serverAvailable || !agentCreated) {
-      console.log('   ⚠️ Skipping test - server not available');
-      return;
-    }
+  it(
+    'should report error when file does not exist',
+    async () => {
+      if (!serverAvailable || !agentCreated) {
+        console.log('   ⚠️ Skipping test - server not available');
+        return;
+      }
 
-    const sessionId = generateSessionId();
+      const sessionId = generateSessionId();
 
-    console.log('   Testing with non-existent file...');
-    const selectResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_select_file',
-      {
-        filePath: '/Users/nonexistent/fake-file.txt',
-        windowId: 'test-window-123',
-        x_aglit_ai_tool_reason: 'Test with non-existent file',
-      },
-      { sessionId }
-    );
+      console.log('   Testing with non-existent file...');
+      const selectResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_action',
+        {
+          operation: 'select_file',
+          filePath: '/Users/nonexistent/fake-file.txt',
+          windowId: 'test-window-123',
+          x_aglit_ai_tool_reason: 'Test with non-existent file',
+        },
+        { sessionId }
+      );
 
-    console.log(`   Result: ${selectResult.success ? 'SUCCESS' : 'FAILED'}`);
-    console.log(`   Response: ${selectResult.response}`);
+      console.log(`   Result: ${selectResult.success ? 'SUCCESS' : 'FAILED'}`);
+      console.log(`   Response: ${selectResult.response}`);
 
-    expect(selectResult.success).toBe(false);
-    expect(selectResult.response.toLowerCase()).toContain('not found');
-    console.log('   ✅ Correctly reported file not found error');
-  }, TEST_TIMEOUT_MS);
+      expect(selectResult.success).toBe(false);
+      expect(selectResult.response.toLowerCase()).toContain('not found');
+      console.log('   ✅ Correctly reported file not found error');
+    },
+    TEST_TIMEOUT_MS
+  );
 
-  it('should report error when windowId is missing', async () => {
-    if (!serverAvailable || !agentCreated) {
-      console.log('   ⚠️ Skipping test - server not available');
-      return;
-    }
+  it(
+    'should report error when windowId is missing',
+    async () => {
+      if (!serverAvailable || !agentCreated) {
+        console.log('   ⚠️ Skipping test - server not available');
+        return;
+      }
 
-    const sessionId = generateSessionId();
+      const sessionId = generateSessionId();
 
-    console.log('   Testing with missing windowId...');
-    const selectResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_select_file',
-      {
-        filePath: TEST_FILE_PATH,
-        // windowId intentionally omitted
-        x_aglit_ai_tool_reason: 'Test with missing windowId',
-      },
-      { sessionId }
-    );
+      console.log('   Testing with missing windowId...');
+      const selectResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_action',
+        {
+          operation: 'select_file',
+          filePath: TEST_FILE_PATH,
+          // windowId intentionally omitted
+          x_aglit_ai_tool_reason: 'Test with missing windowId',
+        },
+        { sessionId }
+      );
 
-    console.log(`   Result: ${selectResult.success ? 'SUCCESS' : 'FAILED'}`);
-    console.log(`   Response: ${selectResult.response}`);
+      console.log(`   Result: ${selectResult.success ? 'SUCCESS' : 'FAILED'}`);
+      console.log(`   Response: ${selectResult.response}`);
 
-    expect(selectResult.success).toBe(false);
-    expect(selectResult.response.toLowerCase()).toContain('windowid');
-    console.log('   ✅ Correctly reported missing windowId error');
-  }, TEST_TIMEOUT_MS);
+      expect(selectResult.success).toBe(false);
+      expect(selectResult.response.toLowerCase()).toContain('windowid');
+      console.log('   ✅ Correctly reported missing windowId error');
+    },
+    TEST_TIMEOUT_MS
+  );
 
-  it('should report error when file input selector does not match', async () => {
-    if (!serverAvailable || !agentCreated) {
-      console.log('   ⚠️ Skipping test - server not available');
-      return;
-    }
+  it(
+    'should report error when file input selector does not match',
+    async () => {
+      if (!serverAvailable || !agentCreated) {
+        console.log('   ⚠️ Skipping test - server not available');
+        return;
+      }
 
-    const sessionId = generateSessionId();
-    const CHROME_BUNDLE_ID = 'com.google.Chrome';
+      const sessionId = generateSessionId();
+      const CHROME_BUNDLE_ID = 'com.google.Chrome';
 
-    console.log('   Step 1: Navigating to upload test page...');
-    const navResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_navigate',
-      {
-        url: TEST_UPLOAD_URL,
-        browserBundleId: CHROME_BUNDLE_ID,
-        x_aglit_ai_tool_reason: 'Navigate to upload test page',
-      },
-      { sessionId }
-    );
-    await sleep(2000);
+      console.log('   Step 1: Navigating to upload test page...');
+      const navResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_session',
+        {
+          operation: 'navigate',
+          url: TEST_UPLOAD_URL,
+          browserBundleId: CHROME_BUNDLE_ID,
+          x_aglit_ai_tool_reason: 'Navigate to upload test page',
+        },
+        { sessionId }
+      );
+      await sleep(2000);
 
-    const windowId = extractWindowId(navResult.rawResult);
+      const windowId = extractWindowId(navResult.rawResult);
 
-    if (!windowId) {
-      console.log('   ⚠️ Skipping - could not get windowId');
-      return;
-    }
+      if (!windowId) {
+        console.log('   ⚠️ Skipping - could not get windowId');
+        return;
+      }
 
-    console.log('   Step 2: Testing with non-matching selector...');
-    const selectResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_select_file',
-      {
-        filePath: TEST_FILE_PATH,
-        windowId: windowId,
-        selector: '#nonexistent-file-input',
-        x_aglit_ai_tool_reason: 'Test with non-matching selector',
-      },
-      { sessionId }
-    );
+      console.log('   Step 2: Testing with non-matching selector...');
+      const selectResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_action',
+        {
+          operation: 'select_file',
+          filePath: TEST_FILE_PATH,
+          windowId: windowId,
+          selector: '#nonexistent-file-input',
+          x_aglit_ai_tool_reason: 'Test with non-matching selector',
+        },
+        { sessionId }
+      );
 
-    console.log(`   Result: ${selectResult.success ? 'SUCCESS' : 'FAILED'}`);
-    console.log(`   Response: ${selectResult.response}`);
+      console.log(`   Result: ${selectResult.success ? 'SUCCESS' : 'FAILED'}`);
+      console.log(`   Response: ${selectResult.response}`);
 
-    expect(selectResult.success).toBe(false);
-    expect(selectResult.response.toLowerCase()).toContain('not found');
-    console.log('   ✅ Correctly reported element not found error');
-  }, TEST_TIMEOUT_MS);
+      expect(selectResult.success).toBe(false);
+      expect(selectResult.response.toLowerCase()).toContain('not found');
+      console.log('   ✅ Correctly reported element not found error');
+    },
+    TEST_TIMEOUT_MS
+  );
 });

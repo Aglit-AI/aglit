@@ -525,8 +525,8 @@ export function useTerminalStream({
         content: messageContent,
         metadata: {
           source: 'user',
-          action: 'terminal_type',
-          toolName: 'p1_terminal_type',
+          action: 'type',
+          toolName: 'p1_terminal_session',
           streamId,
           terminalSessionId: resolvedTerminalSessionId,
           rawInput,
@@ -609,8 +609,9 @@ export function useTerminalStream({
       }
 
       void terminalTools
-        .type(
+        .session(
           {
+            action: 'type',
             text: data,
             submit_command: false,
             windowId: resolvedTerminalSessionId,
@@ -625,7 +626,7 @@ export function useTerminalStream({
             userInitiated: true,
           }
         )
-        .catch(error => {
+        .catch((error: unknown) => {
           console.warn('[TerminalStream] Failed to send terminal input:', error);
         });
     },

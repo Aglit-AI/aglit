@@ -1,361 +1,246 @@
 # =============================================================================
 # SOURCE FILE - Edit this file directly
 # =============================================================================
-# File Tools - Input/Output Schemas
+# File Tools - Consolidated Input/Output Schemas
 # Provider: p1_file
 #
-# This file defines input/output schemas for file operation tools.
+# This file defines the consolidated file tool with action-based operations.
 # Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
 #
 # To regenerate after editing: node scripts/sync-tool-interface.js
 # =============================================================================
 
-p1_file_view:
-  displayName: View File
+p1_file_session:
+  displayName: File
   description: |
-    Read a file (optionally a line range) and return a truncated preview with metadata.
+    Unified file operations tool. Use the action parameter to:
+    - view: Read file contents (optionally a line range)
+    - write: Create or overwrite a file
+    - update: Modify existing file by replacing/deleting/inserting text
+    - delete: Delete a file
+    - image_analyze: Analyze an image using vision AI
+    - annotate: Attach annotations to an asset
+    - search: Search file contents or names using ripgrep/fd
 
     **Path Resolution:**
-    - Relative paths (e.g., "myfile.txt", "./data/file.json") resolve from the session's working directory
-    - Use absolute paths starting with "/" for files outside the session directory (e.g., "/Users/name/Documents/file.txt")
-    - The session directory is your workspace - use "./" prefix for clarity when creating/reading session files
+    - Relative paths resolve from the session's working directory
+    - Use "./" prefix for session-relative files
+    - Use "/" prefix for absolute paths
+    - Avoid using "~" as it may not expand correctly
   inputSchema:
     type: object
     properties:
+      action:
+        type: string
+        enum: [view, write, update, delete, image_analyze, annotate, search]
+        description: The file operation to perform
+        x_enum_presentation:
+          view: Read file contents with optional line range
+          write: Create or overwrite a file with content
+          update: Modify existing file (replace/delete/insert)
+          delete: Delete a file
+          image_analyze: Analyze image with vision AI
+          annotate: Add annotations to an asset
+          search: Search files by content or name
       file_path:
         type: string
-        description: Path to the file. Use "./" for session-relative files or "/" prefix for absolute paths
+        description: Path to the file. Use "./" for session directory or "/" for absolute paths
+      content:
+        type: string
+        description: File contents (for write) or text to apply (for update)
+      # View-specific
       line_range_start:
         type: number
-        description: Starting line number (0-indexed)
+        description: Starting line number for view (0-indexed)
       line_range_end:
         type: number
-        description: Ending line number (0-indexed)
-      windowId:
-        type: string
-        description: Terminal session for path resolution
-    required: [file_path]
-  outputSchema:
-    type: object
-    properties:
-      content:
-        type: string
-        description: File contents (may be truncated)
-      isTruncated:
-        type: boolean
-        description: True if content was truncated
-      totalLines:
-        type: integer
-        description: Total line count
-      filePath:
-        type: string
-        description: Absolute path to file
-      mimeType:
-        type: string
-        description: Detected MIME type
-    required: [content, filePath]
-
-p1_file_write:
-  displayName: Write File
-  description: |
-    Create or overwrite a file with provided content (UTF-8).
-
-    **Path Resolution:**
-    - Files are created relative to the session working directory by default
-    - Use "./" prefix (e.g., "./script.py") to explicitly create files in the session directory
-    - Use absolute paths with "/" (e.g., "/tmp/output.txt") for locations outside the session
-    - Avoid using "~" as it may not expand correctly in all contexts
-  inputSchema:
-    type: object
-    properties:
-      file_path:
-        type: string
-        description: Path to create the file. Use "./" for session directory or "/" prefix for absolute paths
-      content:
-        type: string
-        description: Complete file contents to write
-      windowId:
-        type: string
-        description: Terminal session for path resolution
+        description: Ending line number for view (0-indexed)
+      # Write-specific
       overwrite:
         type: boolean
-        description: Set to true to replace an existing file (a timestamped .bak backup is stored first)
-    required: [file_path, content]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether write was successful
-      filePath:
-        type: string
-        description: Absolute path to file
-      bytesWritten:
-        type: integer
-        description: Number of bytes written
-    required: [success, filePath]
-
-p1_file_update:
-  displayName: Update File
-  description: |
-    Update an existing file by replacing/deleting/inserting text in a line range.
-
-    **Path Resolution:** Use "./" for session files or "/" prefix for absolute paths. Avoid "~".
-  inputSchema:
-    type: object
-    properties:
-      file_path:
-        type: string
-        description: Path to the file. Use "./" for session directory or "/" prefix for absolute paths
-      content:
-        type: string
-        description: Text to apply to the selected range
+        description: For write - set true to replace existing file (backup created)
+      # Update-specific
       start_line:
         type: number
-        description: 1-indexed start line
+        description: For update - 1-indexed start line
       end_line:
         type: number
-        description: 1-indexed end line
-      line_numbers:
-        type: array
-        items:
-          type: number
-        description: Two-element array [startLine, endLine]
+        description: For update - 1-indexed end line
       mode:
         type: string
         enum: [replace, delete, insert_after]
-        description: How to apply content
-      windowId:
-        type: string
-        description: Terminal session for path resolution
-    required: [file_path]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether update was successful
-      filePath:
-        type: string
-        description: Absolute path to file
-      diff:
-        type: string
-        description: Unified diff of changes
-      linesModified:
-        type: integer
-        description: Number of lines modified
-    required: [success, filePath]
-
-p1_file_delete:
-  displayName: Delete File
-  description: Delete a file at the given path.
-  inputSchema:
-    type: object
-    properties:
-      file_path:
-        type: string
-        description: Absolute or relative path to the file
-      windowId:
-        type: string
-        description: Terminal session for path resolution
-    required: [file_path]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether deletion was successful
-      filePath:
-        type: string
-        description: Path to deleted file
-    required: [success, filePath]
-
-p1_file_image_analyze:
-  displayName: Analyze Image
-  description: Answer a question about an image file using the configured vision model.
-  inputSchema:
-    type: object
-    properties:
-      file_path:
-        type: string
-        description: Path to the image file
+        description: For update - how to apply content
+      # Image analyze specific
       query:
         type: string
-        description: Question or instructions for analysis
+        description: For image_analyze - question or instructions
       provider:
         type: string
         enum: [default, claude, gemini, qwen, codex]
-        description: LLM provider for analysis
+        description: For image_analyze - LLM provider
       model:
         type: string
-        description: Model to use for analysis
+        description: For image_analyze - model to use
+      # Annotate specific
+      assetPath:
+        type: string
+        description: For annotate - session asset path
+      label:
+        type: string
+        description: For annotate - caption for the annotation
+      boundingBox:
+        type: object
+        description: For annotate - bounding box polygon coordinates
+      imageAnnotations:
+        type: array
+        description: For annotate - list of image regions to highlight
+      textSpans:
+        type: array
+        description: For annotate - text file line ranges to highlight
+      # Search specific
+      pattern:
+        type: string
+        description: For search - regex pattern for content search
+      file_pattern:
+        type: string
+        description: For search - glob pattern for file name search
+      path:
+        type: string
+        description: For search - directory to search in
+      glob:
+        type: string
+        description: For search - glob filter (e.g., "*.ts")
+      type:
+        type: string
+        description: For search - file type filter (e.g., "ts", "py")
+      case_sensitive:
+        type: boolean
+        description: For search - case-sensitive (default true)
+      max_results:
+        type: number
+        description: For search - maximum results (default 50)
+      context_lines:
+        type: number
+        description: For search - context lines around matches
+      hidden:
+        type: boolean
+        description: For search - include hidden files
+      # Common
       windowId:
         type: string
         description: Terminal session for path resolution
-    required: [file_path, query]
-  outputSchema:
-    type: object
-    properties:
-      analysis:
-        type: string
-        description: AI-generated analysis
-      boundingBoxes:
-        type: array
-        items:
-          type: object
-          properties:
-            label:
-              type: string
-            coordinates:
-              type: object
-        description: Detected regions
-      filePath:
-        type: string
-        description: Path to analyzed image
-    required: [analysis]
-
-p1_file_annotate:
-  displayName: Annotate File
-  description: Attach annotations to an asset by highlighting regions or text spans.
-  inputSchema:
-    type: object
-    properties:
-      assetPath:
-        type: string
-        description: Session asset path
-      label:
-        type: string
-        description: Caption for the annotation
-      boundingBox:
-        type: object
-        description: Bounding box polygon coordinates
-      imageAnnotations:
-        type: array
-        description: List of image regions to highlight
-      textSpans:
-        type: array
-        description: Text file line ranges to highlight
-    required: [assetPath]
+    required: [action]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Whether annotation was successful
+        description: Whether operation was successful
+      action:
+        type: string
+        description: The action that was performed
+      filePath:
+        type: string
+        description: Absolute path to file
+      # View output
+      content:
+        type: string
+        description: File contents (for view)
+      isTruncated:
+        type: boolean
+        description: For view - true if content was truncated
+      totalLines:
+        type: integer
+        description: For view - total line count
+      mimeType:
+        type: string
+        description: For view - detected MIME type
+      # Write output
+      bytesWritten:
+        type: integer
+        description: For write - bytes written
+      # Update output
+      diff:
+        type: string
+        description: For update - unified diff of changes
+      linesModified:
+        type: integer
+        description: For update - lines modified
+      # Image analyze output
+      analysis:
+        type: string
+        description: For image_analyze - AI analysis result
+      boundingBoxes:
+        type: array
+        description: For image_analyze - detected regions
+      # Annotate output
       annotatedAssetPath:
         type: string
-        description: Path to annotated asset
+        description: For annotate - path to annotated asset
       annotationCount:
         type: integer
-        description: Number of annotations applied
-    required: [success]
-
-p1_file_search:
-  displayName: Search Files
-  description: |
-    Search file contents or names using ripgrep/fd with optional filters.
-
-    **Path Resolution:**
-    - If `path` is omitted, searches the session working directory
-    - Use absolute paths starting with "/" to search specific directories (e.g., "/Users/name/Projects")
-    - Use "./" to explicitly search the current session directory
-    - **Important:** Do not use "~" in paths - use the full absolute path instead (e.g., "/Users/name/..." not "~/...")
-  inputSchema:
-    type: object
-    properties:
-      pattern:
-        type: string
-        description: Regex pattern to search for in file contents (content search mode)
-      file_pattern:
-        type: string
-        description: Glob pattern to find files by name (file search mode)
-      path:
-        type: string
-        description: Directory to search in. Use absolute path starting with "/" or omit for session directory
-      glob:
-        type: string
-        description: Glob filter for content search (e.g., "*.ts")
-      type:
-        type: string
-        description: File type filter for content search (e.g., "ts", "py")
-      case_sensitive:
-        type: boolean
-        description: Case-sensitive search (default true)
-      max_results:
-        type: number
-        description: Maximum results to return (default 50, max 200)
-      context_lines:
-        type: number
-        description: Context lines around matches (default 2)
-      hidden:
-        type: boolean
-        description: Include hidden files (default false)
-      windowId:
-        type: string
-        description: Terminal session for path resolution
-    required: []
-  outputSchema:
-    type: object
-    properties:
+        description: For annotate - annotations applied
+      # Search output
       matches:
         type: string
-        description: Search results output
+        description: For search - search results
       matchCount:
         type: integer
-        description: Number of matches found
+        description: For search - number of matches
       searchPath:
         type: string
-        description: Directory that was searched
+        description: For search - directory searched
       searchMode:
         type: string
         enum: [content, file]
-        description: Whether content or file search was performed
-    required: [matches]
+        description: For search - content or file search mode
+    required: [success, action]
 
-p1_asset_annotate_asset:
-  displayName: Annotate Asset
-  description: Add a labeled bounding box annotation to a session asset (image/PDF page).
-  inputSchema:
-    type: object
-    properties:
-      assetPath:
-        type: string
-        description: Absolute or session-assets path to the asset
-      label:
-        type: string
-        description: Annotation label
-      boundingBox:
-        type: object
-        properties:
-          topLeft:
-            type: object
-            properties:
-              x: { type: number }
-              y: { type: number }
-          topRight:
-            type: object
-            properties:
-              x: { type: number }
-              y: { type: number }
-          bottomRight:
-            type: object
-            properties:
-              x: { type: number }
-              y: { type: number }
-          bottomLeft:
-            type: object
-            properties:
-              x: { type: number }
-              y: { type: number }
-        required: [topLeft, topRight, bottomRight, bottomLeft]
-    required: [assetPath, label, boundingBox]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether the annotation was applied
-      annotatedAssetPath:
-        type: string
-        description: Path to the annotated asset
-    required: [success]
+# DEPRECATED: Annotate asset is now an action in p1_file (action: annotate)
+# p1_asset_annotate_asset:
+#   displayName: Annotate Asset
+#   description: Add a labeled bounding box annotation to a session asset (image/PDF page).
+#   inputSchema:
+#     type: object
+#     properties:
+#       assetPath:
+#         type: string
+#         description: Absolute or session-assets path to the asset
+#       label:
+#         type: string
+#         description: Annotation label
+#       boundingBox:
+#         type: object
+#         properties:
+#           topLeft:
+#             type: object
+#             properties:
+#               x: { type: number }
+#               y: { type: number }
+#           topRight:
+#             type: object
+#             properties:
+#               x: { type: number }
+#               y: { type: number }
+#           bottomRight:
+#             type: object
+#             properties:
+#               x: { type: number }
+#               y: { type: number }
+#           bottomLeft:
+#             type: object
+#             properties:
+#               x: { type: number }
+#               y: { type: number }
+#         required: [topLeft, topRight, bottomRight, bottomLeft]
+#     required: [assetPath, label, boundingBox]
+#   outputSchema:
+#     type: object
+#     properties:
+#       success:
+#         type: boolean
+#         description: Whether the annotation was applied
+#       annotatedAssetPath:
+#         type: string
+#         description: Path to the annotated asset
+#     required: [success]

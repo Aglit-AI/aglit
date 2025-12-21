@@ -123,7 +123,12 @@ function getSecuritySummary(agent: AgentConfig): SecuritySummary {
   const toolContexts = agent.toolIdToAgentSpecificToolContext || {};
   let autoExecuteCount = 0;
   for (const context of Object.values(toolContexts)) {
-    if (context?.autoExecute) autoExecuteCount++;
+    if (
+      context?.autoExecute === true ||
+      (Array.isArray(context?.autoExecute) && context.autoExecute.length > 0)
+    ) {
+      autoExecuteCount++;
+    }
   }
   return {
     mode: securityConfig?.mode || 'unknown',
@@ -183,7 +188,11 @@ function AgentImportPreview({
   const autoExecuteToolIds = useMemo(() => {
     const toolContexts = agent.toolIdToAgentSpecificToolContext || {};
     return Object.entries(toolContexts)
-      .filter(([, context]) => context?.autoExecute)
+      .filter(
+        ([, context]) =>
+          context?.autoExecute === true ||
+          (Array.isArray(context?.autoExecute) && context.autoExecute.length > 0)
+      )
       .map(([toolId]) => toolId);
   }, [agent.toolIdToAgentSpecificToolContext]);
 

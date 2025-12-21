@@ -11,6 +11,7 @@ import {
   buildWorkingDirectoryMetadata,
   extractReasonFromArgs,
   formatWorkingDirectoryForDisplay,
+  TERMINAL_SESSION_TOOL_ID,
 } from './terminal-tool-utils';
 
 @singleton()
@@ -20,11 +21,11 @@ export class OpenTerminalTool {
     @inject('SessionManager') private sessionManager: SessionManager
   ) {}
   get name(): string {
-    return 'p1_terminal_open_terminal';
+    return TERMINAL_SESSION_TOOL_ID;
   }
 
   get id(): string {
-    return 'p1_terminal_open_terminal';
+    return TERMINAL_SESSION_TOOL_ID;
   }
 
   get autoExecute(): boolean {
@@ -62,10 +63,11 @@ export class OpenTerminalTool {
           ],
           isError: true,
           _meta: {
-            toolName: 'open_terminal',
+            toolName: 'terminal_session',
             reason,
             toolReason: reason,
-            action: 'open_terminal',
+            action: 'open',
+            toolId: TERMINAL_SESSION_TOOL_ID,
           },
         };
       }
@@ -261,10 +263,11 @@ Available terminal apps on this system: ${availableApps.join(', ')}
           shell: session.shell,
           executionMode: session.executionMode,
           browserProfile: browserProfile, // Include browserProfile from agent context for security section display
-          action: 'open_terminal',
+          action: 'open',
           reason,
           toolReason: reason,
-          // Structured result for UI rendering (matches P1TerminalOpenTerminalOutput schema)
+          toolId: TERMINAL_SESSION_TOOL_ID,
+          // Structured result for UI rendering (matches P1TerminalSessionOutput schema)
           result: {
             windowId: session.windowId,
             sessionId: session.sessionId,
@@ -275,7 +278,9 @@ Available terminal apps on this system: ${availableApps.join(', ')}
         },
       };
 
-      applyTerminalReasonMetadata(baseResult, reason, 'open_terminal');
+      applyTerminalReasonMetadata(baseResult, reason, 'open', {
+        toolId: TERMINAL_SESSION_TOOL_ID,
+      });
 
       const augmentedResult = augmentResultWithTerminalHistory(
         baseResult,
@@ -317,16 +322,19 @@ Please check your configuration and try again.`,
         isError: true,
         _meta: {
           error: error.message,
-          toolName: 'open_terminal',
+          toolName: 'terminal_session',
           headless: true,
           browserProfile: context?.toolContext?.securitySettings?.browserProfile,
-          action: 'open_terminal',
+          action: 'open',
           reason,
           toolReason: reason,
+          toolId: TERMINAL_SESSION_TOOL_ID,
         },
       };
 
-      applyTerminalReasonMetadata(errorResult, reason, 'open_terminal');
+      applyTerminalReasonMetadata(errorResult, reason, 'open', {
+        toolId: TERMINAL_SESSION_TOOL_ID,
+      });
       return errorResult;
     }
   }

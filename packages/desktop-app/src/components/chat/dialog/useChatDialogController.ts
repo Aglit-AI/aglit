@@ -1422,7 +1422,7 @@ export function useChatDialogController({
 
       const loadViaTool = async () => {
         try {
-          const result = await systemTools.viewTodos({}, 'UI: Load session todos', {
+          const result = await systemTools.todo({ action: 'view' }, 'UI: Load session todos', {
             agentId,
             sessionId: activeSessionId,
             source: 'user',
@@ -4201,8 +4201,8 @@ export function useChatDialogController({
     try {
       // Use the execute tool API with p1_system_add_todos to add to the unified todo list
       // This ensures user-queued messages and agent todos go into the same list
-      const result = await systemTools.addTodos(
-        { items: [trimmed] },
+      const result = await systemTools.todo(
+        { action: 'add', items: [trimmed] },
         'User adding task to session checklist',
         {
           agentId,

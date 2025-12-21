@@ -76,13 +76,13 @@ test.describe('Remote chat terminal stream', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_terminal_open_terminal',
-        args: { headless: true },
+        toolName: 'p1_terminal_session',
+        args: { action: 'open', headless: true },
       });
 
       const terminalSessionId =
-        openResult?.result?._meta?.sessionId ?? openResult?.result?._meta?.session_id;
-      expect(terminalSessionId, 'Missing terminalSessionId from open_terminal').toBeTruthy();
+        openResult?.result?._meta?.windowId ?? openResult?.result?._meta?.window_id;
+      expect(terminalSessionId, 'Missing terminalSessionId from terminal_session open').toBeTruthy();
 
       await delay(1500);
 
@@ -91,10 +91,12 @@ test.describe('Remote chat terminal stream', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_terminal_type',
+        toolName: 'p1_terminal_session',
         args: {
-          terminal_id: terminalSessionId,
-          text_to_be_typed: `echo ${marker}\r`,
+          action: 'type',
+          windowId: terminalSessionId,
+          text: `echo ${marker}`,
+          submit_command: true,
         },
         meta: {
           source: 'agent',

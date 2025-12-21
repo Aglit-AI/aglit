@@ -86,14 +86,12 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_terminal_open_terminal',
-      'p1_terminal_type',
+      'p1_terminal_session',
       'p1_terminal_file_write',
       'p1_terminal_file_update',
-      'p1_terminal_view_terminal',
-      'p1_browser_open_browser',
-      'p1_browser_navigate',
-      'p1_desktop_view',
+      'p1_browser_session',
+      'p1_browser_action',
+      'p1_desktop_window',
     ];
 
     const availableTools = expectedTools.filter((tool: string) => {
@@ -116,10 +114,9 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_desktop_open',
-      'p1_desktop_visual_analysis',
-      'p1_terminal_open_terminal',
-      'p1_terminal_type',
+      'p1_desktop_app',
+      'p1_desktop_window',
+      'p1_terminal_session',
       'p1_terminal_file_write',
       'p1_terminal_file_update',
     ];
@@ -143,12 +140,10 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_desktop_open',
-      'p1_terminal_open_terminal',
-      'p1_terminal_type',
+      'p1_desktop_app',
+      'p1_terminal_session',
       'p1_terminal_file_write',
       'p1_terminal_file_update',
-      'p1_terminal_view_terminal',
     ];
 
     const availableTools = expectedTools.filter((tool: string) => {
@@ -170,14 +165,13 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_desktop_open',
-      'p1_desktop_visual_analysis',
-      'p1_desktop_click',
-      'p1_desktop_type',
-      'p1_browser_open_electron',
-      'p1_browser_navigate',
-      'p1_desktop_click',
-      'p1_browser_view_logs',
+      'p1_desktop_app',
+      'p1_desktop_window',
+      'p1_desktop_input',
+      'p1_desktop_input',
+      'p1_browser_session',
+      'p1_desktop_input',
+      'p1_browser_action',
     ];
 
     const availableTools = expectedTools.filter((tool: string) => {
@@ -195,17 +189,16 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for potato website example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_terminal_open_terminal',
-      'p1_terminal_type',
-      'p1_terminal_view_terminal',
-      'p1_browser_open_browser',
-      'p1_browser_navigate',
-      'p1_desktop_view',
+      'p1_terminal_session',
+      'p1_browser_session',
+      'p1_browser_action',
+      'p1_desktop_window',
     ];
 
     console.log('\n🥔 Executing tools for potato website:');
     for (const toolId of toolsToTest) {
-      const result = await harness.toolsProviderService.executeTool(toolId, {}, {});
+      const args = toolId === 'p1_terminal_session' ? { action: 'list' } : {};
+      const result = await harness.toolsProviderService.executeTool(toolId, args, {});
       expect(result.isError).toBe(false);
       console.log(`   ✓ ${toolId}`);
     }
@@ -215,15 +208,15 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for FreeCad 3D rendering example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_desktop_open',
-      'p1_desktop_visual_analysis',
-      'p1_terminal_open_terminal',
-      'p1_terminal_type',
+      'p1_desktop_app',
+      'p1_desktop_window',
+      'p1_terminal_session',
     ];
 
     console.log('\n🌉 Executing tools for FreeCad 3D rendering:');
     for (const toolId of toolsToTest) {
-      const result = await harness.toolsProviderService.executeTool(toolId, {}, {});
+      const args = toolId === 'p1_terminal_session' ? { action: 'list' } : {};
+      const result = await harness.toolsProviderService.executeTool(toolId, args, {});
       expect(result.isError).toBe(false);
       console.log(`   ✓ ${toolId}`);
     }
@@ -233,14 +226,14 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for Unity game example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_desktop_open',
-      'p1_terminal_open_terminal',
-      'p1_terminal_type',
+      'p1_desktop_app',
+      'p1_terminal_session',
     ];
 
     console.log('\n🎮 Executing tools for Unity game:');
     for (const toolId of toolsToTest) {
-      const result = await harness.toolsProviderService.executeTool(toolId, {}, {});
+      const args = toolId === 'p1_terminal_session' ? { action: 'list' } : {};
+      const result = await harness.toolsProviderService.executeTool(toolId, args, {});
       expect(result.isError).toBe(false);
       console.log(`   ✓ ${toolId}`);
     }
@@ -250,17 +243,17 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for Aglit AI app automation example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_desktop_open',
-      'p1_desktop_visual_analysis',
-      'p1_desktop_click',
-      'p1_desktop_type',
-      'p1_browser_open_electron',
-      'p1_browser_view_logs',
+      'p1_desktop_app',
+      'p1_desktop_window',
+      'p1_desktop_input',
+      'p1_desktop_input',
+      'p1_browser_action',
     ];
 
     console.log('\n🚀 Executing tools for Aglit AI app automation:');
     for (const toolId of toolsToTest) {
-      const result = await harness.toolsProviderService.executeTool(toolId, {}, {});
+      const args = toolId === 'p1_terminal_session' ? { action: 'list' } : {};
+      const result = await harness.toolsProviderService.executeTool(toolId, args, {});
       expect(result.isError).toBe(false);
       console.log(`   ✓ ${toolId}`);
     }

@@ -445,6 +445,7 @@ export function ChatSessionSettingsDialog({
       <ToolSummaryList
         tools={toolSummary}
         filterInternal
+        pageSize={3}
         onToolClick={tool => onToolClick?.(tool.name)}
       />
     </div>
@@ -536,7 +537,9 @@ export function ChatSessionSettingsDialog({
           <span className="sr-only">Agent Mode</span>
           <span
             className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-              autoApproveTools ? 'translate-x-6 shadow-[0_0_10px_rgba(94,234,212,0.6)]' : 'translate-x-1'
+              autoApproveTools
+                ? 'translate-x-6 shadow-[0_0_10px_rgba(94,234,212,0.6)]'
+                : 'translate-x-1'
             }`}
           />
         </Switch>

@@ -83,7 +83,8 @@ export function AgentSecurity({
 
       // Load browser profiles
       try {
-        const browserResult = await systemTools.listBrowserProfiles(
+        const browserResult = await systemTools.browserProfile(
+          { action: 'list' },
           'Loading browser profiles for agent security'
         );
         setBrowserProfiles(browserResult.success ? (browserResult.data?.profiles || []) : []);
@@ -94,18 +95,20 @@ export function AgentSecurity({
 
       // Load terminal profiles
       try {
-        const terminalResult = await systemTools.listTerminalProfiles(
+        const terminalResult = await systemTools.terminalProfile(
+          { action: 'list' },
           'Loading terminal profiles for agent security'
         );
         setTerminalProfiles(terminalResult.success ? (terminalResult.data?.profiles || []) : []);
-      } catch (terminalError: any) {
+      } catch (terminalError: unknown) {
         console.warn('Terminal profiles not available:', terminalError);
         setTerminalProfiles([]);
       }
 
       // Load desktop app profiles
       try {
-        const desktopResult = await systemTools.listDesktopAppProfiles(
+        const desktopResult = await systemTools.desktopAppProfile(
+          { action: 'list' },
           'Loading desktop app profiles for agent security'
         );
         setDesktopAppProfiles(

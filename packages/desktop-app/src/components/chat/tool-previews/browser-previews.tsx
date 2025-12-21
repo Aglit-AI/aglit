@@ -25,7 +25,7 @@ interface BrowserNavigatePreviewProps {
   screenshotUrl?: string;
 }
 
-/** Request preview for p1_browser_navigate - shows URL being navigated to */
+/** Request preview for p1_browser_session (operation=navigate) */
 export const BrowserNavigatePreview = memo(
   ({ url, reason, title, screenshotUrl }: BrowserNavigatePreviewProps) => (
     <ScreenshotPreview
@@ -61,7 +61,7 @@ interface BrowserNavigateResponsePreviewProps {
   success?: boolean;
 }
 
-/** Response preview for p1_browser_navigate - shows the navigated page with screenshot */
+/** Response preview for p1_browser_session (operation=navigate) */
 export const BrowserNavigateResponsePreview = memo(
   ({
     url,

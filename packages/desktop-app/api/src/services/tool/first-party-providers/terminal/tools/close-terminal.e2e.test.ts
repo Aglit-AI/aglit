@@ -1,5 +1,5 @@
 /**
- * E2E tests for Terminal Close Tool (p1_terminal_close_terminal)
+ * E2E tests for Terminal Close Tool (p1_terminal_session)
  *
  * Tests closing terminal sessions and close_all_for_session functionality.
  *
@@ -24,10 +24,7 @@ type ToolApiResult = {
   rawResult?: any;
 };
 
-const TEST_TOOL_IDS = [
-  'p1_terminal_open_terminal',
-  'p1_terminal_close_terminal',
-] as const;
+const TEST_TOOL_IDS = ['p1_terminal_session'] as const;
 
 const TEST_AGENT_ID = 'test-terminal-close';
 const TEST_TIMEOUT_MS = 60000;
@@ -136,7 +133,7 @@ function generateSessionId(): string {
   return `close-term-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-describe('Terminal Close Tool (p1_terminal_close_terminal) E2E', () => {
+describe('Terminal Close Tool (p1_terminal_session) E2E', () => {
   let serverAvailable = false;
   let agentCreated = false;
 
@@ -168,8 +165,8 @@ describe('Terminal Close Tool (p1_terminal_close_terminal) E2E', () => {
     console.log('   Opening terminal...');
     const openResult = await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_terminal_open_terminal',
-      { x_aglit_ai_tool_reason: 'Open for close test' },
+      'p1_terminal_session',
+      { action: 'open', x_aglit_ai_tool_reason: 'Open for close test' },
       { sessionId }
     );
 
@@ -184,8 +181,8 @@ describe('Terminal Close Tool (p1_terminal_close_terminal) E2E', () => {
     console.log('   Closing terminal...');
     const closeResult = await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_terminal_close_terminal',
-      { windowId, reason: 'Test close', x_aglit_ai_tool_reason: 'Close test' },
+      'p1_terminal_session',
+      { action: 'close', windowId, reason: 'Test close', x_aglit_ai_tool_reason: 'Close test' },
       { sessionId }
     );
 
@@ -205,8 +202,8 @@ describe('Terminal Close Tool (p1_terminal_close_terminal) E2E', () => {
     for (let i = 0; i < 3; i++) {
       const openResult = await executeToolAPI(
         TEST_AGENT_ID,
-        'p1_terminal_open_terminal',
-        { x_aglit_ai_tool_reason: `Open terminal ${i + 1}` },
+        'p1_terminal_session',
+        { action: 'open', x_aglit_ai_tool_reason: `Open terminal ${i + 1}` },
         { sessionId }
       );
 
@@ -225,8 +222,9 @@ describe('Terminal Close Tool (p1_terminal_close_terminal) E2E', () => {
     console.log('   Closing all terminals for session...');
     const closeResult = await executeToolAPI(
       TEST_AGENT_ID,
-      'p1_terminal_close_terminal',
+      'p1_terminal_session',
       {
+        action: 'close',
         close_all_for_session: true,
         session_id: sessionId,
         reason: 'Test close all',
@@ -249,8 +247,8 @@ describe('Terminal Close Tool (p1_terminal_close_terminal) E2E', () => {
     for (let i = 0; i < 2; i++) {
       await executeToolAPI(
         TEST_AGENT_ID,
-        'p1_terminal_open_terminal',
-        { x_aglit_ai_tool_reason: `Open terminal ${i + 1}` },
+        'p1_terminal_session',
+        { action: 'open', x_aglit_ai_tool_reason: `Open terminal ${i + 1}` },
         { sessionId }
       );
       await sleep(500);

@@ -5,7 +5,7 @@ import { Terminal } from 'lucide-react';
 import { CodePreview } from '../../../live-stream/CodePreview';
 import { ToolRequestProps, normalizeTerminalOutput } from '../../shared';
 
-/** Request preview for p1_terminal_type - shows the command being sent */
+/** Request preview for p1_terminal_session (type) - shows the command being sent */
 export const TerminalTypeRequest = memo(({ args }: ToolRequestProps) => {
   const command = args.text;
   const windowId = args.windowId;

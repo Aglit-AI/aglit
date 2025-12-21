@@ -150,8 +150,8 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
 
         // Get browser session data using tools API
         try {
-          const result = await systemTools.getBrowserProfileSessions(
-            { profileId: item.id },
+          const result = await systemTools.browserProfile(
+            { action: 'get_sessions', profileId: item.id },
             'UI: Get browser profile sessions for history tab'
           );
 
@@ -162,8 +162,8 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
           );
 
           if (result.success && result.data?.sessions) {
-            const response = result.data;
-            const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => {
+            const sessions = result.data.sessions;
+            const sessionEntries: SessionHistoryEntry[] = sessions.map((session: any) => {
               const rawStatus =
                 typeof session.status === 'string' ? session.status.toLowerCase() : undefined;
 
@@ -296,8 +296,8 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
       console.log(`Closing all browser sessions for profile ${item.id}...`);
 
       // Close browser resources for this profile using tools API
-      await systemTools.closeBrowserProfileResources(
-        { profileId: item.id },
+      await systemTools.browserProfile(
+        { action: 'close_resources', profileId: item.id },
         'UI: Close all browser profile resources'
       );
 

@@ -59,7 +59,7 @@ export interface ToolResultMeta {
   executionId?: string;
   /** Human-readable display name for the tool */
   displayName?: string;
-  /** Tool identifier (e.g., p1_browser_navigate) */
+  /** Tool identifier (e.g., p1_browser_session) */
   toolId?: string;
   /** Tool name (legacy, prefer toolId) */
   toolName?: string;
@@ -276,6 +276,22 @@ export const TOOL_ICON_APP =
 export const TOOL_ICON_SYSTEM =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cGF0aCBkPSJNMzIgMTZhMTYgMTYgMCAxIDAgMCAzMiAxNiAxNiAwIDAgMCAwLTMyeiIgc3Ryb2tlPSIjOTRBM0I4IiBzdHJva2Utd2lkdGg9IjMiIGZpbGw9Im5vbmUiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSI2IiBmaWxsPSIjOTRBM0I4Ii8+PHBhdGggZD0iTTMyIDEwdjZNMzIgNDh2Nk0xMCAzMmg2TTQ4IDMyaDZNMTggMThsNCA0TDQyIDQybDQgNE0xOCA0Nmw0LTRNNDIgMjJsNC00IiBzdHJva2U9IiM5NEEzQjgiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+';
 
+/** Agent tools icon (robot) */
+export const TOOL_ICON_AGENT =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz4KICA8cmVjdCB4PSIxNiIgeT0iMTgiIHdpZHRoPSIzMiIgaGVpZ2h0PSIyOCIgcng9IjYiIGZpbGw9IiMxRTI5M0IiIHN0cm9rZT0iIzM4QkRGOCIgc3Ryb2tlLXdpZHRoPSIzIi8+CiAgPGNpcmNsZSBjeD0iMjYiIGN5PSIzMiIgcj0iMyIgZmlsbD0iIzM4QkRGOCIvPgogIDxjaXJjbGUgY3g9IjM4IiBjeT0iMzIiIHI9IjMiIGZpbGw9IiMzOEJERjgiLz4KICA8cGF0aCBkPSJNMjYgNDBoMTIiIHN0cm9rZT0iIzM4QkRGOCIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMzIgMTB2NiIgc3Ryb2tlPSIjMzhCREY4IiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjMyIiBjeT0iMTAiIHI9IjMiIGZpbGw9IiMzOEJERjgiLz4KPC9zdmc+';
+
+/** Tool update icon (wrench) */
+export const TOOL_ICON_TOOL_UPDATE =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz4KICA8cGF0aCBkPSJNNDAgMThhMTAgMTAgMCAwIDEtMTIgMTJsLTkgOSA1IDUgOS05YTEwIDEwIDAgMCAxIDEyLTEybC01IDUiIHN0cm9rZT0iIzM4QkRGOCIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIyNCIgY3k9IjQwIiByPSI0IiBmaWxsPSIjMzhCREY4Ii8+Cjwvc3ZnPg==';
+
+/** Browser profile icon (profile card + globe) */
+export const TOOL_ICON_BROWSER_PROFILE =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz4KICA8cmVjdCB4PSIxNCIgeT0iMTQiIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgcng9IjgiIGZpbGw9IiMxRTI5M0IiIHN0cm9rZT0iIzM4QkRGOCIgc3Ryb2tlLXdpZHRoPSIzIi8+CiAgPGNpcmNsZSBjeD0iMzIiIGN5PSIzMiIgcj0iMTAiIHN0cm9rZT0iIzM4QkRGOCIgc3Ryb2tlLXdpZHRoPSIzIiBmaWxsPSJub25lIi8+CiAgPHBhdGggZD0iTTIyIDMyaDIwTTMyIDIydjIwIiBzdHJva2U9IiMzOEJERjgiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPg==';
+
+/** Terminal profile icon (profile card + prompt) */
+export const TOOL_ICON_TERMINAL_PROFILE =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz4KICA8cmVjdCB4PSIxNCIgeT0iMTQiIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgcng9IjgiIGZpbGw9IiMxRTI5M0IiIHN0cm9rZT0iIzM4QkRGOCIgc3Ryb2tlLXdpZHRoPSIzIi8+CiAgPHBhdGggZD0iTTI0IDMwbDYgNS02IDUiIHN0cm9rZT0iIzM4QkRGOCIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8cGF0aCBkPSJNMzQgNDBoOCIgc3Ryb2tlPSIjMzhCREY4IiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4=';
+
 /** Image tool icon (photo/picture) */
 export const TOOL_ICON_IMAGE =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cmVjdCB4PSIxMiIgeT0iMTYiIHdpZHRoPSI0MCIgaGVpZ2h0PSIzMiIgcng9IjQiIHN0cm9rZT0iIzEwQjk4MSIgc3Ryb2tlLXdpZHRoPSIzIiBmaWxsPSIjMUUyOTNCIi8+PGNpcmNsZSBjeD0iMjQiIGN5PSIyOCIgcj0iNCIgZmlsbD0iIzEwQjk4MSIvPjxwYXRoIGQ9Ik0xMiA0MGw4LTggNCA0IDE0LTE0IDEwIDEwIiBzdHJva2U9IiMxMEI5ODEiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+';
@@ -310,7 +326,7 @@ export const TOOL_CATEGORY_ICONS: Record<string, string> = {
  * Derive a tool category icon from the tool name/ID.
  * Returns null if no matching category is found.
  *
- * @param toolName - The tool name or ID (e.g., "p1_browser_navigate", "mcp__server__tool")
+ * @param toolName - The tool name or ID (e.g., "p1_browser_session", "mcp__server__tool")
  * @returns Base64 data URI for the icon, or null if no match
  */
 export function deriveToolIcon(toolName?: string | null): string | null {
@@ -319,6 +335,25 @@ export function deriveToolIcon(toolName?: string | null): string | null {
   }
 
   const normalized = toolName.toLowerCase();
+
+  if (normalized.startsWith('p1_system_')) {
+    if (
+      normalized.includes('create_or_update_tool') ||
+      normalized.includes('publish_local_agent_tool') ||
+      normalized.includes('unpublish_local_agent_tool')
+    ) {
+      return TOOL_ICON_TOOL_UPDATE;
+    }
+    if (normalized.includes('browser_profile')) {
+      return TOOL_ICON_BROWSER_PROFILE;
+    }
+    if (normalized.includes('terminal_profile') || normalized.includes('container_profile')) {
+      return TOOL_ICON_TERMINAL_PROFILE;
+    }
+    if (normalized.includes('agent')) {
+      return TOOL_ICON_AGENT;
+    }
+  }
 
   // Browser tools
   if (normalized.startsWith('p1_browser_') || normalized.includes('browser')) {
@@ -436,7 +471,7 @@ export interface ToolEventExecutionContext {
   id: string;
   /** Current execution status */
   status: ToolEventExecutionStatus;
-  /** Canonical tool identifier (e.g., p1_browser_navigate) */
+  /** Canonical tool identifier (e.g., p1_browser_session) */
   resolvedToolId?: string;
   /** Tool source (mcp, first-party, etc.) */
   source?: string;

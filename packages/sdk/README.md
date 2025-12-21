@@ -74,8 +74,9 @@ const opened = await executeTool({
     jsonrpc: '2.0',
     id: 'open-terminal',
     params: {
-      name: 'p1_terminal_open_terminal',
+      name: 'p1_terminal_session',
       arguments: {
+        action: 'open',
         reason: 'SDK example: open terminal',
         x_aglit_ai_tool_reason: 'SDK example: open terminal',
       },
@@ -92,8 +93,9 @@ await executeTool({
     jsonrpc: '2.0',
     id: 'type-echo',
     params: {
-      name: 'p1_terminal_type',
+      name: 'p1_terminal_session',
       arguments: {
+        action: 'type',
         windowId,
         text: 'echo hello-from-sdk',
         submit_command: true,
@@ -120,8 +122,9 @@ await executeTool({
     jsonrpc: '2.0',
     id: 'open-terminal',
     params: {
-      name: 'p1_terminal_open_terminal',
+      name: 'p1_terminal_session',
       arguments: {
+        action: 'open',
         reason: 'SDK example: open terminal',
         x_aglit_ai_tool_reason: 'SDK example: open terminal',
       },
@@ -146,8 +149,9 @@ await executeTool({
     jsonrpc: '2.0',
     id: 'type-ls',
     params: {
-      name: 'p1_terminal_type',
+      name: 'p1_terminal_session',
       arguments: {
+        action: 'type',
         windowId: '<window-id-from-open>',
         text: 'ls -la /tmp',
         submit_command: true,
@@ -171,8 +175,9 @@ const nav = await executeTool({
     jsonrpc: '2.0',
     id: 'browser-nav',
     params: {
-      name: 'p1_browser_navigate',
+      name: 'p1_browser_session',
       arguments: {
+        operation: 'navigate',
         url: 'https://example.com',
         x_aglit_ai_tool_reason: 'SDK example: warm up page',
       },
@@ -191,8 +196,9 @@ await executeTool({
     jsonrpc: '2.0',
     id: 'browser-js',
     params: {
-      name: 'p1_browser_execute_javascript',
+      name: 'p1_browser_action',
       arguments: {
+        operation: 'execute_javascript',
         windowId,
         code: 'document.title',
         x_aglit_ai_tool_reason: 'SDK example: read page title',

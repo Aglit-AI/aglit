@@ -364,3 +364,108 @@ export const DesktopStopRecordingRequest = memo(({ args }: ToolRequestProps) => 
   );
 });
 DesktopStopRecordingRequest.displayName = 'DesktopStopRecordingRequest';
+
+// p1_desktop_app
+export const DesktopAppRequest = memo(({ args }: ToolRequestProps) => {
+  const action = args.action as string | undefined;
+  if (action === 'open') {
+    return <DesktopOpenRequest args={args} />;
+  }
+  if (action === 'close') {
+    return <DesktopCloseRequest args={args} />;
+  }
+  if (action === 'focus') {
+    return <DesktopFocusWindowRequest args={args} />;
+  }
+  if (action === 'list') {
+    return <DesktopListOpenApplicationsRequest args={args} />;
+  }
+  const appId = args.appId as string | undefined;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 text-slate-300">
+        <AppWindow size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">
+          App {action ? `(${action})` : ''} {appId ?? ''}
+        </span>
+      </div>
+    </div>
+  );
+});
+DesktopAppRequest.displayName = 'DesktopAppRequest';
+
+// p1_desktop_window
+export const DesktopWindowRequest = memo(({ args }: ToolRequestProps) => {
+  const action = args.action as string | undefined;
+  if (action === 'view') {
+    return <DesktopViewRequest args={args} />;
+  }
+  if (action === 'screenshot') {
+    return <DesktopScreenshotRequest args={args} />;
+  }
+  if (action === 'update_bounds') {
+    return <DesktopSetBoundsRequest args={args} />;
+  }
+  if (action === 'close') {
+    return <DesktopCloseRequest args={args} />;
+  }
+  if (action === 'get_menu') {
+    return <DesktopMenuStructureRequest args={args} />;
+  }
+  if (action === 'select_menu') {
+    return <DesktopSelectMenuRequest args={args} />;
+  }
+  if (action === 'get_displays') {
+    return <DesktopGetDisplaysRequest args={args} />;
+  }
+  if (action === 'start_recording') {
+    return <DesktopStartRecordingRequest args={args} />;
+  }
+  if (action === 'stop_recording') {
+    return <DesktopStopRecordingRequest args={args} />;
+  }
+  const appId = args.appId as string | undefined;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 text-slate-300">
+        <Layout size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">
+          Window {action ? `(${action})` : ''} {appId ?? ''}
+        </span>
+      </div>
+    </div>
+  );
+});
+DesktopWindowRequest.displayName = 'DesktopWindowRequest';
+
+// p1_desktop_input
+export const DesktopInputRequest = memo(({ args }: ToolRequestProps) => {
+  const action = args.action as string | undefined;
+  if (action === 'click') {
+    return <DesktopClickRequest args={args} />;
+  }
+  if (action === 'type') {
+    return <DesktopTypeRequest args={args} />;
+  }
+  if (action === 'scroll') {
+    return <DesktopScrollRequest args={args} />;
+  }
+  if (action === 'drag') {
+    return <DesktopDragRequest args={args} />;
+  }
+  if (action === 'move_cursor') {
+    return <DesktopMoveCursorRequest args={args} />;
+  }
+  if (action === 'get_cursor_position') {
+    return <DesktopGetCursorPositionRequest args={args} />;
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 text-slate-300">
+        <Move3D size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">Desktop Input</span>
+      </div>
+    </div>
+  );
+});
+DesktopInputRequest.displayName = 'DesktopInputRequest';

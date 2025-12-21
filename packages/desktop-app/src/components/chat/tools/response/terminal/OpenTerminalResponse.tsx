@@ -1,14 +1,14 @@
 import { memo } from 'react';
 
-import { P1TerminalOpenTerminalOutput } from '@aglit-ai/types';
+import { P1TerminalSessionOutput } from '@aglit-ai/types';
 import { CheckCircle2, Terminal } from 'lucide-react';
 
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
-/** Response preview for p1_terminal_open_terminal - shows the created terminal with CWD */
+/** Response preview for p1_terminal_session (open) - shows the created terminal with CWD */
 export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
   // Extract typed output from execution._meta (preferred) or result._meta
-  const typedResult = extractTypedOutput<P1TerminalOpenTerminalOutput>(result, _meta);
+  const typedResult = extractTypedOutput<P1TerminalSessionOutput>(result, _meta);
   const argsCwd = args.cwd || args.working_directory || args.workingDirectory;
 
   const windowId = typedResult?.windowId;

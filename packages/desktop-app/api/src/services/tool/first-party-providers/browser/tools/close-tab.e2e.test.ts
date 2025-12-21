@@ -1,5 +1,5 @@
 /**
- * E2E tests for Browser Close Tab Tool (p1_browser_close_tab)
+ * E2E tests for Browser Close Tab Tool (p1_browser_action operation=close_tab)
  *
  * Tests closing browser tabs and session resource cleanup.
  *
@@ -24,12 +24,7 @@ type ToolApiResult = {
   rawResult?: any;
 };
 
-const TEST_TOOL_IDS = [
-  'p1_browser_navigate',
-  'p1_browser_close_tab',
-  'p1_browser_open_tab',
-  'p1_browser_list_tabs',
-] as const;
+const TEST_TOOL_IDS = ['p1_browser_session', 'p1_browser_action'] as const;
 
 const TEST_AGENT_ID = 'test-browser-close';
 const TEST_TIMEOUT_MS = 60000;
@@ -138,7 +133,7 @@ function generateSessionId(): string {
   return `close-browser-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-describe('Browser Close Tab Tool (p1_browser_close_tab) E2E', () => {
+describe('Browser Close Tab Tool (p1_browser_action close_tab) E2E', () => {
   let serverAvailable = false;
   let agentCreated = false;
 
@@ -161,132 +156,172 @@ describe('Browser Close Tab Tool (p1_browser_close_tab) E2E', () => {
     }
   });
 
-  it('should navigate and close a browser tab', async () => {
-    if (!serverAvailable || !agentCreated) return;
+  it(
+    'should navigate and close a browser tab',
+    async () => {
+      if (!serverAvailable || !agentCreated) return;
 
-    const sessionId = generateSessionId();
+      const sessionId = generateSessionId();
 
-    // Navigate to create browser session
-    console.log('   Navigating to example.com...');
-    const navigateResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_navigate',
-      { url: 'https://example.com', x_aglit_ai_tool_reason: 'Open for close test' },
-      { sessionId }
-    );
-
-    if (!navigateResult.success) {
-      console.log('   ⚠️ Navigation failed, skipping');
-      return;
-    }
-
-    const windowId = navigateResult.rawResult?._meta?.windowId;
-    console.log(`   Browser session: ${windowId}`);
-
-    await sleep(2000);
-
-    // Close tab
-    console.log('   Closing tab 0...');
-    const closeResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_close_tab',
-      { windowId, tabIndex: 0, x_aglit_ai_tool_reason: 'Close tab test' },
-      { sessionId }
-    );
-
-    console.log(`   Close result: ${closeResult.success ? 'success' : closeResult.error}`);
-    console.log('   ✅ Browser close tab executed');
-  }, TEST_TIMEOUT_MS);
-
-  it('should handle multiple tabs and close specific one', async () => {
-    if (!serverAvailable || !agentCreated) return;
-
-    const sessionId = generateSessionId();
-
-    // Navigate first page
-    console.log('   Opening first tab...');
-    const nav1 = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_navigate',
-      { url: 'https://example.com', x_aglit_ai_tool_reason: 'First tab' },
-      { sessionId }
-    );
-
-    if (!nav1.success) return;
-    const windowId = nav1.rawResult?._meta?.windowId;
-
-    // Open second tab
-    console.log('   Opening second tab...');
-    await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_open_tab',
-      { windowId, url: 'https://example.org', x_aglit_ai_tool_reason: 'Second tab' },
-      { sessionId }
-    );
-
-    await sleep(1000);
-
-    // List tabs
-    const listResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_list_tabs',
-      { windowId, x_aglit_ai_tool_reason: 'List tabs' },
-      { sessionId }
-    );
-
-    const tabs = listResult.rawResult?._meta?.tabs ?? [];
-    console.log(`   Found ${tabs.length} tabs`);
-
-    // Close second tab (index 1)
-    if (tabs.length >= 2) {
-      console.log('   Closing second tab...');
-      const closeResult = await executeToolAPI(
+      // Navigate to create browser session
+      console.log('   Navigating to example.com...');
+      const navigateResult = await executeToolAPI(
         TEST_AGENT_ID,
-        'p1_browser_close_tab',
-        { windowId, tabIndex: 1, x_aglit_ai_tool_reason: 'Close second tab' },
+        'p1_browser_session',
+        {
+          operation: 'navigate',
+          url: 'https://example.com',
+          x_aglit_ai_tool_reason: 'Open for close test',
+        },
         { sessionId }
       );
 
-      expect(closeResult.success).toBe(true);
-      console.log('   ✅ Second tab closed');
-    }
+      if (!navigateResult.success) {
+        console.log('   ⚠️ Navigation failed, skipping');
+        return;
+      }
 
-    // Close first tab
-    console.log('   Closing remaining tab...');
-    await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_close_tab',
-      { windowId, tabIndex: 0, x_aglit_ai_tool_reason: 'Close remaining' },
-      { sessionId }
-    );
-  }, TEST_TIMEOUT_MS);
+      const windowId = navigateResult.rawResult?._meta?.windowId;
+      console.log(`   Browser session: ${windowId}`);
 
-  it('should clean up browser session resources via API', async () => {
-    if (!serverAvailable || !agentCreated) return;
+      await sleep(2000);
 
-    const sessionId = generateSessionId();
+      // Close tab
+      console.log('   Closing tab 0...');
+      const closeResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_action',
+        {
+          operation: 'close_tab',
+          windowId,
+          tabIndex: 0,
+          x_aglit_ai_tool_reason: 'Close tab test',
+        },
+        { sessionId }
+      );
 
-    // Create browser session
-    const navResult = await executeToolAPI(
-      TEST_AGENT_ID,
-      'p1_browser_navigate',
-      { url: 'https://example.com', x_aglit_ai_tool_reason: 'Open for cleanup test' },
-      { sessionId }
-    );
+      console.log(`   Close result: ${closeResult.success ? 'success' : closeResult.error}`);
+      console.log('   ✅ Browser close tab executed');
+    },
+    TEST_TIMEOUT_MS
+  );
 
-    if (!navResult.success) return;
+  it(
+    'should handle multiple tabs and close specific one',
+    async () => {
+      if (!serverAvailable || !agentCreated) return;
 
-    await sleep(1000);
+      const sessionId = generateSessionId();
 
-    // Close session resources via API
-    console.log('   Closing session resources via API...');
-    const closeResponse = await fetch(
-      `${SERVER_URL}/browser-profiles/sessions/${encodeURIComponent(sessionId)}/resources`,
-      { method: 'DELETE' }
-    );
+      // Navigate first page
+      console.log('   Opening first tab...');
+      const nav1 = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_session',
+        { operation: 'navigate', url: 'https://example.com', x_aglit_ai_tool_reason: 'First tab' },
+        { sessionId }
+      );
 
-    const closeData = await closeResponse.json();
-    expect(closeResponse.ok).toBe(true);
-    console.log(`   ✅ Closed ${closeData.closedCount ?? 0} browser resources`);
-  }, TEST_TIMEOUT_MS);
+      if (!nav1.success) return;
+      const windowId = nav1.rawResult?._meta?.windowId;
+
+      // Open second tab
+      console.log('   Opening second tab...');
+      await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_action',
+        {
+          operation: 'open_tab',
+          windowId,
+          url: 'https://example.org',
+          x_aglit_ai_tool_reason: 'Second tab',
+        },
+        { sessionId }
+      );
+
+      await sleep(1000);
+
+      // List tabs
+      const listResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_action',
+        { operation: 'list_tabs', windowId, x_aglit_ai_tool_reason: 'List tabs' },
+        { sessionId }
+      );
+
+      const tabs = listResult.rawResult?._meta?.tabs ?? [];
+      console.log(`   Found ${tabs.length} tabs`);
+
+      // Close second tab (index 1)
+      if (tabs.length >= 2) {
+        console.log('   Closing second tab...');
+        const closeResult = await executeToolAPI(
+          TEST_AGENT_ID,
+          'p1_browser_action',
+          {
+            operation: 'close_tab',
+            windowId,
+            tabIndex: 1,
+            x_aglit_ai_tool_reason: 'Close second tab',
+          },
+          { sessionId }
+        );
+
+        expect(closeResult.success).toBe(true);
+        console.log('   ✅ Second tab closed');
+      }
+
+      // Close first tab
+      console.log('   Closing remaining tab...');
+      await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_action',
+        {
+          operation: 'close_tab',
+          windowId,
+          tabIndex: 0,
+          x_aglit_ai_tool_reason: 'Close remaining',
+        },
+        { sessionId }
+      );
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'should clean up browser session resources via API',
+    async () => {
+      if (!serverAvailable || !agentCreated) return;
+
+      const sessionId = generateSessionId();
+
+      // Create browser session
+      const navResult = await executeToolAPI(
+        TEST_AGENT_ID,
+        'p1_browser_session',
+        {
+          operation: 'navigate',
+          url: 'https://example.com',
+          x_aglit_ai_tool_reason: 'Open for cleanup test',
+        },
+        { sessionId }
+      );
+
+      if (!navResult.success) return;
+
+      await sleep(1000);
+
+      // Close session resources via API
+      console.log('   Closing session resources via API...');
+      const closeResponse = await fetch(
+        `${SERVER_URL}/browser-profiles/sessions/${encodeURIComponent(sessionId)}/resources`,
+        { method: 'DELETE' }
+      );
+
+      const closeData = await closeResponse.json();
+      expect(closeResponse.ok).toBe(true);
+      console.log(`   ✅ Closed ${closeData.closedCount ?? 0} browser resources`);
+    },
+    TEST_TIMEOUT_MS
+  );
 });

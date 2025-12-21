@@ -2,7 +2,7 @@
  * Memory Hooks
  *
  * React Query hooks for managing app and website memories.
- * Uses executeTool to interact with the system memory tools.
+ * Uses executeTool to interact with the consolidated system memory tools.
  * Memories are agent-scoped.
  */
 
@@ -69,8 +69,8 @@ export function useAppMemories(agentId: string | null) {
       }
 
       const result = await executeTool({
-        toolName: 'p1_system_list_app_memories',
-        args: { agentId },
+        toolName: 'p1_system_app_memory',
+        args: { action: 'list', agentId },
         reason: `UI: List all app memories for agent ${agentId}`,
       });
 
@@ -78,7 +78,7 @@ export function useAppMemories(agentId: string | null) {
         throw new Error(result.error || 'Failed to list app memories');
       }
 
-      return result.data as AppMemoriesResponse;
+      return result.data as unknown as AppMemoriesResponse;
     },
     enabled: !!agentId,
     staleTime: 30 * 1000,
@@ -97,8 +97,8 @@ export function useAppMemoriesForApp(agentId: string | null, appId: string | nul
       }
 
       const result = await executeTool({
-        toolName: 'p1_system_get_app_memories',
-        args: { agentId, appId },
+        toolName: 'p1_system_app_memory',
+        args: { action: 'get', agentId, appId },
         reason: `UI: Get memories for app ${appId}`,
       });
 
@@ -106,7 +106,7 @@ export function useAppMemoriesForApp(agentId: string | null, appId: string | nul
         throw new Error(result.error || 'Failed to get app memories');
       }
 
-      return result.data as AppMemoryDetailResponse;
+      return result.data as unknown as AppMemoryDetailResponse;
     },
     enabled: !!agentId && !!appId,
     staleTime: 30 * 1000,
@@ -130,8 +130,8 @@ export function useCreateAppMemory() {
       content: string;
     }): Promise<EntityMemory> => {
       const result = await executeTool({
-        toolName: 'p1_system_create_app_memory',
-        args: { agentId, appId, content },
+        toolName: 'p1_system_app_memory',
+        args: { action: 'create', agentId, appId, content },
         reason: `UI: Create memory for app ${appId}`,
       });
 
@@ -139,7 +139,7 @@ export function useCreateAppMemory() {
         throw new Error(result.error || 'Failed to create app memory');
       }
 
-      const data = result.data as { success: boolean; memory: EntityMemory };
+      const data = result.data as unknown as { success: boolean; memory: EntityMemory };
       return data.memory;
     },
     onSuccess: (_memory, variables) => {
@@ -170,8 +170,8 @@ export function useUpdateAppMemory() {
       content: string;
     }): Promise<EntityMemory | null> => {
       const result = await executeTool({
-        toolName: 'p1_system_update_app_memory',
-        args: { agentId, appId, memoryId, content },
+        toolName: 'p1_system_app_memory',
+        args: { action: 'update', agentId, appId, memoryId, content },
         reason: `UI: Update memory ${memoryId} for app ${appId}`,
       });
 
@@ -179,7 +179,7 @@ export function useUpdateAppMemory() {
         throw new Error(result.error || 'Failed to update app memory');
       }
 
-      const data = result.data as { success: boolean; memory?: EntityMemory };
+      const data = result.data as unknown as { success: boolean; memory?: EntityMemory };
       return data.memory || null;
     },
     onSuccess: (_memory, variables) => {
@@ -208,8 +208,8 @@ export function useDeleteAppMemory() {
       memoryId: string;
     }): Promise<boolean> => {
       const result = await executeTool({
-        toolName: 'p1_system_delete_app_memory',
-        args: { agentId, appId, memoryId },
+        toolName: 'p1_system_app_memory',
+        args: { action: 'delete', agentId, appId, memoryId },
         reason: `UI: Delete memory ${memoryId} for app ${appId}`,
       });
 
@@ -217,7 +217,7 @@ export function useDeleteAppMemory() {
         throw new Error(result.error || 'Failed to delete app memory');
       }
 
-      const data = result.data as { success: boolean };
+      const data = result.data as unknown as { success: boolean };
       return data.success;
     },
     onSuccess: (_success, variables) => {
@@ -245,8 +245,8 @@ export function useWebsiteMemories(agentId: string | null) {
       }
 
       const result = await executeTool({
-        toolName: 'p1_system_list_website_memories',
-        args: { agentId },
+        toolName: 'p1_system_website_memory',
+        args: { action: 'list', agentId },
         reason: `UI: List all website memories for agent ${agentId}`,
       });
 
@@ -254,7 +254,7 @@ export function useWebsiteMemories(agentId: string | null) {
         throw new Error(result.error || 'Failed to list website memories');
       }
 
-      return result.data as WebsiteMemoriesResponse;
+      return result.data as unknown as WebsiteMemoriesResponse;
     },
     enabled: !!agentId,
     staleTime: 30 * 1000,
@@ -274,8 +274,8 @@ export function useWebsiteMemoriesForDomain(agentId: string | null, domain: stri
       }
 
       const result = await executeTool({
-        toolName: 'p1_system_get_website_memories',
-        args: { agentId, domain },
+        toolName: 'p1_system_website_memory',
+        args: { action: 'get', agentId, domain },
         reason: `UI: Get memories for domain ${domain}`,
       });
 
@@ -283,7 +283,7 @@ export function useWebsiteMemoriesForDomain(agentId: string | null, domain: stri
         throw new Error(result.error || 'Failed to get website memories');
       }
 
-      return result.data as WebsiteMemoryDetailResponse;
+      return result.data as unknown as WebsiteMemoryDetailResponse;
     },
     enabled: !!agentId && !!domain,
     staleTime: 30 * 1000,
@@ -307,8 +307,8 @@ export function useCreateWebsiteMemory() {
       content: string;
     }): Promise<EntityMemory> => {
       const result = await executeTool({
-        toolName: 'p1_system_create_website_memory',
-        args: { agentId, domain, content },
+        toolName: 'p1_system_website_memory',
+        args: { action: 'create', agentId, domain, content },
         reason: `UI: Create memory for domain ${domain}`,
       });
 
@@ -316,7 +316,7 @@ export function useCreateWebsiteMemory() {
         throw new Error(result.error || 'Failed to create website memory');
       }
 
-      const data = result.data as { success: boolean; memory: EntityMemory };
+      const data = result.data as unknown as { success: boolean; memory: EntityMemory };
       return data.memory;
     },
     onSuccess: (_memory, variables) => {
@@ -347,8 +347,8 @@ export function useUpdateWebsiteMemory() {
       content: string;
     }): Promise<EntityMemory | null> => {
       const result = await executeTool({
-        toolName: 'p1_system_update_website_memory',
-        args: { agentId, domain, memoryId, content },
+        toolName: 'p1_system_website_memory',
+        args: { action: 'update', agentId, domain, memoryId, content },
         reason: `UI: Update memory ${memoryId} for domain ${domain}`,
       });
 
@@ -356,7 +356,7 @@ export function useUpdateWebsiteMemory() {
         throw new Error(result.error || 'Failed to update website memory');
       }
 
-      const data = result.data as { success: boolean; memory?: EntityMemory };
+      const data = result.data as unknown as { success: boolean; memory?: EntityMemory };
       return data.memory || null;
     },
     onSuccess: (_memory, variables) => {
@@ -385,8 +385,8 @@ export function useDeleteWebsiteMemory() {
       memoryId: string;
     }): Promise<boolean> => {
       const result = await executeTool({
-        toolName: 'p1_system_delete_website_memory',
-        args: { agentId, domain, memoryId },
+        toolName: 'p1_system_website_memory',
+        args: { action: 'delete', agentId, domain, memoryId },
         reason: `UI: Delete memory ${memoryId} for domain ${domain}`,
       });
 
@@ -394,7 +394,7 @@ export function useDeleteWebsiteMemory() {
         throw new Error(result.error || 'Failed to delete website memory');
       }
 
-      const data = result.data as { success: boolean };
+      const data = result.data as unknown as { success: boolean };
       return data.success;
     },
     onSuccess: (_success, variables) => {

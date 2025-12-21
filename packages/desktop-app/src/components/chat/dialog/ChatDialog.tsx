@@ -12,6 +12,7 @@ import ReactDOM from 'react-dom';
 
 import type {
   AgentConfig,
+  ExtendedJSONSchema,
   LiveStream,
   SessionConversation,
   SessionMessageAttachment,
@@ -25,6 +26,7 @@ import type {
 import {
   ALWAYS_ENABLED_TOOL_IDS,
   deriveStreamTitle,
+  getToolSchema,
   normalizeProviderInput,
   providerDisplayLabel,
   resolveToolIcon,
@@ -44,12 +46,13 @@ import {
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
+import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import type { MCPTool } from '../../../types/toolTypes';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
 import {
-  fetchProviderSettings,
   getDefaultModelForProvider,
   getDefaultVisionModelForProvider,
 } from '../../../utils/providerSettings';
@@ -219,11 +222,8 @@ type StoredStreamLayoutState = {
 
 const TOOL_PREVIEW_BLACKLIST = new Set<string>([
   'p1_desktop_list_terminals',
-  'p1_desktop_open',
-  'p1_browser_navigate',
-  'p1_browser_navigate_with_debugger',
-  'p1_browser_navigate_with_network_logs',
-  'p1_terminal_open_terminal',
+  'p1_desktop_app',
+  'p1_browser_session',
 ]);
 
 const shouldSuppressToolPreview = (normalizedToolId?: string | null): boolean => {
@@ -1439,10 +1439,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [showHiddenMessages, setShowHiddenMessages] = useState(false);
   const [showRejectReasonDialog, setShowRejectReasonDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
-  const [systemDefaults, setSystemDefaults] = useState<{
-    chatProvider: string;
-    visionProvider: string;
-  } | null>(null);
+  // System provider settings from SSOT store
+  const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
+  const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
     null
   );
@@ -1456,6 +1455,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     terminalProfile?: ProfileSecurityData;
     desktopAppProfile?: ProfileSecurityData;
   }>({});
+  const { tools: allTools, getAllTools } = useAllTools();
   const { error: showError } = useToast();
   const refreshSessionHistory = useSessionHistoryStore(state => state.loadRecentConversations);
   const sessionTitle = useMemo(
@@ -1472,21 +1472,44 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return () => window.clearTimeout(timeoutId);
   }, [waveSignal]);
 
+  useEffect(() => {
+    void getAllTools();
+  }, [getAllTools]);
+
+  const availableToolsById = useMemo(() => {
+    const map = new Map<string, MCPTool>();
+    allTools.forEach(tool => {
+      const id = typeof tool.id === 'string' && tool.id ? tool.id : tool.name;
+      if (typeof id === 'string' && id.trim().length > 0) {
+        map.set(id, tool);
+        // Add legacy alias for list_tools → list_tool_names
+        if (id === 'p1_system_list_tools') {
+          map.set('p1_system_list_tool_names', tool);
+        }
+      }
+    });
+    return map;
+  }, [allTools]);
+
+  const sessionSecuritySnapshot = currentSession?.sessionContext?.securitySnapshot;
   const sessionProfileIds = useMemo(() => {
     const profiles = currentSession?.sessionContext?.profiles;
     const agentSecurity = agent?.securityConfig;
     const browserProfileId =
       profiles?.browserProfileId ??
+      sessionSecuritySnapshot?.browserProfile?.id ??
       (currentSession as any)?.profiles?.browserProfileId ??
       agentSecurity?.browserProfileId ??
       undefined;
     const terminalProfileId =
       profiles?.terminalProfileId ??
+      sessionSecuritySnapshot?.terminalProfile?.id ??
       (currentSession as any)?.profiles?.terminalProfileId ??
       agentSecurity?.terminalProfileId ??
       undefined;
     const desktopAppProfileId =
       profiles?.desktopAppProfileId ??
+      sessionSecuritySnapshot?.desktopAppProfile?.id ??
       (currentSession as any)?.profiles?.desktopAppProfileId ??
       agentSecurity?.desktopAppProfileId ??
       undefined;
@@ -1495,27 +1518,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       terminalProfileId,
       desktopAppProfileId,
     };
-  }, [currentSession, agent?.securityConfig]);
-
-  // Fetch system defaults for provider settings
-  useEffect(() => {
-    let mounted = true;
-    fetchProviderSettings()
-      .then(settings => {
-        if (mounted) {
-          setSystemDefaults({
-            chatProvider: settings.chatProvider,
-            visionProvider: settings.visionProvider,
-          });
-        }
-      })
-      .catch(err => {
-        console.error('Failed to fetch system provider defaults:', err);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
+  }, [currentSession, agent?.securityConfig, sessionSecuritySnapshot]);
 
   // Fetch full profile data when profile IDs change
   useEffect(() => {
@@ -1525,14 +1528,31 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
+    if (sessionSecuritySnapshot) {
+      setFetchedProfiles({
+        browserProfile: sessionSecuritySnapshot.browserProfile,
+        terminalProfile: sessionSecuritySnapshot.terminalProfile,
+        desktopAppProfile: sessionSecuritySnapshot.desktopAppProfile,
+      });
+      return;
+    }
+
+    const canFetchBrowserProfile = availableToolsById.has('p1_system_browser_profile');
+    const canFetchTerminalProfile = availableToolsById.has('p1_system_terminal_profile');
+    const canFetchDesktopProfile = availableToolsById.has('p1_system_desktop_app_profile');
+
+    if (!canFetchBrowserProfile && !canFetchTerminalProfile && !canFetchDesktopProfile) {
+      return;
+    }
+
     const fetchProfiles = async () => {
       const newProfiles: typeof fetchedProfiles = {};
 
       // Fetch browser profile
-      if (sessionProfileIds.browserProfileId) {
+      if (canFetchBrowserProfile && sessionProfileIds.browserProfileId) {
         try {
-          const result = await systemTools.getBrowserProfile(
-            { profileId: sessionProfileIds.browserProfileId },
+          const result = await systemTools.browserProfile(
+            { action: 'get', profileId: sessionProfileIds.browserProfileId },
             'Fetching browser profile for session'
           );
           const profile = result.data?.profile as any;
@@ -1550,10 +1570,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       // Fetch terminal profile
-      if (sessionProfileIds.terminalProfileId) {
+      if (canFetchTerminalProfile && sessionProfileIds.terminalProfileId) {
         try {
-          const result = await systemTools.getTerminalProfile(
-            { profileId: sessionProfileIds.terminalProfileId },
+          const result = await systemTools.terminalProfile(
+            { action: 'get', profileId: sessionProfileIds.terminalProfileId },
             'Fetching terminal profile for session'
           );
           const profile = result.data?.profile as any;
@@ -1573,10 +1593,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       // Fetch desktop app profile
-      if (sessionProfileIds.desktopAppProfileId) {
+      if (canFetchDesktopProfile && sessionProfileIds.desktopAppProfileId) {
         try {
-          const result = await systemTools.getDesktopAppProfile(
-            { profileId: sessionProfileIds.desktopAppProfileId },
+          const result = await systemTools.desktopAppProfile(
+            { action: 'get', profileId: sessionProfileIds.desktopAppProfileId },
             'Fetching desktop app profile for session'
           );
           const profile = result.data?.profile as any;
@@ -1598,7 +1618,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     fetchProfiles();
   }, [
+    availableToolsById,
     isPublicLayout,
+    sessionSecuritySnapshot,
     sessionProfileIds.browserProfileId,
     sessionProfileIds.terminalProfileId,
     sessionProfileIds.desktopAppProfileId,
@@ -1656,27 +1678,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [dismissedApprovalId, effectivePendingApprovalId]);
 
-  const { tools: allTools, getAllTools } = useAllTools();
-
-  useEffect(() => {
-    void getAllTools();
-  }, [getAllTools]);
-
-  const availableToolsById = useMemo(() => {
-    const map = new Map<string, any>();
-    allTools.forEach(tool => {
-      const id = typeof tool.id === 'string' && tool.id ? tool.id : tool.name;
-      if (typeof id === 'string' && id.trim().length > 0) {
-        map.set(id, tool);
-        // Add legacy alias for list_tools → list_tool_names
-        if (id === 'p1_system_list_tools') {
-          map.set('p1_system_list_tool_names', tool);
-        }
-      }
-    });
-    return map;
-  }, [allTools]);
-
   const timelineStreamResolver = useMemo(() => {
     if (!sessionIdForStreams) {
       return null;
@@ -1687,13 +1688,69 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const toolSummary = useMemo(() => {
     const executions = currentSession?.toolExecutions ?? [];
 
+    // Helper to get operation label from result's operation field
+    const getOperationLabel = (
+      result: Record<string, unknown> | undefined
+    ): { operation: string | null; operationLabel: string | null } => {
+      if (!result) return { operation: null, operationLabel: null };
+
+      // Check for operation field in result (standardized field for CRUD operations)
+      const operation = result.operation as string | undefined;
+      if (typeof operation === 'string' && operation.trim().length > 0) {
+        const operationLabels: Record<string, string> = {
+          // CRUD operations
+          created: 'Create',
+          updated: 'Update',
+          deleted: 'Delete',
+          cloned: 'Clone',
+          // Action-based operations
+          list: 'List',
+          create: 'Create',
+          read: 'Read',
+          update: 'Update',
+          delete: 'Delete',
+          search: 'Search',
+          complete: 'Complete',
+          send: 'Send',
+          open: 'Open',
+          close: 'Close',
+          switch: 'Switch',
+          get_directions: 'Get Directions',
+          search_location: 'Search Location',
+          open_location: 'Open Location',
+          search_nearby: 'Search Nearby',
+          list_lists: 'List Lists',
+          list_folders: 'List Folders',
+          create_list: 'Create List',
+          list_albums: 'List Albums',
+          list_photos: 'List Photos',
+          export: 'Export',
+          read_inbox: 'Read Inbox',
+          read_message: 'Read Message',
+          list_mailboxes: 'List Mailboxes',
+        };
+        const label = operationLabels[operation] || operation;
+        return { operation, operationLabel: label };
+      }
+
+      return { operation: null, operationLabel: null };
+    };
+
     const executionStats = new Map<
       string,
-      { name: string; displayName: string; icon: string | null; count: number }
+      {
+        name: string;
+        displayName: string;
+        icon: string | null;
+        count: number;
+        operations: Map<string, { label: string; count: number }>;
+      }
     >();
 
     executions.forEach(exec => {
       const name = exec?.toolName ?? 'Unknown Tool';
+      const result = exec?.result as Record<string, unknown> | undefined;
+      const { operation, operationLabel } = getOperationLabel(result);
 
       const metadata = exec?.metadata as Record<string, unknown> | undefined;
       const metadataDisplayName =
@@ -1704,7 +1761,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         typeof exec?.displayName === 'string' && exec.displayName.trim().length > 0
           ? exec.displayName.trim()
           : null;
-      const displayName = metadataDisplayName ?? execDisplayName ?? name;
+      let displayName = metadataDisplayName ?? execDisplayName ?? name;
+
+      // If we have an operation label, prefix the display name with it
+      if (operationLabel) {
+        displayName = `${operationLabel} ${displayName}`;
+      }
 
       const icon = resolveToolIcon(name, metadata, exec?.result);
 
@@ -1715,20 +1777,43 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (existing.displayName === name && displayName !== name) {
           existing.displayName = displayName;
         }
+        if (operation) {
+          const existingOperation = existing.operations.get(operation);
+          if (existingOperation) {
+            existingOperation.count += 1;
+          } else {
+            existing.operations.set(operation, {
+              label: operationLabel ?? operation,
+              count: 1,
+            });
+          }
+        }
       } else {
-        executionStats.set(name, { name, displayName, icon, count: 1 });
+        const operations = new Map<string, { label: string; count: number }>();
+        if (operation) {
+          operations.set(operation, { label: operationLabel ?? operation, count: 1 });
+        }
+        executionStats.set(name, { name, displayName, icon, count: 1, operations });
       }
     });
 
-    const agentToolIds = new Set<string>(
-      Array.isArray(agent?.toolIds) && agent.toolIds.length > 0 ? (agent.toolIds as string[]) : []
-    );
-    ALWAYS_ENABLED_TOOL_IDS.forEach(id => agentToolIds.add(id));
+    const sessionToolIds = currentSession?.sessionContext?.toolIds;
+    const toolIdSource =
+      Array.isArray(sessionToolIds) && sessionToolIds.length > 0
+        ? sessionToolIds
+        : Array.isArray(agent?.toolIds) && agent.toolIds.length > 0
+          ? (agent.toolIds as string[])
+          : [];
+    const agentToolIds = new Set<string>(toolIdSource);
+    if (!Array.isArray(sessionToolIds) || sessionToolIds.length === 0) {
+      ALWAYS_ENABLED_TOOL_IDS.forEach(id => agentToolIds.add(id));
+    }
 
     const isRemoteMcpChannel =
       currentSession?.sessionContext?.channel === 'remote-mcp' || isPublicLayout;
     if (!isRemoteMcpChannel) {
       agentToolIds.delete('p1_system_copy_user_message');
+      agentToolIds.delete('p1_system_copy_assistant_response');
       agentToolIds.delete('p1_system_start_session');
       agentToolIds.delete('p1_system_stop_session');
     }
@@ -1736,26 +1821,97 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const toolList =
       agentToolIds.size > 0 ? Array.from(agentToolIds) : Array.from(executionStats.keys());
 
+    const normalizeSchema = (
+      schema: ExtendedJSONSchema | null | undefined
+    ): ExtendedJSONSchema | undefined => {
+      return schema ?? undefined;
+    };
+
+    const extractOperationMeta = (
+      schema: ExtendedJSONSchema | undefined
+    ): Array<{ name: string; label: string; description?: string }> => {
+      const properties = (schema?.properties as Record<string, any> | undefined) ?? {};
+      const candidate = properties.action ?? properties.operation;
+      const enumValues = candidate?.enum;
+      if (!Array.isArray(enumValues)) {
+        return [];
+      }
+      const presentation = candidate?.x_enum_presentation as Record<string, unknown> | undefined;
+      return enumValues
+        .filter((value): value is string => typeof value === 'string')
+        .map(value => ({
+          name: value,
+          label: value.replace(/_/g, ' '),
+          description:
+            typeof presentation?.[value] === 'string'
+              ? String(presentation[value]).trim()
+              : undefined,
+        }));
+    };
+
+    const buildOperationSummaries = (
+      operations: Array<{ name: string; label: string; description?: string }>,
+      autoExecuteSetting: boolean | string[] | undefined
+    ) =>
+      operations.map(operation => ({
+        ...operation,
+        autoExecute:
+          autoExecuteSetting === true ||
+          (Array.isArray(autoExecuteSetting) && autoExecuteSetting.includes(operation.name)),
+      }));
+
     return toolList.map(id => {
+      const toolId = id.split('::')[0];
       const executionMeta = executionStats.get(id);
-      const availableMeta = availableToolsById.get(id);
+      const availableMeta = availableToolsById.get(toolId);
+      const schema = getToolSchema(toolId);
+      const schemaDisplayName = schema?.displayName;
       const displayName =
         (availableMeta?.displayName as string | undefined)?.trim() ||
         executionMeta?.displayName ||
-        id;
+        schemaDisplayName ||
+        toolId;
       const icon =
         (availableMeta?.appIcon as string | undefined) ||
         (availableMeta?.icon as string | undefined) ||
-        resolveToolIcon(id, availableMeta as any);
+        resolveToolIcon(toolId, availableMeta as any);
       const count = executionMeta?.count ?? 0;
 
-      return { name: id, displayName, icon: icon ?? null, count };
+      const autoExecuteSetting = availableMeta?.autoExecute;
+      const autoExecute =
+        autoExecuteSetting === true ||
+        (Array.isArray(autoExecuteSetting) && autoExecuteSetting.length > 0);
+      const operations = extractOperationMeta(
+        normalizeSchema(availableMeta?.inputSchema) ?? normalizeSchema(schema?.inputSchema)
+      );
+      const observedOperations = executionMeta?.operations ?? new Map();
+      const operationSummaries = buildOperationSummaries(
+        operations.length > 0
+          ? operations
+          : Array.from(observedOperations.keys()).map(name => ({
+              name,
+              label: observedOperations.get(name)?.label ?? name.replace(/_/g, ' '),
+            })),
+        autoExecuteSetting
+      ).map(operation => ({
+        ...operation,
+        count: observedOperations.get(operation.name)?.count ?? 0,
+      }));
+      return {
+        name: toolId,
+        displayName,
+        icon: icon ?? null,
+        count,
+        autoExecute,
+        operations: operationSummaries,
+      };
     });
   }, [
     agent?.toolIds,
     availableToolsById,
     currentSession?.toolExecutions,
     currentSession?.sessionContext?.channel,
+    currentSession?.sessionContext?.toolIds,
     isPublicLayout,
   ]);
 
@@ -1764,6 +1920,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setRenameValue(stripPastedTags(sessionTitle));
     }
   }, [renameDialogOpen, sessionTitle]);
+
+  useEffect(() => {
+    if (!settingsDialogOpen) {
+      return;
+    }
+    void reconnectSession();
+  }, [reconnectSession, settingsDialogOpen]);
 
   useEffect(() => {
     const activeSessionId = currentSession?.id ?? null;
@@ -2077,68 +2240,79 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [currentSession?.sessionContext?.providerSettings?.chatProvider]);
 
   const sessionConfigSummary = useMemo(() => {
-    // Fall back to agent config, then system defaults for chat provider/model if session doesn't have it yet
-    const sessionChatProvider = currentSession?.sessionContext?.providerSettings?.chatProvider;
-    const agentChatProvider = agent?.providerSettings?.chatProvider;
-    // If agent uses 'system' provider, treat as if not set (fall through to system defaults)
-    const effectiveAgentProvider =
-      (agentChatProvider as string) === 'system' ? null : agentChatProvider;
-    const rawProvider =
-      sessionChatProvider ??
-      effectiveAgentProvider ??
-      (systemDefaults ? normalizeProviderInput(systemDefaults.chatProvider) : null);
-    const normalizedProvider =
-      typeof rawProvider === 'string' ? normalizeProviderInput(rawProvider) : rawProvider;
-    const providerValue = providerDisplayLabel(normalizedProvider ?? null);
+    const sessionProviderSettings = currentSession?.sessionContext?.providerSettings ?? null;
+    const hasSessionProviderSettings =
+      Boolean(sessionProviderSettings?.chatProvider) ||
+      Boolean(sessionProviderSettings?.chatModel) ||
+      Boolean(sessionProviderSettings?.visionProvider) ||
+      Boolean(sessionProviderSettings?.visionModel);
 
-    // CRITICAL: Only use session's chatModel if we also used session's chatProvider.
-    // If provider came from agent or system defaults, ignore session's stale model to avoid
-    // mismatches like "Anthropic · gemini-3.0-pro" when user changed their system provider.
-    const sessionChatModel = sessionChatProvider
-      ? currentSession?.sessionContext?.providerSettings?.chatModel
-      : null;
-    // Only use agent's chat model if the agent also specifies its own provider (not 'system').
-    // If agent uses system provider, also use the default model for that provider to avoid
-    // mismatches like "Anthropic · gemini-2.5-flash" when system provider changed.
-    const agentChatModel = effectiveAgentProvider ? agent?.providerSettings?.chatModel : null;
-    const modelValue =
-      sessionChatModel ??
-      agentChatModel ??
-      (normalizedProvider
-        ? (getDefaultModelForProvider(normalizedProvider) ?? 'Not recorded')
-        : 'Not recorded');
+    let normalizedProvider: ReturnType<typeof normalizeProviderInput> | null = null;
+    let providerValue: string | null = null;
+    let modelValue: string | null = null;
+    let normalizedVisionProvider: ReturnType<typeof normalizeProviderInput> | null = null;
+    let visionProviderValue: string | null = null;
+    let visionModelValue: string | null = null;
 
-    // Fall back to agent config, then system defaults for vision provider/model if session doesn't have it yet
-    const sessionVisionProvider = currentSession?.sessionContext?.providerSettings?.visionProvider;
-    const agentVisionProvider = agent?.providerSettings?.visionProvider;
-    const effectiveAgentVisionProvider =
-      (agentVisionProvider as string) === 'system' ? null : agentVisionProvider;
-    const rawVisionProvider =
-      sessionVisionProvider ??
-      effectiveAgentVisionProvider ??
-      (systemDefaults ? normalizeProviderInput(systemDefaults.visionProvider) : null);
-    const normalizedVisionProvider =
-      typeof rawVisionProvider === 'string'
-        ? normalizeProviderInput(rawVisionProvider)
-        : rawVisionProvider;
-    const visionProviderValue = providerDisplayLabel(normalizedVisionProvider ?? null);
+    if (hasSessionProviderSettings) {
+      normalizedProvider =
+        typeof sessionProviderSettings?.chatProvider === 'string'
+          ? normalizeProviderInput(sessionProviderSettings.chatProvider)
+          : null;
+      providerValue = providerDisplayLabel(normalizedProvider ?? null);
+      modelValue = sessionProviderSettings?.chatModel ?? 'Not recorded';
 
-    // CRITICAL: Same logic for vision - only use session's visionModel if we used session's visionProvider
-    const sessionVisionModel = sessionVisionProvider
-      ? currentSession?.sessionContext?.providerSettings?.visionModel
-      : null;
-    // Same logic for vision model: only use agent's model if agent specifies its own provider
-    const agentVisionModel = effectiveAgentVisionProvider
-      ? agent?.providerSettings?.visionModel
-      : null;
-    const visionModelValue =
-      sessionVisionModel ??
-      agentVisionModel ??
-      (normalizedVisionProvider
-        ? (getDefaultVisionModelForProvider(normalizedVisionProvider) ?? 'Not recorded')
-        : 'Not recorded');
+      normalizedVisionProvider =
+        typeof sessionProviderSettings?.visionProvider === 'string'
+          ? normalizeProviderInput(sessionProviderSettings.visionProvider)
+          : null;
+      visionProviderValue = providerDisplayLabel(normalizedVisionProvider ?? null) || 'Unknown';
+      visionModelValue = sessionProviderSettings?.visionModel ?? 'Not recorded';
+    } else {
+      // Fall back to agent config, then system defaults for chat provider/model if session doesn't have it yet
+      const agentChatProvider = agent?.providerSettings?.chatProvider;
+      // If agent uses 'system' provider, treat as if not set (fall through to system defaults)
+      const effectiveAgentProvider =
+        (agentChatProvider as string) === 'system' ? null : agentChatProvider;
+      const rawProvider = effectiveAgentProvider ?? systemChatProvider;
+      normalizedProvider =
+        typeof rawProvider === 'string' ? normalizeProviderInput(rawProvider) : rawProvider;
+      providerValue = providerDisplayLabel(normalizedProvider ?? null);
 
-    const rawAgentVersion = currentSession?.sessionContext?.agentVersion ?? agent?.version ?? null;
+      // Only use agent's chat model if the agent also specifies its own provider (not 'system').
+      const agentChatModel = effectiveAgentProvider ? agent?.providerSettings?.chatModel : null;
+      modelValue =
+        agentChatModel ??
+        (normalizedProvider
+          ? (getDefaultModelForProvider(normalizedProvider) ?? 'Not recorded')
+          : 'Not recorded');
+
+      // Fall back to agent config, then system defaults for vision provider/model if session doesn't have it yet
+      const agentVisionProvider = agent?.providerSettings?.visionProvider;
+      const effectiveAgentVisionProvider =
+        (agentVisionProvider as string) === 'system' ? null : agentVisionProvider;
+      const rawVisionProvider = effectiveAgentVisionProvider ?? systemVisionProvider;
+      normalizedVisionProvider =
+        typeof rawVisionProvider === 'string'
+          ? normalizeProviderInput(rawVisionProvider)
+          : rawVisionProvider;
+      visionProviderValue = providerDisplayLabel(normalizedVisionProvider ?? null);
+
+      // Same logic for vision model: only use agent's model if agent specifies its own provider
+      const agentVisionModel = effectiveAgentVisionProvider
+        ? agent?.providerSettings?.visionModel
+        : null;
+      visionModelValue =
+        agentVisionModel ??
+        (normalizedVisionProvider
+          ? (getDefaultVisionModelForProvider(normalizedVisionProvider) ?? 'Not recorded')
+          : 'Not recorded');
+    }
+
+    const rawAgentVersion =
+      currentSession?.sessionContext?.agentVersion ??
+      (hasSessionProviderSettings ? null : agent?.version) ??
+      null;
     const agentVersionValue = rawAgentVersion !== null ? String(rawAgentVersion) : null;
     const agentNameValue = agent?.name ?? currentSession?.agentName ?? agentId;
     return {
@@ -2151,7 +2325,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       agentVersion: agentVersionValue,
       agentName: agentNameValue,
     };
-  }, [agent, agentId, currentSession, sessionId, systemDefaults]);
+  }, [agent, agentId, currentSession, sessionId, systemChatProvider, systemVisionProvider]);
 
   const toolNames = useMemo(
     () => collectToolNames(currentSession?.toolExecutions),
@@ -2383,8 +2557,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       try {
-        const result = await systemTools.markTodoDone(
-          { todoId, cancelledType: 'other', cancelledReason: 'Cancelled by user' },
+        const result = await systemTools.todo(
+          {
+            action: 'mark_done',
+            todoId,
+            cancelledType: 'other',
+            cancelledReason: 'Cancelled by user',
+          },
           'User cancelled todo item',
           {
             agentId: targetAgentId,
@@ -2455,8 +2634,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (sessionProfileIds.browserProfileId) {
         closeTasks.push(
           systemTools
-            .closeBrowserProfileResources(
-              { profileId: sessionProfileIds.browserProfileId, sessionId: targetSessionId },
+            .browserProfile(
+              {
+                action: 'close_resources',
+                profileId: sessionProfileIds.browserProfileId,
+                sessionId: targetSessionId,
+              },
               'Closing browser resources for session'
             )
             .catch(error => {
@@ -2469,8 +2652,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (sessionProfileIds.terminalProfileId) {
         closeTasks.push(
           systemTools
-            .closeTerminalProfileResources(
-              { profileId: sessionProfileIds.terminalProfileId, sessionId: targetSessionId },
+            .terminalProfile(
+              {
+                action: 'close_resources',
+                profileId: sessionProfileIds.terminalProfileId,
+                sessionId: targetSessionId,
+              },
               'Closing terminal resources for session'
             )
             .catch(error => {
@@ -2483,8 +2670,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (sessionProfileIds.desktopAppProfileId) {
         closeTasks.push(
           systemTools
-            .closeDesktopAppProfileResources(
-              { profileId: sessionProfileIds.desktopAppProfileId },
+            .desktopAppProfile(
+              { action: 'close_resources', profileId: sessionProfileIds.desktopAppProfileId },
               'Closing desktop app resources for session'
             )
             .catch(error => {
@@ -3668,15 +3855,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               <section>
                 <ul className="list-disc space-y-1 pl-5 text-blue-50/80">
                   <li>
-                    Use `p1_system_create_chat` to start a fresh conversation with attachments.
+                    Use `p1_system_chat` with action: &quot;send_message&quot; to start a fresh
+                    conversation with attachments.
                   </li>
                   <li>
                     Add a `context` string when creating the chat to feed hidden instructions to the
                     provider (not shown to the end user).
                   </li>
                   <li>
-                    Use `p1_system_send_follow_up_chat` to continue an existing session (pass the
-                    `session_id` from the first response).
+                    To continue an existing session, pass the `sessionId` from the first response to
+                    a subsequent `send_message` action.
                   </li>
                   <li>
                     Image attachments are auto-compressed to ≤50KB; larger images are automatically

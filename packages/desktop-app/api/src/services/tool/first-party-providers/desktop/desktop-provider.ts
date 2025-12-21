@@ -16,25 +16,9 @@ import { buildDefaultToolReason } from '../../tool-reason';
 import { DesktopTool } from './types';
 import { GlobalToolLock } from './utils/app-focus-lock';
 // Import desktop-level tools (not app-specific)
-import { DragTool } from './tools/drag';
-import { GetCursorPositionTool } from './tools/get-cursor-position';
-import { GetDisplaysTool } from './tools/get-displays';
-import { ListOpenApplicationsTool } from './tools/list-open-applications';
-import { MoveCursorTool } from './tools/move-cursor';
-import { StartRecordingTool } from './tools/start-recording';
-import { StopRecordingTool } from './tools/stop-recording';
-// Import unified desktop tools (formerly app-specific)
-import { DesktopClickTool } from './tools/click';
-import { DesktopCloseTool } from './tools/close';
-import { DesktopFocusWindowTool } from './tools/focus-window';
-import { DesktopMenuStructureTool } from './tools/get-menu-structure';
-import { DesktopOpenApplicationTool } from './tools/open-application';
-import { DesktopScreenshotTool } from './tools/screenshot';
-import { DesktopScrollTool } from './tools/scroll';
-import { DesktopSelectMenuItemTool } from './tools/select-menu-item';
-import { DesktopSetBoundsTool } from './tools/set-window-bounds';
-import { DesktopTypeTool } from './tools/type';
-import { DesktopViewTool } from './tools/view-application';
+import { DesktopAppTool } from './tools/app';
+import { DesktopInputTool } from './tools/input';
+import { DesktopWindowTool } from './tools/window';
 import { ScreenVisionService } from '../../../vision/screen-vision-service';
 
 /**
@@ -112,14 +96,8 @@ const resolveDisplayOrdinalFromCandidates = (...candidates: unknown[]): number |
 };
 
 const DESKTOP_SURFACE_TOOL_IDS = new Set<string>([
-  'p1_desktop_drag',
-  'p1_desktop_move_cursor',
-  'p1_desktop_scroll',
-  'p1_desktop_get_cursor_position',
-  'p1_desktop_get_displays',
-  'p1_desktop_view_desktop',
-  'p1_desktop_start_recording',
-  'p1_desktop_stop_recording',
+  'p1_desktop_input',
+  'p1_desktop_window',
 ]);
 
 @singleton()
@@ -140,26 +118,7 @@ export class DesktopProvider {
     this.desktopService = desktopService;
 
     // Register desktop + app-level tools (single provider handles both)
-    this.registerTools([
-      DragTool,
-      MoveCursorTool,
-      GetDisplaysTool,
-      GetCursorPositionTool,
-      ListOpenApplicationsTool,
-      StartRecordingTool,
-      StopRecordingTool,
-      DesktopClickTool,
-      DesktopTypeTool,
-      DesktopScrollTool,
-      DesktopViewTool,
-      DesktopScreenshotTool,
-      DesktopSelectMenuItemTool,
-      DesktopMenuStructureTool,
-      DesktopSetBoundsTool,
-      DesktopCloseTool,
-      DesktopOpenApplicationTool,
-      DesktopFocusWindowTool,
-    ]);
+    this.registerTools([DesktopAppTool, DesktopWindowTool, DesktopInputTool]);
 
     this.prewarmVisionWorker();
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
@@ -841,8 +800,10 @@ export class DesktopProvider {
 
       const meta = (result._meta || {}) as Record<string, unknown>;
 
+      const action = typeof args?.action === 'string' ? args.action : undefined;
+
       // Register app resource when opening an application
-      if (toolName === 'p1_desktop_open') {
+      if (toolName === 'p1_desktop_app' && action === 'open') {
         const appId =
           (meta.appId as string) || (meta.desktopAppleBundleId as string) || args?.appId;
         const windowId = meta.windowId ?? meta.windowId ?? args?.windowId;
@@ -874,14 +835,12 @@ export class DesktopProvider {
 
       // Register app resource when interacting with an app (view, click, type, etc.)
       // This ensures we track apps even if they were already open
-      const interactionTools = [
-        'p1_desktop_view',
-        'p1_desktop_click',
-        'p1_desktop_type',
-        'p1_desktop_scroll',
-        'p1_desktop_screenshot',
-      ];
-      if (interactionTools.includes(toolName)) {
+      const isWindowInteraction =
+        toolName === 'p1_desktop_window' && ['view', 'screenshot'].includes(action ?? '');
+      const isInputInteraction =
+        toolName === 'p1_desktop_input' &&
+        ['click', 'type', 'scroll', 'drag', 'move_cursor'].includes(action ?? '');
+      if (isWindowInteraction || isInputInteraction) {
         const appId =
           (meta.appId as string) || (meta.desktopAppleBundleId as string) || args?.appId;
         const windowId = meta.windowId ?? meta.windowId ?? args?.windowId;
@@ -917,7 +876,10 @@ export class DesktopProvider {
       }
 
       // Unregister app resource when closing
-      if (toolName === 'p1_desktop_close') {
+      if (
+        (toolName === 'p1_desktop_app' && action === 'close') ||
+        (toolName === 'p1_desktop_window' && action === 'close')
+      ) {
         const appId =
           (meta.appId as string) || (meta.desktopAppleBundleId as string) || args?.appId;
         const windowId = meta.windowId ?? meta.windowId ?? args?.windowId;

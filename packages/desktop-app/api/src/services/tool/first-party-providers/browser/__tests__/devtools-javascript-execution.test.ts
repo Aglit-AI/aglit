@@ -84,10 +84,9 @@ const BROWSER_CONFIGS: Record<SupportedBrowser, BrowserConfig> = {
 };
 
 const BROWSER_TOOLS = [
-  'p1_browser_navigate',
-  'p1_browser_execute_javascript',
-  'p1_browser_list_browsers',
-  'p1_desktop_view',
+  'p1_browser_session',
+  'p1_browser_action',
+  'p1_desktop_window',
   'p1_system_finalize_message',
 ] as const;
 
@@ -371,7 +370,8 @@ describe('DevTools JavaScript Execution', () => {
 
       // Navigate to test page
       console.log(`Navigating ${browser} to test page...`);
-      const navResult = await executeToolAPI(config.testAgentId, 'p1_browser_navigate', {
+      const navResult = await executeToolAPI(config.testAgentId, 'p1_browser_session', {
+        operation: 'navigate',
         url: 'https://example.com',
         browserType: browser,
         x_aglit_ai_tool_reason: `Test navigation for ${browser}`,
@@ -412,8 +412,9 @@ describe('DevTools JavaScript Execution', () => {
 
       const jsResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'return 1 + 1',
           x_aglit_ai_tool_reason: `Test simple math in ${browser}`,
@@ -425,7 +426,8 @@ describe('DevTools JavaScript Execution', () => {
 
       expect(jsResult.success).toBe(true);
       const containsTwo =
-        jsResult.response.includes('2') || JSON.stringify(jsResult.rawResult).includes('"returnValue":2');
+        jsResult.response.includes('2') ||
+        JSON.stringify(jsResult.rawResult).includes('"returnValue":2');
       expect(containsTwo).toBe(true);
     });
 
@@ -445,8 +447,9 @@ describe('DevTools JavaScript Execution', () => {
 
       const jsResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'return document.querySelector("h1")?.textContent',
           x_aglit_ai_tool_reason: `Test DOM query in ${browser}`,
@@ -479,8 +482,9 @@ describe('DevTools JavaScript Execution', () => {
 
       const jsResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'throw new Error("Test error from ' + browser + '")',
           x_aglit_ai_tool_reason: `Test error handling in ${browser}`,
@@ -519,8 +523,9 @@ describe('DevTools JavaScript Execution', () => {
       // First execution - may open DevTools
       await executeToolAPI(
         config.testAgentId,
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'return "first"',
           x_aglit_ai_tool_reason: `First execution in ${browser}`,
@@ -533,8 +538,9 @@ describe('DevTools JavaScript Execution', () => {
       // Second execution - should NOT close DevTools
       const secondResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'return "second"',
           x_aglit_ai_tool_reason: `Second execution in ${browser}`,
@@ -567,8 +573,9 @@ describe('DevTools JavaScript Execution', () => {
 
       const jsResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: `
             const links = Array.from(document.querySelectorAll('a'));
@@ -608,8 +615,9 @@ describe('DevTools JavaScript Execution', () => {
       // Test undefined
       const undefinedResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'return undefined',
           x_aglit_ai_tool_reason: `Test undefined in ${browser}`,
@@ -622,8 +630,9 @@ describe('DevTools JavaScript Execution', () => {
       // Test null
       const nullResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_execute_javascript',
+        'p1_browser_action',
         {
+          operation: 'execute_javascript',
           windowId,
           code: 'return null',
           x_aglit_ai_tool_reason: `Test null in ${browser}`,

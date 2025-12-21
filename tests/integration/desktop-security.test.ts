@@ -23,7 +23,7 @@ async function createAgent(agentId: string, profileId: string) {
       name: 'Desktop Security Test Agent',
       systemPrompt: 'Used by desktop security allow-list tests.',
       categories: ['Testing'],
-      toolIds: ['p1_desktop_open', 'p1_app_list_notes'],
+      toolIds: ['p1_desktop_app', 'p1_app_list_notes'],
       securityConfig: {
         desktopAppProfileId: profileId,
       },
@@ -86,8 +86,9 @@ describe('Desktop allow-list security', () => {
   it('blocks restricted agents from unauthorized desktop tools', async () => {
     await createAgent(agentId, restrictedProfileId);
 
-    const unauthorizedDesktop = await executeTool(agentId, sessionId, 'p1_desktop_open', {
-      bundleId: 'com.apple.Notes',
+    const unauthorizedDesktop = await executeTool(agentId, sessionId, 'p1_desktop_app', {
+      action: 'open',
+      appId: 'com.apple.Notes',
       waitForLaunch: false,
     });
     expect(unauthorizedDesktop.result?.isError).toBe(true);

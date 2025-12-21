@@ -2,26 +2,18 @@
 
 const fs = require('fs');
 const path = require('path');
+const yaml = require('yaml');
+
 const rootDir = path.resolve(__dirname, '..');
 const schemaPath = path.join(rootDir, 'packages/types/schema/agent-config.schema.json');
 const generatedTypePath = path.join(rootDir, 'packages/types/src/generated/agent-interface.ts');
 const toolIdsOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-ids.ts');
-const providersRoot = path.join(rootDir, 'packages/desktop-app/api/src/services/tool');
-const providerDirectories = [
-  path.join(providersRoot, 'first-party-providers'),
-  path.join(providersRoot, 'third-party-providers'),
-  path.join(providersRoot, 'tools'),
-].filter((dir) => fs.existsSync(dir));
+const toolSchemasDir = path.join(rootDir, 'packages/types/schema/tool-schemas');
 const referenceTargets = [
   path.join(rootDir, 'packages/desktop-app/src/generated/agent-interface-reference.ts'),
   path.join(rootDir, 'packages/desktop-app/api/src/generated/agent-interface-reference.ts')
 ];
 
-// Temporary manual tool IDs that should be migrated to actual provider implementations.
-// These are included here to unblock builds when new agents reference tools that are in flight.
-const manualToolIds = new Set([
-  'p1_app_export_calendars'
-]);
 
 const optional = (property, schema) => {
   const required = schema.required || [];
@@ -111,85 +103,50 @@ const generateInterfaces = (schema) => {
   return output.join('\n');
 };
 
-const collectTsFiles = (dir) => {
-  const files = [];
-  if (!fs.existsSync(dir)) {
-    return files;
+/**
+ * Extract tool IDs from YAML schema files.
+ * This is the source of truth - only tools defined in schemas are valid.
+ */
+const extractToolIdsFromSchemas = () => {
+  if (!fs.existsSync(toolSchemasDir)) {
+    console.warn('[agent-interface-sync] Tool schemas directory not found:', toolSchemasDir);
+    return [];
   }
 
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  entries.forEach((entry) => {
-    const resolvedPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...collectTsFiles(resolvedPath));
-    } else if (
-      entry.isFile() &&
-      entry.name.endsWith('.ts') &&
-      !entry.name.endsWith('.d.ts') &&
-      !entry.name.endsWith('.test.ts')
-    ) {
-      files.push(resolvedPath);
-    }
-  });
-
-  return files;
-};
-
-const extractToolIdsFromContent = (content) => {
-  const patterns = [
-    /get\s+id\(\)\s*(?::\s*string)?\s*{[^}]*?return\s+['"`]([^'"`]+)['"`]/g,
-    /\bid\b\s*:\s*['"`]([^'"`]+)['"`]/g,
-    /\btoolId\b\s*=\s*['"`]([^'"`]+)['"`]/g,
-    /\bcase\s+['"`]((?:p1|custom|mcp)_[^'"`]+)['"`]\s*:/g,
-  ];
-
-  const matches = [];
-  patterns.forEach((pattern) => {
-    let match;
-    while ((match = pattern.exec(content)) !== null) {
-      const id = match[1];
-      // Filter out template literals and dynamic IDs
-      if (id && !id.includes('${') && !id.includes('`')) {
-        matches.push(id);
-      }
-    }
-  });
-
-  return matches;
-};
-
-const extractToolIds = () => {
-  const searchDirs = providerDirectories.length > 0 ? providerDirectories : [providersRoot];
+  const schemaFiles = fs.readdirSync(toolSchemasDir).filter(f => f.endsWith('.yaml'));
   const toolIds = new Set();
 
-  searchDirs.forEach((dir) => {
-    collectTsFiles(dir).forEach((filePath) => {
-      try {
-        const content = fs.readFileSync(filePath, 'utf-8');
-        extractToolIdsFromContent(content).forEach((id) => {
-          if (id) {
-            toolIds.add(id);
-          }
-        });
-      } catch (error) {
-        console.error(`[agent-interface-sync] Failed to read ${filePath}:`, error.message);
-      }
-    });
-  });
+  for (const file of schemaFiles) {
+    const filePath = path.join(toolSchemasDir, file);
+    try {
+      const content = fs.readFileSync(filePath, 'utf-8');
+      const parsed = yaml.parse(content);
 
-  manualToolIds.forEach(id => toolIds.add(id));
+      for (const key of Object.keys(parsed)) {
+        // Skip $defs and other non-tool entries
+        if (key.startsWith('$') || key.startsWith('_')) continue;
+        // Only include p1_* tool IDs
+        if (key.startsWith('p1_')) {
+          toolIds.add(key);
+        }
+      }
+    } catch (error) {
+      console.error(`[agent-interface-sync] Failed to parse ${file}:`, error.message);
+    }
+  }
 
   return Array.from(toolIds).sort();
 };
 
 const generateToolIdTypes = (toolIds) => {
-  const header = '// Auto-generated from tool provider implementations. Do not edit manually.\n';
+  const header = '// Auto-generated from packages/types/schema/tool-schemas/*.yaml. Do not edit manually.\n';
   const firstPartyTypeLines = toolIds.map(id => `  | '${id}'`).join('\n');
   const firstPartyListEntries = toolIds.map(id => `    '${id}',`).join('\n');
   const typeDefinition = `${header}
 /**
- * Strongly-typed tool identifiers extracted from actual tool implementations.
- * This ensures compile-time safety when referencing tool IDs in agent configurations.
+ * Strongly-typed tool identifiers from YAML schemas.
+ * This is the source of truth - only tools defined in schemas are valid.
+ * Implementations must match these IDs or they will fail validation.
  */
 export type FirstPartyToolId =
 ${firstPartyTypeLines};
@@ -253,12 +210,12 @@ const writeModule = () => {
 
   console.log('[agent-interface-sync] Generated agent interface from schema.');
 
-  // Also generate tool IDs
-  const toolIds = extractToolIds();
+  // Generate tool IDs from YAML schemas (source of truth)
+  const toolIds = extractToolIdsFromSchemas();
   if (toolIds.length > 0) {
     generateToolIdTypes(toolIds);
   } else {
-    console.warn('[agent-interface-sync] No tool IDs found during generation.');
+    console.warn('[agent-interface-sync] No tool IDs found in schemas.');
   }
 };
 
@@ -266,7 +223,7 @@ const run = () => {
   writeModule();
 
   if (process.argv.includes('--watch')) {
-    console.log('[agent-interface-sync] Watching for schema and provider changes...');
+    console.log('[agent-interface-sync] Watching for schema changes...');
     let timeout = null;
     const debouncedSync = () => {
       clearTimeout(timeout);
@@ -276,19 +233,15 @@ const run = () => {
     // Watch agent schema
     fs.watch(schemaPath, debouncedSync);
 
-    // Watch provider directory for tool changes (regenerate tool IDs)
-    const watchDirs = providerDirectories.length > 0 ? providerDirectories : [providersRoot];
-    watchDirs.forEach((dir) => {
-      if (!fs.existsSync(dir)) {
-        return;
-      }
-      fs.watch(dir, { recursive: true }, (eventType, filename) => {
-        if (filename && filename.endsWith('.ts') && !filename.endsWith('.test.ts')) {
-          console.log(`[agent-interface-sync] Provider changed: ${filename}`);
+    // Watch tool schemas directory for changes
+    if (fs.existsSync(toolSchemasDir)) {
+      fs.watch(toolSchemasDir, { recursive: true }, (eventType, filename) => {
+        if (filename && filename.endsWith('.yaml')) {
+          console.log(`[agent-interface-sync] Tool schema changed: ${filename}`);
           debouncedSync();
         }
       });
-    });
+    }
   }
 };
 

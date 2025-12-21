@@ -73,22 +73,39 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
 
         // Get container session data from the terminal service using tools API
         try {
-          const result = await systemTools.getTerminalProfileSessions(
-            { profileId: item.id },
+          const result = await systemTools.terminalProfile(
+            { action: 'get_sessions', profileId: item.id },
             'UI: Get terminal profile sessions for history tab'
           );
 
           if (result.success && result.data?.sessions) {
-            const response = result.data;
-            const sessionEntries: SessionHistoryEntry[] = response.sessions
-              .map((session: any) => {
+            const sessions = result.data.sessions;
+            // Cast to extended session type that may have additional runtime properties
+            interface ExtendedSession {
+              sessionId?: string;
+              id?: string;
+              createdAt?: string;
+              startTime?: string;
+              lastActivity?: string;
+              commandHistory?: Array<{ command?: string }>;
+              lastCommand?: string;
+              command?: string;
+              folder?: string;
+              workingDirectory?: string;
+              profileId?: string;
+              isActive?: boolean;
+              closable?: boolean;
+              shell?: string;
+            }
+            const sessionEntries: SessionHistoryEntry[] = (sessions as ExtendedSession[])
+              .map((session: ExtendedSession) => {
                 const createdAt =
                   session.createdAt || session.startTime || new Date().toISOString();
                 const lastActivity = session.lastActivity || createdAt;
-                const commandHistory = Array.isArray(session.commandHistory)
+                const commandHistory: Array<{ command?: string }> = Array.isArray(session.commandHistory)
                   ? session.commandHistory
                   : [];
-                const lastCommandEntry = commandHistory.length
+                const lastCommandEntry = commandHistory.length > 0
                   ? commandHistory[commandHistory.length - 1]
                   : null;
 
@@ -97,7 +114,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                   : 'completed';
 
                 return {
-                  id: session.sessionId || session.id,
+                  id: session.sessionId || session.id || '',
                   status,
                   startTime: createdAt,
                   command:
@@ -198,8 +215,8 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       });
 
       try {
-        await systemTools.closeTerminalSession(
-          { sessionId },
+        await systemTools.terminalProfile(
+          { action: 'close_session', sessionId },
           'UI: Close terminal session from session history'
         );
         await loadSessionHistory({ silent: true });
@@ -233,7 +250,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       await Promise.all(
         sessionIds.map(sessionId =>
           systemTools
-            .closeTerminalSession({ sessionId }, 'UI: Close terminal session from close all')
+            .terminalProfile({ action: 'close_session', sessionId }, 'UI: Close terminal session from close all')
             .catch(error => {
               console.error(`Failed to close container session ${sessionId}:`, error);
             })

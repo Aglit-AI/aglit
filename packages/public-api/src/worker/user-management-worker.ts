@@ -16,7 +16,6 @@ import {
   UpdateUserRequest,
   User,
   validateAgentInfo,
-  validateToolId,
   validateToolName,
 } from '@aglit-ai/types';
 import { unzipSync } from 'fflate';

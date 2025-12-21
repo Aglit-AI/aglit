@@ -3,11 +3,11 @@
  *
  * The test spins up a Gemini-only agent and asks it to open Blender's most
  * recent file using a specific desktop-tool sequence:
- *   1. p1_desktop_open (launch Blender)
- *   2. p1_desktop_view (locate File ▸ Open Recent)
- *   3. p1_desktop_click (activate Open Recent)
- *   4. p1_desktop_view (inspect the recents menu)
- *   5. p1_desktop_click (pick any recent file entry)
+ *   1. p1_desktop_app (action=open, launch Blender)
+ *   2. p1_desktop_window (action=view, locate File ▸ Open Recent)
+ *   3. p1_desktop_input (action=click, activate Open Recent)
+ *   4. p1_desktop_window (action=view, inspect the recents menu)
+ *   5. p1_desktop_input (action=click, pick any recent file entry)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
@@ -44,30 +44,30 @@ if (shouldSkipForProviderFilter) {
 const describeGemini = shouldSkipForProviderFilter ? describe.skip : describe;
 
 const REQUIRED_TOOL_SEQUENCE = [
-  'p1_desktop_open',
-  'p1_desktop_view',
-  'p1_desktop_click',
-  'p1_desktop_view',
-  'p1_desktop_click',
+  'p1_desktop_app',
+  'p1_desktop_window',
+  'p1_desktop_input',
+  'p1_desktop_window',
+  'p1_desktop_input',
   'p1_system_finalize_message',
 ] as const;
 
 const DESKTOP_TOOLS = [
   'p1_system_create_chat',
-  'p1_desktop_open',
-  'p1_desktop_click',
-  'p1_desktop_view',
-  'p1_desktop_get_displays',
+  'p1_desktop_app',
+  'p1_desktop_input',
+  'p1_desktop_window',
+  'p1_desktop_window',
   'p1_system_finalize_message',
 ] as const;
 
 const OPEN_RECENT_INSTRUCTIONS = [
-  'Open the most recent Blender file using ONLY desktop tools. Follow this exact order and rely on the vision metadata bundled with each p1_desktop_view response—do NOT call p1_file_image_analyze.',
-  '1. Call p1_desktop_open (bundle org.blenderfoundation.blender, appName Blender) and wait for launch.',
-  '2. Use p1_desktop_view to capture the File menu. Read the first entry in `result.windows`, inspect `vision.indexPath` / `vision.indexUri` (the JSON index) via a terminal tool to find File ▸ Open Recent. Compute window-relative coordinates and convert them to screen coordinates using the provided bounds.',
-  '3. Use p1_desktop_click with those coordinates and the exact `windowId` from the p1_desktop_view response.',
-  '4. Run p1_desktop_view again to capture the recents menu and pick the top entry using the JSON pointed to by `vision.indexPath`. Never call p1_file_image_analyze.',
-  '5. Use p1_desktop_click on that recent file entry (again referencing the correct windowId).',
+  'Open the most recent Blender file using ONLY desktop tools. Follow this exact order and rely on the vision metadata bundled with each p1_desktop_window response—do NOT call p1_file_image_analyze.',
+  '1. Call p1_desktop_app (action=open, bundle org.blenderfoundation.blender, appName Blender) and wait for launch.',
+  '2. Use p1_desktop_window (action=view) to capture the File menu. Read the first entry in `result.windows`, inspect `vision.indexPath` / `vision.indexUri` (the JSON index) via a terminal tool to find File ▸ Open Recent. Compute window-relative coordinates and convert them to screen coordinates using the provided bounds.',
+  '3. Use p1_desktop_input (action=click) with those coordinates and the exact `windowId` from the p1_desktop_window response.',
+  '4. Run p1_desktop_window (action=view) again to capture the recents menu and pick the top entry using the JSON pointed to by `vision.indexPath`. Never call p1_file_image_analyze.',
+  '5. Use p1_desktop_input (action=click) on that recent file entry (again referencing the correct windowId).',
   '6. Finish by calling p1_system_finalize_message summarizing which recent file was opened and whether the workflow succeeded.',
   'Narrate each action briefly, continue even if a tool fails, but never introduce extra provider/tool calls.',
 ].join('\n');
@@ -136,9 +136,9 @@ async function ensureTestAgent(): Promise<boolean> {
       'You are a deterministic QA assistant that must exercise specific desktop tools in the requested order.',
       'Even if a tool fails (e.g., Blender is closed or permissions are missing) you must continue to the next step,',
       'describe what happened, and never skip or reorder the requested tooling sequence.',
-      'When a user asks to open Blender, you MUST use p1_desktop_open, p1_desktop_view,',
-      'p1_desktop_click, p1_desktop_view, p1_desktop_click, and finally p1_system_finalize_message—exactly in that order.',
-      'Each p1_desktop_view response includes `windows` with a pointer to the JSON index file. Use that JSON data (read it with terminal tools) to find menu entries, compute coordinates yourself, and always include the corresponding `windowId` in every p1_desktop_click call. Do not call p1_file_image_analyze.',
+      'When a user asks to open Blender, you MUST use p1_desktop_app (action=open), p1_desktop_window (action=view),',
+      'p1_desktop_input (action=click), p1_desktop_window (action=view), p1_desktop_input (action=click), and finally p1_system_finalize_message—exactly in that order.',
+      'Each p1_desktop_window response includes `windows` with a pointer to the JSON index file. Use that JSON data (read it with terminal tools) to find menu entries, compute coordinates yourself, and always include the corresponding `windowId` in every p1_desktop_input call. Do not call p1_file_image_analyze.',
     ].join(' '),
     hidden: true,
     toolIds: DESKTOP_TOOLS,
@@ -473,7 +473,7 @@ describeGemini('Gemini Blender Recent File Workflow', () => {
         `🔧 Tool execution order: ${toolExecutions.map(exec => exec.toolName).join(' → ')}`
       );
 
-      const openCall = toolExecutions.find(exec => exec.toolName === 'p1_desktop_open');
+      const openCall = toolExecutions.find(exec => exec.toolName === 'p1_desktop_app');
       expect(openCall).toBeTruthy();
       if (openCall) {
         const bundleId = (openCall.arguments?.bundleId ||
@@ -508,7 +508,7 @@ describeGemini('Gemini Blender Recent File Workflow', () => {
 
       expect(orderSatisfied).toBe(true);
 
-      const viewLog = loadToolResultFromConversation(conversationPath, 'p1_desktop_view');
+      const viewLog = loadToolResultFromConversation(conversationPath, 'p1_desktop_window');
       expect(viewLog).toBeTruthy();
       expect(viewLog?.json).toBeTruthy();
       const firstWindow = viewLog?.json?.windows?.[0];

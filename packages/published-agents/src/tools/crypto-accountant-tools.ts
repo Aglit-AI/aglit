@@ -19,7 +19,7 @@ export interface CustomToolRecord {
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
     type: 'script' | 'actions';
-    autoExecute?: boolean;
+    autoExecute?: boolean | string[];
   };
   createdAt: string;
   updatedAt: string;

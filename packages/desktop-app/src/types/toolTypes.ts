@@ -22,12 +22,14 @@ export interface MCPTool {
   categories?: string[];
   tags?: string[];
   requiredScopes?: string[];
-  inputSchema?: ExtendedJSONSchema;
-  outputSchema?: ExtendedJSONSchema;
+  inputSchema?: ExtendedJSONSchema | null;
+  outputSchema?: ExtendedJSONSchema | null;
+  appIcon?: string;
+  icon?: string;
   security?: Record<string, unknown>;
   isDefault?: boolean;
   requiresAuth?: boolean;
-  autoExecute?: boolean;
+  autoExecute?: boolean | string[];
   examplePhrases?: Array<string | { phrase: string; description?: string }>;
 }
 
