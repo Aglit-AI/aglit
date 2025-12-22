@@ -101,7 +101,7 @@ What the script can do:
    - Mounts the `\\10.0.2.4\qemu` SMB share, copies the repo into
      `C:\workspace\aglit-ai`, and restores dependencies with `pnpm install`.
 3. **Run example-phrase smoke tests** (`-RunExamplePhrases`):
-   - Expects the desktop app/backend to be running on the guest (port 49117 by
+   - Expects the desktop app/backend to be running on the guest (port 49217 by
      default) and executes `tests/integration/software-engineer-phrases-real.test.ts`
      to validate the hero flows.
 

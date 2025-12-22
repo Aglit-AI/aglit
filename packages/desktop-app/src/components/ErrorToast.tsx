@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 
 import { AlertTriangle, X } from 'lucide-react';
 
@@ -9,12 +9,12 @@ interface ErrorToastProps {
   duration?: number;
 }
 
-const ErrorToast: React.FC<ErrorToastProps> = ({
+const ErrorToast = memo(function ErrorToast({
   message,
   onClose,
   autoClose = true,
   duration = 5000,
-}) => {
+}: ErrorToastProps) {
   useEffect(() => {
     if (autoClose) {
       const timer = setTimeout(() => {
@@ -45,17 +45,17 @@ const ErrorToast: React.FC<ErrorToastProps> = ({
       </div>
     </div>
   );
-};
+});
 
 interface ErrorToastContainerProps {
   errors: { id: string; message: string }[];
   onRemoveError: (id: string) => void;
 }
 
-export const ErrorToastContainer: React.FC<ErrorToastContainerProps> = ({
+export const ErrorToastContainer = memo(function ErrorToastContainer({
   errors,
   onRemoveError,
-}) => {
+}: ErrorToastContainerProps) {
   if (errors.length === 0) return null;
 
   return (
@@ -69,4 +69,4 @@ export const ErrorToastContainer: React.FC<ErrorToastContainerProps> = ({
       ))}
     </div>
   );
-};
+});

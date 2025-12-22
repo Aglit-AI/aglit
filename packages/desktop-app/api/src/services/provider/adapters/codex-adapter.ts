@@ -215,7 +215,7 @@ unified_exec = false
 
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
-args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}"]
+args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}", "--use-desktop-approvals"]
 tool_timeout_sec = ${toolTimeoutSec}
 
 [mcp_servers."${serverName}".env]
@@ -251,7 +251,7 @@ unified_exec = true
 
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
-args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}"]
+args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}", "--use-desktop-approvals"]
 
 [tools]
 command = false

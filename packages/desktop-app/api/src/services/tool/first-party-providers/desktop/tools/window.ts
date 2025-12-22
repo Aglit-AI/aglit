@@ -1,3 +1,5 @@
+import { execSync } from 'child_process';
+
 import { CallToolResult } from '@aglit-ai/types';
 
 import { DesktopService } from '../../../../core/desktop-automation-service';
@@ -13,6 +15,110 @@ import { DesktopSetBoundsTool } from './set-window-bounds';
 import { StartRecordingTool } from './start-recording';
 import { StopRecordingTool } from './stop-recording';
 import { DesktopViewTool } from './view-application';
+
+/**
+ * Check for macOS Gatekeeper dialogs (e.g., "App downloaded from Internet" prompts)
+ * that may be blocking an app from launching. These dialogs are owned by CoreServicesUIAgent,
+ * not by the app itself, so they won't appear in the app's window list.
+ *
+ * Returns dialog info if a Gatekeeper dialog is found that mentions the given app name.
+ */
+function checkForGatekeeperDialog(appDisplayName: string): {
+  found: boolean;
+  dialogText?: string;
+  buttons?: string[];
+} | null {
+  if (process.platform !== 'darwin') {
+    return null;
+  }
+
+  try {
+    // Use AppleScript to check CoreServicesUIAgent for dialogs
+    const script = `
+tell application "System Events"
+  set dialogInfo to ""
+  set agentProcesses to every process whose name is "CoreServicesUIAgent"
+  repeat with p in agentProcesses
+    set windowList to every window of p
+    repeat with w in windowList
+      try
+        set allElements to entire contents of w
+        repeat with elem in allElements
+          try
+            set elemValue to value of elem as text
+            if elemValue is not "" and elemValue is not "missing value" then
+              set dialogInfo to dialogInfo & elemValue & "|||"
+            end if
+          end try
+        end repeat
+      end try
+    end repeat
+  end repeat
+  return dialogInfo
+end tell`;
+
+    const result = execSync(`osascript -e '${script.replace(/'/g, "'\"'\"'")}'`, {
+      encoding: 'utf8',
+      timeout: 5000,
+    }).trim();
+
+    if (!result) {
+      return null;
+    }
+
+    const parts = result.split('|||').filter(p => p.trim().length > 0);
+    if (parts.length === 0) {
+      return null;
+    }
+
+    // Check if any dialog text mentions the app name
+    const appNameLower = appDisplayName.toLowerCase();
+    const dialogTexts: string[] = [];
+    const buttons: string[] = [];
+
+    for (const part of parts) {
+      const trimmed = part.trim();
+      // Common button names in Gatekeeper dialogs
+      if (['Open', 'Cancel', 'OK', 'Show in Finder', 'Move to Trash'].includes(trimmed)) {
+        buttons.push(trimmed);
+      } else if (trimmed.length > 0) {
+        dialogTexts.push(trimmed);
+      }
+    }
+
+    // Check if the dialog mentions the app
+    const dialogText = dialogTexts.join(' ');
+    if (dialogText.toLowerCase().includes(appNameLower)) {
+      return {
+        found: true,
+        dialogText,
+        buttons,
+      };
+    }
+
+    return null;
+  } catch {
+    // Ignore errors - dialog detection is best-effort
+    return null;
+  }
+}
+
+/**
+ * Extract app display name from bundle ID (e.g., "com.meridian.desktop" -> "Meridian")
+ */
+function getAppDisplayNameFromBundleId(bundleId: string): string {
+  // Try to get from last component of bundle ID
+  const parts = bundleId.split('.');
+  if (parts.length > 0) {
+    const lastPart = parts[parts.length - 1];
+    // Handle common suffixes like "desktop", "staging", "app"
+    if (['desktop', 'staging', 'app', 'macos', 'mac'].includes(lastPart.toLowerCase()) && parts.length > 1) {
+      return parts[parts.length - 2];
+    }
+    return lastPart;
+  }
+  return bundleId;
+}
 
 type DesktopWindowAction =
   | 'list'
@@ -140,7 +246,21 @@ export class DesktopWindowTool extends BaseDesktopTool {
           return this.createErrorResult('appId is required for list action');
         }
         const windows = await this.desktopService.getWindows(appId);
-        const output = {
+
+        // If no windows found, check for Gatekeeper dialogs that may be blocking the app
+        let systemDialogInfo: { dialogText?: string; buttons?: string[] } | undefined;
+        if (windows.length === 0) {
+          const appDisplayName = getAppDisplayNameFromBundleId(appId);
+          const gatekeeperDialog = checkForGatekeeperDialog(appDisplayName);
+          if (gatekeeperDialog?.found) {
+            systemDialogInfo = {
+              dialogText: gatekeeperDialog.dialogText,
+              buttons: gatekeeperDialog.buttons,
+            };
+          }
+        }
+
+        const output: Record<string, unknown> = {
           success: true,
           operation: 'listed',
           windows: windows.map(window => ({
@@ -149,6 +269,18 @@ export class DesktopWindowTool extends BaseDesktopTool {
             bounds: window.bounds ?? undefined,
           })),
         };
+
+        // Include system dialog info if found
+        if (systemDialogInfo) {
+          output.systemDialog = {
+            type: 'gatekeeper',
+            owner: 'CoreServicesUIAgent',
+            text: systemDialogInfo.dialogText,
+            buttons: systemDialogInfo.buttons,
+            note: 'A macOS security dialog is blocking this app. Click "Open" to allow, or "Cancel" to abort.',
+          };
+        }
+
         const result = this.createSuccessResult(output);
         return {
           ...result,

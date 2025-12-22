@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 import { ArrowLeft } from 'lucide-react';
 
@@ -20,7 +20,7 @@ interface DetailHeaderProps {
 /**
  * Standardized detail panel header with title, subtitle, and action buttons
  */
-export function DetailHeader({
+export const DetailHeader = memo(function DetailHeader({
   title,
   subtitle,
   subtitleClassName,
@@ -108,4 +108,4 @@ export function DetailHeader({
       </div>
     </div>
   );
-}
+});

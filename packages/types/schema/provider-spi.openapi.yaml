@@ -1,0 +1,244 @@
+openapi: 3.1.0
+info:
+  title: Aglit Provider SPI
+  version: 1.0.0
+  description: |
+    Provider-side interface for custom model integrations.
+    Only POST /v1/createChat is required.
+
+    Streaming contract:
+    - stdout transport: emit one JSON object per line (ChatStreamEvent).
+    - http transport: respond with text/event-stream, each data: line is a ChatStreamEvent JSON object.
+
+    MCP tooling:
+    - The provider is responsible for invoking MCP tools.
+    - Aglit passes MCP connection details (including API keys) in CreateChatRequest.mcp.
+
+servers:
+  - url: https://provider.example.com
+
+paths:
+  /v1/createChat:
+    post:
+      summary: Create a chat stream
+      operationId: createChat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChatRequest'
+            examples:
+              chat:
+                summary: Basic chat request
+                value:
+                  agentId: root-agent
+                  sessionId: sess-001
+                  providerId: custom-openai
+                  modelId: gpt-4.1-mini
+                  prompt: "Summarize the incident report."
+                  mode: chat
+              vision:
+                summary: Vision request
+                value:
+                  agentId: root-agent
+                  sessionId: sess-vision-001
+                  providerId: custom-openai
+                  modelId: gpt-4.1-mini
+                  prompt: "Describe the image."
+                  mode: vision
+                  imageAttachment:
+                    url: "https://example.com/cat.png"
+                    mimeType: "image/png"
+      responses:
+        '200':
+          description: SSE stream of JSON events
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/ChatStreamEvent'
+              examples:
+                thoughtOnly:
+                  summary: Thought token stream
+                  value: |
+                    event: message
+                    data: {"type":"thought","text":"Thinking about next steps..."}
+
+components:
+  schemas:
+    CreateChatRequest:
+      type: object
+      additionalProperties: false
+      required: [agentId, sessionId, providerId, modelId, prompt]
+      properties:
+        agentId:
+          type: string
+        sessionId:
+          type: string
+        providerId:
+          type: string
+        modelId:
+          type: string
+        prompt:
+          type: string
+          description: User prompt to execute.
+        mode:
+          type: string
+          enum: [chat, vision, auto]
+          description: Indicates whether the request expects vision input.
+        imageAttachment:
+          $ref: '#/components/schemas/ImageAttachment'
+        mcp:
+          $ref: '#/components/schemas/McpConnection'
+
+    ImageAttachment:
+      type: object
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+          description: Local file path (for stdio providers).
+        url:
+          type: string
+          description: Public URL for the image.
+        base64:
+          type: string
+          description: Base64-encoded image data.
+        mimeType:
+          type: string
+        prompt:
+          type: string
+
+    McpConnection:
+      type: object
+      additionalProperties: false
+      required: [url, transport]
+      properties:
+        url:
+          type: string
+        transport:
+          type: string
+          enum: [sse, streamable_http, stdio]
+        headers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Header'
+
+    ChatStreamEvent:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [thought]
+          description: Event kind emitted during streaming.
+        text:
+          type: string
+        metadata:
+          type: object
+
+    Header:
+      type: object
+      additionalProperties: false
+      required: [name, value]
+      properties:
+        name:
+          type: string
+        value:
+          type: string
+
+    ProviderRegistration:
+      type: object
+      additionalProperties: false
+      required: [providerId, displayName, transport]
+      description: |
+        Registration payload used by Aglit for model management.
+        Included here for type generation; it is not sent to providers.
+      properties:
+        providerId:
+          type: string
+        displayName:
+          type: string
+        transport:
+          $ref: '#/components/schemas/ProviderTransport'
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderModel'
+
+    ProviderTransport:
+      oneOf:
+        - $ref: '#/components/schemas/StdoutTransport'
+        - $ref: '#/components/schemas/StdioTransport'
+
+    StdoutTransport:
+      type: object
+      additionalProperties: false
+      required: [type, url]
+      properties:
+        type:
+          type: string
+          enum: [stdout]
+        url:
+          type: string
+        headers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Header'
+
+    StdioTransport:
+      type: object
+      additionalProperties: false
+      required: [type, command]
+      properties:
+        type:
+          type: string
+          enum: [stdio]
+        command:
+          type: string
+        args:
+          type: array
+          items:
+            type: string
+        env:
+          type: object
+          additionalProperties:
+            type: string
+        cwd:
+          type: string
+
+    ProviderModel:
+      type: object
+      additionalProperties: false
+      required: [id, supportsVision]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        supportsVision:
+          type: boolean
+        isDefault:
+          type: boolean
+        isDefaultVision:
+          type: boolean
+        imageSupport:
+          $ref: '#/components/schemas/ImageSupport'
+
+    ImageSupport:
+      type: object
+      additionalProperties: false
+      required: [supportsVision, imageInputTypes]
+      properties:
+        supportsVision:
+          type: boolean
+        imageInputTypes:
+          type: array
+          items:
+            type: string
+            enum: [path, url, base64]
+        maxImages:
+          type: integer
+        maxImageBytes:
+          type: integer

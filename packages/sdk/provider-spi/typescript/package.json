@@ -1,0 +1,22 @@
+{
+  "name": "@aglit-ai/provider-spi-typescript",
+  "version": "0.1.0",
+  "description": "Provider SPI types and base class (TypeScript) for Aglit custom model providers",
+  "license": "MIT",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "generated",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aglit-AI/monorepo"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

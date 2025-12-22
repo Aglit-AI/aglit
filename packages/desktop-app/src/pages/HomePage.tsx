@@ -1,7 +1,7 @@
 import analyticsService from '@/analytics';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
-import api from '@/hooks/api';
+import api from '@/api/api-client';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';

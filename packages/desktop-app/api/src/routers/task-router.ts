@@ -9,11 +9,13 @@ import {
 } from '@aglit-ai/types';
 
 import { TaskService } from '../services/task/task-service';
+import { TaskSchedulerService } from '../services/task/task-scheduler-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
 
 export interface TaskRouterDependencies {
   taskService?: TaskService;
+  taskSchedulerService?: TaskSchedulerService;
 }
 
 function handleError(res: Response, error: unknown, message: string) {
@@ -29,6 +31,8 @@ export function createTaskRouter(
   config?: BaseRouterConfig
 ) {
   const taskService = deps.taskService ?? container.resolve(TaskService);
+  const taskSchedulerService =
+    deps.taskSchedulerService ?? container.resolve(TaskSchedulerService);
 
   const baseRouter = new BaseRouter({
     prefix: 'tasks',
@@ -125,11 +129,32 @@ export function createTaskRouter(
     handler: deleteTaskHandler
   });
 
+  const cancelTaskHandler = createTypedHandler<'/tasks/{taskId}/cancel', 'post'>(async (req, res) => {
+    try {
+      const { taskId } = req.params;
+      const cancelled = taskSchedulerService.requestCancel(taskId);
+      res.json({
+        success: true,
+        taskId,
+        cancelled,
+        message: cancelled ? 'Cancellation requested.' : 'No running task to cancel.',
+      });
+    } catch (error) {
+      handleError(res, error, 'Failed to cancel task');
+    }
+  });
+
+  baseRouter.registerRoute({
+    method: 'POST',
+    path: '/:taskId/cancel',
+    handler: cancelTaskHandler
+  });
+
   const listTaskRunsHandler = createTypedHandler<'/tasks/{taskId}/runs', 'get'>(async (req, res) => {
     try {
       const { taskId } = req.params;
       const runs: TaskRunListResponse = await taskService.getTaskRunList(taskId);
-      res.json({ success: true, ...runs });
+      res.json(runs);
     } catch (error) {
       handleError(res, error, 'Failed to list task runs');
     }
@@ -167,7 +192,7 @@ export function createTaskRouter(
         return;
       }
 
-      res.json({ success: true, ...result });
+      res.json(result);
     } catch (error) {
       handleError(res, error, 'Failed to fetch task run');
     }

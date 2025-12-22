@@ -18,8 +18,8 @@ import { AgentManagementService } from '../agent/agent-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
 
-/** Default max tool response size in bytes (10KB) */
-const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 10240;
+/** Default max tool response size in bytes (20KB) */
+export const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 20480;
 
 interface ProviderEntry {
   descriptor: ProviderDescriptor;
@@ -108,17 +108,34 @@ export class ToolsProviderService {
     // Resolve the provider adapter
     const { entry } = await this.resolveProvider(parsed.providerId);
 
+    // Inject maxToolResponseSize into context for tools that need it
+    let enrichedContext = context;
+    if (context && context.maxToolResponseSize === undefined) {
+      let maxToolResponseSize: number | null = DEFAULT_MAX_TOOL_RESPONSE_SIZE;
+      if (context.agentId) {
+        try {
+          const agentConfig = await this.agentManagementService.getAgent(context.agentId);
+          if (agentConfig?.maxToolResponseSize !== undefined) {
+            maxToolResponseSize = agentConfig.maxToolResponseSize;
+          }
+        } catch {
+          // Use default if agent lookup fails
+        }
+      }
+      enrichedContext = { ...context, maxToolResponseSize };
+    }
+
     // Pre-execution streaming interceptor: initialize streams before tool runs
     // so annotations can be attached during execution
     try {
-      await this.streamingInterceptor.onBeforeToolExecution(toolId, args, context);
+      await this.streamingInterceptor.onBeforeToolExecution(toolId, args, enrichedContext);
     } catch (err) {
       console.warn('[ToolsProviderService] Pre-execution streaming interceptor error:', err);
     }
 
     const cachedTool = this.toolCache?.get(toolId);
     const resolvedDisplayName =
-      context?.displayName ||
+      enrichedContext?.displayName ||
       cachedTool?.displayName ||
       cachedTool?.name ||
       parsed.toolName ||
@@ -132,16 +149,16 @@ export class ToolsProviderService {
         entry.descriptor.originalId,
         toolId,
         args,
-        context
+        enrichedContext
       );
 
       // Inject executionId into _meta from context.id for annotation correlation
-      if (context?.id) {
+      if (enrichedContext?.id) {
         result = {
           ...result,
           _meta: {
             ...result._meta,
-            executionId: context.id,
+            executionId: enrichedContext.id,
           },
         };
       }
@@ -149,12 +166,16 @@ export class ToolsProviderService {
       // Post-execution streaming interceptor: start any remaining streams and
       // augment the result with the latest frame from the live stream
       try {
-        result = await this.streamingInterceptor.onToolExecutionComplete(toolId, result, context);
+        result = await this.streamingInterceptor.onToolExecutionComplete(
+          toolId,
+          result,
+          enrichedContext
+        );
       } catch (err) {
         console.warn('[ToolsProviderService] Streaming interceptor error:', err);
       }
 
-      const finalResult = await this.applyResponseSizeLimit(result, context);
+      const finalResult = await this.applyResponseSizeLimit(result, enrichedContext);
       this.recordToolExecutionMetric(
         entry.descriptor,
         toolId,
@@ -185,23 +206,12 @@ export class ToolsProviderService {
     result: CallToolResult,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    // Get max size from agent config or use default
-    let maxSize = DEFAULT_MAX_TOOL_RESPONSE_SIZE;
-
-    if (context?.agentId) {
-      try {
-        const agentConfig = await this.agentManagementService.getAgent(context.agentId);
-        if (agentConfig?.maxToolResponseSize !== undefined) {
-          // null means no limit
-          if (agentConfig.maxToolResponseSize === null) {
-            return result;
-          }
-          maxSize = agentConfig.maxToolResponseSize;
-        }
-      } catch {
-        // Use default if agent lookup fails
-      }
+    // Get max size from context (already resolved in executeTool) or use default
+    // null means no limit
+    if (context?.maxToolResponseSize === null) {
+      return result;
     }
+    const maxSize = context?.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE;
 
     // Check if response needs truncation
     if (!result.content || !Array.isArray(result.content)) {

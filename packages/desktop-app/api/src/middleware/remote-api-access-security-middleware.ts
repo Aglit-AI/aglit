@@ -19,6 +19,7 @@ export type RemoteAccessSecurityMode = 'mcp-oauth' | 'remote-chat' | 'user-chat'
 export interface RemoteAccessRequest extends SubdomainRequest {
   agentId?: string;
   agent?: any;
+  webhookAgentId?: string;
   remoteUser?: {
     email: string;
     id?: string;

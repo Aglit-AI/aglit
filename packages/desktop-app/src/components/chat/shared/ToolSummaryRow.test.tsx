@@ -1,0 +1,132 @@
+import { describe, expect, it, jest } from '@jest/globals';
+import { act } from 'react-dom/test-utils';
+import { createRoot } from 'react-dom/client';
+import type { ReactElement } from 'react';
+
+import {
+  filterToolSummary,
+  shouldShowToolInSummary,
+  ToolSummaryList,
+  ToolSummaryRow,
+} from './ToolSummaryRow';
+
+const renderSummary = async (element: ReactElement) => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+
+  await act(async () => {
+    root.render(element);
+  });
+
+  return {
+    host,
+    cleanup: async () => {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+    },
+  };
+};
+
+describe('ToolSummaryRow utilities', () => {
+  it('filters internal tool IDs from the summary', () => {
+    // Ensure internal tools stay hidden from the summary list.
+    expect(shouldShowToolInSummary('p1_browser_launch')).toBe(false);
+    expect(shouldShowToolInSummary('p1_system_finalize_message')).toBe(false);
+    expect(shouldShowToolInSummary('p1_system_view_todos')).toBe(true);
+
+    const filtered = filterToolSummary([
+      { name: 'p1_browser_launch', displayName: 'Hidden', icon: null, count: 1 },
+      { name: 'p1_system_view_todos', displayName: 'Todos', icon: null, count: 1 },
+    ]);
+
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].name).toBe('p1_system_view_todos');
+  });
+});
+
+describe('ToolSummaryRow', () => {
+  it('renders operation metadata and approval badges', async () => {
+    // Validate that operation details are visible for a tool row.
+    const { host, cleanup } = await renderSummary(
+      <ToolSummaryRow
+        item={{
+          name: 'p1_system_create_or_update_tool',
+          displayName: 'Tool Builder',
+          icon: null,
+          count: 2,
+          operations: [
+            {
+              name: 'create',
+              label: 'Create',
+              autoExecute: false,
+              description: 'Adds a tool',
+              count: 3,
+            },
+          ],
+        }}
+      />
+    );
+
+    expect(host.textContent).toContain('Tool Builder');
+    expect(host.textContent).toContain('Create');
+    expect(host.textContent).toContain('Approval Required');
+    expect(host.textContent).toContain('Adds a tool');
+    expect(host.textContent).toContain('3 runs');
+
+    await cleanup();
+  });
+
+  it('fires click handler when row is interactive', async () => {
+    // Interactive rows should forward user clicks.
+    const onClick = jest.fn();
+    const { host, cleanup } = await renderSummary(
+      <ToolSummaryRow
+        item={{ name: 'p1_system_wait', displayName: 'Wait', icon: null, count: 1 }}
+        onClick={onClick}
+      />
+    );
+
+    const button = host.querySelector('button');
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    await cleanup();
+  });
+});
+
+describe('ToolSummaryList', () => {
+  it('paginates tool rows and navigates between pages', async () => {
+    // Confirm pagination labels and navigation controls.
+    const tools = Array.from({ length: 6 }, (_, index) => ({
+      name: `p1_system_tool_${index + 1}`,
+      displayName: `Tool ${index + 1}`,
+      icon: null,
+      count: 1,
+    }));
+
+    const { host, cleanup } = await renderSummary(
+      <ToolSummaryList tools={tools} pageSize={5} />
+    );
+
+    expect(host.textContent).toContain('1–5 of 6 tools');
+    expect(host.textContent).toContain('Tool 1');
+    expect(host.textContent).toContain('Tool 5');
+    expect(host.textContent).not.toContain('Tool 6');
+
+    const nextButton = host.querySelector('button[aria-label="Next page"]');
+    await act(async () => {
+      nextButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(host.textContent).toContain('6–6 of 6 tools');
+    expect(host.textContent).toContain('Tool 6');
+
+    await cleanup();
+  });
+});

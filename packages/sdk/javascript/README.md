@@ -22,7 +22,7 @@ npm install @aglit-ai/sdk-javascript
 ```js
 import { Configuration, ChatsApi } from './generated/desktop/index.js';
 
-const SERVER_PORT = process.env.SERVER_PORT || '49117';
+const SERVER_PORT = process.env.SERVER_PORT || '49217';
 const api = new ChatsApi(new Configuration({ basePath: `http://127.0.0.1:${SERVER_PORT}` }));
 
 async function main() {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 
 import { AlertCircle, CheckCircle, Clock, Download, RotateCw, Sparkles } from 'lucide-react';
 
@@ -18,7 +18,7 @@ interface UpdateDialogProps {
   error?: string;
 }
 
-export const UpdateDialog: React.FC<UpdateDialogProps> = ({
+export const UpdateDialog = memo(function UpdateDialog({
   isOpen,
   onClose,
   onDownload,
@@ -29,7 +29,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
   isDownloading,
   isDownloaded,
   error,
-}) => {
+}: UpdateDialogProps) {
   const [isProcessing, setIsProcessing] = useState(false);
 
   // Reset processing state when dialog opens/closes or phases change
@@ -241,7 +241,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
       {renderContent()}
     </Dialog>
   );
-};
+});
 
 interface UpdateDialogContainerProps {
   notifications: Array<{
@@ -258,12 +258,12 @@ interface UpdateDialogContainerProps {
 
 const SNOOZE_KEY = 'aglit-update-snooze-until';
 
-export const UpdateDialogContainer: React.FC<UpdateDialogContainerProps> = ({
+export const UpdateDialogContainer = memo(function UpdateDialogContainer({
   notifications,
   onRemoveNotification: _onRemoveNotification,
   onDownload,
   onInstall,
-}) => {
+}: UpdateDialogContainerProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [snoozedUntil, setSnoozedUntil] = useState<number>(() => {
     const stored = localStorage.getItem(SNOOZE_KEY);
@@ -339,4 +339,4 @@ export const UpdateDialogContainer: React.FC<UpdateDialogContainerProps> = ({
       error={activeNotification.error}
     />
   );
-};
+});

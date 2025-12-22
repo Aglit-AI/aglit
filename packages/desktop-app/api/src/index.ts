@@ -17,6 +17,7 @@ export { killProviderInvocation } from './services/provider/provider-process-man
 // MCP SDK OAuth integration completed - files removed
 export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
 export { createRemoteChatServer, startRemoteChatServer } from './remote-chat-server';
+export { createRemoteWebhookServer, startRemoteWebhookServer } from './remote-webhook-server';
 export { createRemoteAccessManagementRouter } from './routers/remote-access-management-router';
 export {
   createRemoteAccessMcpRouter,

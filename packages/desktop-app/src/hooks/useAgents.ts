@@ -1,11 +1,17 @@
 import { useCallback, useState } from 'react';
 
-import type { AgentConfig, AgentToolContext } from '@aglit-ai/types';
+import type { AgentToolContext } from '@aglit-ai/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import api from './api';
+import { typedApi } from '../api/typed-api';
 import { executeTool } from './useToolsAPI';
 import { ensureAgentName } from '../utils/agentName';
+import type {
+  ApiAgent,
+  ApiAgentMemoriesResponse,
+  ApiCreateAgentRequest,
+  ApiUpdateAgentRequest,
+} from '../types/api';
 
 // Query keys for caching
 export const agentKeys = {
@@ -16,70 +22,30 @@ export const agentKeys = {
   detail: (id: string) => [...agentKeys.details(), id] as const,
 };
 
-// Helper function to make unified API requests
-const callApi = async <T = any>(url: string, options?: RequestInit): Promise<T> => {
-  const method = (options?.method || 'GET').toUpperCase();
-  const rawBody = options?.body;
-  let body: unknown;
+export type AgentMemoriesResponse = ApiAgentMemoriesResponse;
 
-  if (typeof rawBody === 'string') {
-    body = rawBody ? JSON.parse(rawBody) : undefined;
-  } else if (rawBody === undefined) {
-    body = undefined;
-  } else {
-    body = rawBody;
-  }
-
-  if (body instanceof FormData) {
-    throw new Error('callApi does not support FormData bodies');
-  }
-
-  return api.call<T>({ method, path: url, body });
-};
-
-export interface AgentMemoriesResponse {
-  text: string | null;
-  updatedAt: string | null;
-  sizeBytes: number;
-  byteLimit: number;
-  memoryEnabled: boolean;
-}
-
-export async function fetchAgentMemories(agentId: string): Promise<AgentMemoriesResponse> {
-  return await api.call<AgentMemoriesResponse>({
-    method: 'GET',
-    path: '/agents/:agentId/memories',
-    params: { agentId },
-  });
+export async function fetchAgentMemories(agentId: string): Promise<ApiAgentMemoriesResponse> {
+  return await typedApi.get('/agents/{agentId}/memories', { params: { agentId } });
 }
 
 export async function updateAgentMemories(
   agentId: string,
   text: string
-): Promise<AgentMemoriesResponse> {
-  return await api.call<AgentMemoriesResponse>({
-    method: 'PUT',
-    path: '/agents/:agentId/memories',
-    params: { agentId },
-    body: { text },
-  });
+): Promise<ApiAgentMemoriesResponse> {
+  return await typedApi.put('/agents/{agentId}/memories', { text }, { params: { agentId } });
 }
 
-export async function deleteAgentMemories(agentId: string): Promise<AgentMemoriesResponse> {
-  return await api.call<AgentMemoriesResponse>({
-    method: 'DELETE',
-    path: '/agents/:agentId/memories',
-    params: { agentId },
-  });
+export async function deleteAgentMemories(agentId: string): Promise<ApiAgentMemoriesResponse> {
+  return await typedApi.delete('/agents/{agentId}/memories', { params: { agentId } });
 }
 
 // Hook to get all agents with caching
 export function useAgents() {
   return useQuery({
     queryKey: agentKeys.lists(),
-    queryFn: async (): Promise<AgentConfig[]> => {
-      const response = await callApi<{ agents: AgentConfig[] }>('/agents');
-      return response.agents;
+    queryFn: async (): Promise<ApiAgent[]> => {
+      const response = await typedApi.get('/agents');
+      return response.agents ?? [];
     },
     enabled:
       typeof window === 'undefined' ||
@@ -98,29 +64,18 @@ export function useAgents() {
 export function useCreateAgent() {
   const queryClient = useQueryClient();
 
-  return useMutation({
-    mutationFn: async (agentData: {
-      name: string;
-      systemPrompt: string;
-      toolIds?: string[];
-      shortDescription?: string;
-      categories?: string[];
-      securityConfig?: any;
-      examplePhrases?: any[];
-    }): Promise<AgentConfig> => {
-      const payload = {
+  return useMutation<ApiAgent, Error, ApiCreateAgentRequest>({
+    mutationFn: async (agentData): Promise<ApiAgent> => {
+      const payload: ApiCreateAgentRequest = {
         ...agentData,
         name: ensureAgentName(agentData.name),
       };
-      return await callApi<AgentConfig>('/agents', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      return await typedApi.post('/agents', payload);
     },
     onSuccess: data => {
       // Optimistically add the new agent to the list cache immediately
       // This ensures the UI can select it right away without waiting for refetch
-      queryClient.setQueryData<AgentConfig[]>(agentKeys.lists(), oldData => {
+      queryClient.setQueryData<ApiAgent[]>(agentKeys.lists(), oldData => {
         if (!oldData) return [data];
         // Add new agent if not already present
         if (oldData.some(agent => agent.id === data.id)) return oldData;
@@ -140,18 +95,9 @@ export function useCreateAgent() {
 export function useUpdateAgent() {
   const queryClient = useQueryClient();
 
-  return useMutation({
-    mutationFn: async ({
-      agentId,
-      updates,
-    }: {
-      agentId: string;
-      updates: Partial<AgentConfig>;
-    }): Promise<AgentConfig> => {
-      return await callApi<AgentConfig>(`/agents/${agentId}`, {
-        method: 'PUT',
-        body: JSON.stringify(updates),
-      });
+  return useMutation<ApiAgent, Error, { agentId: string; updates: ApiUpdateAgentRequest }>({
+    mutationFn: async ({ agentId, updates }): Promise<ApiAgent> => {
+      return await typedApi.put('/agents/{agentId}', updates, { params: { agentId } });
     },
     onSuccess: (data, { agentId }) => {
       // Update the specific agent cache
@@ -167,7 +113,7 @@ export function useUpdateAgent() {
 export function useDeleteAgent() {
   const queryClient = useQueryClient();
 
-  return useMutation({
+  return useMutation<void, Error, string>({
     mutationFn: async (agentId: string): Promise<void> => {
       const result = await executeTool({
         toolName: 'p1_system_agent',
@@ -180,7 +126,7 @@ export function useDeleteAgent() {
         throw new Error(result.error || 'Failed to delete agent');
       }
     },
-    onSuccess: (_, agentId) => {
+    onSuccess: (_: void, agentId: string) => {
       // Remove the specific agent from cache
       queryClient.removeQueries({ queryKey: agentKeys.detail(agentId) });
 
@@ -194,8 +140,8 @@ export function useDeleteAgent() {
 export function useGetAgent(agentId: string) {
   return useQuery({
     queryKey: agentKeys.detail(agentId),
-    queryFn: async (): Promise<AgentConfig> => {
-      return await callApi<AgentConfig>(`/agents/${agentId}`);
+    queryFn: async (): Promise<ApiAgent> => {
+      return await typedApi.get('/agents/{agentId}', { params: { agentId } });
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
     enabled: !!agentId, // Only run if agentId is provided
@@ -215,18 +161,19 @@ export function useUpdateAgentTools() {
     async (
       agentId: string,
       toolIds: string[],
-      toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {},
+      toolIdToAgentSpecificToolContext: Record<string, AgentToolContext> = {},
       options?: { toolTimeoutSeconds?: number | null; memoryEnabled?: boolean }
-    ): Promise<AgentConfig> => {
+    ): Promise<ApiAgent> => {
       try {
         setLoading(true);
         setError(null);
-        const payload: Partial<AgentConfig> = {
-          toolIds: toolIds as AgentConfig['toolIds'],
-          toolIdToAgentSpecificToolContext,
+        const payload: ApiUpdateAgentRequest = {
+          toolIds,
+          // Cast to API type - AgentToolContext extends the API schema type with additional runtime properties
+          toolIdToAgentSpecificToolContext: toolIdToAgentSpecificToolContext as ApiUpdateAgentRequest['toolIdToAgentSpecificToolContext'],
           ...(options && options.toolTimeoutSeconds !== undefined
             ? {
-                toolTimeoutSeconds: options.toolTimeoutSeconds as AgentConfig['toolTimeoutSeconds'],
+                toolTimeoutSeconds: options.toolTimeoutSeconds,
               }
             : {}),
           ...(options && options.memoryEnabled !== undefined
@@ -236,11 +183,9 @@ export function useUpdateAgentTools() {
             : {}),
         };
 
-        const response = await callApi<AgentConfig>(`/agents/${agentId}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
+        return await typedApi.put('/agents/{agentId}', payload, {
+          params: { agentId },
         });
-        return response;
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Unknown error');
         throw err;

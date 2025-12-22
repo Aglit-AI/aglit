@@ -24,7 +24,7 @@ from openapi_client import ApiClient, Configuration
 from openapi_client.api.chats_api import ChatsApi
 from openapi_client.model.create_chat_request import CreateChatRequest
 
-cfg = Configuration(host="http://127.0.0.1:49117")
+cfg = Configuration(host="http://127.0.0.1:49217")
 client = ApiClient(configuration=cfg)
 api = ChatsApi(api_client=client)
 

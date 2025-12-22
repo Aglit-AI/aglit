@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 type CopyableCodeSnippetProps = {
   code: string;
@@ -6,7 +6,7 @@ type CopyableCodeSnippetProps = {
   className?: string;
 };
 
-export function CopyableCodeSnippet({
+export const CopyableCodeSnippet = memo(function CopyableCodeSnippet({
   code,
   language = 'bash',
   className,
@@ -63,4 +63,4 @@ export function CopyableCodeSnippet({
       </pre>
     </div>
   );
-}
+});

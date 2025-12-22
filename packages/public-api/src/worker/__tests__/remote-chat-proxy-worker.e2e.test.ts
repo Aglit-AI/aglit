@@ -1,0 +1,442 @@
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { Hono } from 'hono';
+import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
+import { applyRemoteChatRoutes } from '../remote-chat-proxy-worker';
+import { createInMemoryKV } from './helpers/in-memory-kv';
+
+type MockSession = {
+  sessionId: string;
+  userId: string;
+  email: string;
+  createdAt: string;
+  expiresAt: string;
+  isValid: boolean;
+  csrfToken: string;
+};
+
+const authState: {
+  session: MockSession | null;
+  csrfValid: boolean;
+} = {
+  session: null,
+  csrfValid: true,
+};
+
+const mockAuthService = {
+  getSessionCookieName: jest.fn(() => 'aglit_session_id'),
+  getCsrfCookieName: jest.fn(() => 'aglit_csrf_token'),
+  getSecureCookieOptions: jest.fn(() => 'Path=/; HttpOnly; SameSite=Strict; Secure'),
+  getCsrfCookieOptions: jest.fn(() => 'Path=/; SameSite=Strict; Secure'),
+  validateSession: jest.fn(async () => authState.session),
+  validateCsrfToken: jest.fn(() => authState.csrfValid),
+  storeSessionTokens: jest.fn(async () => undefined),
+  verifyGoogleToken: jest.fn(async (token: string) =>
+    token
+      ? {
+          id: '123',
+          email: 'user@example.com',
+          given_name: 'Test',
+          family_name: 'User',
+        }
+      : null
+  ),
+};
+
+jest.mock('../../services/authorization-service', () => {
+  return {
+    AuthorizationService: jest.fn().mockImplementation(() => mockAuthService),
+  };
+});
+
+const createEnv = () => ({
+  USER_REGISTRY: createInMemoryKV(),
+  EMAIL_TO_USER_ID: createInMemoryKV(),
+  USER_TUNNELS: createInMemoryKV(),
+  USER_SESSIONS: createInMemoryKV(),
+  ENVIRONMENT: 'test',
+  GOOGLE_CLIENT_ID: 'client',
+  GOOGLE_CLIENT_SECRET: 'secret',
+  DEV_ALLOWED_ORIGINS: 'http://localhost:6173',
+});
+
+const createApp = () => {
+  const app = new Hono();
+  applyRemoteChatRoutes(app, { standalone: true });
+  return app;
+};
+
+describe('Remote chat proxy session sync security', () => {
+  beforeEach(() => {
+    authState.session = null;
+    authState.csrfValid = true;
+    jest.clearAllMocks();
+  });
+
+  it('blocks session sync from unapproved origins', async () => {
+    const app = createApp();
+    const response = await app.request(
+      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      {
+        method: 'POST',
+        headers: {
+          Origin: 'https://evil.example.com',
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sessionId: 'session-1', csrfToken: 'csrf' }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(403);
+    const payload = (await response.json()) as { error?: string };
+    expect(payload.error).toBe('origin_not_allowed');
+  });
+
+  it('requires CSRF tokens for session sync', async () => {
+    const app = createApp();
+    const response = await app.request(
+      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      {
+        method: 'POST',
+        headers: {
+          Origin: 'https://app.aglit.ai',
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sessionId: 'session-1' }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(400);
+    const payload = (await response.json()) as { error?: string };
+    expect(payload.error).toBe('csrf_required');
+  });
+
+  it('rejects invalid CSRF tokens', async () => {
+    authState.session = {
+      sessionId: 'session-1',
+      userId: 'user-1',
+      email: 'user@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf',
+    };
+    authState.csrfValid = false;
+
+    const app = createApp();
+    const response = await app.request(
+      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      {
+        method: 'POST',
+        headers: {
+          Origin: 'https://app.aglit.ai',
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sessionId: 'session-1', csrfToken: 'bad' }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(403);
+    const payload = (await response.json()) as { error?: string };
+    expect(payload.error).toBe('csrf_invalid');
+  });
+
+  it('rejects session sync when session cannot be validated', async () => {
+    authState.session = null;
+    authState.csrfValid = true;
+
+    const app = createApp();
+    const response = await app.request(
+      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      {
+        method: 'POST',
+        headers: {
+          Origin: 'https://app.aglit.ai',
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sessionId: 'session-1', csrfToken: 'csrf' }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(401);
+    const payload = (await response.json()) as { error?: string };
+    expect(payload.error).toBe('session_invalid');
+  });
+
+  it('issues cookies and CORS headers on successful sync', async () => {
+    authState.session = {
+      sessionId: 'session-1',
+      userId: 'user-1',
+      email: 'user@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf',
+    };
+    authState.csrfValid = true;
+
+    const app = createApp();
+    const response = await app.request(
+      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      {
+        method: 'POST',
+        headers: { Origin: 'https://app.aglit.ai', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: 'session-1',
+          csrfToken: 'csrf',
+          accessToken: 'access',
+          refreshToken: 'refresh',
+          accessTokenExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('https://app.aglit.ai');
+
+    const setCookies =
+      (response.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ??
+      (response.headers.get('set-cookie') ? [response.headers.get('set-cookie') as string] : []);
+    const allCookies = setCookies.join(' ');
+    expect(allCookies).toContain('aglit_session_id=');
+    expect(allCookies).toContain('aglit_csrf_token=');
+    expect(mockAuthService.storeSessionTokens).toHaveBeenCalled();
+  });
+
+  it('does not reflect origins on disallowed preflight', async () => {
+    const app = createApp();
+    const response = await app.request(
+      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example.com' },
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
+  it('strips sensitive headers and forwards only safe cookies', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:google_123',
+      JSON.stringify({
+        id: 'google_123',
+        userId: 'public-user-123',
+        email: 'user@example.com',
+        firstName: 'Test',
+        lastName: 'User',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'google_123');
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        tunnelUrl: 'https://tunnel.example.com',
+        enabled: true,
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : request?.url ?? '';
+      if (url.endsWith('/public/agents')) {
+        return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      const headers = request?.headers ?? new Headers();
+      expect(headers.get('authorization')).toBe('Bearer evil-token');
+      expect(headers.get('x-aglit-authorization')).toBe('Bearer evil-token');
+      expect(headers.get('x-aglit-user-email')).toBe('user@example.com');
+      expect(headers.get('x-aglit-user-id')).toBe('google_123');
+      expect(headers.get('x-aglit-remote-session')).toBe('remote-session');
+
+      const cookieHeader = headers.get('cookie') ?? '';
+      expect(cookieHeader).toContain('aglit_session_id=session-123');
+      expect(cookieHeader).toContain('aglit_access_token=access-cookie');
+      expect(cookieHeader).toContain('aglit_remote_session=remote-session');
+      expect(cookieHeader).not.toContain('evil=1');
+      expect(cookieHeader).not.toContain('other=2');
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/chats/active/stream?agentId=agent-1',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer access-token',
+          'X-Aglit-Authorization': 'Bearer evil-token',
+          Cookie:
+            'evil=1; aglit_session_id=session-123; aglit_access_token=access-cookie; aglit_remote_session=remote-session; other=2',
+          Accept: 'application/json',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    fetchSpy.mockRestore();
+  });
+
+  it('prefers remote session header over cookie', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:google_123',
+      JSON.stringify({
+        id: 'google_123',
+        userId: 'public-user-123',
+        email: 'user@example.com',
+        firstName: 'Test',
+        lastName: 'User',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'google_123');
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        tunnelUrl: 'https://tunnel.example.com',
+        enabled: true,
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : request?.url ?? '';
+      if (url.endsWith('/public/agents')) {
+        return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      const headers = request?.headers ?? new Headers();
+      expect(headers.get('x-aglit-remote-session')).toBe('header-token');
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/chats/active/stream?agentId=agent-1',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer access-token',
+          'X-Aglit-Remote-Session': 'header-token',
+          Cookie: 'aglit_remote_session=cookie-token',
+          Accept: 'application/json',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    fetchSpy.mockRestore();
+  });
+
+  it('rewrites aglit_remote_session cookies to drop upstream Domain', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:google_123',
+      JSON.stringify({
+        id: 'google_123',
+        userId: 'public-user-123',
+        email: 'user@example.com',
+        firstName: 'Test',
+        lastName: 'User',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'google_123');
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        tunnelUrl: 'https://tunnel.example.com',
+        enabled: true,
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : request?.url ?? '';
+      if (url.endsWith('/public/agents')) {
+        return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      const headers = new Headers();
+      headers.append(
+        'set-cookie',
+        'aglit_remote_session=abc123; Domain=tunnel.example.com; Path=/; HttpOnly; SameSite=Strict'
+      );
+      headers.append('set-cookie', 'other_cookie=foo; Path=/; HttpOnly');
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers,
+      });
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/chats/active/stream?agentId=agent-1',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer access-token',
+          Accept: 'application/json',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const setCookies =
+      (response.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ??
+      (response.headers.get('set-cookie') ? [response.headers.get('set-cookie') as string] : []);
+    const allCookies = setCookies.join(' ');
+    expect(allCookies).toContain('aglit_remote_session=abc123');
+    expect(allCookies).not.toContain('Domain=tunnel.example.com');
+    fetchSpy.mockRestore();
+  });
+});

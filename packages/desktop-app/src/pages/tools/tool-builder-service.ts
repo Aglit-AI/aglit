@@ -6,17 +6,9 @@ import type {
   ToolMetaInfo,
 } from './types';
 
-export interface CustomToolApiModel {
-  id: string;
-  tool: any;
-  testCases: any[];
-  createdAt: string;
-  updatedAt: string;
-  storage?: {
-    sessionId?: string;
-    relativePath?: string;
-  };
-}
+import type { components } from '@aglit-ai/types';
+
+export type CustomToolApiModel = components['schemas']['CustomToolApiModel'];
 
 const sortTools = (a: ToolListItem, b: ToolListItem) => {
   if ((a.isCustom ? 1 : 0) !== (b.isCustom ? 1 : 0)) {

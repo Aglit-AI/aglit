@@ -1,6 +1,6 @@
-import { useEffect, useState, useCallback } from 'react';
+import { memo, useEffect, useState, useCallback } from 'react';
 import { Dialog } from '../Dialog';
-import api from '../../hooks/api';
+import api from '../../api/api-client';
 import { Loader2, Monitor, AppWindow, RefreshCw, Camera, ChevronDown } from 'lucide-react';
 
 interface WindowInfo {
@@ -43,7 +43,7 @@ interface AppPickerDialogProps {
   onScreenshotCaptured: (screenshot: CapturedScreenshot) => void;
 }
 
-export function AppPickerDialog({
+export const AppPickerDialog = memo(function AppPickerDialog({
   isOpen,
   onClose,
   onScreenshotCaptured,
@@ -252,4 +252,4 @@ export function AppPickerDialog({
       </div>
     </Dialog>
   );
-}
+});

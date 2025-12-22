@@ -1,7 +1,7 @@
 import { ConversationSummary, SessionConversation } from '@aglit-ai/types';
 import { create } from 'zustand';
 
-import api from '../hooks/api';
+import api from '../api/api-client';
 
 interface SessionHistoryState {
   // State

@@ -10,7 +10,7 @@
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   SERVER_PORT=49118 pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/memory/memory.e2e.test.ts --runInBand
+ *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/memory/memory.e2e.test.ts --runInBand
  */
 
 import {

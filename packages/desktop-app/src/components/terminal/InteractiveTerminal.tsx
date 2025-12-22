@@ -1,7 +1,7 @@
 import { TerminalStreamView } from '@/components/chat/live-stream/TerminalStreamView';
 import { useTerminalStream } from '@/components/chat/live-stream/useTerminalStream';
 
-import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { RefreshCcw, Terminal } from 'lucide-react';
 
@@ -35,7 +35,7 @@ interface InteractiveTerminalProps {
   showWrapper?: boolean; // Whether to show the outer wrapper container
 }
 
-export function InteractiveTerminal({
+export const InteractiveTerminal = memo(function InteractiveTerminal({
   title = 'Terminal',
   autoLaunch = false,
   launchTerminal,
@@ -235,4 +235,4 @@ export function InteractiveTerminal({
   }
 
   return <>{content}</>;
-}
+});

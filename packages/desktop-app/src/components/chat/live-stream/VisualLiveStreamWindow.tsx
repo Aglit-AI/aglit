@@ -20,7 +20,7 @@ import type {
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
-import api from '../../../hooks/api';
+import api from '../../../api/api-client';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage, useSignedUrl } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';

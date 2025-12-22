@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
-import api from '../../../hooks/api';
+import api from '../../../api/api-client';
 
 // ============================================================================
 // Types

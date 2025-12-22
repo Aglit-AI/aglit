@@ -1366,17 +1366,12 @@ const MessageItem = memo(
     })();
     // Glow for tool placeholder when session is active (synthetic messages only exist during active tool execution)
     const shouldGlowToolPlaceholder = assistantToolPlaceholder && isSessionActive;
-    const userLines =
-      isUserMessage && typeof messageText === 'string' ? messageText.split(/\r?\n/) : [];
-    const totalUserLines = userLines.length;
-    const shouldScrollUser = isUserMessage && totalUserLines > 5;
 
     const truncatedMessageText = truncateToOneLine
       ? messageText.split('\n')[0] || messageText
       : messageText;
     const renderedContent = truncatedMessageText;
     const truncatedPlainText = decodeCodexMarkersForPlainText(truncatedMessageText);
-    const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
 
     // Determine assistant message styling based on messageType and session state
     // messageType: 'thought' = LLM direct output (gradient while streaming, static otherwise)
@@ -1554,20 +1549,7 @@ const MessageItem = memo(
               </span>
             </div>
 
-            <div
-              className={`relative break-words ${
-                shouldScrollUser && !isUserActionAggregate
-                  ? 'max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent'
-                  : ''
-              }`}
-              ref={node => {
-                if (shouldScrollUser && !isUserActionAggregate && node) {
-                  requestAnimationFrame(() => {
-                    node.scrollTop = node.scrollHeight;
-                  });
-                }
-              }}
-            >
+            <div className="relative break-words">
               {isUserActionAggregate ? (
                 // User action aggregate: show placeholder text instead of content
                 <div className="text-sm italic text-sky-200/80">Using tools…</div>
@@ -1607,9 +1589,6 @@ const MessageItem = memo(
                     ? stripCodexBoldWrapper(decodeCodexMarkersForPlainText(truncatedMessageText))
                     : decodeCodexMarkersForPlainText(truncatedMessageText)}
                 </div>
-              )}
-              {shouldScrollUser && hiddenUserLineCount > 0 && (
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-slate-950/80 via-slate-950/45 to-transparent" />
               )}
             </div>
             {attachments.length > 0 && (
@@ -2315,7 +2294,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     const latestMessageRole =
       latestDisplayEntry.type === 'message' ? latestDisplayEntry.data?.role : null;
 
-    if (latestMessageRole !== 'user') {
+    if (latestMessageRole !== 'user' || !isAtBottom) {
       return;
     }
 
@@ -2327,10 +2306,18 @@ export const ChatTimeline = memo(function ChatTimeline({
     return () => cancelAnimationFrame(raf);
   }, [displayItems, scrollToTimelineEnd]);
 
+  const didInitialScrollRef = useRef(false);
+
   useEffect(() => {
     if (!displayItems.length || !scrollContainerRef.current) {
       return;
     }
+
+    if (didInitialScrollRef.current) {
+      return;
+    }
+
+    didInitialScrollRef.current = true;
 
     const frameIds: number[] = [];
     let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
@@ -2401,7 +2388,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     const wasStreaming = previousStreamingRef.current;
     previousStreamingRef.current = isStreaming;
 
-    if (!isStreaming || wasStreaming) {
+    if (!isStreaming || wasStreaming || !isAtBottom) {
       return;
     }
 
@@ -2424,6 +2411,10 @@ export const ChatTimeline = memo(function ChatTimeline({
       return;
     }
 
+    if (!isAtBottom && didInitialScrollRef.current) {
+      return;
+    }
+
     // Use RAF to ensure DOM is fully rendered
     const raf = requestAnimationFrame(() => {
       scrollToTimelineEnd('auto');
@@ -2435,7 +2426,7 @@ export const ChatTimeline = memo(function ChatTimeline({
 
   // Scroll to bottom when user sends a message (triggered by counter increment)
   useEffect(() => {
-    if (userMessageSentCounter === undefined || userMessageSentCounter === 0) {
+    if (userMessageSentCounter === undefined || userMessageSentCounter === 0 || !isAtBottom) {
       return;
     }
 

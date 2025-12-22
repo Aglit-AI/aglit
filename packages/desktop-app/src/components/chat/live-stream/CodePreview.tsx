@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import type { ReactNode } from 'react';
 
 import hljs from 'highlight.js/lib/common';
@@ -108,7 +108,7 @@ const toRgba = (color: string | undefined, alpha: number): string => {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 };
 
-export const CodePreview = ({
+export const CodePreview = memo(function CodePreview({
   value,
   language,
   className,
@@ -117,7 +117,7 @@ export const CodePreview = ({
   showLineNumbers = false,
   textSize = 'sm',
   lineHighlights,
-}: CodePreviewProps) => {
+}: CodePreviewProps) {
   const resolvedLanguage = formatLanguage(language);
   // Ensure value is a string to prevent hljs errors
   const safeValue = typeof value === 'string' ? value : '';
@@ -332,4 +332,4 @@ export const CodePreview = ({
       </div>
     </div>
   );
-};
+});

@@ -136,17 +136,17 @@
   "homepage": "https://github.com/Aglit-AI/monorepo#readme",
   "pnpm": {
     "onlyBuiltDependencies": [
-      "electron",
-      "esbuild",
+      "@ffmpeg-installer/darwin-arm64",
+      "@hurdlegroup/robotjs",
       "@swc/core",
       "better-sqlite3",
-      "node-pty",
-      "sharp",
-      "@hurdlegroup/robotjs",
-      "@ffmpeg-installer/darwin-arm64",
-      "protobufjs",
       "cloudflared",
+      "electron",
+      "esbuild",
       "javascript-obfuscator",
+      "node-pty",
+      "protobufjs",
+      "sharp",
       "tree-sitter-bash",
       "workerd"
     ]

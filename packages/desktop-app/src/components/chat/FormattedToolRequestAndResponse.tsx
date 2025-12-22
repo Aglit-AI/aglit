@@ -32,6 +32,7 @@ import {
   getLanguageFromPath,
 } from './tool-previews';
 import { normalizeToolIdentifier } from './toolIdentifiers';
+import { KeyValueGrid } from './tools/browserPreviewUtils';
 // New tool components - organized by provider and request/response
 import {
   // System (todos + wait)
@@ -62,6 +63,10 @@ import {
   CloseBrowserProfileResourcesResponse,
   CloseBrowserSessionRequest,
   CloseBrowserSessionResponse,
+  CloseDesktopAppProfileResourcesRequest,
+  CloseDesktopAppProfileResourcesResponse,
+  CloseDesktopSessionRequest,
+  CloseDesktopSessionResponse,
   CloseTerminalRequest,
   CloseTerminalResponse,
   CompareAgentVersionsRequest,
@@ -75,9 +80,13 @@ import {
   CreateOrUpdateAgentResponse,
   CreateOrUpdateBrowserProfileRequest,
   CreateOrUpdateBrowserProfileResponse,
+  CreateOrUpdateDesktopAppProfileRequest,
+  CreateOrUpdateDesktopAppProfileResponse,
   // System (tasks)
   CreateOrUpdateTaskRequest,
   CreateOrUpdateTaskResponse,
+  DeleteDesktopAppProfileRequest,
+  DeleteDesktopAppProfileResponse,
   // System (tools and MCP)
   CreateOrUpdateToolRequest,
   CreateOrUpdateToolResponse,
@@ -90,6 +99,10 @@ import {
   DesktopInputResponse,
   DesktopWindowRequest,
   DesktopWindowResponse,
+  GetDesktopAppProfileRequest,
+  GetDesktopAppProfileResourcesRequest,
+  GetDesktopAppProfileResourcesResponse,
+  GetDesktopAppProfileResponse,
   // System (execute tools)
   ExecuteToolsRequest,
   ExecuteToolsResponse,
@@ -98,6 +111,8 @@ import {
   // File
   FileImageAnalyzeRequest,
   FileImageAnalyzeResponse,
+  FileSearchRequest,
+  FileSearchResponse,
   // System (finalize, speak)
   FinalizeMessageRequest,
   FinalizeMessageResponse,
@@ -120,6 +135,10 @@ import {
   IntegrateWithMcpResponse,
   LaunchBrowserProfileRequest,
   LaunchBrowserProfileResponse,
+  ListDesktopAppProfilesRequest,
+  ListDesktopAppProfilesResponse,
+  ListDesktopSessionsRequest,
+  ListDesktopSessionsResponse,
   // System (agents)
   ListAgentsRequest,
   ListAgentsResponse,
@@ -245,6 +264,60 @@ const extractScreenshotUrl = (
   }
 
   return undefined;
+};
+
+const flattenKeyValues = (value: unknown, prefix = ''): Array<{ label: string; value: unknown }> => {
+  if (value === null || value === undefined) return [];
+
+  if (Array.isArray(value)) {
+    const hasObject = value.some(item => item && typeof item === 'object');
+    return [
+      {
+        label: prefix || 'value',
+        value: hasObject ? JSON.stringify(value) : value,
+      },
+    ];
+  }
+
+  if (typeof value !== 'object') {
+    return [{ label: prefix || 'value', value }];
+  }
+
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0) return [];
+
+  return entries.flatMap(([key, val]) => {
+    const nextKey = prefix ? `${prefix}.${key}` : key;
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      return flattenKeyValues(val, nextKey);
+    }
+    if (Array.isArray(val)) {
+      const hasObject = val.some(item => item && typeof item === 'object');
+      return [
+        {
+          label: nextKey,
+          value: hasObject ? JSON.stringify(val) : val,
+        },
+      ];
+    }
+    return [{ label: nextKey, value: val }];
+  });
+};
+
+const renderFallbackGrid = (
+  title: string,
+  payload: unknown,
+  isError = false
+): React.ReactElement => {
+  const rows = flattenKeyValues(payload);
+  return (
+    <div className="space-y-2">
+      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-slate-300'}`}>
+        <span className="font-medium text-sm">{title}</span>
+      </div>
+      <KeyValueGrid rows={rows} />
+    </div>
+  );
 };
 
 const resolveAppIdFromArgs = (
@@ -415,6 +488,17 @@ function FormattedToolRequestAndResponseComponent({
     return null;
   }, [result]);
 
+  const fallbackRequest = renderFallbackGrid(
+    `${normalizedToolId || toolId} Request`,
+    argsRecord,
+    execution.isError
+  );
+  const fallbackResponse = renderFallbackGrid(
+    `${normalizedToolId || toolId} Response`,
+    previewMeta?.result ?? result ?? {},
+    execution.isError
+  );
+
   // Extract action for consolidated file tool
   const fileAction = args.action as string | undefined;
 
@@ -562,6 +646,18 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <FileAnnotateRequest args={args} />;
+        case 'search':
+          if (showResponse) {
+            return (
+              <FileSearchResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <FileSearchRequest args={args} />;
         default:
           return null;
       }
@@ -1125,7 +1221,7 @@ function FormattedToolRequestAndResponseComponent({
         return <MarkTodoDoneRequest args={args} />;
       }
       // Fallback for unknown action
-      return null;
+      return showResponse ? fallbackResponse : fallbackRequest;
     }
 
     case 'p1_system_wait':
@@ -1489,6 +1585,118 @@ function FormattedToolRequestAndResponseComponent({
       return (showResponse ? component.response : component.request) as React.ReactElement | null;
     }
 
+    // System - Desktop App Profiles (unified)
+    case 'p1_system_desktop_app_profile': {
+      const desktopProfileAction = (args as { action?: string }).action;
+      const actionComponents: Record<
+        string,
+        { request: React.ReactNode; response: React.ReactNode }
+      > = {
+        list: {
+          request: <ListDesktopAppProfilesRequest args={args} />,
+          response: (
+            <ListDesktopAppProfilesResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        get: {
+          request: <GetDesktopAppProfileRequest args={args} />,
+          response: (
+            <GetDesktopAppProfileResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        create: {
+          request: <CreateOrUpdateDesktopAppProfileRequest args={args} />,
+          response: (
+            <CreateOrUpdateDesktopAppProfileResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        update: {
+          request: <CreateOrUpdateDesktopAppProfileRequest args={args} />,
+          response: (
+            <CreateOrUpdateDesktopAppProfileResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        delete: {
+          request: <DeleteDesktopAppProfileRequest args={args} />,
+          response: (
+            <DeleteDesktopAppProfileResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        get_resources: {
+          request: <GetDesktopAppProfileResourcesRequest args={args} />,
+          response: (
+            <GetDesktopAppProfileResourcesResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        close_resources: {
+          request: <CloseDesktopAppProfileResourcesRequest args={args} />,
+          response: (
+            <CloseDesktopAppProfileResourcesResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        list_sessions: {
+          request: <ListDesktopSessionsRequest args={args} />,
+          response: (
+            <ListDesktopSessionsResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+        close_session: {
+          request: <CloseDesktopSessionRequest args={args} />,
+          response: (
+            <CloseDesktopSessionResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          ),
+        },
+      };
+      const component = desktopProfileAction ? actionComponents[desktopProfileAction] : null;
+      if (!component) return null;
+      return (showResponse ? component.response : component.request) as React.ReactElement | null;
+    }
+
     // System - Publishing
     case 'p1_system_create_api_key':
       if (showResponse) {
@@ -1776,7 +1984,7 @@ function FormattedToolRequestAndResponseComponent({
       return <MapsRequest args={args} />;
 
     default:
-      return null;
+      return showResponse ? fallbackResponse : fallbackRequest;
   }
 }
 

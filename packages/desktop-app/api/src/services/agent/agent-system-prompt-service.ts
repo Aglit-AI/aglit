@@ -25,20 +25,23 @@ const MEMORY_GUIDELINES =
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
 Entity-Specific Memories (Apps & Websites):
-In addition to agent-level memories, you can store memories specific to individual apps and websites using the appSpecificMemories and websiteSpecificMemories parameters in p1_system_finalize_message.
+IMPORTANT: When you learn something specific to an app or website, store it in appSpecificMemories or websiteSpecificMemories - NOT in the global memories field. This keeps learnings scoped to the relevant entity.
 
-When you navigate to a website or open an app, any existing memories for that entity will be included in the tool response. Use these memories to recall past learnings and preferences.
+- Global memories: General agent knowledge, cross-app preferences, workflow patterns
+- appSpecificMemories: App-specific UI quirks, automation strategies, bundle ID quirks, app-specific user preferences
+- websiteSpecificMemories: Site logins, site-specific navigation, API patterns, site preferences
+
+When you open an app or navigate to a website, existing entity memories are included in the tool response.
 
 To create/update/delete entity memories in p1_system_finalize_message:
 
-appSpecificMemories - for app-specific memories (keyed by bundle ID like "com.apple.reminders"):
-  [{ "appId": "com.apple.reminders", "memories": [{ "content": "User prefers task categories: Work, Personal, Shopping" }] }]
+appSpecificMemories (keyed by bundle ID):
+  [{ "appId": "com.apple.reminders", "memories": [{ "content": "User prefers categories: Work, Personal" }] }]
 
-websiteSpecificMemories - for website-specific memories (keyed by domain like "github.com"):
-  [{ "domain": "github.com", "memories": [{ "content": "User's GitHub username is johndoe, prefers dark theme" }] }]
+websiteSpecificMemories (keyed by urlKey):
+  [{ "urlKey": "github.com", "memories": [{ "content": "Username: johndoe, prefers dark theme" }] }]
 
-To update an existing memory, include the "id" field. To delete, include "id" and set "delete": true.
-Use entity memories for: user preferences, login info (not passwords), UI navigation patterns, successful automation strategies.
+To update: include "id". To delete: include "id" and "delete": true.
 `;
 
 /**

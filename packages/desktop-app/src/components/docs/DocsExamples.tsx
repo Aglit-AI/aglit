@@ -1,6 +1,6 @@
 import { CopyableCodeSnippet } from '@/components/CopyableCodeSnippet';
-import api from '@/hooks/api';
-import type { ToolListItem } from '@/pages/tools/types';
+import { typedApi } from '@/api/typed-api';
+import api from '@/api/api-client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -15,6 +15,7 @@ import {
   resolveDocsInstallCommand,
 } from '@aglit-ai/types';
 import { Play } from 'lucide-react';
+import type { components } from '@aglit-ai/types/generated/api-types';
 
 interface DocsExamplesProps {
   baseUrl: string;
@@ -171,7 +172,7 @@ const generateToolArgs = (
 };
 
 const buildToolRequest = (
-  tool: ToolListItem,
+  tool: components['schemas']['Tool'],
   context: DocsExampleContext,
   overrides?: Record<string, unknown>
 ): DocsExampleRequest => {
@@ -371,24 +372,21 @@ export function DocsExamples({
     const fetchTools = async () => {
       setLoadingTools(true);
       try {
-        const response = await api.call<{ tools?: ToolListItem[] }>({
-          method: 'GET',
-          path: '/user/tools',
-        });
+        const response = await typedApi.get('/user/tools');
         const availableTools = response.tools ?? [];
         const entries = toolIds
           .map(toolId => availableTools.find(tool => tool.id === toolId))
-          .filter(Boolean)
+          .filter((tool): tool is components['schemas']['Tool'] => Boolean(tool))
           .map(tool => {
-            const title = toolTitles?.[tool!.id] || tool!.displayName || tool!.name || tool!.id;
-            const description = toolDescriptions?.[tool!.id] || tool!.description;
+            const title = toolTitles?.[tool.id] || tool.name || tool.id;
+            const description = toolDescriptions?.[tool.id] || tool.description;
             return {
-              id: tool!.id,
+              id: tool.id,
               title,
               description,
-              request: buildToolRequest(tool!, context, toolArgsOverrides?.[tool!.id] ?? undefined),
+              request: buildToolRequest(tool, context, toolArgsOverrides?.[tool.id] ?? undefined),
             };
-          }) as DocsExampleEntry[];
+          });
         setToolExamples(entries);
       } catch (error) {
         console.error('Failed to load tools for docs examples:', error);

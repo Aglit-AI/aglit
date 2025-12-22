@@ -16,6 +16,7 @@ import {
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
+import { KeyValueGrid } from '../../browserPreviewUtils';
 
 export { BrowserNavigateResponse } from './BrowserNavigateResponse';
 
@@ -28,7 +29,37 @@ interface CapturedFrame {
 // p1_browser_session (operation=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsResponse = memo(
   ({ args, isError, _meta }: ToolResponseProps) => {
+    const result = extractTypedOutput<{
+      windowId?: string;
+      url?: string;
+      title?: string;
+      capturePath?: string;
+      screenshotPath?: string;
+      traceZipPath?: string;
+      consoleLogsPath?: string;
+      networkLogsPath?: string;
+      debuggerEnabled?: boolean;
+      scriptCount?: number;
+      pauseOnExceptions?: string;
+      browsers?: unknown[];
+      count?: number;
+    }>(_meta?.result, _meta);
     const url = (_meta?.url as string) || args.url || '';
+    const {
+      windowId,
+      url: resultUrl,
+      title,
+      capturePath,
+      screenshotPath,
+      traceZipPath,
+      consoleLogsPath,
+      networkLogsPath,
+      debuggerEnabled,
+      scriptCount,
+      pauseOnExceptions,
+      browsers,
+      count,
+    } = result || {};
     const afterFrame = _meta?.afterFrame as CapturedFrame | undefined;
     const framePath = afterFrame?.path;
     const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
@@ -41,6 +72,23 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
           <span className="font-medium">Navigate (with Network Logs)</span>
         </div>
         <div className="text-xs text-slate-500 break-all">{url}</div>
+        <KeyValueGrid
+          rows={[
+            { label: 'Window', value: windowId, mono: true },
+            { label: 'URL', value: resultUrl },
+            { label: 'Title', value: title },
+            { label: 'Capture', value: capturePath, mono: true },
+            { label: 'Screenshot', value: screenshotPath, mono: true },
+            { label: 'Trace', value: traceZipPath, mono: true },
+            { label: 'Console', value: consoleLogsPath, mono: true },
+            { label: 'Network', value: networkLogsPath, mono: true },
+            { label: 'Debugger', value: debuggerEnabled },
+            { label: 'Scripts', value: scriptCount },
+            { label: 'Pause', value: pauseOnExceptions },
+            { label: 'Browsers', value: browsers },
+            { label: 'Count', value: count },
+          ]}
+        />
         {screenshotUrl && (
           <div className="rounded-lg overflow-hidden border border-slate-700/60">
             <SecureImage
@@ -59,18 +107,107 @@ BrowserNavigateWithNetworkLogsResponse.displayName = 'BrowserNavigateWithNetwork
 
 // p1_browser_action (operation=execute_javascript)
 export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const result = extractTypedOutput<{ stdout?: string; stderr?: string; result?: unknown }>(
-    _meta?.result,
-    _meta
-  );
-  const stdout = result?.stdout || (result?.result !== undefined ? String(result.result) : null);
-  const stderr = result?.stderr;
+  const result = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    result?: unknown;
+    consoleOutput?: string[];
+    error?: string;
+    tabs?: unknown[];
+    activeTabIndex?: number;
+    tabIndex?: number;
+    url?: string;
+    title?: string;
+    remainingTabs?: number;
+    logs?: unknown[];
+    totalCount?: number;
+    page?: number;
+    fileName?: string;
+    fileSize?: number;
+    fileType?: string;
+    streamId?: string;
+    filePath?: string;
+    status?: string;
+    progress?: number;
+  }>(_meta?.result, _meta);
+  const stdout = result?.consoleOutput?.join('\n') || (result?.result !== undefined ? String(result.result) : null);
+  const stderr = result?.error;
+  const {
+    success,
+    operation,
+    actionResult,
+    consoleOutput,
+    error,
+    tabs,
+    activeTabIndex,
+    tabIndex,
+    url,
+    title,
+    remainingTabs,
+    logs,
+    totalCount,
+    page,
+    fileName,
+    fileSize,
+    fileType,
+    streamId,
+    filePath,
+    status,
+    progress,
+  } = {
+    success: result?.success,
+    operation: result?.operation,
+    actionResult: result?.result,
+    consoleOutput: result?.consoleOutput,
+    error: result?.error,
+    tabs: result?.tabs,
+    activeTabIndex: result?.activeTabIndex,
+    tabIndex: result?.tabIndex,
+    url: result?.url,
+    title: result?.title,
+    remainingTabs: result?.remainingTabs,
+    logs: result?.logs,
+    totalCount: result?.totalCount,
+    page: result?.page,
+    fileName: result?.fileName,
+    fileSize: result?.fileSize,
+    fileType: result?.fileType,
+    streamId: result?.streamId,
+    filePath: result?.filePath,
+    status: result?.status,
+    progress: result?.progress,
+  };
   return (
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
         <span className="font-medium">JavaScript Result</span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: success },
+          { label: 'Operation', value: operation },
+          { label: 'Result', value: actionResult, mono: true },
+          { label: 'Console', value: consoleOutput },
+          { label: 'Error', value: error },
+          { label: 'Tabs', value: tabs },
+          { label: 'Active Tab', value: activeTabIndex },
+          { label: 'Tab', value: tabIndex },
+          { label: 'URL', value: url },
+          { label: 'Title', value: title },
+          { label: 'Remaining', value: remainingTabs },
+          { label: 'Logs', value: logs },
+          { label: 'Total', value: totalCount },
+          { label: 'Page', value: page },
+          { label: 'File', value: fileName },
+          { label: 'Size', value: fileSize },
+          { label: 'Type', value: fileType },
+          { label: 'Stream', value: streamId, mono: true },
+          { label: 'Path', value: filePath, mono: true },
+          { label: 'Status', value: status },
+          { label: 'Progress', value: progress },
+        ]}
+      />
       {stdout && (
         <pre className="px-3 py-2 rounded bg-slate-900 border border-slate-700/60 text-xs text-slate-300 font-mono overflow-x-auto max-h-[200px]">
           {stdout}
@@ -89,20 +226,109 @@ BrowserExecuteJavascriptResponse.displayName = 'BrowserExecuteJavascriptResponse
 // p1_browser_action (operation=list_tabs)
 export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    result?: unknown;
+    consoleOutput?: string[];
+    error?: string;
     tabs?: Array<{ title?: string; url?: string; active?: boolean }>;
+    activeTabIndex?: number;
+    tabIndex?: number;
+    url?: string;
+    title?: string;
+    remainingTabs?: number;
+    logs?: unknown[];
+    totalCount?: number;
+    page?: number;
+    fileName?: string;
+    fileSize?: number;
+    fileType?: string;
+    streamId?: string;
+    filePath?: string;
+    status?: string;
+    progress?: number;
   }>(_meta?.result, _meta);
-  const tabs = result?.tabs || [];
+  const {
+    success,
+    operation,
+    actionResult,
+    consoleOutput,
+    error,
+    tabs,
+    activeTabIndex,
+    tabIndex,
+    url,
+    title,
+    remainingTabs,
+    logs,
+    totalCount,
+    page,
+    fileName,
+    fileSize,
+    fileType,
+    streamId,
+    filePath,
+    status,
+    progress,
+  } = {
+    success: result?.success,
+    operation: result?.operation,
+    actionResult: result?.result,
+    consoleOutput: result?.consoleOutput,
+    error: result?.error,
+    tabs: result?.tabs || [],
+    activeTabIndex: result?.activeTabIndex,
+    tabIndex: result?.tabIndex,
+    url: result?.url,
+    title: result?.title,
+    remainingTabs: result?.remainingTabs,
+    logs: result?.logs,
+    totalCount: result?.totalCount,
+    page: result?.page,
+    fileName: result?.fileName,
+    fileSize: result?.fileSize,
+    fileType: result?.fileType,
+    streamId: result?.streamId,
+    filePath: result?.filePath,
+    status: result?.status,
+    progress: result?.progress,
+  };
+  const tabList = tabs || [];
   return (
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Layers size={16} />}
         <span className="font-medium">
-          {tabs.length} Tab{tabs.length !== 1 ? 's' : ''}
+          {tabList.length} Tab{tabList.length !== 1 ? 's' : ''}
         </span>
       </div>
-      {tabs.length > 0 && (
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: success },
+          { label: 'Operation', value: operation },
+          { label: 'Result', value: actionResult, mono: true },
+          { label: 'Console', value: consoleOutput },
+          { label: 'Error', value: error },
+          { label: 'Active Tab', value: activeTabIndex },
+          { label: 'Tab', value: tabIndex },
+          { label: 'URL', value: url },
+          { label: 'Title', value: title },
+          { label: 'Remaining', value: remainingTabs },
+          { label: 'Logs', value: logs },
+          { label: 'Total', value: totalCount },
+          { label: 'Page', value: page },
+          { label: 'File', value: fileName },
+          { label: 'Size', value: fileSize },
+          { label: 'Type', value: fileType },
+          { label: 'Stream', value: streamId, mono: true },
+          { label: 'Path', value: filePath, mono: true },
+          { label: 'Status', value: status },
+          { label: 'Progress', value: progress },
+        ]}
+      />
+      {tabList.length > 0 && (
         <div className="space-y-1 max-h-[150px] overflow-y-auto">
-          {tabs.slice(0, 10).map((tab, i) => (
+          {tabList.slice(0, 10).map((tab, i) => (
             <div
               key={i}
               className={`text-xs px-2 py-1 rounded ${tab.active ? 'bg-blue-500/20 text-blue-200' : 'bg-slate-800 text-slate-400'}`}
@@ -110,8 +336,8 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
               {tab.title || tab.url || `Tab ${i}`}
             </div>
           ))}
-          {tabs.length > 10 && (
-            <div className="text-xs text-slate-500">...and {tabs.length - 10} more</div>
+          {tabList.length > 10 && (
+            <div className="text-xs text-slate-500">...and {tabList.length - 10} more</div>
           )}
         </div>
       )}
@@ -122,10 +348,78 @@ BrowserListTabsResponse.displayName = 'BrowserListTabsResponse';
 
 // p1_browser_action (operation=select_file)
 export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const filePath = (args.filePath || args.fileName) as string | undefined;
-  const fileName = (_meta?.fileName as string) || (args.fileName as string) || undefined;
-  const fileType = (_meta?.fileType as string) || undefined;
-  const summary = fileName || filePath;
+  const result = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    result?: unknown;
+    consoleOutput?: string[];
+    error?: string;
+    tabs?: unknown[];
+    activeTabIndex?: number;
+    tabIndex?: number;
+    url?: string;
+    title?: string;
+    remainingTabs?: number;
+    logs?: unknown[];
+    totalCount?: number;
+    page?: number;
+    fileName?: string;
+    fileSize?: number;
+    fileType?: string;
+    streamId?: string;
+    filePath?: string;
+    status?: string;
+    progress?: number;
+  }>(_meta?.result, _meta);
+  const {
+    success,
+    operation,
+    actionResult,
+    consoleOutput,
+    error,
+    tabs,
+    activeTabIndex,
+    tabIndex,
+    url,
+    title,
+    remainingTabs,
+    logs,
+    totalCount,
+    page,
+    fileName,
+    fileSize,
+    fileType,
+    streamId,
+    filePath,
+    status,
+    progress,
+  } = {
+    success: result?.success,
+    operation: result?.operation,
+    actionResult: result?.result,
+    consoleOutput: result?.consoleOutput,
+    error: result?.error,
+    tabs: result?.tabs,
+    activeTabIndex: result?.activeTabIndex,
+    tabIndex: result?.tabIndex,
+    url: result?.url,
+    title: result?.title,
+    remainingTabs: result?.remainingTabs,
+    logs: result?.logs,
+    totalCount: result?.totalCount,
+    page: result?.page,
+    fileName: result?.fileName,
+    fileSize: result?.fileSize,
+    fileType: result?.fileType,
+    streamId: result?.streamId,
+    filePath: result?.filePath,
+    status: result?.status,
+    progress: result?.progress,
+  };
+  const inputFilePath = (args.filePath || args.fileName) as string | undefined;
+  const resolvedFileName = fileName || (_meta?.fileName as string) || (args.fileName as string) || undefined;
+  const resolvedFileType = fileType || (_meta?.fileType as string) || undefined;
+  const summary = resolvedFileName || inputFilePath;
 
   return (
     <div className="space-y-2">
@@ -133,8 +427,33 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
         {isError ? <XCircle size={16} /> : <FileCheck size={16} />}
         <span className="font-medium">{isError ? 'Upload Failed' : 'File Uploaded to Input'}</span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: success },
+          { label: 'Operation', value: operation },
+          { label: 'Result', value: actionResult, mono: true },
+          { label: 'Console', value: consoleOutput },
+          { label: 'Error', value: error },
+          { label: 'Tabs', value: tabs },
+          { label: 'Active Tab', value: activeTabIndex },
+          { label: 'Tab', value: tabIndex },
+          { label: 'URL', value: url },
+          { label: 'Title', value: title },
+          { label: 'Remaining', value: remainingTabs },
+          { label: 'Logs', value: logs },
+          { label: 'Total', value: totalCount },
+          { label: 'Page', value: page },
+          { label: 'File', value: resolvedFileName },
+          { label: 'Size', value: fileSize },
+          { label: 'Type', value: resolvedFileType },
+          { label: 'Stream', value: streamId, mono: true },
+          { label: 'Path', value: filePath || inputFilePath, mono: true },
+          { label: 'Status', value: status },
+          { label: 'Progress', value: progress },
+        ]}
+      />
       {summary && <div className="text-xs text-slate-400 break-all">{summary}</div>}
-      {fileType && <div className="text-xs text-slate-500">{fileType}</div>}
+      {resolvedFileType && <div className="text-xs text-slate-500">{resolvedFileType}</div>}
       {!isError && (
         <div className="text-xs text-slate-500">
           Injected via JavaScript (bypasses native picker). Use this to attach files to upload
@@ -150,7 +469,75 @@ BrowserSelectFileResponse.displayName = 'BrowserSelectFileResponse';
 export { BrowserNavigateResponse as BrowserOpenTabResponse } from './BrowserNavigateResponse';
 
 // p1_browser_action (operation=close_tab)
-export const BrowserCloseTabResponse = memo(({ args, isError }: ToolResponseProps) => {
+export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const result = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    result?: unknown;
+    consoleOutput?: string[];
+    error?: string;
+    tabs?: unknown[];
+    activeTabIndex?: number;
+    tabIndex?: number;
+    url?: string;
+    title?: string;
+    remainingTabs?: number;
+    logs?: unknown[];
+    totalCount?: number;
+    page?: number;
+    fileName?: string;
+    fileSize?: number;
+    fileType?: string;
+    streamId?: string;
+    filePath?: string;
+    status?: string;
+    progress?: number;
+  }>(_meta?.result, _meta);
+  const {
+    success,
+    operation,
+    actionResult,
+    consoleOutput,
+    error,
+    tabs,
+    activeTabIndex,
+    tabIndex: resultTabIndex,
+    url,
+    title,
+    remainingTabs,
+    logs,
+    totalCount,
+    page,
+    fileName,
+    fileSize,
+    fileType,
+    streamId,
+    filePath,
+    status,
+    progress,
+  } = {
+    success: result?.success,
+    operation: result?.operation,
+    actionResult: result?.result,
+    consoleOutput: result?.consoleOutput,
+    error: result?.error,
+    tabs: result?.tabs,
+    activeTabIndex: result?.activeTabIndex,
+    tabIndex: result?.tabIndex,
+    url: result?.url,
+    title: result?.title,
+    remainingTabs: result?.remainingTabs,
+    logs: result?.logs,
+    totalCount: result?.totalCount,
+    page: result?.page,
+    fileName: result?.fileName,
+    fileSize: result?.fileSize,
+    fileType: result?.fileType,
+    streamId: result?.streamId,
+    filePath: result?.filePath,
+    status: result?.status,
+    progress: result?.progress,
+  };
   const tabIndex = args.tabIndex as number | undefined;
   return (
     <div className="space-y-2">
@@ -160,6 +547,31 @@ export const BrowserCloseTabResponse = memo(({ args, isError }: ToolResponseProp
           Tab Closed {tabIndex !== undefined ? `#${tabIndex}` : ''}
         </span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: success },
+          { label: 'Operation', value: operation },
+          { label: 'Result', value: actionResult, mono: true },
+          { label: 'Console', value: consoleOutput },
+          { label: 'Error', value: error },
+          { label: 'Tabs', value: tabs },
+          { label: 'Active Tab', value: activeTabIndex },
+          { label: 'Tab', value: resultTabIndex ?? tabIndex },
+          { label: 'URL', value: url },
+          { label: 'Title', value: title },
+          { label: 'Remaining', value: remainingTabs },
+          { label: 'Logs', value: logs },
+          { label: 'Total', value: totalCount },
+          { label: 'Page', value: page },
+          { label: 'File', value: fileName },
+          { label: 'Size', value: fileSize },
+          { label: 'Type', value: fileType },
+          { label: 'Stream', value: streamId, mono: true },
+          { label: 'Path', value: filePath, mono: true },
+          { label: 'Status', value: status },
+          { label: 'Progress', value: progress },
+        ]}
+      />
     </div>
   );
 });
@@ -167,6 +579,74 @@ BrowserCloseTabResponse.displayName = 'BrowserCloseTabResponse';
 
 // p1_browser_action (operation=switch_tab)
 export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const result = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    result?: unknown;
+    consoleOutput?: string[];
+    error?: string;
+    tabs?: unknown[];
+    activeTabIndex?: number;
+    tabIndex?: number;
+    url?: string;
+    title?: string;
+    remainingTabs?: number;
+    logs?: unknown[];
+    totalCount?: number;
+    page?: number;
+    fileName?: string;
+    fileSize?: number;
+    fileType?: string;
+    streamId?: string;
+    filePath?: string;
+    status?: string;
+    progress?: number;
+  }>(_meta?.result, _meta);
+  const {
+    success,
+    operation,
+    actionResult,
+    consoleOutput,
+    error,
+    tabs,
+    activeTabIndex,
+    tabIndex: resultTabIndex,
+    url,
+    title: resultTitle,
+    remainingTabs,
+    logs,
+    totalCount,
+    page,
+    fileName,
+    fileSize,
+    fileType,
+    streamId,
+    filePath,
+    status,
+    progress,
+  } = {
+    success: result?.success,
+    operation: result?.operation,
+    actionResult: result?.result,
+    consoleOutput: result?.consoleOutput,
+    error: result?.error,
+    tabs: result?.tabs,
+    activeTabIndex: result?.activeTabIndex,
+    tabIndex: result?.tabIndex,
+    url: result?.url,
+    title: result?.title,
+    remainingTabs: result?.remainingTabs,
+    logs: result?.logs,
+    totalCount: result?.totalCount,
+    page: result?.page,
+    fileName: result?.fileName,
+    fileSize: result?.fileSize,
+    fileType: result?.fileType,
+    streamId: result?.streamId,
+    filePath: result?.filePath,
+    status: result?.status,
+    progress: result?.progress,
+  };
   const tabIndex = args.tabIndex as number | undefined;
   const title = _meta?.title as string | undefined;
   return (
@@ -177,6 +657,31 @@ export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResp
           Switched to Tab {tabIndex !== undefined ? `#${tabIndex}` : ''}
         </span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: success },
+          { label: 'Operation', value: operation },
+          { label: 'Result', value: actionResult, mono: true },
+          { label: 'Console', value: consoleOutput },
+          { label: 'Error', value: error },
+          { label: 'Tabs', value: tabs },
+          { label: 'Active Tab', value: activeTabIndex },
+          { label: 'Tab', value: resultTabIndex ?? tabIndex },
+          { label: 'URL', value: url },
+          { label: 'Title', value: resultTitle },
+          { label: 'Remaining', value: remainingTabs },
+          { label: 'Logs', value: logs },
+          { label: 'Total', value: totalCount },
+          { label: 'Page', value: page },
+          { label: 'File', value: fileName },
+          { label: 'Size', value: fileSize },
+          { label: 'Type', value: fileType },
+          { label: 'Stream', value: streamId, mono: true },
+          { label: 'Path', value: filePath, mono: true },
+          { label: 'Status', value: status },
+          { label: 'Progress', value: progress },
+        ]}
+      />
       {title && <div className="text-xs text-slate-400">{title}</div>}
     </div>
   );
@@ -185,8 +690,37 @@ BrowserSwitchTabResponse.displayName = 'BrowserSwitchTabResponse';
 
 // p1_browser_session (operation=list)
 export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const result = extractTypedOutput<{ browsers?: unknown[] }>(_meta?.result, _meta);
+  const result = extractTypedOutput<{
+    windowId?: string;
+    url?: string;
+    title?: string;
+    capturePath?: string;
+    screenshotPath?: string;
+    traceZipPath?: string;
+    consoleLogsPath?: string;
+    networkLogsPath?: string;
+    debuggerEnabled?: boolean;
+    scriptCount?: number;
+    pauseOnExceptions?: string;
+    browsers?: unknown[];
+    count?: number;
+  }>(_meta?.result, _meta);
   const count = Array.isArray(result?.browsers) ? result.browsers.length : 0;
+  const {
+    windowId,
+    url,
+    title,
+    capturePath,
+    screenshotPath,
+    traceZipPath,
+    consoleLogsPath,
+    networkLogsPath,
+    debuggerEnabled,
+    scriptCount,
+    pauseOnExceptions,
+    browsers,
+    count: resultCount,
+  } = result || {};
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
@@ -195,6 +729,23 @@ export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolRespons
           {count} Browser Session{count !== 1 ? 's' : ''}
         </span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Window', value: windowId, mono: true },
+          { label: 'URL', value: url },
+          { label: 'Title', value: title },
+          { label: 'Capture', value: capturePath, mono: true },
+          { label: 'Screenshot', value: screenshotPath, mono: true },
+          { label: 'Trace', value: traceZipPath, mono: true },
+          { label: 'Console', value: consoleLogsPath, mono: true },
+          { label: 'Network', value: networkLogsPath, mono: true },
+          { label: 'Debugger', value: debuggerEnabled },
+          { label: 'Scripts', value: scriptCount },
+          { label: 'Pause', value: pauseOnExceptions },
+          { label: 'Browsers', value: browsers },
+          { label: 'Count', value: resultCount ?? count },
+        ]}
+      />
     </div>
   );
 });
@@ -206,6 +757,74 @@ export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponsePro
     _meta?.result,
     _meta
   );
+  const output = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    result?: unknown;
+    consoleOutput?: string[];
+    error?: string;
+    tabs?: unknown[];
+    activeTabIndex?: number;
+    tabIndex?: number;
+    url?: string;
+    title?: string;
+    remainingTabs?: number;
+    logs?: unknown[];
+    totalCount?: number;
+    page?: number;
+    fileName?: string;
+    fileSize?: number;
+    fileType?: string;
+    streamId?: string;
+    filePath?: string;
+    status?: string;
+    progress?: number;
+  }>(_meta?.result, _meta);
+  const {
+    success,
+    operation,
+    actionResult,
+    consoleOutput,
+    error,
+    tabs,
+    activeTabIndex,
+    tabIndex,
+    url,
+    title,
+    remainingTabs,
+    logs: logResult,
+    totalCount,
+    page,
+    fileName,
+    fileSize,
+    fileType,
+    streamId,
+    filePath,
+    status,
+    progress,
+  } = {
+    success: output?.success,
+    operation: output?.operation,
+    actionResult: output?.result,
+    consoleOutput: output?.consoleOutput,
+    error: output?.error,
+    tabs: output?.tabs,
+    activeTabIndex: output?.activeTabIndex,
+    tabIndex: output?.tabIndex,
+    url: output?.url,
+    title: output?.title,
+    remainingTabs: output?.remainingTabs,
+    logs: output?.logs,
+    totalCount: output?.totalCount,
+    page: output?.page,
+    fileName: output?.fileName,
+    fileSize: output?.fileSize,
+    fileType: output?.fileType,
+    streamId: output?.streamId,
+    filePath: output?.filePath,
+    status: output?.status,
+    progress: output?.progress,
+  };
   const logs = result?.logs || [];
   return (
     <div className="space-y-3">
@@ -215,6 +834,31 @@ export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponsePro
           {logs.length} Log{logs.length !== 1 ? 's' : ''}
         </span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: success },
+          { label: 'Operation', value: operation },
+          { label: 'Result', value: actionResult, mono: true },
+          { label: 'Console', value: consoleOutput },
+          { label: 'Error', value: error },
+          { label: 'Tabs', value: tabs },
+          { label: 'Active Tab', value: activeTabIndex },
+          { label: 'Tab', value: tabIndex },
+          { label: 'URL', value: url },
+          { label: 'Title', value: title },
+          { label: 'Remaining', value: remainingTabs },
+          { label: 'Logs', value: logResult },
+          { label: 'Total', value: totalCount },
+          { label: 'Page', value: page },
+          { label: 'File', value: fileName },
+          { label: 'Size', value: fileSize },
+          { label: 'Type', value: fileType },
+          { label: 'Stream', value: streamId, mono: true },
+          { label: 'Path', value: filePath, mono: true },
+          { label: 'Status', value: status },
+          { label: 'Progress', value: progress },
+        ]}
+      />
       {logs.length > 0 && (
         <div className="space-y-1 max-h-[150px] overflow-y-auto">
           {logs.slice(0, 20).map((log, i) => (
@@ -234,14 +878,105 @@ BrowserViewLogsResponse.displayName = 'BrowserViewLogsResponse';
 
 // p1_browser_action (operation=download_file)
 export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const fileName = _meta?.fileName as string | undefined;
-  const filePath = _meta?.filePath as string | undefined;
+  const result = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    result?: unknown;
+    consoleOutput?: string[];
+    error?: string;
+    tabs?: unknown[];
+    activeTabIndex?: number;
+    tabIndex?: number;
+    url?: string;
+    title?: string;
+    remainingTabs?: number;
+    logs?: unknown[];
+    totalCount?: number;
+    page?: number;
+    fileName?: string;
+    fileSize?: number;
+    fileType?: string;
+    streamId?: string;
+    filePath?: string;
+    status?: string;
+    progress?: number;
+  }>(_meta?.result, _meta);
+  const {
+    success,
+    operation,
+    actionResult,
+    consoleOutput,
+    error,
+    tabs,
+    activeTabIndex,
+    tabIndex,
+    url,
+    title,
+    remainingTabs,
+    logs,
+    totalCount,
+    page,
+    fileName,
+    fileSize,
+    fileType,
+    streamId,
+    filePath,
+    status,
+    progress,
+  } = {
+    success: result?.success,
+    operation: result?.operation,
+    actionResult: result?.result,
+    consoleOutput: result?.consoleOutput,
+    error: result?.error,
+    tabs: result?.tabs,
+    activeTabIndex: result?.activeTabIndex,
+    tabIndex: result?.tabIndex,
+    url: result?.url,
+    title: result?.title,
+    remainingTabs: result?.remainingTabs,
+    logs: result?.logs,
+    totalCount: result?.totalCount,
+    page: result?.page,
+    fileName: result?.fileName,
+    fileSize: result?.fileSize,
+    fileType: result?.fileType,
+    streamId: result?.streamId,
+    filePath: result?.filePath,
+    status: result?.status,
+    progress: result?.progress,
+  };
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Download size={16} />}
         <span className="font-medium">{isError ? 'Download Failed' : 'Download Started'}</span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: success },
+          { label: 'Operation', value: operation },
+          { label: 'Result', value: actionResult, mono: true },
+          { label: 'Console', value: consoleOutput },
+          { label: 'Error', value: error },
+          { label: 'Tabs', value: tabs },
+          { label: 'Active Tab', value: activeTabIndex },
+          { label: 'Tab', value: tabIndex },
+          { label: 'URL', value: url },
+          { label: 'Title', value: title },
+          { label: 'Remaining', value: remainingTabs },
+          { label: 'Logs', value: logs },
+          { label: 'Total', value: totalCount },
+          { label: 'Page', value: page },
+          { label: 'File', value: fileName },
+          { label: 'Size', value: fileSize },
+          { label: 'Type', value: fileType },
+          { label: 'Stream', value: streamId, mono: true },
+          { label: 'Path', value: filePath, mono: true },
+          { label: 'Status', value: status },
+          { label: 'Progress', value: progress },
+        ]}
+      />
       {fileName && <div className="text-xs text-slate-400">File: {fileName}</div>}
       {filePath && <div className="text-xs text-slate-500 break-all">{filePath}</div>}
     </div>
@@ -252,9 +987,74 @@ BrowserDownloadFileResponse.displayName = 'BrowserDownloadFileResponse';
 // p1_browser_action (operation=check_download_progress)
 export const BrowserCheckDownloadProgressResponse = memo(
   ({ isError, _meta }: ToolResponseProps) => {
-    const status = _meta?.status as string | undefined;
-    const progress = _meta?.progress as number | undefined;
-    const fileName = _meta?.fileName as string | undefined;
+    const result = extractTypedOutput<{
+      success?: boolean;
+      operation?: string;
+      result?: unknown;
+      consoleOutput?: string[];
+      error?: string;
+      tabs?: unknown[];
+      activeTabIndex?: number;
+      tabIndex?: number;
+      url?: string;
+      title?: string;
+      remainingTabs?: number;
+      logs?: unknown[];
+      totalCount?: number;
+      page?: number;
+      fileName?: string;
+      fileSize?: number;
+      fileType?: string;
+      streamId?: string;
+      filePath?: string;
+      status?: string;
+      progress?: number;
+    }>(_meta?.result, _meta);
+    const {
+      success,
+      operation,
+      actionResult,
+      consoleOutput,
+      error,
+      tabs,
+      activeTabIndex,
+      tabIndex,
+      url,
+      title,
+      remainingTabs,
+      logs,
+      totalCount,
+      page,
+      fileName,
+      fileSize,
+      fileType,
+      streamId,
+      filePath,
+      status,
+      progress,
+    } = {
+      success: result?.success,
+      operation: result?.operation,
+      actionResult: result?.result,
+      consoleOutput: result?.consoleOutput,
+      error: result?.error,
+      tabs: result?.tabs,
+      activeTabIndex: result?.activeTabIndex,
+      tabIndex: result?.tabIndex,
+      url: result?.url,
+      title: result?.title,
+      remainingTabs: result?.remainingTabs,
+      logs: result?.logs,
+      totalCount: result?.totalCount,
+      page: result?.page,
+      fileName: result?.fileName,
+      fileSize: result?.fileSize,
+      fileType: result?.fileType,
+      streamId: result?.streamId,
+      filePath: result?.filePath,
+      status: result?.status,
+      progress: result?.progress,
+    };
     const isComplete = status === 'completed';
     const isRunning = status === 'running';
     return (
@@ -277,6 +1077,31 @@ export const BrowserCheckDownloadProgressResponse = memo(
                 : `Downloading${progress ? ` (${Math.round(progress)}%)` : ''}`}
           </span>
         </div>
+        <KeyValueGrid
+          rows={[
+            { label: 'Success', value: success },
+            { label: 'Operation', value: operation },
+            { label: 'Result', value: actionResult, mono: true },
+            { label: 'Console', value: consoleOutput },
+            { label: 'Error', value: error },
+            { label: 'Tabs', value: tabs },
+            { label: 'Active Tab', value: activeTabIndex },
+            { label: 'Tab', value: tabIndex },
+            { label: 'URL', value: url },
+            { label: 'Title', value: title },
+            { label: 'Remaining', value: remainingTabs },
+            { label: 'Logs', value: logs },
+            { label: 'Total', value: totalCount },
+            { label: 'Page', value: page },
+            { label: 'File', value: fileName },
+            { label: 'Size', value: fileSize },
+            { label: 'Type', value: fileType },
+            { label: 'Stream', value: streamId, mono: true },
+            { label: 'Path', value: filePath, mono: true },
+            { label: 'Status', value: status },
+            { label: 'Progress', value: progress },
+          ]}
+        />
         {fileName && <div className="text-xs text-slate-400">{fileName}</div>}
         {isRunning && progress !== undefined && (
           <div className="w-full h-2 bg-slate-700 rounded-full overflow-hidden">

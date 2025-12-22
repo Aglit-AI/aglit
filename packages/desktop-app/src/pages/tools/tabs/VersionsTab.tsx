@@ -2,19 +2,12 @@ import { useEffect, useState } from 'react';
 
 import { AlertCircle, Clock, RotateCcw, Trash2 } from 'lucide-react';
 
-import api from '../../../hooks/api';
+import type { components } from '@aglit-ai/types/generated/api-types';
 
-interface Version {
-  version: number;
-  isLatest: boolean;
-  createdAt: string;
-  updatedAt: string;
-  tool: {
-    name: string;
-    description: string;
-    type: string;
-  };
-}
+import { typedApi } from '../../../api/typed-api';
+
+type Version = components['schemas']['CustomToolApiModel'];
+type StoredToolDefinition = components['schemas']['StoredToolDefinition'];
 
 interface VersionsTabProps {
   tool: {
@@ -31,6 +24,16 @@ export function VersionsTab({ tool }: VersionsTabProps) {
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<{ [key: string]: boolean }>({});
 
+  const resolveToolType = (tool: StoredToolDefinition): string => {
+    if (tool.type && typeof tool.type === 'string') {
+      return tool.type;
+    }
+    if (Array.isArray(tool.categories) && tool.categories.length > 0) {
+      return tool.categories[0];
+    }
+    return 'Custom';
+  };
+
   useEffect(() => {
     loadVersions();
   }, [tool.id]);
@@ -45,9 +48,8 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       setLoading(true);
       setError(null);
 
-      const response = await api.call<{ versions?: Version[] }>({
-        method: 'GET',
-        path: `/user/tools/${tool.id}/versions`,
+      const response = await typedApi.get('/user/tools/{toolId}/versions', {
+        params: { toolId: tool.id },
       });
 
       setVersions(response.versions ?? []);
@@ -69,10 +71,8 @@ export function VersionsTab({ tool }: VersionsTabProps) {
     try {
       setActionLoading(prev => ({ ...prev, [actionKey]: true }));
 
-      await api.call({
-        method: 'POST',
-        path: `/user/tools/${tool.id}/rollback`,
-        body: { version },
+      await typedApi.post('/user/tools/{toolId}/rollback', { version }, {
+        params: { toolId: tool.id },
       });
 
       // Reload versions to show updated state
@@ -94,10 +94,9 @@ export function VersionsTab({ tool }: VersionsTabProps) {
     try {
       setActionLoading(prev => ({ ...prev, [actionKey]: true }));
 
-      await api.call({
-        method: 'DELETE',
-        path: `/user/tools/${tool.id}`,
-        body: { version },
+      await typedApi.delete('/user/tools/{toolId}', {
+        params: { toolId: tool.id },
+        query: { version },
       });
 
       // Reload versions to show updated state
@@ -209,10 +208,10 @@ export function VersionsTab({ tool }: VersionsTabProps) {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-slate-300 mb-3">
                     <div>
                       <span className="font-medium">Tool Name:</span>{' '}
-                      {(version.tool as any).displayName || version.tool.name}
+                      {version.tool.displayName || version.tool.name}
                     </div>
                     <div>
-                      <span className="font-medium">Type:</span> {version.tool.type}
+                      <span className="font-medium">Type:</span> {resolveToolType(version.tool)}
                     </div>
                     <div>
                       <span className="font-medium">Created:</span> {formatDate(version.createdAt)}

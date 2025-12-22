@@ -11,7 +11,7 @@ import {
 import ReactDOM from 'react-dom';
 
 import type {
-  AgentConfig,
+  AgentSecurityConfig,
   ExtendedJSONSchema,
   LiveStream,
   SessionConversation,
@@ -34,7 +34,8 @@ import {
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import { systemTools } from '../../../generated/tool-client';
-import api from '../../../hooks/api';
+import api from '../../../api/api-client';
+import type { ApiAgent } from '../../../types/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
@@ -1407,7 +1408,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     abortStreaming,
     isChatActive,
     hydratingSession,
-    stopLatchActive,
     reconnectSession,
     handleQueueMessage,
     queuedMessages,
@@ -1420,7 +1420,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const getStreamFromStore = useLiveStreamStore(state => state.getStream);
 
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
-  const [publishAgentConfig, setPublishAgentConfig] = useState<AgentConfig | null>(null);
+  const [publishApiAgent, setPublishApiAgent] = useState<ApiAgent | null>(null);
   const [publishLoading, setPublishLoading] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
   const [settingsDialogTab, setSettingsDialogTab] = useState<ChatSessionSettingsTab>('details');
@@ -1494,7 +1494,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const sessionSecuritySnapshot = currentSession?.sessionContext?.securitySnapshot;
   const sessionProfileIds = useMemo(() => {
     const profiles = currentSession?.sessionContext?.profiles;
-    const agentSecurity = agent?.securityConfig;
+    const agentSecurity = agent?.securityConfig as AgentSecurityConfig | undefined;
     const browserProfileId =
       profiles?.browserProfileId ??
       sessionSecuritySnapshot?.browserProfile?.id ??
@@ -2591,11 +2591,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     setPublishLoading(true);
     try {
-      const config = await api.call<AgentConfig>({
+      const config = await api.call<ApiAgent>({
         method: 'GET',
         path: `/agents/${currentSession?.agentId ?? agentId}`,
       });
-      setPublishAgentConfig(config);
+      setPublishApiAgent(config);
       setPublishDialogOpen(true);
     } catch (error) {
       console.error('❌ Failed to open publish dialog', error);
@@ -3336,15 +3336,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionStatusKey ? Boolean(state.endedSessions[sessionStatusKey]) : false
   );
 
-  // Stop button should match the recent conversations panel - use SSE session state directly.
-  // Also show immediately when a stream is in-flight (loading) even before SSE hydration.
+  // Stop button: show only when session is truly active
+  // Simplified: removed hydratingSession and stopLatchActive which caused false positives
   const stopAvailable =
     !sessionEnded &&
-    (isChatActive ||
-      loading ||
-      hydratingSession ||
-      stopLatchActive ||
-      Boolean(pendingToolApproval));
+    (isChatActive || loading || Boolean(pendingToolApproval));
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -3799,7 +3795,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const publishDialog = (
     <ChatPublishDialog
       isOpen={publishDialogOpen}
-      agent={publishAgentConfig}
+      agent={publishApiAgent}
       onClose={() => setPublishDialogOpen(false)}
     />
   );

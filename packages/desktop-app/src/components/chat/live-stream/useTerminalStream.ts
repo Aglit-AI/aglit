@@ -7,7 +7,7 @@ import {
   getRemoteUserAuthHeaders,
 } from '../../../config/api';
 import { terminalTools } from '../../../generated/tool-client';
-import api from '../../../hooks/api';
+import api from '../../../api/api-client';
 import {
   decryptPayloadForSession,
   isEncryptedEnvelope,

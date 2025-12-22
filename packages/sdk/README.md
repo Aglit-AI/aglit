@@ -5,7 +5,7 @@ MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime.
 - Requires the Aglit AI desktop app/API running locally (set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL` as needed).
 - Type-safe `fetch` wrapper for the desktop API
 - JSON-RPC tool executor with a required `x_aglit_ai_tool_reason`
-- OpenAPI specs for Desktop + Tool Builder APIs
+- OpenAPI specs for Desktop + Tool Builder + Provider SPI APIs
 - Client generation helpers for other languages
 
 > You must have the Aglit AI desktop app/API running locally (localhost). Set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL` as needed.
@@ -46,6 +46,9 @@ cd ./packages/sdk/ruby/generated/tools && gem build openapi_client.gemspec && ge
 # C++ (tools) - CMake
 # cmake -S ./packages/sdk/cpp/generated/tools -B ./packages/sdk/cpp/generated/tools/build
 # cmake --build ./packages/sdk/cpp/generated/tools/build
+
+# TypeScript Provider SPI (custom provider API types)
+pnpm add ./packages/sdk/provider-spi/typescript
 ```
 
 Each generated client includes a README with language-specific install and usage steps.
@@ -255,8 +258,10 @@ pnpm --filter @aglit-ai/sdk run test:examples
 
 Configure via environment:
 - `AGLIT_DESKTOP_BASE_URL` (overrides host/port)
-- `SERVER_PORT` or `PORT` (default 49117; local dev may be 49118)
+- `SERVER_PORT` or `PORT` (default 49117 prod; 49217 for local dev)
 - `AGLIT_AGENT_ID` (default `root-agent`)
+- `OPENAI_API_KEY` (optional; enables the OpenAI SDK example)
+- `OPENAI_MODEL` (optional; defaults to `gpt-4o-mini`)
 
 ## OpenAPI specs
 
@@ -264,6 +269,7 @@ The SDK resolves the current OpenAPI source files from `@aglit-ai/types`:
 
 - Desktop API: `@aglit-ai/types/schema/api.openapi.yaml`
 - Tool Builder API: `@aglit-ai/types/schema/tools-api.openapi.yaml`
+- Provider SPI API: `@aglit-ai/types/schema/provider-spi.openapi.yaml`
 
 Use them to generate clients for Python/Java/Rust/etc.
 
@@ -276,9 +282,10 @@ This package includes a small helper that prints (and optionally runs) the right
 ```bash
 pnpm --filter @aglit-ai/sdk run generate:clients -- --spec desktop --lang typescript-fetch --out ./generated/desktop-ts
 pnpm --filter @aglit-ai/sdk run generate:clients -- --spec tools --lang python --out ./generated/tools-py
+pnpm --filter @aglit-ai/sdk run generate:clients -- --spec provider-spi --lang typescript-fetch --out ./generated/provider-spi-ts
 ```
 
-To generate a curated set of popular languages for both specs (TypeScript, Python, Java, Rust, C++ scaffolds under `packages/sdk/*`):
+To generate a curated set of popular languages for all specs (TypeScript, Python, Java, Rust, C++ scaffolds under `packages/sdk/*`):
 
 ```bash
 # Prints commands (safe)

@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 import { Provider, UpdateUserSettingsRequest } from '@aglit-ai/types';
-import api from '@/hooks/api';
+import api from '@/api/api-client';
 import {
   ProviderSetupStatus,
   fetchProviderSetupStatus,

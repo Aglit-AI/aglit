@@ -477,7 +477,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     projectEntry.mcpServers[serverName] = {
       type: 'stdio',
       command: nodeExecutable,
-      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId],
+      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId, '--use-desktop-approvals'],
       env,
     };
 

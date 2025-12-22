@@ -20,7 +20,7 @@ export class SendMessageTool extends BaseMessageTool {
   }
 
   get description(): string {
-    return 'Send iMessage or SMS via Messages app. Requires phone number or email.';
+    return 'Send iMessage or SMS via Messages app. Requires phone number (e.g., +14025551234) or email address. Contact names are NOT supported - use the Contacts tool to look up phone numbers first.';
   }
 
   get shortDescription(): string {

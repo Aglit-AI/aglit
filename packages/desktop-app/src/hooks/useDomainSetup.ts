@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import api from './api';
+import api from '../api/api-client';
 
 type SetupStatus = 'idle' | 'running' | 'success' | 'error';
 

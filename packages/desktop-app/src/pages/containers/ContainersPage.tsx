@@ -46,7 +46,7 @@ import {
   type TerminalStreamStatus,
 } from '../../components/terminal/InteractiveTerminal';
 import { systemTools } from '../../generated/tool-client';
-import api from '../../hooks/api';
+import api from '../../api/api-client';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';

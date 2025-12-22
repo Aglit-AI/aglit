@@ -1,0 +1,71 @@
+import { describe, expect, it, jest } from '@jest/globals';
+
+jest.mock('@aglit-ai/types', () => ({
+  deriveToolIcon: (name: string) => `icon:${name}`,
+}));
+
+import {
+  doesExecutionMatchPendingApproval,
+  resolveToolAppIcon,
+  resolveToolDisplayName,
+  resolveToolOperationLabel,
+} from './toolDisplay';
+
+describe('toolDisplay utilities', () => {
+  it('formats operation labels from execution args', () => {
+    // Actions should convert to title-cased labels.
+    const execution = {
+      toolName: 'p1_system_example',
+      arguments: { action: 'create_task' },
+    } as any;
+
+    expect(resolveToolOperationLabel(execution)).toBe('Create Task');
+  });
+
+  it('resolves tool icon from metadata, result meta, or fallback', () => {
+    // Prefer metadata, then result meta, then derived fallback.
+    const base = { toolName: 'p1_system_wait' } as any;
+    expect(resolveToolAppIcon({ ...base, metadata: { appIcon: 'meta-icon' } })).toBe('meta-icon');
+    expect(
+      resolveToolAppIcon({
+        ...base,
+        metadata: {},
+        result: { _meta: { appIcon: 'result-icon' } },
+      } as any)
+    ).toBe('result-icon');
+    expect(resolveToolAppIcon(base)).toBe('icon:p1_system_wait');
+  });
+
+  it('prefers display name sources in priority order', () => {
+    // Metadata display name should win, otherwise execution or pending tool names.
+    const execution = {
+      toolName: 'p1_system_wait',
+      metadata: { displayName: 'Meta Name' },
+      displayName: 'Exec Name',
+    } as any;
+    expect(resolveToolDisplayName(execution)).toBe('Meta Name');
+
+    const fallback = { toolName: 'p1_system_wait', displayName: 'Exec Name' } as any;
+    expect(resolveToolDisplayName(fallback)).toBe('Exec Name');
+
+    const pending = { tool: { displayName: 'Pending Name' } } as any;
+    expect(resolveToolDisplayName({ toolName: 'p1_system_wait' } as any, pending)).toBe(
+      'Pending Name'
+    );
+  });
+
+  it('matches pending approvals by id or tool name', () => {
+    // Executions should match pending approvals through multiple identifiers.
+    const execution = { id: 'exec-123', toolName: 'p1_system_wait' } as any;
+    expect(
+      doesExecutionMatchPendingApproval(execution, { id: 'exec-123', status: 'pending' } as any)
+    ).toBe(true);
+    expect(
+      doesExecutionMatchPendingApproval(execution, {
+        id: 'pending-1',
+        status: 'pending',
+        tool: { name: 'system_wait' },
+      } as any)
+    ).toBe(true);
+  });
+});

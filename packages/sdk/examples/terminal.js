@@ -18,8 +18,9 @@ async function runTerminalExample() {
       jsonrpc: '2.0',
       id: `open-${sessionId}`,
       params: {
-        name: 'p1_terminal_open_terminal',
+        name: 'p1_terminal_session',
         arguments: {
+          action: 'open',
           reason: 'SDK example: open terminal',
           x_aglit_ai_tool_reason: 'SDK examples: open terminal',
         },
@@ -41,8 +42,9 @@ async function runTerminalExample() {
       jsonrpc: '2.0',
       id: `type-${sessionId}`,
       params: {
-        name: 'p1_terminal_type',
+        name: 'p1_terminal_session',
         arguments: {
+          action: 'type',
           windowId,
           text: 'echo hello-from-sdk',
           submit_command: true,

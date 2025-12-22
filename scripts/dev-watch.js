@@ -265,12 +265,12 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     ensureApiEmitReadiness();
-    await runCommand('./node_modules/.bin/tsc', ['-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
+    await runCommand('pnpm', ['exec', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
 
     watchers.push(
       runCommandBackground(
-        './node_modules/.bin/tsc',
-        ['-p', './api/tsconfig.json', '--watch'],
+        'pnpm',
+        ['exec', 'tsc', '-p', './api/tsconfig.json', '--watch'],
         DESKTOP_APP_DIR,
         'API-WATCH',
         { failOnExit: true }
@@ -294,8 +294,8 @@ async function main() {
     );
     watchers.push(
       runCommandBackground(
-        './node_modules/.bin/tsc',
-        ['-p', './tsconfig.json', '--watch'],
+        'pnpm',
+        ['exec', 'tsc', '-p', './tsconfig.json', '--watch'],
         DESKTOP_APP_DIR,
         'DESKTOP-TSC',
         { failOnExit: true }

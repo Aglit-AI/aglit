@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import ReactDOM from 'react-dom';
 
 import { Sparkles, X } from 'lucide-react';
@@ -25,7 +25,7 @@ interface DialogProps {
   zIndex?: number;
 }
 
-export function Dialog({
+export const Dialog = memo(function Dialog({
   isOpen,
   onClose,
   title,
@@ -142,7 +142,7 @@ export function Dialog({
 
   // Render in a portal to ensure it's always on top
   return ReactDOM.createPortal(dialogContent, document.body);
-}
+});
 
 // Convenience components for common dialog types
 interface ConfirmDialogProps {
@@ -156,7 +156,7 @@ interface ConfirmDialogProps {
   variant?: 'danger' | 'primary';
 }
 
-export function ConfirmDialog({
+export const ConfirmDialog = memo(function ConfirmDialog({
   isOpen,
   onClose,
   onConfirm,
@@ -196,4 +196,4 @@ export function ConfirmDialog({
       </div>
     </Dialog>
   );
-}
+});

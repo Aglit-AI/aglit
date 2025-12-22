@@ -1,4 +1,4 @@
-import api from '@/hooks/api';
+import api from '@/api/api-client';
 import type { Provider, ProviderModelSettings } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import {

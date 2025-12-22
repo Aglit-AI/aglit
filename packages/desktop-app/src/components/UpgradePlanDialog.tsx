@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 
 import {
   Building,
@@ -13,23 +13,11 @@ import {
   Users,
 } from 'lucide-react';
 
-import api from '../hooks/api';
+import { typedApi } from '../api/typed-api';
 import { useAuth } from '../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../hooks/useUser';
 import { Dialog } from './Dialog';
 import { GradientButton } from './GradientButton';
-
-interface SubscriptionStatusResponse {
-  subscription: {
-    plan: string;
-    isActive: boolean;
-    planExpirationDate?: string | null;
-  };
-}
-
-interface SubscriptionReceiptsResponse {
-  receipts?: unknown[];
-}
 
 // Plan type as string literals
 type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
@@ -103,13 +91,14 @@ const planOptions: PlanOption[] = [
     features: [
       'Full rights to resell, license, or embed agents or chats into commercial offerings',
       'Self hosting and on premise management',
+      '3 starter agents created for you per year'
     ],
     icon: <Building className="h-6 w-6" />,
     gradient: 'from-amber-400 to-orange-500',
   },
 ];
 
-export function UpgradePlanDialog({
+export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   currentTier,
   currentPlan,
   className = '',
@@ -224,21 +213,10 @@ export function UpgradePlanDialog({
       setIsProcessingCheckout(true);
       setCheckoutPlan('Enterprise Seats');
 
-      const response = await api.call<{
-        url?: string;
-        seatWarning?: string;
-        errorCode?: string;
-        error?: string;
-        requiresReauth?: boolean;
-        message?: string;
-      }>({
-        method: 'POST',
-        path: '/subscriptions/checkout',
-        body: {
-          plan: 'Enterprise',
-          seatAction: 'addSeats',
-          seatQuantity: quantity,
-        },
+      const response = await typedApi.post('/subscriptions/checkout', {
+        plan: 'Enterprise',
+        seatAction: 'addSeats',
+        seatQuantity: quantity,
       });
 
       if (response.url) {
@@ -458,16 +436,8 @@ export function UpgradePlanDialog({
                           try {
                             // Get current subscription status and receipts
                             const [statusResponse, receiptsResponse] = await Promise.all([
-                              api.call<SubscriptionStatusResponse>({
-                                method: 'GET',
-                                path: '/subscriptions/status',
-                              }),
-                              api
-                                .call<SubscriptionReceiptsResponse>({
-                                  method: 'GET',
-                                  path: '/subscriptions/receipts',
-                                })
-                                .catch<SubscriptionReceiptsResponse>(() => ({ receipts: [] })),
+                              typedApi.get('/subscriptions/status'),
+                              typedApi.get('/subscriptions/receipts').catch(() => ({ receipts: [] as never[] })),
                             ]);
 
                             // Show subscription management information in an alert
@@ -506,18 +476,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           setCheckoutPlan(plan.name);
 
                           // Always use checkout flow for both new subscriptions and upgrades
-                          const response = await api.call<{
-                            url?: string;
-                            seatWarning?: string;
-                            errorCode?: string;
-                            error?: string;
-                            requiresReauth?: boolean;
-                            message?: string;
-                          }>({
-                            method: 'POST',
-                            path: '/subscriptions/checkout',
-                            body: { plan: plan.id },
-                          });
+                          const response = await typedApi.post('/subscriptions/checkout', { plan: plan.id });
 
                           if (response.url) {
                             if (response.seatWarning) {
@@ -578,18 +537,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           setCheckoutPlan(plan.name);
 
                           // Use checkout flow for downgrades too
-                          const response = await api.call<{
-                            url?: string;
-                            seatWarning?: string;
-                            errorCode?: string;
-                            error?: string;
-                            requiresReauth?: boolean;
-                            message?: string;
-                          }>({
-                            method: 'POST',
-                            path: '/subscriptions/checkout',
-                            body: { plan: plan.id },
-                          });
+                          const response = await typedApi.post('/subscriptions/checkout', { plan: plan.id });
 
                           if (response.url) {
                             if (response.seatWarning) {
@@ -685,6 +633,6 @@ To manage payment methods or cancel your subscription, please contact support@ag
       </div>
     </Dialog>
   );
-}
+});
 
 // Export just the upgrade button without dialog for use in other components

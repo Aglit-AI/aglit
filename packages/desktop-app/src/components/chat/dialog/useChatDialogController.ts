@@ -10,9 +10,10 @@ import {
 } from 'react';
 
 import type {
-  AgentConfig,
+  AgentSecurityConfig,
   LiveStream,
   Provider,
+  ProviderModelSettings,
   SessionBugReport,
   SessionConversation,
   SessionMessage,
@@ -35,7 +36,8 @@ import {
 } from '@aglit-ai/types';
 import { chatAPI } from '../../../api/chat-api';
 import { systemTools } from '../../../generated/tool-client';
-import api from '../../../hooks/api';
+import api from '../../../api/api-client';
+import type { ApiAgent } from '../../../types/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
@@ -102,7 +104,7 @@ type ToolStreamPayload = {
   [key: string]: unknown;
 };
 
-const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgentSummary | null => {
+const toAgentSummary = (input: Agent | ApiAgent | null | undefined): ChatAgentSummary | null => {
   if (!input) {
     return null;
   }
@@ -114,7 +116,9 @@ const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgen
         ? withPicture.avatarUrl
         : null;
   // Extract security config with profile IDs
-  const inputSecurityConfig = (input as AgentConfig).securityConfig;
+  const inputSecurityConfig = (input as ApiAgent).securityConfig as
+    | AgentSecurityConfig
+    | undefined;
   const securityConfig = inputSecurityConfig
     ? {
         browserProfileId: inputSecurityConfig.browserProfileId,
@@ -123,13 +127,16 @@ const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgen
       }
     : undefined;
   // Extract provider settings
-  const inputProviderSettings = (input as AgentConfig).providerSettings;
-  const rawToolIds = Array.isArray((input as AgentConfig).toolIds)
-    ? (input as AgentConfig).toolIds
+  const inputProviderSettings = (input as ApiAgent).providerSettings as
+    | ProviderModelSettings
+    | undefined;
+  const rawToolIds = Array.isArray((input as ApiAgent).toolIds)
+    ? (input as ApiAgent).toolIds
     : undefined;
   const toolIds = rawToolIds
     ? rawToolIds.filter((id): id is ToolId => typeof id === 'string' && isValidToolId(id))
     : undefined;
+  const inputVersion = (input as { version?: unknown }).version;
   return {
     id: input.id,
     name: input.name,
@@ -137,7 +144,7 @@ const toAgentSummary = (input: Agent | AgentConfig | null | undefined): ChatAgen
     description: input.description,
     picture: resolvedPicture,
     examplePhrases: input.examplePhrases ?? [],
-    version: typeof input.version === 'number' ? input.version : null,
+    version: typeof inputVersion === 'number' ? inputVersion : null,
     toolIds,
     securityConfig,
     providerSettings: inputProviderSettings,
@@ -1308,6 +1315,12 @@ export function useChatDialogController({
     if (!pendingToolApproval) {
       return;
     }
+    // Don't auto-focus if agent mode (autoApproveTools) is enabled - the tool will auto-approve
+    // and we don't want to steal focus from whatever the user is working on
+    const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
+    if (isAgentModeEnabled) {
+      return;
+    }
     if (window.electronAPI?.focusApp) {
       window.electronAPI
         .focusApp()
@@ -1315,7 +1328,7 @@ export function useChatDialogController({
           console.warn('[ChatDialogController] Failed to focus app for tool approval:', error)
         );
     }
-  }, [pendingToolApproval?.id]);
+  }, [pendingToolApproval?.id, currentSession?.sessionContext?.autoApproveTools]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [approvingToolId, setApprovingToolId] = useState<string | null>(null);
   const [rejectingToolId, setRejectingToolId] = useState<string | null>(null);
@@ -1529,22 +1542,18 @@ export function useChatDialogController({
     }
   }, [stopLatchActive, storeSessionEnded, storeSessionStopped]);
 
+  // Simple: always keep showing last known streams until new ones arrive
   const lastLiveStreamMapRef = useRef<SessionStreamMap | null>(null);
   const liveStreamMap = useMemo(() => {
     const candidate = deferredLiveStreamMap;
+    // If we have new streams, use them and cache
     if (candidate && Object.keys(candidate).length > 0) {
       lastLiveStreamMapRef.current = candidate;
       return candidate;
     }
-
-    if (storeSessionEnded || storeSessionStopped) {
-      // When session ends/stops, preserve the cached streams instead of clearing them
-      // This prevents the terminal stream from disappearing before the session data is fully loaded
-      return lastLiveStreamMapRef.current ?? candidate ?? null;
-    }
-
-    return lastLiveStreamMapRef.current ?? candidate ?? null;
-  }, [deferredLiveStreamMap, storeSessionEnded, storeSessionStopped]);
+    // Otherwise keep showing cached streams (prevents flicker)
+    return lastLiveStreamMapRef.current ?? null;
+  }, [deferredLiveStreamMap]);
 
   const updateStreamingOutput = useCallback((updater: (prev: string) => string) => {
     setStreamingOutput(prev => updater(prev));
@@ -2381,7 +2390,10 @@ export function useChatDialogController({
       // Mark as inflight
       hydrationInflightRef.current[targetSessionId] = true;
       setHydratingSession(true);
-      activateStopLatch();
+      // Note: Don't activate stop latch here. Historical sessions don't need a stop button,
+      // and active sessions will get stopAvailable=true from isChatActive or SSE state.
+      // Calling activateStopLatch() here caused a momentary flash of the stop button when
+      // reopening any session (including historical ones).
 
       try {
         const result = await api.call<{
@@ -2554,7 +2566,7 @@ export function useChatDialogController({
     [sessionApiConfig]
   );
 
-  const resolvedAgentConfig = useMemo<Agent | AgentConfig | null>(() => {
+  const resolvedApiAgent = useMemo<Agent | ApiAgent | null>(() => {
     if (agentConfigOverride) {
       return agentConfigOverride;
     }
@@ -2562,38 +2574,38 @@ export function useChatDialogController({
   }, [agentConfigOverride, agentFromStore]);
 
   const resolvedAgent = useMemo<ChatAgentSummary | null>(
-    () => toAgentSummary(resolvedAgentConfig),
-    [resolvedAgentConfig]
+    () => toAgentSummary(resolvedApiAgent),
+    [resolvedApiAgent]
   );
 
   const agentSystemPrompt = useMemo(() => {
-    if (!resolvedAgentConfig) {
+    if (!resolvedApiAgent) {
       return '';
     }
     const prompt =
-      typeof resolvedAgentConfig.systemPrompt === 'string' ? resolvedAgentConfig.systemPrompt : '';
+      typeof resolvedApiAgent.systemPrompt === 'string' ? resolvedApiAgent.systemPrompt : '';
     return prompt.trim();
-  }, [resolvedAgentConfig]);
+  }, [resolvedApiAgent]);
 
   const agentChatModel = useMemo<string | null>(() => {
-    if (!resolvedAgentConfig) {
+    if (!resolvedApiAgent) {
       return null;
     }
     // Only use agent's chat model if the agent also specifies its own provider (not 'system').
     // If agent uses 'system' provider, the model should come from the system defaults for that provider.
     // This prevents mismatches like using 'gemini-2.5-flash' when the system provider changed to Anthropic.
-    const agentChatProvider = resolvedAgentConfig.providerSettings?.chatProvider;
+    const agentChatProvider = resolvedApiAgent.providerSettings?.chatProvider;
     if (!agentChatProvider || (agentChatProvider as string) === 'system') {
       return null;
     }
     // Use the proper providerSettings.chatModel field, not the legacy .model field
-    const value = resolvedAgentConfig.providerSettings?.chatModel;
+    const value = resolvedApiAgent.providerSettings?.chatModel;
     if (typeof value !== 'string') {
       return null;
     }
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : null;
-  }, [resolvedAgentConfig]);
+  }, [resolvedApiAgent]);
 
   const effectiveModel = useMemo<string | null>(() => {
     return agentChatModel ?? null;
@@ -3821,8 +3833,8 @@ export function useChatDialogController({
       const invocationProvider: Provider = normalizedSessionProvider ?? 'claude';
 
       // Get vision provider/model from agent config (don't default to chat provider)
-      const agentVisionProvider = resolvedAgentConfig?.providerSettings?.visionProvider;
-      const agentVisionModel = resolvedAgentConfig?.providerSettings?.visionModel;
+      const agentVisionProvider = resolvedApiAgent?.providerSettings?.visionProvider;
+      const agentVisionModel = resolvedApiAgent?.providerSettings?.visionModel;
 
       sessionEndedRef.current = false;
 
@@ -4161,7 +4173,7 @@ export function useChatDialogController({
       agentSystemPrompt,
       initializeSessionFromConversation,
       effectiveModel,
-      resolvedAgentConfig,
+      resolvedApiAgent,
     ]
   );
 

@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
 import { ChatLiveStreamWindow } from './ChatLiveStreamWindow';
@@ -27,7 +29,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  * - browser/desktop/app (appId) → VisualLiveStreamWindow
  * - file → FileLiveStreamWindow (handles all file types: code, images, PDFs, etc.)
  */
-export function LiveStreamWindow({
+export const LiveStreamWindow = memo(function LiveStreamWindow({
   event,
   fitPreviewToContent = false,
   browserProfileId,
@@ -131,4 +133,4 @@ export function LiveStreamWindow({
         />
       );
   }
-}
+});

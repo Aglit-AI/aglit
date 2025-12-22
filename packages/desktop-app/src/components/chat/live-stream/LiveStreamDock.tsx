@@ -1,5 +1,6 @@
 import { memo, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef } from 'react';
 
+import type { LiveStream } from '@aglit-ai/types';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { LiveStreamWindow } from './LiveStreamWindow';
 
@@ -53,7 +54,15 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
   );
   const deferredEntry = useDeferredValue(liveEntry);
 
-  if (!deferredEntry) {
+  // Preserve last valid entry to prevent black frames during brief null transitions
+  // (e.g., when session ends and state is being updated)
+  const lastValidEntryRef = useRef<LiveStream | null>(null);
+  if (deferredEntry) {
+    lastValidEntryRef.current = deferredEntry;
+  }
+  const effectiveEntry = deferredEntry ?? lastValidEntryRef.current;
+
+  if (!effectiveEntry) {
     return null;
   }
 
@@ -64,7 +73,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
     return (
       <div className="w-full">
         <LiveStreamWindow
-          event={deferredEntry}
+          event={effectiveEntry}
           variant="preview"
           placement={placement}
           showControls={true}
@@ -87,7 +96,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
       }
     >
       <LiveStreamWindow
-        event={deferredEntry}
+        event={effectiveEntry}
         variant="preview"
         placement={placement}
         showControls={true}

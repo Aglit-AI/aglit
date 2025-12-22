@@ -1,6 +1,6 @@
 import { Dialog } from '@/components/Dialog';
 import { useStandaloneTerminalStream } from '@/components/terminal/useStandaloneTerminalStream';
-import api from '@/hooks/api';
+import api from '@/api/api-client';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { useCallback, useEffect, useState } from 'react';

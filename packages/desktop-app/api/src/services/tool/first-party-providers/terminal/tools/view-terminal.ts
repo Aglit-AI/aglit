@@ -6,6 +6,7 @@ import type {
 } from '../../../../core/terminal/terminal-automation-service';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../../../tools-provider-service';
 import type { TerminalEvent } from '../terminal-events';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import {
@@ -25,12 +26,28 @@ interface ExtendedToolContext extends ToolExecutionContext {
   isOsaTerminal?: boolean;
 }
 
-const MAX_TERMINAL_OUTPUT_CHARS = 1024; // limit terminal snapshots to ~1KB to keep responses lightweight
+/**
+ * Get the max terminal output size from context or use default.
+ * Returns Infinity if null (no limit).
+ */
+const getMaxTerminalOutputChars = (context?: ToolExecutionContext): number => {
+  if (context?.maxToolResponseSize === null) {
+    return Infinity;
+  }
+  return context?.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE;
+};
 
-const MAX_TERMINAL_OUTPUT_LABEL =
-  MAX_TERMINAL_OUTPUT_CHARS >= 1024
-    ? `${Math.round(MAX_TERMINAL_OUTPUT_CHARS / 1024)}KB`
-    : `${MAX_TERMINAL_OUTPUT_CHARS} chars`;
+/**
+ * Format the max output size as a human-readable label.
+ */
+const formatMaxOutputLabel = (maxChars: number): string => {
+  if (maxChars === Infinity) {
+    return 'unlimited';
+  }
+  return maxChars >= 1024
+    ? `${Math.round(maxChars / 1024)}KB`
+    : `${maxChars} chars`;
+};
 
 const formatTerminalEvent = (event: TerminalEvent): string | null => {
   if (!event || !event.text) {
@@ -482,7 +499,7 @@ The headless stream remains the source of truth. Please recreate the session wit
         (backlogSnapshot.includes('\n') || backlogSnapshot.length > 120);
 
       if (backlogHasMeaningfulOutput) {
-        const maxChars = MAX_TERMINAL_OUTPUT_CHARS;
+        const maxChars = getMaxTerminalOutputChars(context);
         const terminalBuffer =
           backlogSnapshot.length > maxChars
             ? '...\n' + backlogSnapshot.slice(-maxChars)
@@ -503,7 +520,7 @@ Session ID \`${sessionId}\` | Terminal ID \`${windowId}\`
 Working Directory: \`${formatWorkingDirectoryForDisplay(session.workingDirectory)}\`
 
 The live command history was unavailable, so the persisted backlog has been replayed instead${
-                isTruncated ? ` (last ${MAX_TERMINAL_OUTPUT_LABEL}).` : '.'
+                isTruncated ? ` (last ${formatMaxOutputLabel(maxChars)}).` : '.'
               }
 
 \`\`\`
@@ -628,7 +645,7 @@ Run another command or wait for more output before calling \`p1_terminal_session
     session.lastViewTimestamp = viewTimestamp;
 
     const fullTerminalBuffer = newSegments.join('\n').trimEnd();
-    const maxChars = MAX_TERMINAL_OUTPUT_CHARS;
+    const maxChars = getMaxTerminalOutputChars(context);
     const terminalBuffer =
       fullTerminalBuffer.length > maxChars
         ? '...\n' + fullTerminalBuffer.slice(-maxChars)
@@ -840,8 +857,8 @@ Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
     const content = readResult.content || '';
     const lineCount = readResult.lineCount || content.split('\n').length;
 
-    // Truncate if too long
-    const maxChars = MAX_TERMINAL_OUTPUT_CHARS;
+    // Truncate if too long - use configurable limit from context
+    const maxChars = getMaxTerminalOutputChars(context);
     const isTruncated = content.length > maxChars;
     const displayContent = isTruncated ? '...\n' + content.slice(-maxChars) : content;
 
@@ -854,7 +871,7 @@ Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
 **App:** ${sessionInfo.terminalApp || 'Terminal'} | **Window:** ${sessionInfo.title || 'Untitled'}
 **Session ID:** \`${sessionInfo.sessionId}\` | **Terminal ID:** \`${sessionInfo.windowId}\`
 
-**Terminal Content**${isTruncated ? ` (last ${MAX_TERMINAL_OUTPUT_LABEL})` : ''} _(${lineCount} lines)_:
+**Terminal Content**${isTruncated ? ` (last ${formatMaxOutputLabel(maxChars)})` : ''} _(${lineCount} lines)_:
 
 \`\`\`
 ${displayContent || '(terminal is empty)'}

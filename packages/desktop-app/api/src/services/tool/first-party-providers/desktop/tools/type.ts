@@ -31,7 +31,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Type text into app window by bundle ID. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter.`;
+    return `Type text into app window by bundle ID. windowId is optional - if omitted, types in the frontmost window. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter.`;
   }
 
   get shortDescription(): string {
@@ -71,9 +71,10 @@ export class DesktopTypeTool extends BaseDesktopTool {
       }
     }
 
+    // windowId is optional - if not provided, we'll use the frontmost window
     const normalizedWindowId = this.normalizeWindowId(args.windowId);
-    if (normalizedWindowId === undefined) {
-      throw new Error('windowId is required and must be a valid window identifier');
+    if (args.windowId !== undefined && normalizedWindowId === undefined) {
+      throw new Error('windowId must be a valid window identifier when provided');
     }
   }
 
@@ -106,10 +107,24 @@ export class DesktopTypeTool extends BaseDesktopTool {
       // Get app name for logging
       const appName = await this.getAppNameFromBundleId(appId);
 
-      const normalizedWindowId = this.normalizeWindowId(originalWindowId);
+      let normalizedWindowId = this.normalizeWindowId(originalWindowId);
+
+      // If windowId not provided, get the frontmost window for this app
       if (normalizedWindowId === undefined) {
-        throw new Error('windowId is required and must be a valid window identifier');
+        const windows = await this.desktopService.getWindows(appId);
+        if (!windows || windows.length === 0) {
+          return this.formatErrorResult(`No windows found for ${appId}. Is the app open?`, {
+            appId,
+          });
+        }
+        // Use frontmost window (first in list) or first available
+        const frontmost = windows.find(w => w.isFrontmost) ?? windows[0];
+        normalizedWindowId = frontmost.id;
+        console.log(
+          `[DesktopType] No windowId provided, using frontmost window ${normalizedWindowId} for ${appId}`
+        );
       }
+
       const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, appId);
       const windowId = normalizedWindowId;
 

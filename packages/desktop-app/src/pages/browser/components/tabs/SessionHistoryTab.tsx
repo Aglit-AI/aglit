@@ -4,6 +4,7 @@ import { Clock, Earth as Globe, PlayCircle, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
+import { SecureImage } from '../../../../components/shared/SecureMedia';
 import { systemTools } from '../../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../../utils/sessionAssetUtils';
 
@@ -452,14 +453,10 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                           <div className="flex flex-1 items-start gap-3">
                             {resolvedThumbnail ? (
                               <div className="relative h-16 w-24 flex-shrink-0 overflow-hidden rounded-lg border border-neutral-200/60 bg-neutral-100 dark:border-slate-700/60 dark:bg-slate-800">
-                                <img
+                                <SecureImage
                                   src={resolvedThumbnail}
                                   alt="Session preview"
                                   className="h-full w-full object-cover"
-                                  onError={e => {
-                                    // Hide broken images
-                                    (e.target as HTMLImageElement).style.display = 'none';
-                                  }}
                                 />
                                 {session.status === 'active' && (
                                   <div className="absolute bottom-1 right-1 flex items-center gap-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-medium text-white">

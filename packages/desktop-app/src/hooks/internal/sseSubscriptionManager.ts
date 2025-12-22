@@ -806,12 +806,11 @@ class SSESubscriptionManager {
         // IMMEDIATE notification for end events - no debouncing
         this.notifyListeners(true);
       }
-    } else if (lastEvent.type === 'tool_complete' || lastEvent.type === 'tool_error') {
-      if (session.messageStreamActive) {
-        session.messageStreamActive = false;
-        this.notifyListeners();
-      }
     }
+    // NOTE: tool_complete and tool_error events should NOT set messageStreamActive = false!
+    // Tool completion doesn't mean the session is done - there could be more tools to run
+    // or more output from the model. Only session_stop/session_end/message_stream_end
+    // should affect the streaming state.
   }
 
   /**

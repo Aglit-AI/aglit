@@ -2,82 +2,11 @@ import { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { GradientButton } from '../../components/GradientButton';
-import { useApi } from '../../hooks/useApi';
-
-interface MCPServerConfig {
-  id: string;
-  name: string;
-  url?: string;
-  description?: string;
-  version?: string;
-  requiresAuth: boolean;
-  authType?: 'oauth' | 'api_key' | 'basic' | 'none';
-  authConfig?: {
-    clientId?: string;
-    clientSecret?: string;
-    authUrl?: string;
-    tokenUrl?: string;
-    scopes?: string[];
-  };
-  status: 'connected' | 'disconnected' | 'error' | 'authenticating';
-  lastConnected?: Date;
-  errorMessage?: string;
-  capabilities?: string[];
-  tools?: MCPTool[];
-  connectionType?: 'http' | 'sse' | 'streamable-http' | 'stdio';
-  cliConfig?: {
-    provider?: 'codex' | 'claude';
-    command?: string;
-    args?: string[];
-    env?: Record<string, string>;
-    projectPath?: string;
-  };
-  source?: string;
-}
-
-interface MCPTool {
-  id: string;
-  name: string;
-  description: string;
-  shortDescription: string;
-  categories: string[];
-  providerId: string;
-  inputSchema?: any;
-  outputSchema?: any;
-  requiresAuth?: boolean;
-}
-
-interface MCPProviderStatus {
-  total: number;
-  connected: number;
-  disconnected: number;
-  errors: number;
-  authenticating: number;
-}
-
-interface ToolProvidersResponse {
-  success: boolean;
-  providers?: MCPServerConfig[];
-  total?: number;
-  error?: string;
-}
-
-interface ToolProviderStatusResponse {
-  success: boolean;
-  summary?: MCPProviderStatus;
-  error?: string;
-}
-
-interface ToolProviderOAuthResponse {
-  success: boolean;
-  authUrl?: string;
-  error?: string;
-}
-
-interface ToolProviderMutationResponse {
-  success: boolean;
-  error?: string;
-}
+import { typedApi } from '../../api/typed-api';
+import type {
+  ApiToolProvider,
+  ApiToolProviderStatusSummary,
+} from '../../types/api';
 
 interface ToolProvidersModalProps {
   isOpen: boolean;
@@ -85,9 +14,8 @@ interface ToolProvidersModalProps {
 }
 
 export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps) {
-  const { call } = useApi();
-  const [providers, setProviders] = useState<MCPServerConfig[]>([]);
-  const [status, setStatus] = useState<MCPProviderStatus | null>(null);
+  const [providers, setProviders] = useState<ApiToolProvider[]>([]);
+  const [status, setStatus] = useState<ApiToolProviderStatusSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
 
@@ -126,15 +54,12 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     try {
       setLoading(true);
       console.log('🔍 [ToolProvidersModal] Loading MCP providers...');
-      const response = await call<ToolProvidersResponse>({
-        method: 'GET',
-        path: '/tool-providers',
-      });
+      const response = await typedApi.get('/tool-providers');
 
       console.log('📋 [ToolProvidersModal] Provider response:', {
         success: response.success,
         providerCount: response.providers?.length || 0,
-        providers: response.providers?.map((p: any) => ({
+        providers: response.providers?.map(p => ({
           id: p.id,
           name: p.name,
           status: p.status,
@@ -156,10 +81,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
   const loadStatus = async () => {
     try {
-      const response = await call<ToolProviderStatusResponse>({
-        method: 'GET',
-        path: '/tool-providers/status/summary',
-      });
+      const response = await typedApi.get('/tool-providers/status/summary');
 
       console.log('📊 [ToolProvidersModal] Status response:', {
         success: response.success,
@@ -276,11 +198,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
         payload.url = trimmedUrl;
       }
 
-      const response = await call<ToolProviderMutationResponse>({
-        method: 'POST',
-        path: '/tool-providers',
-        body: payload,
-      });
+      const response = await typedApi.post('/tool-providers', payload);
 
       if (response.success) {
         setNewProvider(createEmptyProviderState());
@@ -317,9 +235,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
     try {
       setLoading(true);
-      await call({
-        method: 'DELETE',
-        path: '/tool-providers/:providerId',
+      await typedApi.delete('/tool-providers/{providerId}', {
         params: { providerId },
       });
 
@@ -334,11 +250,11 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
   const handleInitiateOAuth = async (providerId: string) => {
     try {
-      const response = await call<ToolProviderOAuthResponse>({
-        method: 'POST',
-        path: '/tool-providers/:providerId/oauth',
-        params: { providerId },
-      });
+      const response = await typedApi.post(
+        '/tool-providers/{providerId}/oauth',
+        {},
+        { params: { providerId } }
+      );
 
       if (response.success && response.authUrl) {
         // Open OAuth URL in browser
@@ -352,9 +268,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
   const handleTestConnection = async (providerId: string) => {
     try {
       setLoading(true);
-      await call({
-        method: 'GET',
-        path: '/tool-providers/:providerId/status',
+      await typedApi.get('/tool-providers/{providerId}/status', {
         params: { providerId },
       });
 
@@ -370,11 +284,11 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
   const handleReconnect = async (providerId: string) => {
     try {
       setLoading(true);
-      await call({
-        method: 'POST',
-        path: '/tool-providers/:providerId/reconnect',
-        params: { providerId },
-      });
+      await typedApi.post(
+        '/tool-providers/{providerId}/reconnect',
+        {},
+        { params: { providerId } }
+      );
 
       await loadProviders();
       await loadStatus();
@@ -422,7 +336,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
               <span className="text-slate-400">Total: {status.total}</span>
               <span className="text-emerald-400">Connected: {status.connected}</span>
               <span className="text-slate-400">Disconnected: {status.disconnected}</span>
-              {status.errors > 0 && <span className="text-red-400">Errors: {status.errors}</span>}
+              {(status.errors ?? 0) > 0 && <span className="text-red-400">Errors: {status.errors}</span>}
             </div>
           )}
 

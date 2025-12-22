@@ -5,7 +5,7 @@ import {
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
 } from '@/config/api';
-import api from '@/hooks/api';
+import api from '@/api/api-client';
 import {
   decryptPayloadForSession,
   isEncryptedEnvelope,

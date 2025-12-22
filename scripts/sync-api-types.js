@@ -87,8 +87,12 @@ function mergeSpecFiles() {
     'desktop-app-profiles.yaml',
     'tasks.yaml',
     'system.yaml',
+    'oauth.yaml',
+    'subscriptions.yaml',
+    'tool-providers.yaml',
     'remote-access-public.yaml',
     'remote-access-user.yaml',
+    'remote-access-webhooks.yaml',
   ];
 
   for (const fileName of pathOrder) {
@@ -187,9 +191,13 @@ export type PathParams<P extends ApiPaths, M extends ApiMethods<P>> =
 export type QueryParams<P extends ApiPaths, M extends ApiMethods<P>> =
   paths[P][M] extends { parameters: { query?: infer Q } } ? Q : never;
 
-/** Extract request body from an endpoint */
+/** Extract request body from an endpoint (handles optional requestBody) */
 export type RequestBody<P extends ApiPaths, M extends ApiMethods<P>> =
-  paths[P][M] extends { requestBody: { content: { 'application/json': infer B } } } ? B : never;
+  paths[P][M] extends { requestBody?: { content: { 'application/json': infer B } } }
+    ? B extends Record<string, never> ? {} : B
+    : paths[P][M] extends { requestBody: { content: { 'application/json': infer B } } }
+    ? B extends Record<string, never> ? {} : B
+    : {};
 
 /** Extract successful response body from an endpoint */
 export type ResponseBody<P extends ApiPaths, M extends ApiMethods<P>> =

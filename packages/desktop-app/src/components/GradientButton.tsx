@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 interface GradientButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   children: React.ReactNode;
@@ -9,7 +9,7 @@ interface GradientButtonProps extends React.ButtonHTMLAttributes<HTMLButtonEleme
   disabled?: boolean;
 }
 
-export function GradientButton({
+export const GradientButton = memo(function GradientButton({
   children,
   onClick,
   variant = 'primary',
@@ -59,4 +59,4 @@ export function GradientButton({
       {children}
     </button>
   );
-}
+});

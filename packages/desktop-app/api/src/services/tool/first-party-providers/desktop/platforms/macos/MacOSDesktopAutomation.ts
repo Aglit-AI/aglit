@@ -212,6 +212,13 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       const windows = await enumerateWindows({ appId });
       return windows
         .filter((win: EnumeratedWindow) => win.bounds !== undefined)
+        .sort((a: EnumeratedWindow, b: EnumeratedWindow) => {
+          // Sort by window area (largest first) so that properly-sized windows
+          // are preferred over tiny transient UI elements or animation frames.
+          const areaA = (a.bounds?.width ?? 0) * (a.bounds?.height ?? 0);
+          const areaB = (b.bounds?.width ?? 0) * (b.bounds?.height ?? 0);
+          return areaB - areaA;
+        })
         .map((win: EnumeratedWindow) => {
           // Extract numeric window ID from the string format "window:123:0"
           const windowNumber = win.windowNumber ?? parseInt(win.id.split(':')[1] || '0', 10);

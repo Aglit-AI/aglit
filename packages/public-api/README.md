@@ -1,4 +1,4 @@
-# Public API - Unified Cloudflare Worker
+# Public API - Unified Cloudflare Worker ![Coverage](https://img.shields.io/badge/coverage-45.61%25-red.svg)
 
 This directory contains the unified public API router deployed as a Cloudflare Worker that handles all external API routes for the Enterprise Desktop application.
 
@@ -199,6 +199,12 @@ The public API uses a single Cloudflare Worker (`aglit-public-api`) that handles
 - Environment-based configuration
 
 ## Development
+
+### Coverage
+
+```bash
+pnpm run test -- --coverage
+```
 
 ### Local Testing
 

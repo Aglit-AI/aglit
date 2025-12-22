@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import { FilterPill } from './types';
 
 interface FilterPillsProps {
@@ -10,7 +12,7 @@ interface FilterPillsProps {
 /**
  * Clean, minimal filter pills
  */
-export function FilterPills({
+export const FilterPills = memo(function FilterPills({
   filters,
   activeFilter,
   onFilterChange,
@@ -45,4 +47,4 @@ export function FilterPills({
       </div>
     </div>
   );
-}
+});

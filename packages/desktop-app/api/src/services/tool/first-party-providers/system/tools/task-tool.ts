@@ -325,11 +325,24 @@ export class TaskTool extends BaseTool {
       return 'No tasks matched the requested filters.';
     }
 
+    const describeSchedule = (triggers?: Record<string, any>[]) => {
+      const timeTrigger = Array.isArray(triggers)
+        ? triggers.find(trigger => trigger?.type === 'time')
+        : null;
+      if (timeTrigger?.timeOfDay) {
+        return `${timeTrigger.frequency || 'once'} @ ${timeTrigger.timeOfDay}`;
+      }
+      if (timeTrigger?.frequency) {
+        return timeTrigger.frequency;
+      }
+      if (Array.isArray(triggers) && triggers.length > 0) {
+        return triggers[0]?.type || 'custom trigger';
+      }
+      return 'custom trigger';
+    };
+
     const lines = tasks.map(task => {
-      const trigger = task.trigger as Record<string, any>;
-      const schedule = trigger?.timeOfDay
-        ? `${trigger.frequency || 'once'} @ ${trigger.timeOfDay}`
-        : trigger?.frequency || 'custom trigger';
+      const schedule = describeSchedule(task.trigger as Record<string, any>[]);
       return `- ${task.name || 'Untitled task'} (${task.status}) - ${schedule} [${task.id}]`;
     });
 
@@ -337,10 +350,12 @@ export class TaskTool extends BaseTool {
   }
 
   private formatTaskSummary(task: Task): string {
-    const trigger = task.trigger as Record<string, any>;
-    const schedule = trigger?.timeOfDay
-      ? `${trigger.frequency || 'once'} @ ${trigger.timeOfDay} ${trigger.timezone || 'UTC'}`
-      : trigger?.frequency || 'custom trigger';
+    const timeTrigger = Array.isArray(task.trigger)
+      ? (task.trigger.find(trigger => trigger?.type === 'time') as Record<string, any> | undefined)
+      : undefined;
+    const schedule = timeTrigger?.timeOfDay
+      ? `${timeTrigger.frequency || 'once'} @ ${timeTrigger.timeOfDay} ${timeTrigger.timezone || 'UTC'}`
+      : timeTrigger?.frequency || 'custom trigger';
 
     return [
       `Task: ${task.name || task.id} (${task.status})`,

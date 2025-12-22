@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 
 import {
   BrowserSecurityCard,
@@ -148,7 +148,7 @@ interface ChatSessionSettingsDialogProps {
   onToolClick?: (toolId: string) => void;
 }
 
-export function ChatSessionSettingsDialog({
+export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog({
   isOpen,
   onClose,
   activeTab,
@@ -578,4 +578,4 @@ export function ChatSessionSettingsDialog({
       </div>
     </Dialog>
   );
-}
+});

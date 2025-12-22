@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import type { AgentConfig, ToolId } from '@aglit-ai/types';
+import type { ToolId } from '@aglit-ai/types';
 import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
 import { Code, Eye, Earth as Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
 
@@ -10,7 +10,8 @@ import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '../../components/chat/dialog/types';
 import { systemTools } from '../../generated/tool-client';
 import { TabContent } from '../../components/layouts/TabContent';
-import api from '../../hooks/api';
+import api from '../../api/api-client';
+import type { ApiAgent } from '../../types/api';
 import { MCPTool } from '../../types/toolTypes';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 
@@ -508,7 +509,7 @@ const AssistedTab = ({ tool, onClose }: { tool: MCPTool; onClose: () => void }) 
     return phrases;
   }, [generatedExamplePhrases, providedExamplePhrases]);
 
-  const agentConfigOverride = useMemo<AgentConfig>(() => {
+  const agentConfigOverride = useMemo<ApiAgent>(() => {
     const phraseObjects = combinedExamplePhrases.map(phrase => ({ phrase }));
     const toolIds: ToolId[] = [toolIdentifier as ToolId];
     return {

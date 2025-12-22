@@ -53,11 +53,12 @@ describeIfReady('ScreenVision detector (Blender fixture)', () => {
 
     const lookup = (label: string) => {
       const normalizedTarget = label.replace(/\s+/g, '').toLowerCase();
-      return payload.elements.find(element => {
-        if (typeof element.text !== 'string') {
+      // e = elements, t = text
+      return payload.e.find(element => {
+        if (typeof element.t !== 'string') {
           return false;
         }
-        const normalizedText = element.text.replace(/\s+/g, '').toLowerCase();
+        const normalizedText = element.t.replace(/\s+/g, '').toLowerCase();
         return normalizedText.includes(normalizedTarget);
       });
     };
@@ -74,14 +75,15 @@ describeIfReady('ScreenVision detector (Blender fixture)', () => {
       return;
     }
 
-    expect(fileEntry.bbox.y).toBeLessThan(220);
-    expect(fileEntry.bbox.x).toBeGreaterThan(100);
-    expect(fileEntry.bbox.x).toBeLessThan(260);
+    // b = bbox [x, y, width, height]
+    expect(fileEntry.b[1]).toBeLessThan(220); // y
+    expect(fileEntry.b[0]).toBeGreaterThan(100); // x
+    expect(fileEntry.b[0]).toBeLessThan(260); // x
 
-    expect(editEntry.bbox.x).toBeGreaterThan(fileEntry.bbox.x);
-    expect(renderEntry.bbox.x).toBeGreaterThan(editEntry.bbox.x);
+    expect(editEntry.b[0]).toBeGreaterThan(fileEntry.b[0]); // x
+    expect(renderEntry.b[0]).toBeGreaterThan(editEntry.b[0]); // x
 
-    const menuYs = [fileEntry.bbox.y, editEntry.bbox.y, renderEntry.bbox.y];
+    const menuYs = [fileEntry.b[1], editEntry.b[1], renderEntry.b[1]]; // y values
     const verticalSpread = Math.max(...menuYs) - Math.min(...menuYs);
     expect(verticalSpread).toBeLessThan(15);
   });

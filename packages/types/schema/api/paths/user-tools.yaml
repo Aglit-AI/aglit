@@ -27,7 +27,7 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Tool'
+                $ref: '#/components/schemas/CustomToolApiModel'
 
   /user/tools/metrics:
     get:
@@ -44,8 +44,9 @@
                 required: [metrics]
                 properties:
                   metrics:
-                    type: object
-                    additionalProperties: true
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ToolMetricsSummary'
 
   /user/tools/{toolId}:
     get:
@@ -86,7 +87,7 @@
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Tool'
+                $ref: '#/components/schemas/CustomToolApiModel'
 
     delete:
       operationId: deleteTool
@@ -125,7 +126,7 @@
                   versions:
                     type: array
                     items:
-                      $ref: '#/components/schemas/ToolVersion'
+                      $ref: '#/components/schemas/CustomToolApiModel'
 
   /user/tools/{toolId}/metadata:
     get:

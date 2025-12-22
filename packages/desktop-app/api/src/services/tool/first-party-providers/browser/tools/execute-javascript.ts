@@ -44,48 +44,73 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
   }
 
   /**
-   * Trigger a live stream frame capture after JavaScript execution.
+   * Capture a live stream frame after JavaScript execution.
    * This ensures the UI shows the updated state after the action.
+   * Awaits the capture to ensure we get a non-black frame via the stream's black frame detection.
    */
-  private triggerLiveStreamFrameCapture(
+  private async captureFrameAfterAction(
     windowId: string,
     agentId: string,
     sessionId?: string
-  ): void {
+  ): Promise<void> {
     if (!sessionId) {
       return;
     }
 
-    // Fire-and-forget frame capture - run in background
-    (async () => {
-      try {
-        // Look up window info to get appId
-        const windowInfo = await getWindowById(windowId);
-        if (!windowInfo?.appId) {
-          console.log(
-            `[ExecuteJavaScript] Skipping frame capture - could not resolve appId for windowId ${windowId}`
-          );
-          return;
-        }
-
-        const desktopService = container.resolve(DesktopService);
-        const streamId = windowId;
-
-        await desktopService.captureAppFrame({
-          agentId,
-          sessionId,
-          streamId,
-          appId: windowInfo.appId,
-          windowId,
-        });
-
+    try {
+      // Look up window info to get appId
+      const windowInfo = await getWindowById(windowId);
+      if (!windowInfo?.appId) {
         console.log(
-          `✅ [ExecuteJavaScript] Live stream frame captured after action (windowId: ${windowId})`
+          `[ExecuteJavaScript] Skipping frame capture - could not resolve appId for windowId ${windowId}`
         );
-      } catch (error) {
-        console.warn(`⚠️ [ExecuteJavaScript] Failed to capture live stream frame:`, error);
+        return;
       }
-    })();
+
+      const desktopService = container.resolve(DesktopService);
+      const streamId = windowId;
+      const appId = windowInfo.appId;
+
+      // Ensure stream is started first - this sets up the keepAlive session
+      // which enables black frame detection via nextFrame()
+      await desktopService.ensureDesktopStreamStarted({
+        agentId,
+        sessionId,
+        streamId,
+        label: windowInfo.appName ?? appId,
+        streamType: 'app',
+        captureTarget: {
+          type: 'app',
+          appId,
+          windowId,
+          appName: windowInfo.appName,
+          windowName: windowInfo.title,
+        },
+      });
+
+      // Capture the frame - this will wait for a non-black frame via the stream
+      const captureResult = await desktopService.captureAppFrame({
+        agentId,
+        sessionId,
+        streamId,
+        appId,
+        windowId,
+        appName: windowInfo.appName,
+        windowName: windowInfo.title,
+      });
+
+      if (captureResult?.hostPath) {
+        console.log(
+          `✅ [ExecuteJavaScript] Live stream frame captured after action (windowId: ${windowId}) at ${captureResult.hostPath}`
+        );
+      } else {
+        console.log(
+          `[ExecuteJavaScript] No post-action frame captured for windowId ${windowId}`
+        );
+      }
+    } catch (error) {
+      console.warn(`⚠️ [ExecuteJavaScript] Failed to capture live stream frame:`, error);
+    }
   }
 
   protected async executeWithBrowser(
@@ -108,8 +133,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     const executionTime = Date.now() - startTime;
 
     if (!jsResult.success) {
-      // Trigger frame capture even on error - the page state may have changed
-      this.triggerLiveStreamFrameCapture(windowId, agentId, sessionId);
+      // Capture frame even on error - the page state may have changed
+      // Await to ensure we get a non-black frame via stream's black frame detection
+      await this.captureFrameAfterAction(windowId, agentId, sessionId);
 
       const result: CallToolResult = {
         content: [
@@ -170,8 +196,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       responseText = `${truncated}\n... [Output truncated due to size.]`;
     }
 
-    // Trigger frame capture after successful JavaScript execution
-    this.triggerLiveStreamFrameCapture(windowId, agentId, sessionId);
+    // Capture frame after successful JavaScript execution
+    // Await to ensure we get a non-black frame via stream's black frame detection
+    await this.captureFrameAfterAction(windowId, agentId, sessionId);
 
     const result: CallToolResult = {
       content: [

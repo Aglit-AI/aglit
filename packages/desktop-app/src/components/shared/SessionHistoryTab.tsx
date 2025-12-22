@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   Clock,
@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 
 import { systemTools } from '../../generated/tool-client';
-import api from '../../hooks/api';
+import api from '../../api/api-client';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
 import { Dialog } from '../Dialog';
@@ -196,7 +196,7 @@ function getDescription(type: SessionType) {
   }
 }
 
-export function SessionHistoryTab({
+export const SessionHistoryTab = memo(function SessionHistoryTab({
   sessionType,
   profileId,
   appIds,
@@ -628,9 +628,6 @@ export function SessionHistoryTab({
                                   src={resolvedThumbnail}
                                   alt="Session preview"
                                   className="h-full w-full object-cover"
-                                  onError={e => {
-                                    (e.target as HTMLImageElement).style.display = 'none';
-                                  }}
                                 />
                                 {session.status === 'active' && (
                                   <div className="absolute bottom-1 right-1 flex items-center gap-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-medium text-white">
@@ -827,4 +824,4 @@ export function SessionHistoryTab({
       </Dialog>
     </div>
   );
-}
+});

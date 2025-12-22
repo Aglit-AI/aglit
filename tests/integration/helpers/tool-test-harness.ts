@@ -4,7 +4,7 @@
  * Usage:
  *   import { TestHarness } from '../helpers/tool-test-harness';
  *
- *   const harness = new TestHarness({ port: 49117 });
+ *   const harness = new TestHarness();
  *   await harness.ensureServerAvailable();
  *   const agent = await harness.createTestAgent({
  *     name: 'My Test Agent',
@@ -33,6 +33,8 @@ export interface TestAgentConfig {
   systemPrompt?: string;
   hidden?: boolean;
   memoryEnabled?: boolean;
+  categories?: string[];
+  securityConfig?: Record<string, any>;
 }
 
 export interface TestAgent {
@@ -65,7 +67,7 @@ export class TestHarness {
   private createdCustomTools: Array<{ toolId: string; version?: number }> = [];
 
   constructor(options: { port?: number | string } = {}) {
-    const port = options.port || process.env.SERVER_PORT || '49117';
+    const port = options.port || process.env.SERVER_PORT || process.env.PORT || '49217';
     this.serverUrl = `http://localhost:${port}`;
   }
 
@@ -116,11 +118,13 @@ export class TestHarness {
       shortDescription: config.shortDescription || `Test agent: ${config.name}`,
       provider: config.provider,
       model: config.model,
+      categories: config.categories,
       toolIds: config.toolIds,
       toolIdToAgentSpecificToolContext,
       systemPrompt: config.systemPrompt || 'You are a test agent. Keep responses concise.',
       hidden: config.hidden ?? true,
       memoryEnabled: config.memoryEnabled,
+      securityConfig: config.securityConfig,
     };
 
     const createResponse = await fetch(`${this.serverUrl}/agents`, {
@@ -191,15 +195,44 @@ export class TestHarness {
   /**
    * Fetch chat payload via GET /chats/:chatId.
    */
-  async getChat(chatId: string): Promise<GetChatResponse> {
-    const response = await fetch(`${this.serverUrl}/chats/${encodeURIComponent(chatId)}`, {
-      method: 'GET',
-    });
+  async getChat(chatId: string, options?: { agentId?: string }): Promise<GetChatResponse> {
+    const url = new URL(`${this.serverUrl}/chats/${encodeURIComponent(chatId)}`);
+    if (options?.agentId) {
+      url.searchParams.set('agentId', options.agentId);
+    }
+    const response = await fetch(url.toString(), { method: 'GET' });
     if (!response.ok) {
       const text = await response.text();
       throw new Error(`Failed to get chat: HTTP ${response.status}: ${text}`);
     }
     return (await response.json()) as GetChatResponse;
+  }
+
+  async deleteBrowserSessionResources(sessionId: string): Promise<any> {
+    return await this.deleteSessionResources(
+      `/browser-profiles/sessions/${encodeURIComponent(sessionId)}/resources`
+    );
+  }
+
+  async deleteDesktopSessionResources(sessionId: string): Promise<any> {
+    return await this.deleteSessionResources(
+      `/desktop-app-profiles/sessions/${encodeURIComponent(sessionId)}/resources`
+    );
+  }
+
+  async deleteTerminalSessionResources(sessionId: string): Promise<any> {
+    return await this.deleteSessionResources(
+      `/terminal-profiles/sessions/${encodeURIComponent(sessionId)}/resources`
+    );
+  }
+
+  private async deleteSessionResources(pathname: string): Promise<any> {
+    const response = await fetch(`${this.serverUrl}${pathname}`, { method: 'DELETE' });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Failed to delete session resources: HTTP ${response.status}: ${text}`);
+    }
+    return await response.json();
   }
 
   /**

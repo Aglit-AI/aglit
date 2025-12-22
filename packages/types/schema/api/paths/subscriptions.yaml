@@ -1,0 +1,65 @@
+  # --------------------------------------------------------------------------
+  # SUBSCRIPTIONS
+  # --------------------------------------------------------------------------
+  /subscriptions/status:
+    get:
+      operationId: getSubscriptionStatus
+      summary: Get current subscription status
+      tags: [Subscriptions]
+      responses:
+        '200':
+          description: Subscription status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionStatusResponse'
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /subscriptions/receipts:
+    get:
+      operationId: getSubscriptionReceipts
+      summary: Get payment receipts
+      tags: [Subscriptions]
+      responses:
+        '200':
+          description: Payment receipts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionReceiptsResponse'
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /subscriptions/checkout:
+    post:
+      operationId: createSubscriptionCheckout
+      summary: Create a checkout session
+      tags: [Subscriptions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionCheckoutRequest'
+      responses:
+        '200':
+          description: Checkout URL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionCheckoutResponse'
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'

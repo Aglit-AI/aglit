@@ -1,14 +1,7 @@
-import {
-  CreateTaskRequest,
-  Task,
-  TaskRun,
-  TaskRunDetail,
-  TaskRunListResponse,
-  UpdateTaskRequest,
-} from '@aglit-ai/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import api from './api';
+import { typedApi } from '../api/typed-api';
+import type { components, ResponseBody } from '@aglit-ai/types/generated/api-types';
 
 const taskKeys = {
   all: ['tasks'] as const,
@@ -18,30 +11,55 @@ const taskKeys = {
   runDetail: (taskId: string, runId: string) => [...taskKeys.runs(taskId), runId] as const,
 };
 
-async function callApi<T = any>(path: string, options?: RequestInit): Promise<T> {
-  const method = (options?.method || 'GET').toUpperCase();
-  const rawBody = options?.body;
-
-  let body: unknown = undefined;
-  if (typeof rawBody === 'string') {
-    body = rawBody ? JSON.parse(rawBody) : undefined;
-  } else if (rawBody !== undefined) {
-    body = rawBody;
-  }
-
-  if (body instanceof FormData) {
-    throw new Error('callApi does not support FormData bodies');
-  }
-
-  return api.call<T>({ method, path, body });
+function normalizeCreateTaskPayload(payload: Partial<CreateTaskRequest>): CreateTaskRequest {
+  return {
+    name: payload.name ?? 'Untitled Task',
+    ...(payload.description !== undefined ? { description: payload.description } : {}),
+    ...(payload.categories !== undefined ? { categories: payload.categories } : {}),
+    ...(payload.status !== undefined ? { status: payload.status } : {}),
+    ...(payload.trigger !== undefined ? { trigger: payload.trigger } : {}),
+    ...(payload.sequence !== undefined ? { sequence: payload.sequence } : {}),
+  } as CreateTaskRequest;
 }
+
+type ApiTask = components['schemas']['Task'];
+type ApiTaskRun = components['schemas']['TaskRun'];
+type ApiTaskRunDetail = components['schemas']['TaskRunDetail'];
+type ApiCreateTaskRequest = components['schemas']['CreateTaskRequest'];
+type ApiUpdateTaskRequest = components['schemas']['UpdateTaskRequest'];
+type ApiTaskTrigger = components['schemas']['TaskTrigger'];
+type ApiTaskSequenceGraph = components['schemas']['TaskSequenceGraph'];
+
+export type Task = ApiTask;
+export type TaskRun = ApiTaskRun;
+export type TaskRunDetail = ApiTaskRunDetail;
+export type TaskStatus = ApiTask['status'];
+export type TaskTrigger = ApiTaskTrigger;
+export type TaskSequenceGraph = ApiTaskSequenceGraph;
+export type TaskRunListResponse = ResponseBody<'/tasks/{taskId}/runs', 'get'>;
+export type CancelTaskResponse = ResponseBody<'/tasks/{taskId}/cancel', 'post'>;
+export type CreateTaskRequest = ApiCreateTaskRequest;
+export type UpdateTaskRequest = ApiUpdateTaskRequest;
+
+const normalizeTask = (task: ApiTask): Task => task;
+
+const normalizeTaskRun = (run: ApiTaskRun): TaskRun => ({
+  ...run,
+  startedAt: run.startedAt,
+  finishedAt: (run as any).finishedAt ?? (run as any).completedAt ?? undefined,
+});
+
+const normalizeTaskRunDetail = (run: ApiTaskRunDetail): TaskRunDetail => ({
+  ...(normalizeTaskRun(run) as TaskRunDetail),
+  logs: (run as any).logs ?? [],
+});
 
 export function useTasks() {
   return useQuery({
     queryKey: taskKeys.list(),
     queryFn: async (): Promise<Task[]> => {
-      const response = await callApi<{ tasks: Task[] }>('/tasks');
-      return response.tasks;
+      const response = await typedApi.get('/tasks');
+      return response.tasks.map(normalizeTask);
     },
     staleTime: 60 * 1000,
   });
@@ -52,11 +70,11 @@ export function useCreateTask() {
 
   return useMutation({
     mutationFn: async (payload: Partial<CreateTaskRequest>): Promise<Task> => {
-      const response = await callApi<{ task: Task }>('/tasks', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      return response.task;
+      const response = await typedApi.post(
+        '/tasks',
+        normalizeCreateTaskPayload(payload) as unknown as ApiCreateTaskRequest
+      );
+      return normalizeTask(response.task);
     },
     onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
@@ -76,11 +94,12 @@ export function useUpdateTask() {
       taskId: string;
       updates: UpdateTaskRequest;
     }): Promise<Task> => {
-      const response = await callApi<{ task: Task }>(`/tasks/${taskId}`, {
-        method: 'PUT',
-        body: JSON.stringify(updates),
-      });
-      return response.task;
+      const response = await typedApi.put(
+        '/tasks/{taskId}',
+        updates as unknown as ApiUpdateTaskRequest,
+        { params: { taskId } }
+      );
+      return normalizeTask(response.task);
     },
     onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
@@ -94,11 +113,27 @@ export function useDeleteTask() {
 
   return useMutation({
     mutationFn: async (taskId: string): Promise<void> => {
-      await callApi(`/tasks/${taskId}`, { method: 'DELETE' });
+      await typedApi.delete('/tasks/{taskId}', { params: { taskId } });
     },
     onSuccess: (_data, taskId) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
       queryClient.removeQueries({ queryKey: taskKeys.detail(taskId) });
+      queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
+    },
+  });
+}
+
+export function useCancelTask() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (taskId: string): Promise<CancelTaskResponse> => {
+      const response = await typedApi.post('/tasks/{taskId}/cancel', undefined as never, {
+        params: { taskId },
+      });
+      return response;
+    },
+    onSuccess: (_response, taskId) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
     },
   });
@@ -109,9 +144,14 @@ export function useTaskRuns(taskId: string | null) {
     queryKey: taskId ? taskKeys.runs(taskId) : ['tasks', 'runs', 'disabled'],
     queryFn: async (): Promise<TaskRunListResponse> => {
       if (!taskId) {
-        return { taskId: '' as any, runs: [] };
+        return { success: true, taskId: '', runs: [] };
       }
-      return await callApi<TaskRunListResponse>(`/tasks/${taskId}/runs`);
+      const response = await typedApi.get('/tasks/{taskId}/runs', { params: { taskId } });
+      return {
+        success: response.success,
+        taskId: response.taskId,
+        runs: response.runs.map(normalizeTaskRun),
+      };
     },
     enabled: !!taskId,
     staleTime: 30 * 1000,
@@ -129,11 +169,12 @@ export function useRecordTaskRun() {
       taskId: string;
       run: Partial<TaskRunDetail> & { status: TaskRun['status'] };
     }): Promise<TaskRunDetail> => {
-      const response = await callApi<{ run: TaskRunDetail }>(`/tasks/${taskId}/runs`, {
-        method: 'POST',
-        body: JSON.stringify(run),
-      });
-      return response.run;
+      const response = await typedApi.post(
+        '/tasks/{taskId}/runs',
+        run as components['schemas']['RecordTaskRunRequest'],
+        { params: { taskId } }
+      );
+      return normalizeTaskRunDetail(response.run);
     },
     onSuccess: (_run, variables) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(variables.taskId) });

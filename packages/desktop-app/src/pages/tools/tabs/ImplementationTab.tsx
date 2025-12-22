@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { FolderOpen, RefreshCw } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../components/DetailSectionCard';
-import api from '../../../hooks/api';
+import api from '../../../api/api-client';
 import type { ToolFormState, ToolListItem } from '../types';
 
 interface ImplementationTabProps {

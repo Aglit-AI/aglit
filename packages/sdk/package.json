@@ -23,7 +23,7 @@
     "generate:clients": "node scripts/generate-openapi-client.js",
     "generate:all": "node scripts/generate-all-clients.js",
     "generate:languages": "node scripts/generate-clients.js",
-    "test:examples": "SERVER_PORT=49118 node examples/run-all.js",
+    "test:examples": "SERVER_PORT=49217 node examples/run-all.js",
     "deploy": "node scripts/deploy.js",
     "publish:go": "node scripts/publish-go.js"
   },
@@ -32,6 +32,7 @@
   },
   "devDependencies": {
     "@openapitools/openapi-generator-cli": "^2.25.2",
+    "openai": "^4.104.0",
     "prettier": "^3.6.2",
     "typescript": "^5.5.4"
   },

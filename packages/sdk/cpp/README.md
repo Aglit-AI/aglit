@@ -25,7 +25,7 @@ cmake --build ./generated/desktop/build
 
 int main() {
     auto cfg = std::make_shared<ApiClient>();
-    cfg->getConfiguration()->setBasePath("http://127.0.0.1:49117");
+    cfg->getConfiguration()->setBasePath("http://127.0.0.1:49217");
     auto api = std::make_shared<ChatsApi>(cfg);
 
     auto body = std::make_shared<CreateChatRequest>();

@@ -8,14 +8,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   AgentAsset,
-  AgentConfig,
   AgentExamplePhrase,
   AgentSecurityConfig,
   AgentToolContext,
   BUILDER_SHORTCUT_COPY,
   Provider,
   SessionConversation,
-  ToolName,
   filterExamplePhrasesByTags,
   normalizeExamplePhrase,
   normalizeExamplePhraseList,
@@ -54,7 +52,7 @@ import {
 } from '../../components/layouts';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
 import { systemTools } from '../../generated/tool-client';
-import api from '../../hooks/api';
+import type { ApiAgent, ApiUpdateAgentRequest } from '../../types/api';
 import {
   agentKeys,
   deleteAgentMemories as deleteAgentMemoriesApi,
@@ -72,6 +70,7 @@ import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { Task, useTasks } from '../../hooks/useTasks';
 import { useAllTools } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import type { Agent } from '../../stores/agentStore';
@@ -103,8 +102,11 @@ type AgentCategoryTab =
 
 const ROOT_AGENT_ID = 'root-agent';
 
-const normalizeToolNames = (toolIds?: readonly string[]): ToolName[] =>
-  (toolIds ?? []).map(id => id as ToolName);
+const normalizeToolNames = (toolIds?: readonly string[]): string[] =>
+  (toolIds ?? []).filter(id => typeof id === 'string' && id.trim().length > 0);
+
+type ApiAgentExamplePhrase = NonNullable<ApiUpdateAgentRequest['examplePhrases']>[number];
+type ApiAgentAsset = NonNullable<ApiUpdateAgentRequest['assets']>[number];
 
 const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'Help me analyze this data', tags: ['create'] },
@@ -119,10 +121,23 @@ const toExamplePhrase = (input?: string | AgentExamplePhrase | null): AgentExamp
   normalizeExamplePhrase(input);
 
 const sanitizeExamplePhrases = (
-  phrases: Array<string | AgentExamplePhrase>
-): AgentExamplePhrase[] => normalizeExamplePhraseList(phrases);
+  phrases: Array<string | AgentExamplePhrase | ApiAgentExamplePhrase>
+): AgentExamplePhrase[] => normalizeExamplePhraseList(phrases as Array<string | AgentExamplePhrase>);
 
-const sanitizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAsset[] => {
+const getTaskAgentIds = (task: Task): string[] => {
+  if (!task?.sequence?.nodes) {
+    return [];
+  }
+  const agentIds = task.sequence.nodes
+    .filter(node => node.type === 'ask-llm')
+    .map(node => (node as { config?: { agentId?: string } })?.config?.agentId)
+    .filter((agentId): agentId is string => typeof agentId === 'string' && agentId.length > 0);
+  return Array.from(new Set(agentIds));
+};
+
+const sanitizeAgentAssets = (
+  assets: Array<AgentAsset | ApiAgentAsset> | undefined | null
+): AgentAsset[] => {
   if (!Array.isArray(assets)) {
     return [];
   }
@@ -454,7 +469,7 @@ const EvaluationTabContent = ({
 const DEFAULT_TOOL_TIMEOUT_SECONDS: number | null = null;
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
 
-const shouldHideAgent = (_agent: Agent | AgentConfig | undefined | null): boolean => {
+const shouldHideAgent = (_agent: Agent | ApiAgent | undefined | null): boolean => {
   // No filtering - show all agents
   return false;
 };
@@ -555,6 +570,7 @@ export function AgentsPage() {
     error: agentsError,
     refetch: refetchAgents,
   } = useAgents();
+  const { data: tasks = [] } = useTasks();
   const createAgentMutation = useCreateAgent();
   const deleteAgentMutation = useDeleteAgent();
   const updateAgentMutation = useUpdateAgent();
@@ -575,10 +591,19 @@ export function AgentsPage() {
     );
   }, [createAgentMutation, setCurrentAgent, upsertAgentFromConfig]);
 
-  const filteredBackendAgents: AgentConfig[] = useMemo(
+  const filteredBackendAgents: ApiAgent[] = useMemo(
     () => (backendAgents || []).filter(agent => !shouldHideAgent(agent)),
     [backendAgents]
   );
+  const current: ApiAgent | null =
+    filteredBackendAgents.find(agent => agent.id === currentAgentId) ?? null;
+
+  const tasksUsingCurrentAgent = useMemo(() => {
+    if (!current) {
+      return [];
+    }
+    return tasks.filter(task => getTaskAgentIds(task).includes(current.id));
+  }, [current, tasks]);
 
   // Evaluation data state
 
@@ -602,7 +627,9 @@ export function AgentsPage() {
 
     const agentsToCount = filteredBackendAgents;
     agentsToCount.forEach(agent => {
-      const category = agent.categories?.[0] || 'Uncategorized';
+      const category = Array.isArray(agent.categories)
+        ? agent.categories[0] || 'Uncategorized'
+        : 'Uncategorized';
       counts[category] = (counts[category] || 0) + 1;
     });
 
@@ -637,9 +664,9 @@ export function AgentsPage() {
   const transformedAgents = useMemo((): AgentListItem[] => {
     const start = performance.now();
     const mapped = filteredBackendAgents.map(agent => {
-      const { tags: _unusedTags, toolIds, ...rest } = agent;
+      const toolIds = normalizeToolNames(agent.toolIds);
       const categoryTags: Array<{ id: string; name: string; color?: string }> = (
-        agent.categories || []
+        Array.isArray(agent.categories) ? agent.categories : []
       )
         .filter(category => category !== 'Default') // Don't show Default as a badge
         .map(category => ({
@@ -657,11 +684,13 @@ export function AgentsPage() {
       }
 
       return {
-        ...rest,
-        toolIds: normalizeToolNames(toolIds),
+        ...agent,
+        id: agent.id,
+        name: agent.name ?? agent.id,
+        toolIds,
         description: agent.shortDescription || agent.systemPrompt || 'No description available',
         createdAt: agent.createdAt || new Date().toISOString(),
-        isActive: (agent.remoteMcpEnabled || agent.remotePublicChatEnabled) ?? false,
+        isActive: Boolean(agent.remoteMcpEnabled || agent.remotePublicChatEnabled),
         tags: categoryTags,
         icon:
           agent.id === ROOT_AGENT_ID ? (
@@ -669,7 +698,7 @@ export function AgentsPage() {
           ) : (
             <Bot size={16} className="text-slate-400" />
           ),
-      } as AgentListItem;
+      };
     });
     if (import.meta.env.DEV) {
       const duration = performance.now() - start;
@@ -701,7 +730,9 @@ export function AgentsPage() {
       activeCategory === 'all'
         ? agentsToFilter
         : agentsToFilter.filter(agent => {
-            const agentCategory = agent.categories?.[0] || 'Uncategorized';
+            const agentCategory = Array.isArray(agent.categories)
+              ? agent.categories[0] || 'Uncategorized'
+              : 'Uncategorized';
             return agentCategory === activeCategory;
           });
 
@@ -716,7 +747,12 @@ export function AgentsPage() {
         if (agent.systemPrompt?.toLowerCase().includes(query)) return true;
 
         // Search in categories
-        if (agent.categories?.some(category => category.toLowerCase().includes(query))) return true;
+        if (
+          Array.isArray(agent.categories) &&
+          agent.categories.some(category => category.toLowerCase().includes(query))
+        ) {
+          return true;
+        }
 
         return false;
       });
@@ -737,7 +773,9 @@ export function AgentsPage() {
     const groups: Record<string, AgentListItem[]> = {};
 
     filteredAgents.forEach(agent => {
-      const category = agent.categories?.[0] || 'Uncategorized';
+      const category = Array.isArray(agent.categories)
+        ? agent.categories[0] || 'Uncategorized'
+        : 'Uncategorized';
       if (!groups[category]) {
         groups[category] = [];
       }
@@ -790,8 +828,6 @@ export function AgentsPage() {
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);
-  const current: AgentConfig | null =
-    filteredBackendAgents.find(agent => agent.id === currentAgentId) ?? null;
 
   // Clear selection if the selected agent no longer exists
   useEffect(() => {
@@ -825,7 +861,8 @@ export function AgentsPage() {
     setEnhanceExampleTagFilter(session.examplePhraseTagFilter ?? null);
     return session.defaultInitialMessage ?? '';
   }, [agentSessionContext]);
-  const isSystemAgent = current?.categories?.includes('System') ?? false;
+  const isSystemAgent =
+    current && Array.isArray(current.categories) ? current.categories.includes('System') : false;
   const currentAgentStatus = useAgentStatusStore(state =>
     currentAgentId ? state.getAgentStatus(currentAgentId) : null
   );
@@ -967,7 +1004,7 @@ export function AgentsPage() {
   const {
     data: agentConfig,
     isLoading: agentLoading,
-    refetch: refetchAgentConfig,
+    refetch: refetchApiAgent,
   } = useGetAgent(currentAgentId || '');
 
   const [securitySaveStatus, setSecuritySaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -1381,7 +1418,7 @@ export function AgentsPage() {
 
     const data = result.data as {
       success: boolean;
-      agents: AgentConfig[];
+      agents: ApiAgent[];
       profiles?: {
         browserProfiles: Record<string, any>;
         terminalProfiles: Record<string, any>;
@@ -1403,7 +1440,7 @@ export function AgentsPage() {
   }, []);
 
   // Import handler - actually imports the agent
-  const handleImportAgent = useCallback(async (url: string): Promise<AgentConfig[]> => {
+  const handleImportAgent = useCallback(async (url: string): Promise<ApiAgent[]> => {
     const result = await executeTool({
       toolName: 'p1_system_agent',
       args: { action: 'import', importUrl: url },
@@ -1415,8 +1452,8 @@ export function AgentsPage() {
       throw new Error(result.error || 'Failed to import agent');
     }
 
-    // Type assertion: the tool returns full AgentConfig objects but schema only defines minimal fields
-    const data = result.data as unknown as { success: boolean; agents: AgentConfig[] };
+    // Type assertion: the tool returns full ApiAgent objects but schema only defines minimal fields
+    const data = result.data as unknown as { success: boolean; agents: ApiAgent[] };
     if (!data.agents) {
       throw new Error('Failed to import agent');
     }
@@ -1425,12 +1462,12 @@ export function AgentsPage() {
 
   // Callback when import succeeds
   const handleImportSuccess = useCallback(
-    async (importedAgents: AgentConfig[]) => {
+    async (importedAgents: ApiAgent[]) => {
       if (importedAgents.length > 0) {
         importedAgents.forEach(agent => {
           upsertAgentFromConfig(agent);
         });
-        queryClient.setQueryData<AgentConfig[] | undefined>(agentKeys.lists(), oldList => {
+        queryClient.setQueryData<ApiAgent[] | undefined>(agentKeys.lists(), oldList => {
           const existing = oldList ? [...oldList] : [];
           const byId = new Map(existing.map(agent => [agent.id, agent]));
           importedAgents.forEach(agent => {
@@ -1821,14 +1858,15 @@ export function AgentsPage() {
       const visionProviderSelection: Provider | 'system' = visionProviderNormalized ?? 'system';
 
       setDetailsFormData({
-        name: source.name || '',
-        systemPrompt: source.systemPrompt || '',
-        shortDescription: source.shortDescription || '',
-        picture: source.picture || '',
-        categories: source.categories || [],
-        startDirectory: source.startDirectory || '',
+        name: typeof source.name === 'string' ? source.name : '',
+        systemPrompt: typeof source.systemPrompt === 'string' ? source.systemPrompt : '',
+        shortDescription:
+          typeof source.shortDescription === 'string' ? source.shortDescription : '',
+        picture: typeof source.picture === 'string' ? source.picture : '',
+        categories: Array.isArray(source.categories) ? source.categories : [],
+        startDirectory: typeof source.startDirectory === 'string' ? source.startDirectory : '',
         examplePhrases: resolvedExamplePhrases,
-        assets: sanitizeAgentAssets(source.assets),
+        assets: sanitizeAgentAssets(source.assets as AgentAsset[] | undefined),
         chatProvider: chatProviderSelection,
         chatModel:
           typeof source.providerSettings?.chatModel === 'string'
@@ -1884,7 +1922,9 @@ export function AgentsPage() {
     if (!agentConfig?.toolIdToAgentSpecificToolContext) return allTools;
 
     return allTools.map(tool => {
-      const toolContext = agentConfig.toolIdToAgentSpecificToolContext?.[tool.id as ToolName];
+      const toolContext = agentConfig.toolIdToAgentSpecificToolContext?.[
+        tool.id
+      ] as AgentToolContext | undefined;
       if (toolContext?.toolMetadata) {
         // Merge the enhanced schema data from agent's tool metadata
         return {
@@ -1950,7 +1990,9 @@ export function AgentsPage() {
       return;
     }
 
-    const contexts = agentConfig.toolIdToAgentSpecificToolContext || {};
+    const contexts = (agentConfig.toolIdToAgentSpecificToolContext || {}) as Partial<
+      Record<string, AgentToolContext>
+    >;
     const toolIds = agentConfig.toolIds || [];
 
     const hasAnyApprovalOverride = toolIds.some(
@@ -2175,7 +2217,11 @@ export function AgentsPage() {
     setEvaluationToolsEnabled(evaluationEnabled);
 
     // Set agent-specific tool context from consolidated field
-    settoolIdToAgentSpecificToolContext(agentConfig.toolIdToAgentSpecificToolContext || {});
+    settoolIdToAgentSpecificToolContext(
+      (agentConfig.toolIdToAgentSpecificToolContext || {}) as Partial<
+        Record<string, AgentToolContext>
+      >
+    );
 
     // Set memory enabled state
     setMemoryEnabled(agentConfig.memoryEnabled !== false);
@@ -2305,17 +2351,17 @@ export function AgentsPage() {
   const handleSave = useCallback(async () => {
     if (!current) return;
     setSaveStatus('saving');
-    const selectedToolIds = enhancedTools.filter(t => selected[t.id]).map(t => t.id as ToolName);
+    const selectedToolIds = enhancedTools.filter(t => selected[t.id]).map(t => t.id);
 
-    const namesSet = new Set<ToolName>(selectedToolIds);
+    const namesSet = new Set<string>(selectedToolIds);
 
     if (evaluationToolsEnabled) {
       EVALUATION_TOOL_IDS.forEach(toolId => {
-        namesSet.add(toolId as ToolName);
+        namesSet.add(toolId);
       });
     } else {
       EVALUATION_TOOL_IDS.forEach(toolId => {
-        namesSet.delete(toolId as ToolName);
+        namesSet.delete(toolId);
       });
     }
 
@@ -2330,7 +2376,7 @@ export function AgentsPage() {
         }
       });
 
-      const contextToPersist: Partial<Record<ToolName, AgentToolContext>> = {};
+      const contextToPersist: Partial<Record<string, AgentToolContext>> = {};
 
       selectedToolIds.forEach(toolId => {
         const context = toolIdToAgentSpecificToolContext[toolId];
@@ -2341,7 +2387,7 @@ export function AgentsPage() {
         }
       });
 
-      const updatedAgent = await updateAgentTools(current.id, names, contextToPersist, {
+      const updatedAgent = await updateAgentTools(current.id, names, contextToPersist as Record<string, AgentToolContext>, {
         toolTimeoutSeconds,
         memoryEnabled,
       });
@@ -2359,7 +2405,7 @@ export function AgentsPage() {
       setMemoryEnabled(updatedAgent.memoryEnabled !== false);
       setToolTimeoutSeconds(refreshedTimeout);
       upsertAgentFromConfig(updatedAgent);
-      await refetchAgentConfig();
+      await refetchApiAgent();
       setSaveStatus('saved');
       toast.success('Agent saved successfully');
       setTimeout(() => setSaveStatus('idle'), 1500);
@@ -2376,7 +2422,7 @@ export function AgentsPage() {
     setAgentToolContext,
     updateAgentTools,
     settoolIdToAgentSpecificToolContext,
-    refetchAgentConfig,
+    refetchApiAgent,
     evaluationToolsEnabled,
     setEvaluationToolsEnabled,
     memoryEnabled,
@@ -2386,13 +2432,16 @@ export function AgentsPage() {
     if (!current || !agentConfig) return;
 
     const sel: Record<string, boolean> = {};
-    agentConfig.toolIds.forEach(toolName => (sel[toolName] = true));
+    const toolIds = agentConfig.toolIds ?? [];
+    toolIds.forEach(toolName => (sel[toolName] = true));
     setSelected(sel);
 
-    settoolIdToAgentSpecificToolContext(agentConfig.toolIdToAgentSpecificToolContext || {});
-    const evaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
-      agentConfig.toolIds.includes(toolId)
+    settoolIdToAgentSpecificToolContext(
+      (agentConfig.toolIdToAgentSpecificToolContext || {}) as Partial<
+        Record<string, AgentToolContext>
+      >
     );
+    const evaluationEnabled = EVALUATION_TOOL_IDS.every(toolId => toolIds.includes(toolId));
     setEvaluationToolsEnabled(evaluationEnabled);
     const timeoutFromConfig =
       agentConfig.toolTimeoutSeconds === undefined
@@ -2412,6 +2461,16 @@ export function AgentsPage() {
 
   const handleDelete = async () => {
     if (!current) return;
+    if (tasksUsingCurrentAgent.length > 0) {
+      const taskNames = tasksUsingCurrentAgent.map(task => task.name || task.id);
+      const preview = taskNames.slice(0, 5).join(', ');
+      const suffix = taskNames.length > 5 ? ` and ${taskNames.length - 5} more` : '';
+      alert(
+        `"${current.name || current.id}" is referenced by ${taskNames.length} task(s): ${preview}${suffix}. ` +
+          'Delete or update those tasks before deleting the agent.'
+      );
+      return;
+    }
     if (confirm('Are you sure you want to delete this agent? This action cannot be undone.')) {
       try {
         await deleteAgentMutation.mutateAsync(current.id);
@@ -2514,21 +2573,21 @@ export function AgentsPage() {
       const trimmedVisionModel = detailsFormData.visionModel.trim();
       const sanitizedExamplePhrases = sanitizeExamplePhrases(detailsFormData.examplePhrases);
       const sanitizedAssets = sanitizeAgentAssets(detailsFormData.assets);
-      const updates = {
+      const updates: ApiUpdateAgentRequest = {
         name: detailsFormData.name.trim() || current.name,
         systemPrompt: detailsFormData.systemPrompt,
         shortDescription: detailsFormData.shortDescription,
         picture: detailsFormData.picture,
         categories: detailsFormData.categories,
         startDirectory: trimmedStartDirectory || undefined,
-        examplePhrases: sanitizedExamplePhrases,
-        assets: sanitizedAssets,
+        examplePhrases: sanitizedExamplePhrases as ApiUpdateAgentRequest['examplePhrases'],
+        assets: sanitizedAssets as ApiUpdateAgentRequest['assets'],
         providerSettings: {
           chatProvider: chatProviderSelection,
           chatModel: trimmedChatModel || undefined,
           visionProvider: visionProviderSelection,
           visionModel: trimmedVisionModel || undefined,
-        },
+        } as ApiUpdateAgentRequest['providerSettings'],
       };
 
       const updatedAgent = await updateAgentMutation.mutateAsync({
@@ -2543,7 +2602,7 @@ export function AgentsPage() {
         current.id,
         updatedAgent.shortDescription || updates.shortDescription || ''
       );
-      setAgentPicture(current.id, updatedAgent.picture || updates.picture);
+      setAgentPicture(current.id, updatedAgent.picture || updates.picture || '');
       setAgentCategories(current.id, updatedAgent.categories || updates.categories || []);
       const persistedExamplePhrases = sanitizeExamplePhrases(
         updatedAgent.examplePhrases || updates.examplePhrases || []
@@ -2587,7 +2646,7 @@ export function AgentsPage() {
       });
 
       // Refresh cached agent data to keep derived state in sync
-      await refetchAgentConfig();
+      await refetchApiAgent();
 
       setDetailsSaveStatus('saved');
       setTimeout(() => setDetailsSaveStatus('idle'), 1500);
@@ -2607,7 +2666,7 @@ export function AgentsPage() {
     setAgentStartDirectory,
     setAgentAssets,
     updateAgentMutation,
-    refetchAgentConfig,
+    refetchApiAgent,
   ]);
 
   const handleDetailsRevert = useCallback(() => {
@@ -2665,7 +2724,7 @@ export function AgentsPage() {
       setSecurityConfigDraft(persistedConfig ? { ...persistedConfig } : null);
       setAgentSecurityConfig(current.id, persistedConfig ?? ({} as AgentSecurityConfig));
 
-      await refetchAgentConfig();
+      await refetchApiAgent();
 
       setSecuritySaveStatus('saved');
       setTimeout(() => setSecuritySaveStatus('idle'), 1500);
@@ -2675,7 +2734,7 @@ export function AgentsPage() {
     }
   }, [
     current,
-    refetchAgentConfig,
+    refetchApiAgent,
     securityConfigDraft,
     setAgentSecurityConfig,
     setSecurityConfigDraft,
@@ -2789,33 +2848,27 @@ export function AgentsPage() {
       containerProfileId?: string
     ) => {
       try {
-        const agentId = current?.id || 'default';
+        const agentId = current?.id || 'root-agent';
         const toolIdentifier = (tool.id || tool.name || '').trim();
         if (!toolIdentifier) {
           throw new Error('Tool identifier is missing.');
         }
 
-        const body: any = {
-          params: {
-            name: toolIdentifier,
-            arguments: parameters,
-          },
-        };
-
-        // Add profile information if provided
-        if (browserProfileId || containerProfileId) {
-          body.profiles = {};
-          if (browserProfileId) body.profiles.browser = browserProfileId;
-          if (containerProfileId) body.profiles.terminal = containerProfileId;
-        }
-
-        const result = await api.call({
-          method: 'POST',
-          path: `/agents/${agentId}/tools/execute`,
-          body,
+        const result = await executeTool({
+          toolName: toolIdentifier as any,
+          args: parameters,
+          agentId,
+          profiles:
+            browserProfileId || containerProfileId
+              ? {
+                  ...(browserProfileId ? { browser: browserProfileId } : {}),
+                  ...(containerProfileId ? { terminal: containerProfileId } : {}),
+                }
+              : undefined,
+          reason: 'UI: Tool test',
         });
 
-        return result;
+        return result.raw ?? result.data ?? result;
       } catch (error) {
         console.error('Tool execution failed:', error);
         throw error;
@@ -2825,17 +2878,17 @@ export function AgentsPage() {
   );
 
   // Actions for detail panel
-  const rootAgentConfig = useMemo(
+  const rootApiAgent = useMemo(
     () => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null,
     [agents]
   );
 
   const builderUpdateExamplePhrases = useMemo<AgentExamplePhrase[]>(() => {
-    if (!rootAgentConfig) {
+    if (!rootApiAgent) {
       return [];
     }
 
-    const normalized = normalizeExamplePhraseList(rootAgentConfig.examplePhrases || []);
+    const normalized = normalizeExamplePhraseList(rootApiAgent.examplePhrases || []);
     const builderContext = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
     const baseFilter = builderContext.examplePhraseTagFilter ?? 'agent_builder';
     const contextExamples = filterExamplePhrasesByTags(normalized, baseFilter);
@@ -2856,7 +2909,7 @@ export function AgentsPage() {
         ? { phrase: example.phrase, tags: [...example.tags] }
         : { phrase: example.phrase }
     );
-  }, [rootAgentConfig]);
+  }, [rootApiAgent]);
 
   const actions: ActionConfig[] = useMemo(() => {
     if (!current) return [];
@@ -3261,13 +3314,13 @@ export function AgentsPage() {
                       success?: boolean;
                       operation?: string;
                       agentId?: string;
-                      config?: AgentConfig;
+                      config?: ApiAgent;
                     } | null;
 
                     if (toolResult?.config && toolResult?.agentId) {
                       // Update store and react-query cache
                       upsertAgentFromConfig(toolResult.config);
-                      queryClient.setQueryData<AgentConfig[] | undefined>(
+                      queryClient.setQueryData<ApiAgent[] | undefined>(
                         agentKeys.lists(),
                         oldList => {
                           const existing = oldList ? [...oldList] : [];

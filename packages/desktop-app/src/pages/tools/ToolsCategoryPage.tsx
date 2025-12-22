@@ -8,6 +8,7 @@ import type {
   SessionConversation,
   Provider as SessionProvider,
 } from '@aglit-ai/types';
+import type { components } from '@aglit-ai/types/generated/api-types';
 import { BUILDER_SHORTCUT_COPY, normalizeExamplePhrase } from '@aglit-ai/types';
 import {
   BarChart3,
@@ -40,7 +41,10 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
-import api from '../../hooks/api';
+import { typedApi } from '../../api/typed-api';
+import api from '../../api/api-client';
+import { useAgents } from '../../hooks/useAgents';
+import { executeTool } from '../../hooks/useToolsAPI';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { usePageStore } from '../../stores/pageStore';
@@ -953,7 +957,7 @@ const buildSavePayload = (
   existingId: string | null | undefined,
   providerId: string | undefined,
   displayNameOverride?: string
-) => {
+): components['schemas']['CreateToolRequest'] => {
   const formType: CustomToolType = form.type;
   const storageType = mapFormTypeToStorageType(formType);
   const provider = providerId ?? 'custom';
@@ -996,6 +1000,7 @@ interface ToolsCategoryPageProps {
 
 function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const toast = useToast();
+  const { data: agents = [] } = useAgents();
   const isMcpCategory = category === 'mcp';
   const isBuiltinCategory = category === 'builtin';
   const isCustomCategory = category === 'custom';
@@ -1235,6 +1240,14 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     [tools, selectedToolId]
   );
 
+  const agentsUsingSelectedTool = useMemo(() => {
+    if (!selectedTool) {
+      return [];
+    }
+    const toolId = selectedTool.id;
+    return agents.filter(agent => Array.isArray(agent.toolIds) && agent.toolIds.includes(toolId));
+  }, [agents, selectedTool]);
+
   const toolSessionContext = useMemo(() => {
     if (!selectedTool) {
       return null;
@@ -1405,7 +1418,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       setLoading(true);
       setError(null);
 
-      const data: any = await api.call({ method: 'GET', path: '/user/tools' });
+      const data = await typedApi.get('/user/tools');
 
       const builtinTools: ExtendedToolListItem[] = (data.tools || []).map((tool: any) =>
         createExtendedTool(
@@ -1850,11 +1863,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
 
     try {
       // Immediately save to backend to get a real ID
-      const data: any = await api.call({
-        method: 'POST',
-        path: '/user/tools',
-        body: payload,
-      });
+      const data = await typedApi.post('/user/tools', payload);
 
       const savedTool = ToolBuilderService.mapCustomTool(data as CustomToolApiModel);
 
@@ -1987,11 +1996,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     );
 
     try {
-      const data: any = await api.call({
-        method: 'POST',
-        path: '/user/tools',
-        body: payload,
-      });
+      const data = await typedApi.post('/user/tools', payload);
 
       const savedTool = ToolBuilderService.mapCustomTool(data as CustomToolApiModel);
       const clonedTimestamp = data.createdAt || new Date().toISOString();
@@ -2068,14 +2073,11 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     setSaveError(null);
 
     try {
-      const path = isNewTool ? '/user/tools' : `/user/tools/${selectedTool.id}`;
-      const method = isNewTool ? 'POST' : 'PUT';
-
-      const data: any = await api.call({
-        method,
-        path,
-        body: payload,
-      });
+      const data = isNewTool
+        ? await typedApi.post('/user/tools', payload)
+        : await typedApi.put('/user/tools/{toolId}', payload, {
+            params: { toolId: selectedTool.id },
+          });
 
       // All custom tools use main.sh
       const targetPath = formState.codeFilePath?.trim() || 'main.sh';
@@ -2147,15 +2149,24 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       return;
     }
 
+    if (agentsUsingSelectedTool.length > 0) {
+      const toolLabel = normalizeDisplayName(selectedTool.displayName || selectedTool.name);
+      const agentNames = agentsUsingSelectedTool.map(agent => agent.name || agent.id);
+      const preview = agentNames.slice(0, 5).join(', ');
+      const suffix = agentNames.length > 5 ? ` and ${agentNames.length - 5} more` : '';
+      alert(
+        `"${toolLabel}" is still enabled on ${agentNames.length} agent(s): ${preview}${suffix}. ` +
+          'Remove it from those agents before deleting.'
+      );
+      return;
+    }
+
     const confirmed = window.confirm('Delete this custom tool? This action cannot be undone.');
     if (!confirmed) return;
 
     try {
       // Delete the tool from backend
-      await api.call({
-        method: 'DELETE',
-        path: `/user/tools/${selectedTool.id}`,
-      });
+      await typedApi.delete('/user/tools/{toolId}', { params: { toolId: selectedTool.id } });
 
       const remaining = tools.filter(tool => tool.id !== selectedTool.id);
       setTools(remaining);
@@ -2295,52 +2306,42 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     const invocationName = tool.id;
 
     try {
-      // Use root agent to execute the tool
-      const body: any = {
-        params: {
-          name: invocationName,
-          arguments: {
-            ...parameters,
-            x_aglit_ai_tool_reason: 'User executing tool from tools page UI',
-          },
-        },
+      const args = {
+        ...parameters,
       };
 
       if (sessionId && sessionId.trim()) {
-        body._meta = { ...(body._meta || {}), sessionId: sessionId.trim() };
-        body.params.context = { ...(body.params.context || {}), sessionId: sessionId.trim() };
+        const trimmedSessionId = sessionId.trim();
 
         // Ensure tools that expect sessionId as an argument receive it when defined in their schema
         if ((tool?.inputSchema as any)?.properties?.sessionId) {
-          body.params.arguments = { ...body.params.arguments, sessionId: sessionId.trim() };
+          args.sessionId = trimmedSessionId;
         }
 
         if ((tool?.inputSchema as any)?.properties?.context?.properties?.sessionId) {
-          body.params.arguments = {
-            ...body.params.arguments,
-            context: {
-              ...(body.params.arguments.context || {}),
-              sessionId: sessionId.trim(),
-            },
+          args.context = {
+            ...(args.context || {}),
+            sessionId: trimmedSessionId,
           };
         }
       }
 
-      // Add profile information if provided
-      if (browserProfileId || containerProfileId) {
-        body.profiles = {};
-        if (browserProfileId) body.profiles.browser = browserProfileId;
-        if (containerProfileId) body.profiles.terminal = containerProfileId;
-      }
-
-      // Root Agent ID: root-agent
-      const data = await api.call({
-        method: 'POST',
-        path: '/agents/root-agent/tools/execute',
-        body,
+      const result = await executeTool({
+        toolName: invocationName as any,
+        args,
+        agentId: ROOT_AGENT_ID,
+        sessionId: sessionId?.trim() || undefined,
+        profiles:
+          browserProfileId || containerProfileId
+            ? {
+                ...(browserProfileId ? { browser: browserProfileId } : {}),
+                ...(containerProfileId ? { terminal: containerProfileId } : {}),
+              }
+            : undefined,
+        reason: 'UI: Execute tool from tools page',
       });
 
-      return data;
+      return result.raw ?? result.data ?? result;
     } catch (testErr) {
       console.error('Tool test failed:', testErr);
       throw testErr;

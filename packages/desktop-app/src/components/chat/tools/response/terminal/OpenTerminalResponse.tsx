@@ -4,6 +4,7 @@ import { P1TerminalSessionOutput } from '@aglit-ai/types';
 import { CheckCircle2, Terminal } from 'lucide-react';
 
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
+import { KeyValueGrid } from '../../browserPreviewUtils';
 
 /** Response preview for p1_terminal_session (open) - shows the created terminal with CWD */
 export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
@@ -14,6 +15,19 @@ export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: Tool
   const windowId = typedResult?.windowId;
   const workingDirectory = typedResult?.workingDirectory || argsCwd;
   const shell = typedResult?.shell || args.shell;
+  const {
+    success: resultSuccess,
+    sessionId,
+    executionMode,
+    output,
+    exitCode,
+    content,
+    rows,
+    cols,
+    processStatus,
+    isProcessRunning,
+    sessions,
+  } = typedResult || {};
   const success = !isError && typedResult !== null;
 
   return (
@@ -55,6 +69,24 @@ export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: Tool
           <div className="text-sm text-slate-400 italic">No details available</div>
         )}
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: resultSuccess ?? success },
+          { label: 'Window', value: windowId, mono: true },
+          { label: 'Session', value: sessionId, mono: true },
+          { label: 'Shell', value: shell },
+          { label: 'CWD', value: workingDirectory, mono: true },
+          { label: 'Mode', value: executionMode },
+          { label: 'Output', value: output, mono: true },
+          { label: 'Exit', value: exitCode },
+          { label: 'Content', value: content, mono: true },
+          { label: 'Rows', value: rows },
+          { label: 'Cols', value: cols },
+          { label: 'Status', value: processStatus },
+          { label: 'Running', value: isProcessRunning },
+          { label: 'Sessions', value: sessions },
+        ]}
+      />
     </div>
   );
 });

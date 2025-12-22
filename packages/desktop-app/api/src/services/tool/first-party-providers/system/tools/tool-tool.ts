@@ -75,6 +75,7 @@ type WriteToolResult = {
   notes: string[];
   commitId?: string;
   scriptIncluded: boolean;
+  templateUsed: 'typescript' | 'bash';
 };
 
 type ProposedToolUpdate = ToolBuilderRequest & {
@@ -158,7 +159,8 @@ export class ToolTool extends BaseAgentBuilderTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const { name, description, categories, inputSchema, outputSchema, script } = args;
+    const { name, description, categories, inputSchema, outputSchema, script, useTemplate } = args;
+    const template = (useTemplate as 'typescript' | 'bash') || 'typescript';
 
     if (!name || !description) {
       return this.createErrorResult('name and description are required for creating a new tool.');
@@ -195,6 +197,7 @@ export class ToolTool extends BaseAgentBuilderTool {
       inputSchema,
       outputSchema,
       script: typeof script === 'string' ? script : undefined,
+      useTemplate: template,
       sessionId: context?.sessionId,
       existingToolIds: existingToolSummary.ids,
       isUpdate: false,
@@ -211,9 +214,14 @@ export class ToolTool extends BaseAgentBuilderTool {
     }
 
     const hasScript = typeof script === 'string' && script.trim().length > 0;
-    const nextStep = hasScript
-      ? 'The tool implementation is ready to use.'
-      : 'Next: Edit main.sh to implement your tool logic.';
+    let nextStep: string;
+    if (hasScript) {
+      nextStep = 'The tool implementation is ready to use.';
+    } else if (template === 'typescript') {
+      nextStep = `Next steps:\n1. cd ${creation.toolPath}\n2. npm install\n3. Edit src/index.ts to implement your logic\n4. npm run build`;
+    } else {
+      nextStep = 'Next: Edit main.sh to implement your tool logic.';
+    }
 
     return this.createSuccessResult(
       {
@@ -224,8 +232,9 @@ export class ToolTool extends BaseAgentBuilderTool {
         entryPoint: creation.entryPoint,
         commitId: creation.commitId,
         scriptIncluded: creation.scriptIncluded,
+        templateUsed: creation.templateUsed,
       },
-      `Tool "${name}" created successfully\n\nID: ${creation.toolId}\nLocation: ${creation.toolPath}\n\n${nextStep}`
+      `Tool "${name}" created successfully\n\nID: ${creation.toolId}\nLocation: ${creation.toolPath}\nTemplate: ${template}\n\n${nextStep}`
     );
   }
 
@@ -417,12 +426,16 @@ export class ToolTool extends BaseAgentBuilderTool {
 
     const existingToolSummary = await this.getExistingToolSummary();
 
+    // For cloning, preserve the source template or default to bash (since we copy files directly)
+    const sourceTemplate = (sourceMetadata.template as 'typescript' | 'bash') || 'bash';
+
     const creation = await this.writeToolFiles({
       name: mergedConfig.name,
       description: mergedConfig.description || '',
       categories: mergedConfig.categories || [DEFAULT_CUSTOM_CATEGORY],
       inputSchema: mergedConfig.inputSchema || {},
       outputSchema: mergedConfig.outputSchema || {},
+      useTemplate: sourceTemplate,
       sessionId: context?.sessionId,
       existingToolIds: existingToolSummary.ids,
       isUpdate: false,
@@ -636,6 +649,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
     script?: string;
+    useTemplate: 'typescript' | 'bash';
     sessionId?: string;
     existingToolIds: Set<string>;
     isUpdate: boolean;
@@ -661,14 +675,40 @@ export class ToolTool extends BaseAgentBuilderTool {
     const mainShPath = path.join(toolPath, 'main.sh');
     const scriptContent = params.script?.trim();
     const hasScript = typeof scriptContent === 'string' && scriptContent.length > 0;
+    const useTypescript = params.useTemplate === 'typescript' && !hasScript;
 
     let mainShContent: string;
     if (hasScript && scriptContent) {
+      // User provided a script, use it directly
       mainShContent = scriptContent.startsWith('#!')
         ? scriptContent
         : `#!/bin/bash\n\n${scriptContent}`;
-    } else {
+    } else if (useTypescript) {
+      // TypeScript template: create a shim that invokes the compiled TS
       mainShContent = `#!/bin/bash
+set -euo pipefail
+
+# Custom tool: ${params.name}
+# ${params.description}
+#
+# This tool uses a TypeScript implementation.
+# Edit src/index.ts and run 'npm run build' to compile.
+
+SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+
+# Check if dist exists, if not try to build
+if [[ ! -f "$SCRIPT_DIR/dist/index.js" ]]; then
+  echo "TypeScript not compiled. Run 'npm run build' in $SCRIPT_DIR" >&2
+  exit 1
+fi
+
+# Execute the compiled TypeScript
+exec node "$SCRIPT_DIR/dist/index.js" "$@"
+`;
+    } else {
+      // Bash template
+      mainShContent = `#!/bin/bash
+set -euo pipefail
 
 # Custom tool: ${params.name}
 # ${params.description}
@@ -676,7 +716,7 @@ export class ToolTool extends BaseAgentBuilderTool {
 # Environment variables available:
 #   AGLIT_AGENT_ID    - Agent ID for API calls
 #   AGLIT_SESSION_ID  - Session ID for tracking
-#   AGLIT_SERVER_PORT - Server port (default 49152)
+#   AGLIT_SERVER_PORT - Server port (default 49117)
 #   AGLIT_API_URL     - Full API URL
 #   AGLIT_TOOL_ID     - This tool's ID
 #   AGLIT_TOOL_DIR    - This tool's directory
@@ -689,6 +729,21 @@ exit 1
     fs.writeFileSync(mainShPath, mainShContent, { encoding: 'utf-8', mode: 0o755 });
     createdFiles.push('main.sh');
 
+    // Copy TypeScript template files if using typescript template
+    if (useTypescript) {
+      await this.copyTypescriptTemplate(toolPath, params.name, params.description);
+      createdFiles.push('package.json', 'tsconfig.json', 'src/index.ts', 'src/aglit.ts', 'README.md');
+      notes.push(
+        'TypeScript template created.',
+        'Run: npm install && npm run build',
+        'Edit src/index.ts to implement your logic.'
+      );
+    } else if (hasScript) {
+      notes.push('Tool implementation included. Ready to use.');
+    } else {
+      notes.push('Edit main.sh to implement your tool logic.');
+    }
+
     const metadata: Record<string, unknown> = {
       name: params.name,
       description: params.description,
@@ -698,17 +753,12 @@ exit 1
       inputSchema: params.inputSchema,
       outputSchema: params.outputSchema,
       entryPoint: 'main.sh',
+      template: params.useTemplate,
     };
 
     const metadataPath = path.join(toolPath, 'metadata.json');
     fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8');
     createdFiles.push('metadata.json');
-
-    if (hasScript) {
-      notes.push('Tool implementation included. Ready to use.');
-    } else {
-      notes.push('Edit main.sh to implement your tool logic.');
-    }
 
     let commitId: string | undefined;
     try {
@@ -726,7 +776,489 @@ exit 1
       notes,
       commitId,
       scriptIncluded: hasScript,
+      templateUsed: params.useTemplate,
     };
+  }
+
+  /**
+   * Copy the TypeScript template to the tool directory
+   * Creates both src/index.ts (for editing) and dist/index.js (pre-compiled, ready to run)
+   */
+  private async copyTypescriptTemplate(
+    toolPath: string,
+    toolName: string,
+    toolDescription: string
+  ): Promise<void> {
+    const srcDir = path.join(toolPath, 'src');
+    const distDir = path.join(toolPath, 'dist');
+    fs.mkdirSync(srcDir, { recursive: true });
+    fs.mkdirSync(distDir, { recursive: true });
+
+    // Package.json - customize for this tool
+    const packageJson = {
+      name: toolName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      version: '1.0.0',
+      description: toolDescription,
+      private: true,
+      main: 'dist/index.js',
+      scripts: {
+        build: 'tsc',
+        watch: 'tsc --watch',
+      },
+      dependencies: {
+        '@aglit-ai/sdk-typescript': '^0.1.3',
+      },
+      devDependencies: {
+        typescript: '^5.3.0',
+        '@types/node': '^20.10.0',
+      },
+      engines: {
+        node: '>=18.0.0',
+      },
+    };
+    fs.writeFileSync(
+      path.join(toolPath, 'package.json'),
+      JSON.stringify(packageJson, null, 2),
+      'utf-8'
+    );
+
+    // tsconfig.json
+    const tsconfig = {
+      compilerOptions: {
+        target: 'ES2022',
+        module: 'CommonJS',
+        lib: ['ES2022'],
+        outDir: './dist',
+        rootDir: './src',
+        strict: true,
+        esModuleInterop: true,
+        skipLibCheck: true,
+        forceConsistentCasingInFileNames: true,
+        moduleResolution: 'node',
+      },
+      include: ['src/**/*'],
+      exclude: ['node_modules', 'dist'],
+    };
+    fs.writeFileSync(path.join(toolPath, 'tsconfig.json'), JSON.stringify(tsconfig, null, 2), 'utf-8');
+
+    // Create src/index.ts (TypeScript source for editing)
+    const indexTsContent = this.getIndexTsTemplate(toolName, toolDescription);
+    fs.writeFileSync(path.join(srcDir, 'index.ts'), indexTsContent, 'utf-8');
+
+    // Create dist/index.js (pre-compiled, ready to run immediately)
+    const indexJsContent = this.getIndexJsCompiled(toolName, toolDescription);
+    fs.writeFileSync(path.join(distDir, 'index.js'), indexJsContent, 'utf-8');
+
+    // Create README.md
+    const readmeContent = this.getReadmeTemplate(toolName, toolDescription);
+    fs.writeFileSync(path.join(toolPath, 'README.md'), readmeContent, 'utf-8');
+  }
+
+  private getIndexTsTemplate(toolName: string, toolDescription: string): string {
+    return `/**
+ * ${toolName}
+ * ${toolDescription}
+ *
+ * Edit this file to implement your tool logic.
+ * After editing, run: npm install && npm run build
+ *
+ * Environment variables (set by Aglit):
+ *   AGLIT_API_URL      - Full API base URL (e.g., http://127.0.0.1:49117)
+ *   AGLIT_AGENT_ID     - Agent executing the tool
+ *   AGLIT_SESSION_ID   - Current session identifier
+ *   AGLIT_TOOL_ID      - This tool's ID
+ *   AGLIT_TOOL_DIR     - Path to this tool's directory
+ */
+
+// Aglit SDK - for invoking other tools
+import { ExecutionApi, Configuration } from '@aglit-ai/sdk-typescript/generated/tools';
+
+// ============================================================================
+// Configuration
+// ============================================================================
+
+const config = {
+  apiUrl: process.env.AGLIT_API_URL || \`http://127.0.0.1:\${process.env.AGLIT_SERVER_PORT || '49117'}\`,
+  agentId: process.env.AGLIT_AGENT_ID || 'root-agent',
+  sessionId: process.env.AGLIT_SESSION_ID,
+  toolId: process.env.AGLIT_TOOL_ID,
+  toolDir: process.env.AGLIT_TOOL_DIR,
+};
+
+// Initialize the SDK
+const api = new ExecutionApi(new Configuration({ basePath: config.apiUrl }));
+
+// ============================================================================
+// Tool invocation helper
+// ============================================================================
+
+interface ToolResult<T = unknown> {
+  success: boolean;
+  data?: T;
+  error?: string;
+}
+
+/**
+ * Invoke another Aglit tool using the SDK
+ *
+ * @example
+ * const result = await invokeTool('p1_browser_session', {
+ *   operation: 'navigate',
+ *   url: 'https://example.com'
+ * }, 'Opening page');
+ */
+async function invokeTool<T = unknown>(
+  toolName: string,
+  args: Record<string, unknown>,
+  reason: string
+): Promise<ToolResult<T>> {
+  try {
+    const response = await api.executeTool({
+      agentId: config.agentId,
+      toolExecutionRequest: {
+        jsonrpc: '2.0',
+        id: \`tool-\${Date.now()}\`,
+        params: {
+          name: toolName,
+          arguments: { ...args, x_aglit_ai_tool_reason: reason },
+        },
+        context: { sessionId: config.sessionId, agentId: config.agentId },
+        Meta: { sessionId: config.sessionId, stream: false },
+      },
+    });
+
+    if (response.error) {
+      return { success: false, error: response.error.message };
+    }
+    return { success: true, data: response.result as T };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+// ============================================================================
+// Argument parsing
+// ============================================================================
+
+function parseArgs(): Record<string, unknown> {
+  const args: Record<string, unknown> = {};
+  const argv = process.argv.slice(2);
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--')) {
+      const key = arg.slice(2);
+      if (key.includes('=')) {
+        const [k, ...v] = key.split('=');
+        args[k] = tryParseJson(v.join('='));
+      } else if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
+        args[key] = tryParseJson(argv[++i]);
+      } else {
+        args[key] = true;
+      }
+    }
+  }
+  return args;
+}
+
+function tryParseJson(value: string): unknown {
+  try { return JSON.parse(value); }
+  catch { return value; }
+}
+
+// ============================================================================
+// Output helpers
+// ============================================================================
+
+function outputResult(result: unknown): void {
+  console.log(JSON.stringify(result, null, 2));
+}
+
+function exitWithError(message: string): never {
+  console.error(\`Error: \${message}\`);
+  outputResult({ success: false, error: message });
+  process.exit(1);
+}
+
+// ============================================================================
+// Your tool implementation
+// ============================================================================
+
+// Define your input/output types (should match schemas in metadata.json)
+interface ToolInput {
+  // Add your input parameters here
+}
+
+interface ToolOutput {
+  success: boolean;
+  output?: string;
+  error?: string;
+}
+
+async function execute(input: ToolInput): Promise<ToolOutput> {
+  console.error(\`[\${config.toolId}] Executing...\`);
+
+  // =========================================================================
+  // >>> START: YOUR TOOL LOGIC (edit between START and END markers)
+  // =========================================================================
+
+  // Example: Run a terminal command that echoes "hello world"
+  const result = await invokeTool<{ output?: string }>('p1_terminal_session', {
+    command: 'echo "hello world"',
+  }, 'Running hello world example');
+
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  // =========================================================================
+  // <<< END: YOUR TOOL LOGIC
+  // =========================================================================
+
+  return {
+    success: true,
+    output: result.data?.output || 'hello world',
+  };
+}
+
+// ============================================================================
+// Entry point
+// ============================================================================
+
+async function main(): Promise<void> {
+  try {
+    const args = parseArgs() as ToolInput;
+    const result = await execute(args);
+    outputResult(result);
+    process.exit(result.success ? 0 : 1);
+  } catch (error) {
+    exitWithError(error instanceof Error ? error.message : String(error));
+  }
+}
+
+main();
+`;
+  }
+
+  /**
+   * Pre-compiled JavaScript version (works immediately without npm install)
+   */
+  private getIndexJsCompiled(toolName: string, toolDescription: string): string {
+    return `"use strict";
+/**
+ * ${toolName}
+ * ${toolDescription}
+ *
+ * This is the pre-compiled version. Edit src/index.ts and run 'npm run build' to recompile.
+ */
+
+const http = require('http');
+const https = require('https');
+
+// Configuration helpers
+function getApiUrl() {
+  return process.env.AGLIT_API_URL || \`http://127.0.0.1:\${process.env.AGLIT_SERVER_PORT || '49117'}\`;
+}
+function getAgentId() { return process.env.AGLIT_AGENT_ID || 'root-agent'; }
+function getSessionId() { return process.env.AGLIT_SESSION_ID; }
+function getToolId() { return process.env.AGLIT_TOOL_ID; }
+function getToolDir() { return process.env.AGLIT_TOOL_DIR; }
+
+// Tool invocation helper
+async function invokeTool(toolName, args, reason) {
+  const apiUrl = getApiUrl();
+  const agentId = getAgentId();
+  const sessionId = getSessionId();
+
+  const request = {
+    jsonrpc: '2.0',
+    id: \`tool-\${Date.now()}\`,
+    params: { name: toolName, arguments: { ...args, x_aglit_ai_tool_reason: reason } },
+    context: { sessionId, agentId },
+    _meta: { sessionId, stream: false },
+  };
+
+  try {
+    const response = await httpPost(\`\${apiUrl}/agents/\${agentId}/tools/execute\`, request);
+    if (response.error) return { success: false, error: response.error.message };
+    return { success: true, data: response.result };
+  } catch (error) {
+    return { success: false, error: error.message || String(error) };
+  }
+}
+
+function httpPost(url, body) {
+  return new Promise((resolve, reject) => {
+    const urlObj = new URL(url);
+    const transport = urlObj.protocol === 'https:' ? https : http;
+    const postData = JSON.stringify(body);
+
+    const req = transport.request({
+      hostname: urlObj.hostname,
+      port: urlObj.port || (urlObj.protocol === 'https:' ? 443 : 80),
+      path: urlObj.pathname,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(postData) },
+    }, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        try { resolve(JSON.parse(data)); }
+        catch { reject(new Error('Failed to parse response')); }
+      });
+    });
+    req.on('error', reject);
+    req.write(postData);
+    req.end();
+  });
+}
+
+// Argument parsing
+function parseArgs() {
+  const args = {};
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--')) {
+      const key = arg.slice(2);
+      if (key.includes('=')) {
+        const [k, ...v] = key.split('=');
+        args[k] = tryParseJson(v.join('='));
+      } else if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
+        args[key] = tryParseJson(argv[++i]);
+      } else {
+        args[key] = true;
+      }
+    }
+  }
+  return args;
+}
+
+function tryParseJson(value) {
+  try { return JSON.parse(value); }
+  catch { return value; }
+}
+
+// Output helpers
+function outputResult(result) { console.log(JSON.stringify(result, null, 2)); }
+function exitWithError(message) {
+  console.error(\`Error: \${message}\`);
+  outputResult({ success: false, error: message });
+  process.exit(1);
+}
+
+// Your tool implementation
+async function execute(input) {
+  console.error(\`[\${getToolId()}] Executing...\`);
+
+  // =========================================================================
+  // >>> START: YOUR TOOL LOGIC (edit between START and END markers)
+  // =========================================================================
+
+  // Example: Run a terminal command that echoes "hello world"
+  const result = await invokeTool('p1_terminal_session', {
+    command: 'echo "hello world"',
+  }, 'Running hello world example');
+
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  // =========================================================================
+  // <<< END: YOUR TOOL LOGIC
+  // =========================================================================
+
+  return { success: true, output: result.data?.output || 'hello world' };
+}
+
+// Entry point
+async function main() {
+  try {
+    const args = parseArgs();
+    const result = await execute(args);
+    outputResult(result);
+    process.exit(result.success ? 0 : 1);
+  } catch (error) {
+    exitWithError(error.message || String(error));
+  }
+}
+
+main();
+`;
+  }
+
+  private getReadmeTemplate(toolName: string, toolDescription: string): string {
+    return `# ${toolName}
+
+${toolDescription}
+
+## Quick Start
+
+The tool is **ready to use immediately** - no build step required!
+
+\`\`\`bash
+# Run the tool
+./main.sh --param1 value1
+
+# Or directly with Node
+node dist/index.js --param1 value1
+\`\`\`
+
+## Development
+
+To modify the tool, edit \`src/index.ts\` then rebuild:
+
+\`\`\`bash
+npm install      # First time only (installs @aglit-ai/sdk-typescript)
+npm run build    # Recompile TypeScript
+\`\`\`
+
+## Invoking Other Tools
+
+The template uses the Aglit SDK (\`@aglit-ai/sdk-typescript\`) for invoking other tools:
+
+\`\`\`typescript
+import { ExecutionApi, Configuration } from '@aglit-ai/sdk-typescript/generated/tools';
+
+// Initialize the SDK
+const api = new ExecutionApi(new Configuration({ basePath: config.apiUrl }));
+
+// Use the invokeTool helper
+const result = await invokeTool('p1_browser_session', {
+  operation: 'navigate',
+  url: 'https://example.com'
+}, 'Opening page');
+
+// Terminal commands
+const termResult = await invokeTool('p1_terminal_session', {
+  command: 'ls -la'
+}, 'Listing directory');
+\`\`\`
+
+## Available Tools
+
+| Tool ID | Description |
+|---------|-------------|
+| \`p1_browser_session\` | Browser automation (navigate, click, type, screenshot) |
+| \`p1_terminal_session\` | Run terminal commands |
+| \`p1_desktop_input\` | Mouse/keyboard input |
+| \`p1_desktop_window\` | Window management and screenshots |
+| \`p1_file_read\` | Read files |
+| \`p1_file_write\` | Write files |
+| \`p1_app_calendar\` | macOS Calendar |
+| \`p1_app_reminders\` | macOS Reminders |
+| \`p1_app_notes\` | macOS Notes |
+
+## Environment Variables
+
+| Variable | Description |
+|----------|-------------|
+| \`AGLIT_API_URL\` | API base URL |
+| \`AGLIT_AGENT_ID\` | Agent executing the tool |
+| \`AGLIT_SESSION_ID\` | Session identifier |
+| \`AGLIT_TOOL_ID\` | This tool's ID |
+| \`AGLIT_TOOL_DIR\` | Tool directory path |
+`;
   }
 
   private generateToolId(

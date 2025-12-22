@@ -21,7 +21,7 @@ import {
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
 import { getApiBaseUrl } from './config/api';
-import api from './hooks/api';
+import api from './api/api-client';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';

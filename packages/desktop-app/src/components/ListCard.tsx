@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import { ChevronRight } from 'lucide-react';
 
 interface ListCardProps {
@@ -14,7 +16,7 @@ interface ListCardProps {
  * Reusable list card - matches HomePage "Build Agents/Tools" card design
  * Black background with sky blue accents
  */
-export function ListCard({
+export const ListCard = memo(function ListCard({
   id: _id,
   title,
   description,
@@ -54,4 +56,4 @@ export function ListCard({
       </div>
     </button>
   );
-}
+});

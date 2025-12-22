@@ -186,7 +186,7 @@ Requirements:
 
 Configuration (env vars):
 
-- `AGLIT_API_URL` (optional): default is `http://127.0.0.1:${SERVER_PORT:-49117}`
+- `AGLIT_API_URL` (optional): default is `http://127.0.0.1:${SERVER_PORT:-49217}`
 - `AGLIT_DEPLOY_AGENT_ID` (optional): executor agent for tool calls (default `root-agent`)
 - `AGLIT_DEPLOY_TARGET_AGENT_ID` (optional): agent that the new chat runs as (defaults to executor)
 - `IOS_WHATS_NEW` or `IOS_WHATS_NEW_FILE`: release notes text for the "What's New" field

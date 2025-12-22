@@ -3,21 +3,11 @@ import ReactDOM from 'react-dom';
 
 import { ChevronDown, ChevronUp, RefreshCw, X } from 'lucide-react';
 
-import api from '../../../hooks/api';
+import { typedApi } from '../../../api/typed-api';
 
-interface ToolMetricRow {
-  toolId: string;
-  toolName?: string;
-  displayName?: string;
-  providerId?: string;
-  providerName?: string;
-  providerType?: string;
-  volume: number;
-  errorCount: number;
-  p99LatencyMs: number;
-  avgLatencyMs: number;
-  lastInvocation: number | null;
-}
+import type { components } from '@aglit-ai/types/generated/api-types';
+
+type ToolMetricRow = components['schemas']['ToolMetricsSummary'];
 
 type SortKey = 'volume' | 'errorCount' | 'p99LatencyMs';
 
@@ -58,11 +48,8 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
     setLoading(true);
     setError(null);
     try {
-      const response = await api.call<{ metrics?: ToolMetricRow[] }>({
-        method: 'GET',
-        path: '/user/tools/metrics',
-      });
-      setMetrics(response?.metrics ?? []);
+      const response = await typedApi.get('/user/tools/metrics');
+      setMetrics(response.metrics ?? []);
     } catch (loadError) {
       console.error('Failed to load tool metrics:', loadError);
       setError('Unable to load tool metrics right now.');

@@ -23,7 +23,7 @@ use openapi::models::CreateChatRequest;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = Configuration::new();
-    config.base_path = "http://127.0.0.1:49117".to_string();
+    config.base_path = "http://127.0.0.1:49217".to_string();
 
     let body = CreateChatRequest {
         agent_id: Some("root-agent".to_string()),

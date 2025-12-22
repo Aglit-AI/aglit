@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 interface DetailSectionCardProps {
   title: string;
@@ -11,7 +11,7 @@ interface DetailSectionCardProps {
   headerRight?: React.ReactNode;
 }
 
-export function DetailSectionCard({
+export const DetailSectionCard = memo(function DetailSectionCard({
   title,
   titleIcon,
   titleBadge,
@@ -38,4 +38,4 @@ export function DetailSectionCard({
       <div className="mt-4 sm:mt-6 space-y-4">{children}</div>
     </section>
   );
-}
+});

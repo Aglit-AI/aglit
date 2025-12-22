@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 interface Tab {
   id: string;
@@ -19,7 +19,7 @@ interface FlexibleTabsProps {
   tone?: TabTone;
 }
 
-export function FlexibleTabs({
+export const FlexibleTabs = memo(function FlexibleTabs({
   tabs,
   activeTab,
   onTabChange,
@@ -81,4 +81,4 @@ export function FlexibleTabs({
       </div>
     </div>
   );
-}
+});

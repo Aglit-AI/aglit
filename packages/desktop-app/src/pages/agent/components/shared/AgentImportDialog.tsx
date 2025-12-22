@@ -1,10 +1,17 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { AgentConfig, PublishableProfileSummary } from '@aglit-ai/types';
+import type {
+  AgentAsset,
+  AgentSecurityConfig,
+  AgentToolContext,
+  ProviderModelSettings,
+  PublishableProfileSummary,
+} from '@aglit-ai/types';
 import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import { AgentPreviewTabs } from '@aglit-ai/shared-ui';
 import { Dialog, Transition } from '@headlessui/react';
 import { AlertTriangle, ArrowLeft, Bot, Clock, Download, Loader2, X } from 'lucide-react';
+import type { ApiAgent } from '../../../../types/api';
 
 // Get the agent store URL from environment (e.g., https://store.aglit.ai or http://localhost:8788)
 const AGENT_STORE_URL = import.meta.env.VITE_AGENT_STORE_URL || 'https://store.aglit.ai';
@@ -60,7 +67,7 @@ interface ProfilesMap {
 
 /** Result of fetching agent preview */
 interface PreviewResult {
-  agents: AgentConfig[];
+  agents: ApiAgent[];
   profiles: ProfilesMap;
 }
 
@@ -72,9 +79,9 @@ interface AgentImportDialogProps {
   /** Callback to fetch agent preview from URL - returns agents and profiles */
   onFetchPreview: (url: string) => Promise<PreviewResult>;
   /** Callback to import the agent */
-  onImport: (url: string) => Promise<AgentConfig[]>;
+  onImport: (url: string) => Promise<ApiAgent[]>;
   /** Callback when import is successful */
-  onImportSuccess?: (agents: AgentConfig[]) => void;
+  onImportSuccess?: (agents: ApiAgent[]) => void;
   /** Initial URL to pre-fill (e.g., from deep link) */
   initialUrl?: string;
 }
@@ -118,9 +125,12 @@ interface SecuritySummary {
   desktopProfileIsDefault: boolean;
 }
 
-function getSecuritySummary(agent: AgentConfig): SecuritySummary {
-  const securityConfig = agent.securityConfig;
-  const toolContexts = agent.toolIdToAgentSpecificToolContext || {};
+function getSecuritySummary(agent: ApiAgent): SecuritySummary {
+  const securityConfig = agent.securityConfig as AgentSecurityConfig | undefined;
+  const toolContexts = (agent.toolIdToAgentSpecificToolContext || {}) as Record<
+    string,
+    Partial<AgentToolContext> | undefined
+  >;
   let autoExecuteCount = 0;
   for (const context of Object.values(toolContexts)) {
     if (
@@ -155,16 +165,17 @@ function AgentImportPreview({
   profiles,
   sourceUrl,
 }: {
-  agent: AgentConfig;
+  agent: ApiAgent;
   profiles: ProfilesMap;
   sourceUrl?: string;
 }) {
   const security = useMemo(() => getSecuritySummary(agent), [agent]);
 
   // Get the actual profile data for display and convert to PublishableProfileSummary
-  const browserProfileId = agent.securityConfig?.browserProfileId;
-  const terminalProfileId = agent.securityConfig?.terminalProfileId;
-  const desktopAppProfileId = agent.securityConfig?.desktopAppProfileId;
+  const securityConfig = agent.securityConfig as AgentSecurityConfig | undefined;
+  const browserProfileId = securityConfig?.browserProfileId;
+  const terminalProfileId = securityConfig?.terminalProfileId;
+  const desktopAppProfileId = securityConfig?.desktopAppProfileId;
 
   const browserProfile = toProfileSummary(
     browserProfileId ? profiles.browserProfiles[browserProfileId] : null,
@@ -180,13 +191,19 @@ function AgentImportPreview({
   );
 
   // Normalize example phrases to array of { phrase: string }
-  const examplePhrases = agent.examplePhrases?.map(phrase =>
-    typeof phrase === 'string' ? { phrase } : phrase
-  );
+  const examplePhrases = (agent.examplePhrases ?? [])
+    .map(phrase => (typeof phrase === 'string' ? { phrase } : phrase))
+    .filter(
+      (phrase): phrase is { phrase: string; tags?: string[] } =>
+        Boolean(phrase && typeof phrase.phrase === 'string' && phrase.phrase.trim().length > 0)
+    );
 
   // Extract auto-execute tool IDs from the agent's tool context
   const autoExecuteToolIds = useMemo(() => {
-    const toolContexts = agent.toolIdToAgentSpecificToolContext || {};
+    const toolContexts = (agent.toolIdToAgentSpecificToolContext || {}) as Record<
+      string,
+      Partial<AgentToolContext> | undefined
+    >;
     return Object.entries(toolContexts)
       .filter(
         ([, context]) =>
@@ -196,18 +213,22 @@ function AgentImportPreview({
       .map(([toolId]) => toolId);
   }, [agent.toolIdToAgentSpecificToolContext]);
 
+  // Cast provider settings for type safety
+  const providerSettings = agent.providerSettings as ProviderModelSettings | undefined;
+  const assets = agent.assets as AgentAsset[] | undefined;
+
   return (
     <div className="space-y-4">
       {/* Shared Agent Preview Tabs */}
       <AgentPreviewTabs
         systemPrompt={agent.systemPrompt}
         examplePhrases={examplePhrases}
-        provider={agent.providerSettings?.chatProvider}
-        model={agent.providerSettings?.chatModel}
-        visionProvider={agent.providerSettings?.visionProvider}
-        visionModel={agent.providerSettings?.visionModel}
+        provider={providerSettings?.chatProvider}
+        model={providerSettings?.chatModel}
+        visionProvider={providerSettings?.visionProvider}
+        visionModel={providerSettings?.visionModel}
         categories={agent.categories}
-        assets={agent.assets}
+        assets={assets}
         toolIds={agent.toolIds}
         autoExecuteToolIds={autoExecuteToolIds}
         browserProfile={browserProfile}
@@ -249,13 +270,13 @@ export function AgentImportDialog({
 }: AgentImportDialogProps) {
   const [step, setStep] = useState<ImportStep>('input');
   const [importUrl, setImportUrl] = useState('');
-  const [previewAgents, setPreviewAgents] = useState<AgentConfig[]>([]);
+  const [previewAgents, setPreviewAgents] = useState<ApiAgent[]>([]);
   const [previewProfiles, setPreviewProfiles] = useState<ProfilesMap>({
     browserProfiles: {},
     terminalProfiles: {},
     desktopAppProfiles: {},
   });
-  const [importedAgents, setImportedAgents] = useState<AgentConfig[]>([]);
+  const [importedAgents, setImportedAgents] = useState<ApiAgent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [riskAcknowledged, setRiskAcknowledged] = useState(false);

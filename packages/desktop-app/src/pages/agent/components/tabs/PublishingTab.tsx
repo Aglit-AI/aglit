@@ -1,12 +1,12 @@
 import { ReactNode, useState } from 'react';
 
-import { AgentConfig } from '@aglit-ai/types';
 import { Check, Copy, ExternalLink, Sparkles, Trash2, Upload } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
 import { ApiKeyGenerator } from '../shared/ApiKeyGenerator';
 import { RemoteChatLinkCard } from '../shared/RemoteChatLinkCard';
 import { ConnectorsTab } from './ConnectorsTab';
+import type { ApiAgent } from '../../../../types/api';
 
 interface PublishAction {
   label: string;
@@ -40,7 +40,7 @@ interface PublishingTabProps {
   // Local publish state with URLs and public agent ID
   localPublishState?: { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null;
   // Connectors props
-  agent?: AgentConfig | null;
+  agent?: ApiAgent | null;
   onLaunchAgent?: (agentId: string, message?: string) => void;
 }
 

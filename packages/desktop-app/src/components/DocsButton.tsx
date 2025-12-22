@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react';
+import { memo, type ButtonHTMLAttributes } from 'react';
 
 import { BookOpen } from 'lucide-react';
 
@@ -17,7 +17,7 @@ const variantClassNames: Record<DocsButtonVariant, string> = {
     'inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60',
 };
 
-export function DocsButton({
+export const DocsButton = memo(function DocsButton({
   className,
   label = 'Docs',
   iconSize,
@@ -35,4 +35,4 @@ export function DocsButton({
       {label}
     </button>
   );
-}
+});

@@ -19,6 +19,13 @@ import {
 import { BaseResponsePreview, CodeBlock } from '../../components/BaseToolPreview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
+const formatResultStatus = (success?: boolean) => (success ? 'Success' : 'Failed');
+
+const formatDateRange = (start?: string, end?: string) => {
+  if (start && end) return `${start} - ${end}`;
+  return start || end || '';
+};
+
 // p1_app_execute_applescript
 export const ExecuteApplescriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{ result?: unknown; executionTime?: number }>(
@@ -51,18 +58,57 @@ ExecuteApplescriptResponse.displayName = 'ExecuteApplescriptResponse';
 // p1_app_calendar
 export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const action = args.action as string;
-  const result = extractTypedOutput<{ events?: unknown[]; message?: string }>(_meta?.result, _meta);
+  const result = extractTypedOutput<{
+    events?: Array<{
+      id?: string;
+      title?: string;
+      startDate?: string;
+      endDate?: string;
+      location?: string;
+      calendar?: string;
+    }>;
+    message?: string;
+    success?: boolean;
+    operation?: string;
+  }>(_meta?.result, _meta);
   const eventCount = Array.isArray(result?.events) ? result.events.length : 0;
+  const previewEvents = Array.isArray(result?.events) ? result.events.slice(0, 3) : [];
   return (
     <BaseResponsePreview
       icon={<Calendar size={16} className={isError ? 'text-rose-400' : 'text-red-400'} />}
       title={`Calendar: ${action || 'View'}`}
       isError={isError}
     >
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          {formatResultStatus(result?.success)}
+        </span>
+        {result?.operation && (
+          <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-red-200">
+            {result.operation}
+          </span>
+        )}
+        {eventCount > 0 && (
+          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+            {eventCount} event{eventCount !== 1 ? 's' : ''}
+          </span>
+        )}
+      </div>
       {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
-      {eventCount > 0 && (
-        <div className="text-sm text-slate-400">
-          {eventCount} event{eventCount !== 1 ? 's' : ''}
+      {previewEvents.length > 0 && (
+        <div className="space-y-2">
+          {previewEvents.map((event, index) => (
+            <div
+              key={`${event.id || event.title || index}`}
+              className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+            >
+              <div className="font-semibold text-slate-100">{event.title || 'Untitled'}</div>
+              <div className="text-slate-400">
+                {formatDateRange(event.startDate, event.endDate)}
+              </div>
+              {event.location && <div className="text-slate-400">{event.location}</div>}
+            </div>
+          ))}
         </div>
       )}
     </BaseResponsePreview>
@@ -73,21 +119,60 @@ CalendarResponse.displayName = 'CalendarResponse';
 // p1_app_reminders
 export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const action = args.action as string;
-  const result = extractTypedOutput<{ reminders?: unknown[]; message?: string }>(
-    _meta?.result,
-    _meta
-  );
+  const result = extractTypedOutput<{
+    reminders?: Array<{ id?: string; title?: string; dueDate?: string; completed?: boolean }>;
+    message?: string;
+    success?: boolean;
+    operation?: string;
+  }>(_meta?.result, _meta);
   const reminderCount = Array.isArray(result?.reminders) ? result.reminders.length : 0;
+  const previewReminders = Array.isArray(result?.reminders)
+    ? result.reminders.slice(0, 4)
+    : [];
   return (
     <BaseResponsePreview
       icon={<Bell size={16} className={isError ? 'text-rose-400' : 'text-orange-400'} />}
       title={`Reminders: ${action || 'View'}`}
       isError={isError}
     >
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          {formatResultStatus(result?.success)}
+        </span>
+        {result?.operation && (
+          <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-amber-200">
+            {result.operation}
+          </span>
+        )}
+        {reminderCount > 0 && (
+          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+            {reminderCount} reminder{reminderCount !== 1 ? 's' : ''}
+          </span>
+        )}
+      </div>
       {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
-      {reminderCount > 0 && (
-        <div className="text-sm text-slate-400">
-          {reminderCount} reminder{reminderCount !== 1 ? 's' : ''}
+      {previewReminders.length > 0 && (
+        <div className="space-y-2">
+          {previewReminders.map((reminder, index) => (
+            <div
+              key={`${reminder.id || reminder.title || index}`}
+              className="flex items-start gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+            >
+              <div
+                className={`mt-1 h-3.5 w-3.5 rounded border ${
+                  reminder.completed
+                    ? 'border-emerald-400/60 bg-emerald-400/20'
+                    : 'border-amber-300/60 bg-amber-300/10'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-100">{reminder.title || 'Reminder'}</div>
+                {reminder.dueDate && (
+                  <div className="text-slate-400">Due: {reminder.dueDate}</div>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </BaseResponsePreview>
@@ -98,18 +183,50 @@ RemindersResponse.displayName = 'RemindersResponse';
 // p1_app_notes
 export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const action = args.action as string;
-  const result = extractTypedOutput<{ notes?: unknown[]; message?: string }>(_meta?.result, _meta);
+  const result = extractTypedOutput<{
+    notes?: Array<{ id?: string; title?: string; body?: string; folder?: string }>;
+    message?: string;
+    success?: boolean;
+    operation?: string;
+  }>(_meta?.result, _meta);
   const noteCount = Array.isArray(result?.notes) ? result.notes.length : 0;
+  const previewNotes = Array.isArray(result?.notes) ? result.notes.slice(0, 2) : [];
   return (
     <BaseResponsePreview
       icon={<StickyNote size={16} className={isError ? 'text-rose-400' : 'text-yellow-400'} />}
       title={`Notes: ${action || 'View'}`}
       isError={isError}
     >
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          {formatResultStatus(result?.success)}
+        </span>
+        {result?.operation && (
+          <span className="rounded-full bg-yellow-500/10 px-2 py-0.5 text-yellow-200">
+            {result.operation}
+          </span>
+        )}
+        {noteCount > 0 && (
+          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+            {noteCount} note{noteCount !== 1 ? 's' : ''}
+          </span>
+        )}
+      </div>
       {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
-      {noteCount > 0 && (
-        <div className="text-sm text-slate-400">
-          {noteCount} note{noteCount !== 1 ? 's' : ''}
+      {previewNotes.length > 0 && (
+        <div className="space-y-2">
+          {previewNotes.map((note, index) => (
+            <div
+              key={`${note.id || note.title || index}`}
+              className="rounded-lg border border-yellow-400/20 bg-slate-900/70 p-2 text-xs text-slate-300"
+            >
+              <div className="border-l-4 border-yellow-400/70 pl-2">
+                <div className="font-semibold text-slate-100">{note.title || 'Untitled'}</div>
+                {note.folder && <div className="text-[11px] text-yellow-200">{note.folder}</div>}
+                {note.body && <div className="mt-1 line-clamp-3 text-slate-300">{note.body}</div>}
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </BaseResponsePreview>
@@ -120,21 +237,50 @@ NotesResponse.displayName = 'NotesResponse';
 // p1_app_mail
 export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const action = args.action as string;
-  const result = extractTypedOutput<{ messages?: unknown[]; message?: string }>(
-    _meta?.result,
-    _meta
-  );
+  const result = extractTypedOutput<{
+    messages?: Array<{ id?: string; subject?: string; from?: string; date?: string }>;
+    message?: string;
+    success?: boolean;
+    operation?: string;
+  }>(_meta?.result, _meta);
   const messageCount = Array.isArray(result?.messages) ? result.messages.length : 0;
+  const previewMessages = Array.isArray(result?.messages) ? result.messages.slice(0, 3) : [];
   return (
     <BaseResponsePreview
       icon={<Mail size={16} className={isError ? 'text-rose-400' : 'text-blue-400'} />}
       title={`Mail: ${action || 'View'}`}
       isError={isError}
     >
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          {formatResultStatus(result?.success)}
+        </span>
+        {result?.operation && (
+          <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-blue-200">
+            {result.operation}
+          </span>
+        )}
+        {messageCount > 0 && (
+          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+            {messageCount} message{messageCount !== 1 ? 's' : ''}
+          </span>
+        )}
+      </div>
       {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
-      {messageCount > 0 && (
-        <div className="text-sm text-slate-400">
-          {messageCount} message{messageCount !== 1 ? 's' : ''}
+      {previewMessages.length > 0 && (
+        <div className="space-y-2">
+          {previewMessages.map((message, index) => (
+            <div
+              key={`${message.id || message.subject || index}`}
+              className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+            >
+              <div className="font-semibold text-slate-100">
+                {message.subject || 'No subject'}
+              </div>
+              {message.from && <div className="text-slate-400">From: {message.from}</div>}
+              {message.date && <div className="text-slate-500">{message.date}</div>}
+            </div>
+          ))}
         </div>
       )}
     </BaseResponsePreview>
@@ -145,17 +291,56 @@ MailResponse.displayName = 'MailResponse';
 // p1_app_messages
 export const MessagesResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const action = args.action as string;
-  const result = extractTypedOutput<{ conversations?: unknown[]; message?: string }>(
-    _meta?.result,
-    _meta
-  );
+  const result = extractTypedOutput<{
+    messages?: Array<{
+      id?: string;
+      text?: string;
+      sender?: string;
+      date?: string;
+      isFromMe?: boolean;
+    }>;
+    message?: string;
+    success?: boolean;
+    operation?: string;
+  }>(_meta?.result, _meta);
+  const previewMessages = Array.isArray(result?.messages) ? result.messages.slice(0, 3) : [];
   return (
     <BaseResponsePreview
       icon={<MessageSquare size={16} className={isError ? 'text-rose-400' : 'text-green-400'} />}
       title={`Messages: ${action || 'View'}`}
       isError={isError}
     >
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          {formatResultStatus(result?.success)}
+        </span>
+        {result?.operation && (
+          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
+            {result.operation}
+          </span>
+        )}
+      </div>
       {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {previewMessages.length > 0 && (
+        <div className="space-y-2">
+          {previewMessages.map((message, index) => (
+            <div
+              key={`${message.id || message.text || index}`}
+              className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs ${
+                message.isFromMe
+                  ? 'ml-auto rounded-br-sm bg-emerald-500/20 text-emerald-100'
+                  : 'rounded-bl-sm bg-slate-800 text-slate-200'
+              }`}
+            >
+              <div className="font-semibold text-[11px] text-slate-300">
+                {message.isFromMe ? 'You' : message.sender || 'Sender'}
+              </div>
+              <div>{message.text || 'Message'}</div>
+              {message.date && <div className="mt-1 text-[10px] text-slate-400">{message.date}</div>}
+            </div>
+          ))}
+        </div>
+      )}
     </BaseResponsePreview>
   );
 });
@@ -164,21 +349,66 @@ MessagesResponse.displayName = 'MessagesResponse';
 // p1_app_contacts
 export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const action = args.action as string;
-  const result = extractTypedOutput<{ contacts?: unknown[]; message?: string }>(
-    _meta?.result,
-    _meta
-  );
+  const result = extractTypedOutput<{
+    contacts?: Array<{
+      id?: string;
+      firstName?: string;
+      lastName?: string;
+      emails?: string[];
+      phones?: string[];
+    }>;
+    message?: string;
+    success?: boolean;
+    operation?: string;
+  }>(_meta?.result, _meta);
   const contactCount = Array.isArray(result?.contacts) ? result.contacts.length : 0;
+  const previewContacts = Array.isArray(result?.contacts) ? result.contacts.slice(0, 3) : [];
   return (
     <BaseResponsePreview
       icon={<Users size={16} className={isError ? 'text-rose-400' : 'text-cyan-400'} />}
       title={`Contacts: ${action || 'View'}`}
       isError={isError}
     >
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          {formatResultStatus(result?.success)}
+        </span>
+        {result?.operation && (
+          <span className="rounded-full bg-cyan-500/10 px-2 py-0.5 text-cyan-200">
+            {result.operation}
+          </span>
+        )}
+        {contactCount > 0 && (
+          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+            {contactCount} contact{contactCount !== 1 ? 's' : ''}
+          </span>
+        )}
+      </div>
       {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
-      {contactCount > 0 && (
-        <div className="text-sm text-slate-400">
-          {contactCount} contact{contactCount !== 1 ? 's' : ''}
+      {previewContacts.length > 0 && (
+        <div className="space-y-2">
+          {previewContacts.map((contact, index) => {
+            const name = [contact.firstName, contact.lastName].filter(Boolean).join(' ');
+            const initials = name ? name.slice(0, 2).toUpperCase() : 'CT';
+            const email = contact.emails?.[0];
+            const phone = contact.phones?.[0];
+            return (
+              <div
+                key={`${contact.id || name || index}`}
+                className="flex items-center gap-3 rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+              >
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-cyan-500/15 text-xs font-semibold text-cyan-100">
+                  {initials}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-slate-100">{name || 'Contact'}</div>
+                  <div className="text-slate-400">
+                    {[email, phone].filter(Boolean).join(' • ') || 'No details'}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </BaseResponsePreview>
@@ -189,18 +419,70 @@ ContactsResponse.displayName = 'ContactsResponse';
 // p1_app_photos
 export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const action = args.action as string;
-  const result = extractTypedOutput<{ photos?: unknown[]; message?: string }>(_meta?.result, _meta);
+  const result = extractTypedOutput<{
+    albums?: Array<{ id?: string; name?: string; photoCount?: number }>;
+    photos?: Array<{ id?: string; filename?: string; date?: string; width?: number; height?: number }>;
+    message?: string;
+    success?: boolean;
+    operation?: string;
+  }>(_meta?.result, _meta);
   const photoCount = Array.isArray(result?.photos) ? result.photos.length : 0;
+  const albumCount = Array.isArray(result?.albums) ? result.albums.length : 0;
+  const previewAlbums = Array.isArray(result?.albums) ? result.albums.slice(0, 4) : [];
+  const previewPhotos = Array.isArray(result?.photos) ? result.photos.slice(0, 4) : [];
   return (
     <BaseResponsePreview
       icon={<Image size={16} className={isError ? 'text-rose-400' : 'text-pink-400'} />}
       title={`Photos: ${action || 'View'}`}
       isError={isError}
     >
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          {formatResultStatus(result?.success)}
+        </span>
+        {result?.operation && (
+          <span className="rounded-full bg-pink-500/10 px-2 py-0.5 text-pink-200">
+            {result.operation}
+          </span>
+        )}
+        {albumCount > 0 && (
+          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+            {albumCount} album{albumCount !== 1 ? 's' : ''}
+          </span>
+        )}
+        {photoCount > 0 && (
+          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+            {photoCount} photo{photoCount !== 1 ? 's' : ''}
+          </span>
+        )}
+      </div>
       {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
-      {photoCount > 0 && (
-        <div className="text-sm text-slate-400">
-          {photoCount} photo{photoCount !== 1 ? 's' : ''}
+      {previewAlbums.length > 0 && (
+        <div className="grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
+          {previewAlbums.map((album, index) => (
+            <div
+              key={`${album.id || album.name || index}`}
+              className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2"
+            >
+              <div className="font-semibold text-slate-100">{album.name || 'Album'}</div>
+              <div className="text-slate-400">
+                {album.photoCount ?? 0} photo{album.photoCount === 1 ? '' : 's'}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {previewPhotos.length > 0 && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {previewPhotos.map((photo, index) => (
+            <div
+              key={`${photo.id || photo.filename || index}`}
+              className="aspect-[4/3] rounded-lg border border-slate-700/60 bg-gradient-to-br from-pink-500/20 via-slate-900/70 to-slate-950/80 p-2 text-[11px] text-slate-300"
+            >
+              <div className="font-semibold text-slate-100">{photo.filename || 'Photo'}</div>
+              {photo.date && <div className="text-slate-400">{photo.date}</div>}
+            </div>
+          ))}
         </div>
       )}
     </BaseResponsePreview>
@@ -211,17 +493,79 @@ PhotosResponse.displayName = 'PhotosResponse';
 // p1_app_maps
 export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const action = args.action as string;
-  const result = extractTypedOutput<{ locations?: unknown[]; message?: string }>(
-    _meta?.result,
-    _meta
-  );
+  const result = extractTypedOutput<{
+    results?: Array<{
+      name?: string;
+      address?: string;
+      latitude?: number;
+      longitude?: number;
+    }>;
+    directions?: { distance?: string; duration?: string; steps?: string[] };
+    message?: string;
+    success?: boolean;
+    operation?: string;
+  }>(_meta?.result, _meta);
+  const previewResults = Array.isArray(result?.results) ? result.results.slice(0, 3) : [];
   return (
     <BaseResponsePreview
       icon={<MapPin size={16} className={isError ? 'text-rose-400' : 'text-green-500'} />}
       title={`Maps: ${action || 'Search'}`}
       isError={isError}
     >
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          {formatResultStatus(result?.success)}
+        </span>
+        {result?.operation && (
+          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
+            {result.operation}
+          </span>
+        )}
+        {result?.directions?.distance && (
+          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+            {result.directions.distance}
+          </span>
+        )}
+        {result?.directions?.duration && (
+          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+            {result.directions.duration}
+          </span>
+        )}
+      </div>
       {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {previewResults.length > 0 && (
+        <div className="space-y-2">
+          {previewResults.map((item, index) => (
+            <div
+              key={`${item.name || item.address || index}`}
+              className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+            >
+              <div className="font-semibold text-slate-100">{item.name || 'Result'}</div>
+              {item.address && <div className="text-slate-400">{item.address}</div>}
+              {item.latitude !== undefined && item.longitude !== undefined && (
+                <div className="text-[11px] text-slate-500">
+                  {item.latitude.toFixed(4)}, {item.longitude.toFixed(4)}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {result?.directions?.steps && result.directions.steps.length > 0 && (
+        <div className="rounded-lg border border-emerald-500/20 bg-slate-900/70 p-2 text-xs text-slate-300">
+          <div className="mb-1 font-semibold text-emerald-100">Directions</div>
+          <ol className="space-y-1">
+            {result.directions.steps.slice(0, 4).map((step, index) => (
+              <li key={`${step}-${index}`} className="text-slate-300">
+                {index + 1}. {step}
+              </li>
+            ))}
+            {result.directions.steps.length > 4 && (
+              <li className="text-slate-500">+{result.directions.steps.length - 4} more</li>
+            )}
+          </ol>
+        </div>
+      )}
     </BaseResponsePreview>
   );
 });

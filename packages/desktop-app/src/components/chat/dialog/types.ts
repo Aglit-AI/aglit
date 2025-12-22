@@ -1,11 +1,11 @@
 import type {
-  AgentConfig,
   AgentExamplePhrase,
   Provider,
   ProviderModelSettings,
   SessionConversation,
   ToolId,
 } from '@aglit-ai/types';
+import type { ApiAgent } from '../../../types/api';
 
 export const ROOT_AGENT_ID = 'root-agent';
 
@@ -56,7 +56,7 @@ export type ChatDialogProps = {
   allowSessionActions?: boolean;
   inlineModeOverride?: boolean;
   streamPreferencesOverride?: Partial<StreamPreferences>;
-  agentConfigOverride?: AgentConfig | null;
+  agentConfigOverride?: ApiAgent | null;
   hideToolEvents?: boolean;
   useOverlayChrome?: boolean;
   /**

@@ -17,9 +17,8 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { SESSION_ASSET_SCHEME } from '../../../../../config/app-scheme';
+import { TestHarness } from '../../../../../../../../../tests/integration/helpers/tool-test-harness';
 
-const SERVER_PORT = process.env.SERVER_PORT || '49117';
-const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
 
@@ -83,83 +82,28 @@ function getTestAgentId(provider: Provider): string {
   return `test-annotate-${provider}`;
 }
 
-async function checkServerHealth(): Promise<boolean> {
-  try {
-    const response = await fetch(`${SERVER_URL}/health`, { method: 'GET' });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
 const ANNOTATE_TEST_TOOL_IDS = [
   'p1_system_create_chat',
   'p1_file_annotate',
   'p1_system_finalize_message',
 ] as const;
 
-function buildTestToolContext(): Record<string, { x_aglit_ai_requires_approval: boolean }> {
-  return ANNOTATE_TEST_TOOL_IDS.reduce(
-    (acc, toolId) => {
-      acc[toolId] = { x_aglit_ai_requires_approval: false };
-      return acc;
-    },
-    {} as Record<string, { x_aglit_ai_requires_approval: boolean }>
-  );
-}
-
-async function deleteTestAgent(agentId: string): Promise<void> {
-  try {
-    const response = await fetch(`${SERVER_URL}/agents/${agentId}`, { method: 'DELETE' });
-    if (!response.ok) {
-      const text = await response.text();
-      console.log(`   ⚠️ Failed to delete agent ${agentId}: ${text}`);
-    } else {
-      console.log(`   🧹 Deleted test agent: ${agentId}`);
-    }
-  } catch (error: any) {
-    console.log(`   ⚠️ Error deleting agent ${agentId}: ${error?.message}`);
-  }
-}
-
-async function createTestAgent(provider: Provider): Promise<boolean> {
+async function createTestAgent(harness: TestHarness, provider: Provider): Promise<boolean> {
   const agentId = getTestAgentId(provider);
 
   try {
-    const checkResponse = await fetch(`${SERVER_URL}/agents/${agentId}`, { method: 'GET' });
-    if (checkResponse.ok) {
-      console.log(`   Agent ${agentId} already exists - deleting stale config...`);
-      await deleteTestAgent(agentId);
-    }
-
     const modelOverride = provider === 'gemini' ? 'gemini-2.5-flash' : undefined;
 
-    const agentConfig = {
+    await harness.createTestAgent({
       id: agentId,
       name: `Test File Annotate (${provider})`,
       shortDescription: `Test agent for file annotate tool using ${provider}`,
       provider,
       model: modelOverride,
-      toolIds: ANNOTATE_TEST_TOOL_IDS,
-      toolIdToAgentSpecificToolContext: buildTestToolContext(),
+      toolIds: [...ANNOTATE_TEST_TOOL_IDS],
       systemPrompt:
         'You are a quality assurance agent verifying the file annotate tool. Use p1_file_annotate when asked.',
-      hidden: true,
-    };
-
-    const createResponse = await fetch(`${SERVER_URL}/agents`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(agentConfig),
     });
-
-    if (!createResponse.ok) {
-      const text = await createResponse.text();
-      console.log(`   Failed to create agent ${agentId}: ${text}`);
-      return false;
-    }
-
-    console.log(`   Created test agent: ${agentId}`);
     return true;
   } catch (error: any) {
     console.log(`   Error creating agent ${agentId}: ${error.message}`);
@@ -167,11 +111,11 @@ async function createTestAgent(provider: Provider): Promise<boolean> {
   }
 }
 
-async function ensureTestAgents(): Promise<Map<Provider, boolean>> {
+async function ensureTestAgents(harness: TestHarness): Promise<Map<Provider, boolean>> {
   const results = new Map<Provider, boolean>();
   console.log('🔧 Ensuring annotate test agents exist...');
   for (const provider of TARGET_PROVIDERS) {
-    const success = await createTestAgent(provider);
+    const success = await createTestAgent(harness, provider);
     results.set(provider, success);
   }
   return results;
@@ -382,17 +326,11 @@ function generateSessionId(provider: Provider): string {
 }
 
 async function fetchChatMessages(agentId: string, sessionId: string): Promise<ChatMessage[]> {
-  const url = new URL(`${SERVER_URL}/chats/${encodeURIComponent(sessionId)}`);
-  url.searchParams.set('agentId', agentId);
-
-  const response = await fetch(url.toString(), { method: 'GET' });
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`HTTP ${response.status} fetching chat messages: ${text}`);
+  if (!harnessInstance) {
+    throw new Error('Test harness unavailable');
   }
-
-  const payload = await response.json();
-  return payload.chat?.messages ?? [];
+  const payload = await harnessInstance.getChat(sessionId, { agentId });
+  return (payload as any)?.chat?.messages ?? [];
 }
 
 function flattenToolExecutions(messages: ChatMessage[]): ToolExecution[] {
@@ -596,21 +534,30 @@ function looksLikeProviderIssue(messages: ChatMessage[]): boolean {
 const TEST_TIMEOUT_MS = 240000;
 
 describe('FileAnnotateTool E2E Tests', () => {
+  let harness: TestHarness;
   let serverAvailable = false;
   let agentStatus: Map<Provider, boolean> = new Map();
 
   beforeAll(async () => {
     jest.setTimeout(TEST_TIMEOUT_MS);
 
-    console.log(`🔍 Checking server at ${SERVER_URL}...`);
-    serverAvailable = await checkServerHealth();
+    harness = new TestHarness();
+    harnessInstance = harness;
+    console.log(`🔍 Checking server at ${harness.baseUrl}...`);
+    serverAvailable = await harness.ensureServerAvailable();
     if (!serverAvailable) {
       console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
       return;
     }
 
-    agentStatus = await ensureTestAgents();
+    agentStatus = await ensureTestAgents(harness);
   }, 60000);
+
+  afterAll(async () => {
+    if (harness) {
+      await harness.cleanup();
+    }
+  });
 
   for (const provider of TARGET_PROVIDERS) {
     it(
@@ -790,6 +737,9 @@ async function createChatSession(
   initialText: string,
   attachments?: ChatAttachment[]
 ): Promise<string> {
+  if (!harnessInstance) {
+    throw new Error('Test harness unavailable');
+  }
   const payload: Record<string, any> = {
     initial_text: initialText,
     enable_agent_mode: true,
@@ -802,9 +752,12 @@ async function createChatSession(
     payload.attachments = attachments;
   }
 
-  const result = await executeToolAPI(agentId, 'p1_system_create_chat', {
-    ...payload,
-  });
+  const result = await harnessInstance.executeTool(
+    'p1_system_create_chat',
+    { ...payload },
+    agentId,
+    { sessionId }
+  );
 
   if (!result.success) {
     const details = result.error || result.response || 'unknown error';
@@ -824,76 +777,4 @@ async function createChatSession(
   return returnedSessionId ?? sessionId;
 }
 
-type ToolApiResult = {
-  success: boolean;
-  response: string;
-  error?: string;
-  rawResult?: any;
-  sessionId?: string;
-};
-
-async function executeToolAPI(
-  agentId: string,
-  toolName: string,
-  args: Record<string, any>,
-  meta?: Record<string, any>
-): Promise<ToolApiResult> {
-  const response = await fetch(`${SERVER_URL}/agents/${agentId}/tools/execute`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      params: {
-        name: toolName,
-        arguments: args,
-      },
-      _meta: meta ?? {},
-    }),
-  });
-
-  const payload = await response.json();
-  if (!response.ok) {
-    return {
-      success: false,
-      response: JSON.stringify(payload),
-      error: `HTTP ${response.status}: ${response.statusText}`,
-    };
-  }
-  if (payload.error) {
-    return {
-      success: false,
-      response: '',
-      error: payload.error.message || JSON.stringify(payload.error),
-      rawResult: payload,
-    };
-  }
-
-  const callResult = payload.result ?? payload;
-  const content = callResult?.content ?? callResult?.result?.content;
-  let text = '';
-  if (Array.isArray(content)) {
-    text = content
-      .filter((entry: any) => entry?.type === 'text' && typeof entry.text === 'string')
-      .map((entry: any) => entry.text as string)
-      .join('\n');
-  } else if (typeof content === 'string') {
-    text = content;
-  } else {
-    text = JSON.stringify(callResult);
-  }
-
-  const isError = callResult?.isError === true;
-
-  return {
-    success: !isError,
-    response: text,
-    error: isError ? text : undefined,
-    rawResult: callResult,
-    sessionId:
-      callResult?._meta?.sessionId ||
-      callResult?._meta?.session_id ||
-      callResult?.sessionId ||
-      callResult?.session_id,
-  };
-}
+let harnessInstance: TestHarness | null = null;

@@ -1,61 +1,90 @@
 import {
   AgentAsset,
-  AgentConfig,
   AgentExamplePhrase,
   AgentSecurityConfig,
   AgentToolContext,
   ProviderModelSettings,
   normalizeExamplePhraseList,
-  ToolName,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
-import api from '../hooks/api';
+import { typedApi } from '../api/typed-api';
 import { ensureAgentName } from '../utils/agentName';
+import type { ApiAgent, ApiKey } from '../types/api';
 
 // Helper function to get tool context with fallback to default
 
 type AgentScope = 'local' | 'personal' | 'team' | 'organization';
 
-interface ApiKey {
+// UI Agent type with proper types - standalone to avoid ApiAgent's index signature contamination
+export interface Agent {
+  // Required field
   id: string;
-  name: string;
-  key: string;
-  createdAt: string;
-  lastUsed?: string;
-}
-
-// Extend AgentConfig from shared types and add UI-specific fields
-export interface Agent extends Omit<AgentConfig, 'toolIds' | 'toolIdToAgentSpecificToolContext'> {
-  // Override toolIds to use ToolName union type for frontend
-  toolIds: ToolName[];
-  toolIdToAgentSpecificToolContext: Partial<Record<ToolName, AgentToolContext>>;
-  providerSettings?: ProviderModelSettings;
-
+  // Optional string fields from API
+  name?: string;
+  description?: string;
+  systemPrompt?: string;
+  shortDescription?: string;
+  picture?: string;
+  startDirectory?: string;
+  agentFramework?: string;
+  code?: string;
+  codeFilePath?: string;
+  deletedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  remotePublicChatDomain?: string;
+  remotePublicChatUrl?: string | null;
+  remoteAccessPublicKey?: string;
+  // Optional array fields
+  toolIds?: string[];
+  capabilities?: string[];
+  categories?: string[];
+  tags?: string[];
+  // Optional boolean fields
+  hidden?: boolean;
   disabled?: boolean;
-
+  isDefault?: boolean;
+  remoteMcpEnabled?: boolean;
+  remotePublicChatEnabled?: boolean;
+  enablePublicChatByDefault?: boolean;
+  memoryEnabled?: boolean;
+  // Optional number fields
+  toolTimeoutSeconds?: number | null;
+  maxToolResponseSize?: number | null;
+  maxThinkingChain?: number | null;
+  // Provider from API
+  provider?: 'claude' | 'codex' | 'gemini' | 'qwen';
+  // Complex fields with proper UI types
+  toolIdToAgentSpecificToolContext?: Partial<Record<string, AgentToolContext>>;
+  providerSettings?: ProviderModelSettings;
+  securityConfig?: AgentSecurityConfig;
   examplePhrases?: AgentExamplePhrase[];
   assets?: AgentAsset[];
-
-  // UI-specific fields not in AgentConfig
-  description?: string;
+  importSource?: {
+    agentId?: string;
+    externalAgentId?: string;
+    externalVersion?: number;
+    importedAt?: string;
+    sourceUrl?: string;
+  };
+  // UI-specific fields not in the API schema
   successCriteria?: string;
   failureCriteria?: string;
   scope?: AgentScope;
-  tags?: string[];
   apiKeys?: ApiKey[];
 }
 
 interface AgentState {
   agents: Agent[];
   currentAgentId: string | null;
-  upsertAgentFromConfig: (agent: AgentConfig) => void;
+  upsertAgentFromConfig: (agent: ApiAgent) => void;
   createAgent: (name?: string, scope?: AgentScope) => Agent;
   deleteAgent: (id: string) => Promise<void>;
   renameAgent: (id: string, name: string) => void;
   setCurrentAgent: (id: string | null) => void;
-  setAgentTools: (id: string, toolIds: ToolName[]) => void;
-  setAgentToolContext: (id: string, toolId: ToolName, context: Partial<AgentToolContext>) => void;
+  setAgentTools: (id: string, toolIds: string[]) => void;
+  setAgentToolContext: (id: string, toolId: string, context: Partial<AgentToolContext>) => void;
   setAgentSystemPrompt: (id: string, systemPrompt: string) => void;
   setAgentDescription: (id: string, description: string) => void;
   setAgentShortDescription: (id: string, shortDescription: string) => void;
@@ -165,10 +194,8 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   }
 
   try {
-    const data = await api.call<{ agents?: AgentConfig[] }>({ method: 'GET', path: '/agents' });
-    const agents: Agent[] = (data.agents ?? []).map((agent: AgentConfig) =>
-      mapAgentConfigToAgent(agent)
-    );
+    const data = await typedApi.get('/agents');
+    const agents: Agent[] = (data.agents ?? []).map(agent => mapAgentConfigToAgent(agent));
     // Deduplicate by id to avoid duplicates after migrations
     const seen = new Set<string>();
     const unique = agents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
@@ -225,29 +252,71 @@ const initializeAgents = (() => {
   };
 })();
 
-const normalizeToolIds = (toolIds?: string[] | null): ToolName[] => {
+const normalizeToolIds = (toolIds?: string[] | null): string[] => {
   if (!Array.isArray(toolIds)) {
     return [];
   }
-  return toolIds.map(id => id as ToolName);
+  return toolIds.filter(id => typeof id === 'string' && id.trim().length > 0);
 };
 
-const mapAgentConfigToAgent = (agent: AgentConfig): Agent => {
+const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
+  // Explicitly map properties to avoid index signature contamination from ApiAgent
   return {
-    ...agent,
-    toolIds: normalizeToolIds(agent.toolIds as string[] | undefined),
+    // Required field
+    id: agent.id as string,
+    // Optional string fields
+    name: agent.name as string | undefined,
+    description: agent.description as string | undefined,
+    systemPrompt: agent.systemPrompt as string | undefined,
+    shortDescription: agent.shortDescription as string | undefined,
+    picture: agent.picture as string | undefined,
+    startDirectory: agent.startDirectory as string | undefined,
+    agentFramework: agent.agentFramework as string | undefined,
+    code: agent.code as string | undefined,
+    codeFilePath: agent.codeFilePath as string | undefined,
+    deletedAt: agent.deletedAt as string | undefined,
+    createdAt: agent.createdAt as string | undefined,
+    updatedAt: agent.updatedAt as string | undefined,
+    remotePublicChatDomain: agent.remotePublicChatDomain as string | undefined,
+    remotePublicChatUrl: agent.remotePublicChatUrl as string | null | undefined,
+    remoteAccessPublicKey: agent.remoteAccessPublicKey as string | undefined,
+    // Optional array fields
+    toolIds: normalizeToolIds(agent.toolIds ?? []),
+    capabilities: agent.capabilities as string[] | undefined,
+    categories: agent.categories as string[] | undefined,
+    tags: agent.tags as string[] | undefined,
+    // Optional boolean fields
+    hidden: agent.hidden as boolean | undefined,
+    disabled: agent.disabled as boolean | undefined,
+    isDefault: agent.isDefault as boolean | undefined,
+    remoteMcpEnabled: agent.remoteMcpEnabled as boolean | undefined,
+    remotePublicChatEnabled: agent.remotePublicChatEnabled as boolean | undefined,
+    enablePublicChatByDefault: agent.enablePublicChatByDefault as boolean | undefined,
+    memoryEnabled: agent.memoryEnabled as boolean | undefined,
+    // Optional number fields
+    toolTimeoutSeconds: agent.toolTimeoutSeconds as number | null | undefined,
+    maxToolResponseSize: agent.maxToolResponseSize as number | null | undefined,
+    maxThinkingChain: agent.maxThinkingChain as number | null | undefined,
+    // Provider
+    provider: agent.provider,
+    // Complex fields with proper type casting
     toolIdToAgentSpecificToolContext: (agent.toolIdToAgentSpecificToolContext || {}) as Partial<
-      Record<ToolName, AgentToolContext>
+      Record<string, AgentToolContext>
     >,
-    examplePhrases: normalizeExamplePhrases(agent.examplePhrases),
-    assets: normalizeAgentAssets(agent.assets),
+    securityConfig: agent.securityConfig as AgentSecurityConfig | undefined,
+    providerSettings: agent.providerSettings as ProviderModelSettings | undefined,
+    examplePhrases: normalizeExamplePhrases(
+      agent.examplePhrases as Array<string | AgentExamplePhrase> | undefined
+    ),
+    assets: normalizeAgentAssets(agent.assets as AgentAsset[] | undefined),
+    importSource: agent.importSource,
   };
 };
 
 export const useAgentStore = create<AgentState>((set, get) => ({
   agents: [], // Will be loaded from backend REST API
   currentAgentId: null, // Will be set after loading agents
-  upsertAgentFromConfig: (agentConfig: AgentConfig) => {
+  upsertAgentFromConfig: (agentConfig: ApiAgent) => {
     set(state => {
       const updatedAgent = mapAgentConfigToAgent(agentConfig);
       const existingIndex = state.agents.findIndex(agent => agent.id === updatedAgent.id);
@@ -285,11 +354,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   },
   deleteAgent: async (id: string) => {
     // Persist deletion to backend (IPC or REST depending on environment)
-    await api.call({
-      method: 'DELETE',
-      path: '/agents/:agentId',
-      params: { agentId: id },
-    });
+    await typedApi.delete('/agents/{agentId}', { params: { agentId: id } });
 
     // If backend deletion succeeded, update local state
     set(state => ({
@@ -301,10 +366,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, name } : a)) }));
   },
   setCurrentAgent: (id: string | null) => set({ currentAgentId: id }),
-  setAgentTools: (id: string, toolIds: ToolName[]) => {
+  setAgentTools: (id: string, toolIds: string[]) => {
     set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, toolIds } : a)) }));
   },
-  setAgentToolContext: (id: string, toolId: ToolName, context: Partial<AgentToolContext>) => {
+  setAgentToolContext: (id: string, toolId: string, context: Partial<AgentToolContext>) => {
     set(state => ({
       agents: state.agents.map(a =>
         a.id === id
@@ -313,7 +378,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
               toolIdToAgentSpecificToolContext: {
                 ...a.toolIdToAgentSpecificToolContext,
                 [toolId]: {
-                  ...a.toolIdToAgentSpecificToolContext[toolId],
+                  ...(a.toolIdToAgentSpecificToolContext?.[toolId] ?? {}),
                   ...context,
                 },
               },

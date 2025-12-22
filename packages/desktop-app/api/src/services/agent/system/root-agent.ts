@@ -420,7 +420,7 @@ export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter((id): id is Too
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 17, // Bump version: rename p1_file to p1_file_session
+  version: 23, // Bump: compact JSON for view app; click/type default to frontmost window if windowId omitted
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,

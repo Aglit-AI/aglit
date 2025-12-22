@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 
 import { ToolRequestProps } from '../../shared';
+import { KeyValueGrid } from '../../browserPreviewUtils';
 
 // p1_desktop_view
 export const DesktopViewRequest = memo(({ args }: ToolRequestProps) => {
@@ -381,6 +382,10 @@ export const DesktopAppRequest = memo(({ args }: ToolRequestProps) => {
     return <DesktopListOpenApplicationsRequest args={args} />;
   }
   const appId = args.appId as string | undefined;
+  const appName = args.appName as string | undefined;
+  const windowId = args.windowId as number | undefined;
+  const windowTitle = args.windowTitle as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -389,6 +394,16 @@ export const DesktopAppRequest = memo(({ args }: ToolRequestProps) => {
           App {action ? `(${action})` : ''} {appId ?? ''}
         </span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'App ID', value: appId, mono: true },
+          { label: 'App Name', value: appName },
+          { label: 'Window ID', value: windowId },
+          { label: 'Window Title', value: windowTitle },
+          { label: 'Reason', value: reason },
+        ]}
+      />
     </div>
   );
 });
@@ -425,6 +440,23 @@ export const DesktopWindowRequest = memo(({ args }: ToolRequestProps) => {
     return <DesktopStopRecordingRequest args={args} />;
   }
   const appId = args.appId as string | undefined;
+  const windowId = args.windowId as number | undefined;
+  const windowTitle = args.windowTitle as string | undefined;
+  const format = args.format as string | undefined;
+  const filename = args.filename as string | undefined;
+  const x = args.x as number | undefined;
+  const y = args.y as number | undefined;
+  const width = args.width as number | undefined;
+  const height = args.height as number | undefined;
+  const ensureVisible = args.ensureVisible as boolean | undefined;
+  const menuPath = args.menuPath as string[] | undefined;
+  const menuBar = args.menuBar as string | undefined;
+  const maxDepth = args.maxDepth as number | undefined;
+  const timeoutMs = args.timeoutMs as number | undefined;
+  const exactMatch = args.exactMatch as boolean | undefined;
+  const processName = args.processName as string | undefined;
+  const display = args.display as number | undefined;
+  const sessionId = args.sessionId as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -433,6 +465,29 @@ export const DesktopWindowRequest = memo(({ args }: ToolRequestProps) => {
           Window {action ? `(${action})` : ''} {appId ?? ''}
         </span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'App ID', value: appId, mono: true },
+          { label: 'Window ID', value: windowId },
+          { label: 'Window Title', value: windowTitle },
+          { label: 'Format', value: format },
+          { label: 'Filename', value: filename },
+          { label: 'X', value: x },
+          { label: 'Y', value: y },
+          { label: 'Width', value: width },
+          { label: 'Height', value: height },
+          { label: 'Visible', value: ensureVisible },
+          { label: 'Menu Path', value: menuPath },
+          { label: 'Menu Bar', value: menuBar },
+          { label: 'Max Depth', value: maxDepth },
+          { label: 'Timeout', value: timeoutMs },
+          { label: 'Exact Match', value: exactMatch },
+          { label: 'Process', value: processName },
+          { label: 'Display', value: display },
+          { label: 'Session', value: sessionId, mono: true },
+        ]}
+      />
     </div>
   );
 });
@@ -459,12 +514,49 @@ export const DesktopInputRequest = memo(({ args }: ToolRequestProps) => {
   if (action === 'get_cursor_position') {
     return <DesktopGetCursorPositionRequest args={args} />;
   }
+  const appId = args.appId as string | undefined;
+  const x = args.x as number | undefined;
+  const y = args.y as number | undefined;
+  const windowId = args.windowId as number | undefined;
+  const clickType = args.clickType as string | undefined;
+  const text = args.text as string | undefined;
+  const submitCommand = args.submit_command as boolean | undefined;
+  const delay = args.delay as number | undefined;
+  const dismissAutocomplete = args.dismissAutocomplete as boolean | undefined;
+  const direction = args.direction as string | undefined;
+  const amount = args.amount as number | undefined;
+  const startX = args.startX as number | undefined;
+  const startY = args.startY as number | undefined;
+  const endX = args.endX as number | undefined;
+  const endY = args.endY as number | undefined;
+  const duration = args.duration as number | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
         <Move3D size={14} className="text-blue-400" />
         <span className="font-medium text-sm">Desktop Input</span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'App ID', value: appId, mono: true },
+          { label: 'Window ID', value: windowId },
+          { label: 'X', value: x },
+          { label: 'Y', value: y },
+          { label: 'Click', value: clickType },
+          { label: 'Text', value: text },
+          { label: 'Submit', value: submitCommand },
+          { label: 'Delay', value: delay },
+          { label: 'Dismiss', value: dismissAutocomplete },
+          { label: 'Direction', value: direction },
+          { label: 'Amount', value: amount },
+          { label: 'Start X', value: startX },
+          { label: 'Start Y', value: startY },
+          { label: 'End X', value: endX },
+          { label: 'End Y', value: endY },
+          { label: 'Duration', value: duration },
+        ]}
+      />
     </div>
   );
 });

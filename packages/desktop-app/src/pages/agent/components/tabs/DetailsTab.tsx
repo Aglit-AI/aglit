@@ -49,7 +49,9 @@ function ImportSourceDialog({
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
               Imported At
             </label>
-            <p className="text-sm text-slate-300">{formatDate(importSource.importedAt)}</p>
+            <p className="text-sm text-slate-300">
+              {importSource.importedAt ? formatDate(importSource.importedAt) : 'Unknown'}
+            </p>
           </div>
 
           <div>
@@ -151,7 +153,9 @@ export function DetailsTab({
   systemChatProvider,
   systemVisionProvider,
 }: DetailsTabProps) {
-  const isSystemAgent = item?.categories?.includes('System') ?? false;
+  const isSystemAgent = Array.isArray(item?.categories)
+    ? item.categories.includes('System')
+    : false;
   const [providerMenuOpen, setProviderMenuOpen] = React.useState(false);
   const [visionProviderMenuOpen, setVisionProviderMenuOpen] = React.useState(false);
   const [chatModelMenuOpen, setChatModelMenuOpen] = React.useState(false);

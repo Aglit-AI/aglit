@@ -20,7 +20,7 @@ function parseArgs(argv) {
     run: false,
     runner: 'docker', // docker | openapi-generator
     outRoot: path.resolve(process.cwd(), 'generated'),
-    specs: ['desktop', 'tools'],
+    specs: ['desktop', 'tools', 'provider-spi'],
     langs: null,
   };
 
@@ -39,6 +39,7 @@ function parseArgs(argv) {
 const SPEC_PATHS = {
   desktop: require.resolve('@aglit-ai/types/schema/api.openapi.yaml'),
   tools: require.resolve('@aglit-ai/types/schema/tools-api.openapi.yaml'),
+  'provider-spi': require.resolve('@aglit-ai/types/schema/provider-spi.openapi.yaml'),
 };
 
 // Curated list of popular/openapi-generator-supported targets.

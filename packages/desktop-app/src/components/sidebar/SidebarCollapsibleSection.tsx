@@ -1,4 +1,4 @@
-import React from 'react';
+import { memo } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { SidebarNavButton, SidebarIcon } from './SidebarNavButton';
 
@@ -21,7 +21,7 @@ interface SidebarCollapsibleSectionProps {
   items: SidebarCollapsibleItem[];
 }
 
-export const SidebarCollapsibleSection: React.FC<SidebarCollapsibleSectionProps> = ({
+export const SidebarCollapsibleSection = memo(function SidebarCollapsibleSection({
   collapsed,
   label,
   icon,
@@ -29,7 +29,7 @@ export const SidebarCollapsibleSection: React.FC<SidebarCollapsibleSectionProps>
   onToggle,
   title,
   items,
-}) => {
+}: SidebarCollapsibleSectionProps) {
   return (
     <div>
       <SidebarNavButton
@@ -75,4 +75,4 @@ export const SidebarCollapsibleSection: React.FC<SidebarCollapsibleSectionProps>
       </div>
     </div>
   );
-};
+});

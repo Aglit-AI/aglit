@@ -26,6 +26,7 @@ import {
   Unlink,
   Upload,
   Volume2,
+  Wrench,
   XCircle,
 } from 'lucide-react';
 
@@ -40,29 +41,105 @@ export { WaitRequest } from './WaitRequest';
 const truncateText = (value: string, maxLength: number) =>
   value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
 
-const formatJsonPreview = (value: unknown, maxLength = 1200) => {
-  if (!value || typeof value !== 'object') return null;
+const formatInlineValue = (value: unknown, maxLength = 180) => {
+  if (value === null || value === undefined || value === '') return null;
+  let text = '';
+  if (typeof value === 'string') {
+    text = value;
+  } else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      text = String(value);
+    }
+  }
+  const normalized = text.replace(/\n/g, '\\n');
+  return normalized.length > maxLength ? `${normalized.slice(0, maxLength)}...` : normalized;
+};
+
+const formatJsonBlock = (value: unknown, maxLength = 1400) => {
+  if (value === null || value === undefined || value === '') return null;
   try {
     const json = JSON.stringify(value, null, 2);
-    return json.length > maxLength ? `${json.slice(0, maxLength)}\n...` : json;
+    if (!json) return null;
+    return json.length > maxLength ? `${json.slice(0, maxLength)}...` : json;
   } catch {
-    return null;
+    return String(value);
   }
 };
 
-const formatList = (value: unknown, maxItems = 8) => {
-  if (!Array.isArray(value)) return null;
-  const items = value.filter(item => typeof item === 'string' && item.trim().length > 0);
+const KeyValueGrid = ({
+  rows,
+}: {
+  rows: Array<{ label: string; value?: unknown; mono?: boolean }>;
+}) => {
+  const items = rows
+    .map(row => ({
+      ...row,
+      displayValue: formatInlineValue(row.value),
+    }))
+    .filter(row => row.displayValue);
+
   if (items.length === 0) return null;
-  const displayItems = items.slice(0, maxItems);
-  const suffix = items.length > maxItems ? ` +${items.length - maxItems} more` : '';
-  return `${displayItems.join(', ')}${suffix}`;
+
+  return (
+    <div className="grid grid-cols-[140px_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
+      {items.map(row => (
+        <div key={row.label} className="contents">
+          <div className="text-slate-500">{row.label}</div>
+          <div
+            className={`text-slate-300 text-right break-words ${
+              row.mono ? 'font-mono' : ''
+            }`}
+          >
+            {row.displayValue}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const extractToolScript = (args: Record<string, unknown>): string | null => {
+  if (typeof args.script === 'string' && args.script.trim()) {
+    return args.script;
+  }
+
+  const proposedTool =
+    args.proposedTool && typeof args.proposedTool === 'object'
+      ? (args.proposedTool as Record<string, unknown>)
+      : null;
+
+  const files =
+    proposedTool?.files && typeof proposedTool.files === 'object'
+      ? (proposedTool.files as Record<string, unknown>)
+      : null;
+
+  if (!files) return null;
+
+  const mainScript = files['main.sh'];
+  if (typeof mainScript === 'string' && mainScript.trim()) {
+    return mainScript;
+  }
+
+  const firstScript = Object.values(files).find(
+    value => typeof value === 'string' && value.trim().length > 0
+  );
+  return typeof firstScript === 'string' ? firstScript : null;
 };
 
 // p1_system_finalize_message
 export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
   const finalMessage = args.finalMessage as string | undefined;
   const summary = args.summary as string | undefined;
+  const feedback = args.feedback as string | undefined;
+  const overallScore = args.overallScore as number | undefined;
+  const followUpSuggestions = args.followUpSuggestions as string[] | undefined;
+  const bugs = args.bugs as string[] | undefined;
+  const memories = args.memories as string[] | undefined;
+  const appSpecificMemories = args.appSpecificMemories as string[] | undefined;
+  const websiteSpecificMemories = args.websiteSpecificMemories as string[] | undefined;
+  const subscores = args.subscores as Record<string, unknown> | undefined;
   const displayText = finalMessage || summary;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
@@ -78,6 +155,18 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
           {displayText.length > 150 ? '...' : ''}
         </div>
       )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Feedback', value: feedback },
+          { label: 'Score', value: overallScore },
+          { label: 'Follow Up', value: followUpSuggestions },
+          { label: 'Bugs', value: bugs },
+          { label: 'Memories', value: memories },
+          { label: 'App Memory', value: appSpecificMemories },
+          { label: 'Site Memory', value: websiteSpecificMemories },
+          { label: 'Subscores', value: subscores },
+        ]}
+      />
     </div>
   );
 });
@@ -87,6 +176,12 @@ FinalizeMessageRequest.displayName = 'FinalizeMessageRequest';
 export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
   const text = args.text as string | undefined;
   const voice = args.voice as string | undefined;
+  const language = args.language as string | undefined;
+  const gender = args.gender as string | undefined;
+  const accent = args.accent as string | undefined;
+  const speed = args.speed as number | undefined;
+  const saveToFile = args.save_to_file as boolean | undefined;
+  const outputPath = args.output_path as string | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
     <div className="space-y-2">
@@ -101,6 +196,17 @@ export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
           {text.length > 80 ? '...' : ''}"
         </div>
       )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Voice', value: voice },
+          { label: 'Language', value: language },
+          { label: 'Gender', value: gender },
+          { label: 'Accent', value: accent },
+          { label: 'Speed', value: speed },
+          { label: 'Save File', value: saveToFile },
+          { label: 'Output', value: outputPath, mono: true },
+        ]}
+      />
     </div>
   );
 });
@@ -110,13 +216,34 @@ SpeakRequest.displayName = 'SpeakRequest';
 export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
   const toolName = args.toolName as string | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const parameters = args.parameters as Record<string, unknown> | undefined;
+  const testContext = args.testContext as Record<string, unknown> | undefined;
+  const paramsJson = formatJsonBlock(parameters, 900);
+  const contextJson = formatJsonBlock(testContext, 900);
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
+    <div className="space-y-3 rounded-lg border border-blue-900/50 bg-blue-950/20 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
         <Play size={14} />
         <span className="font-medium text-sm">Execute {toolName || 'Tool'}</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      <KeyValueGrid
+        rows={[
+          { label: 'Tool', value: toolName },
+        ]}
+      />
+      {paramsJson && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Parameters</div>
+          <CodeBlock code={paramsJson} />
+        </div>
+      )}
+      {contextJson && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Context</div>
+          <CodeBlock code={contextJson} />
+        </div>
+      )}
     </div>
   );
 });
@@ -127,15 +254,37 @@ export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
   const tools = args.tools as unknown[] | undefined;
   const count = Array.isArray(tools) ? tools.length : 0;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const toolNames = Array.isArray(tools)
+    ? tools
+        .map(tool => (tool && typeof tool === 'object' ? (tool as Record<string, unknown>) : null))
+        .map(tool => (tool && typeof tool.toolName === 'string' ? tool.toolName : null))
+        .filter((name): name is string => Boolean(name))
+    : [];
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
+    <div className="space-y-3 rounded-lg border border-blue-900/50 bg-blue-950/20 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
         <Layers size={14} />
         <span className="font-medium text-sm">
           Execute {count} Tool{count !== 1 ? 's' : ''}
         </span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {toolNames.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          {toolNames.slice(0, 8).map(name => (
+            <span
+              key={name}
+              className="rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-blue-200"
+            >
+              {name}
+            </span>
+          ))}
+          {toolNames.length > 8 && (
+            <span className="text-[11px] text-slate-500">+{toolNames.length - 8} more</span>
+          )}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Count', value: count }]} />
     </div>
   );
 });
@@ -144,14 +293,21 @@ ExecuteToolsRequest.displayName = 'ExecuteToolsRequest';
 // p1_system_list_tools
 export const ListToolsRequest = memo(({ args }: ToolRequestProps) => {
   const provider = args.provider as string | undefined;
+  const category = args.category as string | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-slate-200">
         <List size={14} className="text-blue-400" />
         <span className="font-medium text-sm">List Tools{provider ? ` (${provider})` : ''}</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      <KeyValueGrid
+        rows={[
+          { label: 'Provider', value: provider },
+          { label: 'Category', value: category },
+        ]}
+      />
     </div>
   );
 });
@@ -161,8 +317,8 @@ ListToolsRequest.displayName = 'ListToolsRequest';
 export const ListToolNamesRequest = memo(({ args }: ToolRequestProps) => {
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-slate-200">
         <List size={14} className="text-blue-400" />
         <span className="font-medium text-sm">List Tool Names</span>
       </div>
@@ -175,14 +331,22 @@ ListToolNamesRequest.displayName = 'ListToolNamesRequest';
 // p1_system_list_agents
 export const ListAgentsRequest = memo(({ args }: ToolRequestProps) => {
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const includeUserCreated =
+    typeof args.includeUserCreated === 'boolean' ? args.includeUserCreated : undefined;
+  const action = args.action as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <Bot size={14} className="text-purple-400" />
-        <span className="font-medium text-sm">List Agents</span>
-      </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-    </div>
+    <BaseRequestPreview
+      icon={<Bot size={14} className="text-purple-400" />}
+      title="List Agents"
+      reason={reason}
+    >
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Include User', value: includeUserCreated },
+        ]}
+      />
+    </BaseRequestPreview>
   );
 });
 ListAgentsRequest.displayName = 'ListAgentsRequest';
@@ -191,20 +355,35 @@ ListAgentsRequest.displayName = 'ListAgentsRequest';
 export const GetAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const action = args.action as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <Bot size={14} className="text-purple-400" />
-        <span className="font-medium text-sm">Get Agent {agentId || ''}</span>
-      </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-    </div>
+    <BaseRequestPreview
+      icon={<Bot size={14} className="text-purple-400" />}
+      title={`Get Agent ${agentId || ''}`.trim()}
+      reason={reason}
+    >
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Agent ID', value: agentId, mono: true },
+        ]}
+      />
+    </BaseRequestPreview>
   );
 });
 GetAgentRequest.displayName = 'GetAgentRequest';
 
 // p1_system_create_or_update_agent
 export const CreateOrUpdateAgentRequest = memo(({ args }: ToolRequestProps) => {
+  const action = args.action as string | undefined;
+  const agentId = args.agentId as string | undefined;
+  const cloneFrom = args.cloneFrom as string | undefined;
+  const importUrl = args.importUrl as string | undefined;
+  const importOwnerId = args.importOwnerId as string | undefined;
+  const importAgentId = args.importAgentId as string | undefined;
+  const toolTimeoutSeconds =
+    typeof args.toolTimeoutSeconds === 'number' ? args.toolTimeoutSeconds : undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   const agentConfig = (args.agent && typeof args.agent === 'object' ? args.agent : {}) as Record<
     string,
     unknown
@@ -215,6 +394,15 @@ export const CreateOrUpdateAgentRequest = memo(({ args }: ToolRequestProps) => {
       key === 'agent' ||
       key === 'agentId' ||
       key === 'cloneFrom' ||
+      key === 'action' ||
+      key === 'importUrl' ||
+      key === 'importOwnerId' ||
+      key === 'importAgentId' ||
+      key === 'publicAgentId' ||
+      key === 'apiKeyName' ||
+      key === 'versionId' ||
+      key === 'fromVersion' ||
+      key === 'toVersion' ||
       key === 'reason' ||
       key.startsWith('x_aglit_ai_')
     ) {
@@ -240,15 +428,66 @@ export const CreateOrUpdateAgentRequest = memo(({ args }: ToolRequestProps) => {
   const mergedName = typeof mergedConfig.name === 'string' ? mergedConfig.name : undefined;
   const shortDescription =
     typeof mergedConfig.shortDescription === 'string' ? mergedConfig.shortDescription : undefined;
+  const title =
+    action === 'clone'
+      ? 'Clone Agent'
+      : action === 'import'
+        ? 'Import Agent'
+        : action === 'delete'
+          ? 'Delete Agent'
+          : action === 'update'
+            ? 'Update Agent'
+            : 'Create Agent';
   return (
-    <div className="space-y-3">
+    <BaseRequestPreview
+      icon={<Bot size={14} className="text-purple-400" />}
+      title={title}
+      reason={reason}
+    >
       {mergedName && <KeyValueRow label="Name" value={mergedName} />}
       {shortDescription && <KeyValueRow label="Summary" value={shortDescription} />}
       {description && <KeyValueRow label="Description" value={truncateText(description, 200)} />}
-      {formatList(categories) && (
-        <KeyValueRow label="Categories" value={formatList(categories)} />
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Agent ID', value: agentId, mono: true },
+          { label: 'Clone From', value: cloneFrom, mono: true },
+          { label: 'Import URL', value: importUrl, mono: true },
+          { label: 'Import Owner', value: importOwnerId, mono: true },
+          { label: 'Import Agent', value: importAgentId, mono: true },
+          { label: 'Timeout', value: toolTimeoutSeconds ? `${toolTimeoutSeconds}s` : undefined },
+        ]}
+      />
+      {categories && categories.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          {categories.slice(0, 8).map(category => (
+            <span
+              key={category}
+              className="rounded-full border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 text-purple-200"
+            >
+              {category}
+            </span>
+          ))}
+          {categories.length > 8 && (
+            <span className="text-[11px] text-slate-500">+{categories.length - 8} more</span>
+          )}
+        </div>
       )}
-      {formatList(toolIds) && <KeyValueRow label="Tools" value={formatList(toolIds)} />}
+      {toolIds && toolIds.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          {toolIds.slice(0, 10).map(toolId => (
+            <span
+              key={toolId}
+              className="rounded-full border border-slate-700/60 bg-slate-900/70 px-2 py-0.5 text-slate-200"
+            >
+              {toolId}
+            </span>
+          ))}
+          {toolIds.length > 10 && (
+            <span className="text-[11px] text-slate-500">+{toolIds.length - 10} more</span>
+          )}
+        </div>
+      )}
       {systemPrompt && (
         <div className="space-y-1.5">
           <div className="text-sm text-slate-500">System Prompt</div>
@@ -270,7 +509,7 @@ export const CreateOrUpdateAgentRequest = memo(({ args }: ToolRequestProps) => {
           </div>
         </div>
       )}
-    </div>
+    </BaseRequestPreview>
   );
 });
 CreateOrUpdateAgentRequest.displayName = 'CreateOrUpdateAgentRequest';
@@ -292,25 +531,38 @@ export const UpdateSystemRequest = memo(({ args }: ToolRequestProps) => {
 UpdateSystemRequest.displayName = 'UpdateSystemRequest';
 
 // Browser profile tools
-export const ListBrowserProfilesRequest = memo(({ }: ToolRequestProps) => {
+export const ListBrowserProfilesRequest = memo((_props: ToolRequestProps) => {
+  const action = 'list';
   return (
-    <BaseRequestPreview
-      icon={<Globe size={14} className="text-blue-400" />}
-      title="List Browser Profiles"
-    />
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
+        <Globe size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">List Browser Profiles</span>
+      </div>
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 ListBrowserProfilesRequest.displayName = 'ListBrowserProfilesRequest';
 
 export const GetBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Globe size={14} className="text-blue-400" />}
-      title="Get Browser Profile"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
+        <Globe size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">Get Browser Profile</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {profileId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 GetBrowserProfileRequest.displayName = 'GetBrowserProfileRequest';
@@ -319,103 +571,209 @@ export const CreateOrUpdateBrowserProfileRequest = memo(({ args }: ToolRequestPr
   const name = args.name as string | undefined;
   const profileId = args.profileId as string | undefined;
   const description = args.description as string | undefined;
+  const action = args.action as string | undefined;
+  const cloneFrom = args.cloneFrom as string | undefined;
+  const securitySettings = formatJsonBlock(args.securitySettings, 900);
+  const settings = formatJsonBlock(args.settings, 900);
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Globe size={14} className="text-blue-400" />}
-      title={profileId ? 'Update Browser Profile' : 'Create Browser Profile'}
-    >
-      {name && <KeyValueRow label="Name" value={name} />}
-      {description && <KeyValueRow label="Description" value={truncateText(description, 150)} />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-blue-900/50 bg-blue-950/20 p-3">
+      <div className="flex flex-wrap items-center gap-2 text-blue-200">
+        <Globe size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">
+          {profileId ? 'Update Browser Profile' : 'Create Browser Profile'}
+        </span>
+        {name && <span className="text-[11px] font-mono text-blue-200/70">{name}</span>}
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {description && <div className="text-xs text-slate-300">{truncateText(description, 200)}</div>}
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Profile ID', value: profileId, mono: true },
+          { label: 'Clone From', value: cloneFrom, mono: true },
+        ]}
+      />
+      {securitySettings && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Security Settings</div>
+          <CodeBlock code={securitySettings} />
+        </div>
+      )}
+      {settings && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Settings</div>
+          <CodeBlock code={settings} />
+        </div>
+      )}
+    </div>
   );
 });
 CreateOrUpdateBrowserProfileRequest.displayName = 'CreateOrUpdateBrowserProfileRequest';
 
 export const DeleteBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Trash2 size={14} className="text-rose-400" />}
-      title="Delete Browser Profile"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
+        <Trash2 size={14} className="text-rose-400" />
+        <span className="font-medium text-sm">Delete Browser Profile</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {profileId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 DeleteBrowserProfileRequest.displayName = 'DeleteBrowserProfileRequest';
 
 export const LaunchBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const url = args.url as string | undefined;
+  const headless = args.headless as boolean | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Globe size={14} className="text-emerald-400" />}
-      title="Launch Browser Profile"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
+      <div className="flex items-center gap-2 text-emerald-200">
+        <Globe size={14} className="text-emerald-400" />
+        <span className="font-medium text-sm">Launch Browser Profile</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {profileId && (
+        <div className="rounded-md border border-emerald-900/60 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      {url && (
+        <div className="rounded-md border border-emerald-900/40 bg-emerald-950/20 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
+          {url}
+        </div>
+      )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Headless', value: headless },
+        ]}
+      />
+    </div>
   );
 });
 LaunchBrowserProfileRequest.displayName = 'LaunchBrowserProfileRequest';
 
 export const GetBrowserProfileSessionsRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Layers size={14} className="text-blue-400" />}
-      title="Get Browser Sessions"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
+        <Layers size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">Browser Sessions</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {profileId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 GetBrowserProfileSessionsRequest.displayName = 'GetBrowserProfileSessionsRequest';
 
 export const GetBrowserProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const sessionId = args.sessionId as string | undefined;
+  const action = args.action as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Settings size={14} className="text-blue-400" />}
-      title="Get Browser Resources"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
+        <Settings size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">Browser Resources</span>
+      </div>
+      {profileId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      {sessionId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {sessionId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 GetBrowserProfileResourcesRequest.displayName = 'GetBrowserProfileResourcesRequest';
 
 export const CloseBrowserProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const sessionId = args.sessionId as string | undefined;
+  const action = args.action as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<XCircle size={14} className="text-rose-400" />}
-      title="Close Browser Resources"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
+        <XCircle size={14} className="text-rose-400" />
+        <span className="font-medium text-sm">Close Browser Resources</span>
+      </div>
+      {profileId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      {sessionId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {sessionId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 CloseBrowserProfileResourcesRequest.displayName = 'CloseBrowserProfileResourcesRequest';
 
 // Terminal profile tools
-export const ListTerminalProfilesRequest = memo(({ }: ToolRequestProps) => {
+export const ListTerminalProfilesRequest = memo((_props: ToolRequestProps) => {
+  const action = 'list';
   return (
-    <BaseRequestPreview
-      icon={<Terminal size={14} className="text-emerald-400" />}
-      title="List Terminal Profiles"
-    />
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-emerald-200">
+        <Terminal size={14} className="text-emerald-400" />
+        <span className="font-medium text-sm">List Terminal Profiles</span>
+      </div>
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 ListTerminalProfilesRequest.displayName = 'ListTerminalProfilesRequest';
 
 export const GetTerminalProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Terminal size={14} className="text-emerald-400" />}
-      title="Get Terminal Profile"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-emerald-200">
+        <Terminal size={14} className="text-emerald-400" />
+        <span className="font-medium text-sm">Get Terminal Profile</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {profileId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 GetTerminalProfileRequest.displayName = 'GetTerminalProfileRequest';
@@ -424,103 +782,209 @@ export const CreateOrUpdateTerminalProfileRequest = memo(({ args }: ToolRequestP
   const name = args.name as string | undefined;
   const profileId = args.profileId as string | undefined;
   const description = args.description as string | undefined;
+  const action = args.action as string | undefined;
+  const cloneFrom = args.cloneFrom as string | undefined;
+  const securitySettings = formatJsonBlock(args.securitySettings, 900);
+  const settings = formatJsonBlock(args.settings, 900);
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Terminal size={14} className="text-emerald-400" />}
-      title={profileId ? 'Update Terminal Profile' : 'Create Terminal Profile'}
-    >
-      {name && <KeyValueRow label="Name" value={name} />}
-      {description && <KeyValueRow label="Description" value={truncateText(description, 150)} />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-emerald-900/50 bg-emerald-950/20 p-3">
+      <div className="flex flex-wrap items-center gap-2 text-emerald-200">
+        <Terminal size={14} className="text-emerald-400" />
+        <span className="font-medium text-sm">
+          {profileId ? 'Update Terminal Profile' : 'Create Terminal Profile'}
+        </span>
+        {name && <span className="text-[11px] font-mono text-emerald-200/70">{name}</span>}
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {description && <div className="text-xs text-slate-300">{truncateText(description, 200)}</div>}
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Profile ID', value: profileId, mono: true },
+          { label: 'Clone From', value: cloneFrom, mono: true },
+        ]}
+      />
+      {securitySettings && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Security Settings</div>
+          <CodeBlock code={securitySettings} />
+        </div>
+      )}
+      {settings && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Settings</div>
+          <CodeBlock code={settings} />
+        </div>
+      )}
+    </div>
   );
 });
 CreateOrUpdateTerminalProfileRequest.displayName = 'CreateOrUpdateTerminalProfileRequest';
 
 export const DeleteTerminalProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Trash2 size={14} className="text-rose-400" />}
-      title="Delete Terminal Profile"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
+        <Trash2 size={14} className="text-rose-400" />
+        <span className="font-medium text-sm">Delete Terminal Profile</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {profileId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 DeleteTerminalProfileRequest.displayName = 'DeleteTerminalProfileRequest';
 
 export const LaunchTerminalProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const command = args.command as string | undefined;
+  const workingDirectory = args.workingDirectory as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Terminal size={14} className="text-emerald-400" />}
-      title="Launch Terminal Profile"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
+      <div className="flex items-center gap-2 text-emerald-200">
+        <Terminal size={14} className="text-emerald-400" />
+        <span className="font-medium text-sm">Launch Terminal Profile</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {profileId && (
+        <div className="rounded-md border border-emerald-900/60 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      {command && (
+        <div className="rounded-md border border-emerald-900/40 bg-emerald-950/20 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
+          {command}
+        </div>
+      )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Working Dir', value: workingDirectory, mono: true },
+        ]}
+      />
+    </div>
   );
 });
 LaunchTerminalProfileRequest.displayName = 'LaunchTerminalProfileRequest';
 
 export const GetTerminalProfileSessionsRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Layers size={14} className="text-emerald-400" />}
-      title="Get Terminal Sessions"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-emerald-200">
+        <Layers size={14} className="text-emerald-400" />
+        <span className="font-medium text-sm">Terminal Sessions</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {profileId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 GetTerminalProfileSessionsRequest.displayName = 'GetTerminalProfileSessionsRequest';
 
 export const GetTerminalProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const sessionId = args.sessionId as string | undefined;
+  const action = args.action as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Settings size={14} className="text-emerald-400" />}
-      title="Get Terminal Resources"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-emerald-200">
+        <Settings size={14} className="text-emerald-400" />
+        <span className="font-medium text-sm">Terminal Resources</span>
+      </div>
+      {profileId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      {sessionId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {sessionId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 GetTerminalProfileResourcesRequest.displayName = 'GetTerminalProfileResourcesRequest';
 
 export const CloseTerminalProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const sessionId = args.sessionId as string | undefined;
+  const action = args.action as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<XCircle size={14} className="text-rose-400" />}
-      title="Close Terminal Resources"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
+        <XCircle size={14} className="text-rose-400" />
+        <span className="font-medium text-sm">Close Terminal Resources</span>
+      </div>
+      {profileId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      {sessionId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {sessionId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 CloseTerminalProfileResourcesRequest.displayName = 'CloseTerminalProfileResourcesRequest';
 
 // Desktop app profile tools
-export const ListDesktopAppProfilesRequest = memo(({ }: ToolRequestProps) => {
+export const ListDesktopAppProfilesRequest = memo((_props: ToolRequestProps) => {
+  const action = 'list';
   return (
-    <BaseRequestPreview
-      icon={<Monitor size={14} className="text-blue-400" />}
-      title="List Desktop App Profiles"
-    />
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
+        <Monitor size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">List Desktop App Profiles</span>
+      </div>
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 ListDesktopAppProfilesRequest.displayName = 'ListDesktopAppProfilesRequest';
 
 export const GetDesktopAppProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Monitor size={14} className="text-blue-400" />}
-      title="Get Desktop App Profile"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
+        <Monitor size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">Get Desktop App Profile</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {profileId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 GetDesktopAppProfileRequest.displayName = 'GetDesktopAppProfileRequest';
@@ -529,123 +993,239 @@ export const CreateOrUpdateDesktopAppProfileRequest = memo(({ args }: ToolReques
   const name = args.name as string | undefined;
   const profileId = args.profileId as string | undefined;
   const description = args.description as string | undefined;
+  const action = args.action as string | undefined;
+  const cloneFrom = args.cloneFrom as string | undefined;
+  const allowedAppIds = Array.isArray(args.allowedAppIds) ? args.allowedAppIds : undefined;
+  const settings = formatJsonBlock(args.settings, 900);
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Monitor size={14} className="text-blue-400" />}
-      title={profileId ? 'Update Desktop App Profile' : 'Create Desktop App Profile'}
-    >
-      {name && <KeyValueRow label="Name" value={name} />}
-      {description && <KeyValueRow label="Description" value={truncateText(description, 150)} />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-blue-900/50 bg-blue-950/20 p-3">
+      <div className="flex flex-wrap items-center gap-2 text-blue-200">
+        <Monitor size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">
+          {profileId ? 'Update Desktop App Profile' : 'Create Desktop App Profile'}
+        </span>
+        {name && <span className="text-[11px] font-mono text-blue-200/70">{name}</span>}
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {description && <div className="text-xs text-slate-300">{truncateText(description, 200)}</div>}
+      {allowedAppIds && allowedAppIds.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          {allowedAppIds.map(appId => (
+            <span
+              key={String(appId)}
+              className="rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-blue-200"
+            >
+              {String(appId)}
+            </span>
+          ))}
+        </div>
+      )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Profile ID', value: profileId, mono: true },
+          { label: 'Clone From', value: cloneFrom, mono: true },
+        ]}
+      />
+      {settings && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Settings</div>
+          <CodeBlock code={settings} />
+        </div>
+      )}
+    </div>
   );
 });
 CreateOrUpdateDesktopAppProfileRequest.displayName = 'CreateOrUpdateDesktopAppProfileRequest';
 
 export const DeleteDesktopAppProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Trash2 size={14} className="text-rose-400" />}
-      title="Delete Desktop App Profile"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
+        <Trash2 size={14} className="text-rose-400" />
+        <span className="font-medium text-sm">Delete Desktop App Profile</span>
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {profileId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 DeleteDesktopAppProfileRequest.displayName = 'DeleteDesktopAppProfileRequest';
 
 export const GetDesktopAppProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const action = args.action as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<Settings size={14} className="text-blue-400" />}
-      title="Get Desktop App Resources"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
+        <Settings size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">Desktop App Resources</span>
+      </div>
+      {profileId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 GetDesktopAppProfileResourcesRequest.displayName = 'GetDesktopAppProfileResourcesRequest';
 
 export const CloseDesktopAppProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
+  const resourceIds = Array.isArray(args.resourceIds) ? args.resourceIds : undefined;
+  const action = args.action as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<XCircle size={14} className="text-rose-400" />}
-      title="Close Desktop App Resources"
-    >
-      {profileId && <KeyValueRow label="Profile" value={profileId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
+        <XCircle size={14} className="text-rose-400" />
+        <span className="font-medium text-sm">Close Desktop App Resources</span>
+      </div>
+      {profileId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {profileId}
+        </div>
+      )}
+      {resourceIds && resourceIds.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          {resourceIds.map(resourceId => (
+            <span
+              key={String(resourceId)}
+              className="rounded-full border border-rose-500/20 bg-rose-500/10 px-2 py-0.5 text-rose-200"
+            >
+              {String(resourceId)}
+            </span>
+          ))}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 CloseDesktopAppProfileResourcesRequest.displayName = 'CloseDesktopAppProfileResourcesRequest';
 
 // Session management
-export const ListBrowserSessionsRequest = memo(({ }: ToolRequestProps) => {
+export const ListBrowserSessionsRequest = memo((_props: ToolRequestProps) => {
+  const action = 'list_sessions';
   return (
-    <BaseRequestPreview
-      icon={<Layers size={14} className="text-blue-400" />}
-      title="List Browser Sessions"
-    />
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
+        <Layers size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">List Browser Sessions</span>
+      </div>
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 ListBrowserSessionsRequest.displayName = 'ListBrowserSessionsRequest';
 
 export const CloseBrowserSessionRequest = memo(({ args }: ToolRequestProps) => {
   const sessionId = args.sessionId as string | undefined;
+  const action = args.action as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<XCircle size={14} className="text-rose-400" />}
-      title="Close Browser Session"
-    >
-      {sessionId && <KeyValueRow label="Session" value={sessionId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
+        <XCircle size={14} className="text-rose-400" />
+        <span className="font-medium text-sm">Close Browser Session</span>
+      </div>
+      {sessionId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {sessionId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 CloseBrowserSessionRequest.displayName = 'CloseBrowserSessionRequest';
 
-export const ListDesktopSessionsRequest = memo(({ }: ToolRequestProps) => {
+export const ListDesktopSessionsRequest = memo(({ args }: ToolRequestProps) => {
+  const action = (args.action as string | undefined) || 'list_sessions';
+  const appIds = Array.isArray(args.appIds) ? args.appIds : undefined;
   return (
-    <BaseRequestPreview
-      icon={<Layers size={14} className="text-blue-400" />}
-      title="List Desktop Sessions"
-    />
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-blue-200">
+        <Layers size={14} className="text-blue-400" />
+        <span className="font-medium text-sm">List Desktop Sessions</span>
+      </div>
+      {appIds && appIds.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          {appIds.map(appId => (
+            <span
+              key={String(appId)}
+              className="rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-blue-200"
+            >
+              {String(appId)}
+            </span>
+          ))}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 ListDesktopSessionsRequest.displayName = 'ListDesktopSessionsRequest';
 
 export const CloseDesktopSessionRequest = memo(({ args }: ToolRequestProps) => {
   const sessionId = args.sessionId as string | undefined;
+  const action = args.action as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<XCircle size={14} className="text-rose-400" />}
-      title="Close Desktop Session"
-    >
-      {sessionId && <KeyValueRow label="Session" value={sessionId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
+        <XCircle size={14} className="text-rose-400" />
+        <span className="font-medium text-sm">Close Desktop Session</span>
+      </div>
+      {sessionId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {sessionId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 CloseDesktopSessionRequest.displayName = 'CloseDesktopSessionRequest';
 
-export const ListTerminalSessionsRequest = memo(({ }: ToolRequestProps) => {
+export const ListTerminalSessionsRequest = memo((_props: ToolRequestProps) => {
+  const action = 'list_sessions';
   return (
-    <BaseRequestPreview
-      icon={<Layers size={14} className="text-emerald-400" />}
-      title="List Terminal Sessions"
-    />
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-emerald-200">
+        <Layers size={14} className="text-emerald-400" />
+        <span className="font-medium text-sm">List Terminal Sessions</span>
+      </div>
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 ListTerminalSessionsRequest.displayName = 'ListTerminalSessionsRequest';
 
 export const CloseTerminalSessionRequest = memo(({ args }: ToolRequestProps) => {
   const sessionId = args.sessionId as string | undefined;
+  const action = args.action as string | undefined;
   return (
-    <BaseRequestPreview
-      icon={<XCircle size={14} className="text-rose-400" />}
-      title="Close Terminal Session"
-    >
-      {sessionId && <KeyValueRow label="Session" value={sessionId} mono />}
-    </BaseRequestPreview>
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
+        <XCircle size={14} className="text-rose-400" />
+        <span className="font-medium text-sm">Close Terminal Session</span>
+      </div>
+      {sessionId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {sessionId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
+    </div>
   );
 });
 CloseTerminalSessionRequest.displayName = 'CloseTerminalSessionRequest';
@@ -653,12 +1233,22 @@ CloseTerminalSessionRequest.displayName = 'CloseTerminalSessionRequest';
 // Publishing
 export const CreateApiKeyRequest = memo(({ args }: ToolRequestProps) => {
   const name = args.name as string | undefined;
+  const agentId = args.agentId as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-amber-300">
+    <div className="space-y-3 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3">
+      <div className="flex items-center gap-2 text-amber-200">
         <Key size={14} />
-        <span className="font-medium text-sm">Create API Key {name || ''}</span>
+        <span className="font-medium text-sm">Create API Key</span>
+        {name && <span className="text-[11px] font-mono text-amber-200/70">{name}</span>}
       </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      <KeyValueGrid
+        rows={[
+          { label: 'Name', value: name },
+          { label: 'Agent', value: agentId, mono: true },
+        ]}
+      />
     </div>
   );
 });
@@ -666,13 +1256,21 @@ CreateApiKeyRequest.displayName = 'CreateApiKeyRequest';
 
 export const PublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-emerald-300">
+    <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
+      <div className="flex items-center gap-2 text-emerald-200">
         <Upload size={14} />
         <span className="font-medium text-sm">Publish Public Chat</span>
       </div>
-      {agentId && <div className="text-xs text-slate-500">Agent: {agentId}</div>}
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {agentId && (
+        <div className="rounded-md border border-emerald-900/50 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
+          {agentId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
     </div>
   );
 });
@@ -680,13 +1278,21 @@ PublishPublicChatRequest.displayName = 'PublishPublicChatRequest';
 
 export const UnpublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-rose-300">
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
         <Download size={14} />
         <span className="font-medium text-sm">Unpublish Public Chat</span>
       </div>
-      {agentId && <div className="text-xs text-slate-500">Agent: {agentId}</div>}
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {agentId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {agentId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
     </div>
   );
 });
@@ -694,13 +1300,21 @@ UnpublishPublicChatRequest.displayName = 'UnpublishPublicChatRequest';
 
 export const PublishLocalAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-emerald-300">
+    <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
+      <div className="flex items-center gap-2 text-emerald-200">
         <Link size={14} />
         <span className="font-medium text-sm">Publish Local Agent</span>
       </div>
-      {agentId && <div className="text-xs text-slate-500">Agent: {agentId}</div>}
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {agentId && (
+        <div className="rounded-md border border-emerald-900/50 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
+          {agentId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
     </div>
   );
 });
@@ -708,13 +1322,21 @@ PublishLocalAgentRequest.displayName = 'PublishLocalAgentRequest';
 
 export const UnpublishLocalAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-rose-300">
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
         <Unlink size={14} />
         <span className="font-medium text-sm">Unpublish Local Agent</span>
       </div>
-      {agentId && <div className="text-xs text-slate-500">Agent: {agentId}</div>}
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {agentId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {agentId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
     </div>
   );
 });
@@ -722,29 +1344,93 @@ UnpublishLocalAgentRequest.displayName = 'UnpublishLocalAgentRequest';
 
 // Tools and MCP
 export const CreateOrUpdateToolRequest = memo(({ args }: ToolRequestProps) => {
+  const action = args.action as string | undefined;
+  const toolId = args.toolId as string | undefined;
+  const cloneFrom = args.cloneFrom as string | undefined;
   const name = args.name as string | undefined;
-  const categories = args.categories as string[] | undefined;
-  const inputSchemaPreview = formatJsonPreview(args.inputSchema);
-  const outputSchemaPreview = formatJsonPreview(args.outputSchema);
-  const description =
-    typeof args.description === 'string' ? (args.description as string) : undefined;
+  const description = args.description as string | undefined;
+  const categories = Array.isArray(args.categories) ? args.categories : undefined;
+  const inputSchema = formatJsonBlock(args.inputSchema, 900);
+  const outputSchema = formatJsonBlock(args.outputSchema, 900);
+  const script = extractToolScript(args as Record<string, unknown>);
+  const template = args.useTemplate as string | undefined;
+  const proposedTool =
+    args.proposedTool && typeof args.proposedTool === 'object'
+      ? (args.proposedTool as Record<string, unknown>)
+      : undefined;
+  const proposedSummary = proposedTool
+    ? formatJsonBlock(
+        {
+          toolId: proposedTool.toolId,
+          name: proposedTool.name,
+          description: proposedTool.description,
+          categories: proposedTool.categories,
+        },
+        600
+      )
+    : null;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-3">
-      {name && <KeyValueRow label="Name" value={name} />}
-      {description && <KeyValueRow label="Description" value={truncateText(description, 200)} />}
-      {formatList(categories) && (
-        <KeyValueRow label="Categories" value={formatList(categories)} />
-      )}
-      {inputSchemaPreview && (
-        <div className="space-y-1.5">
-          <div className="text-sm text-slate-500">Input Schema</div>
-          <CodeBlock code={inputSchemaPreview} />
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex flex-wrap items-center gap-2 text-slate-200">
+        <Wrench size={14} className="text-amber-300" />
+        <span className="font-medium text-sm">
+          {action === 'delete'
+            ? 'Delete Tool'
+            : action === 'clone'
+              ? 'Clone Tool'
+              : action === 'update'
+                ? 'Update Tool'
+                : 'Create Tool'}
+        </span>
+        {(name || toolId) && (
+          <span className="text-[11px] font-mono text-slate-400">{name || toolId}</span>
+        )}
+      </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {description && <div className="text-xs text-slate-300">{description}</div>}
+      {categories && categories.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          {categories.map(category => (
+            <span
+              key={String(category)}
+              className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-amber-200"
+            >
+              {String(category)}
+            </span>
+          ))}
         </div>
       )}
-      {outputSchemaPreview && (
-        <div className="space-y-1.5">
-          <div className="text-sm text-slate-500">Output Schema</div>
-          <CodeBlock code={outputSchemaPreview} />
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Tool ID', value: toolId, mono: true },
+          { label: 'Clone From', value: cloneFrom, mono: true },
+          { label: 'Template', value: template },
+        ]}
+      />
+      {inputSchema && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Input Schema</div>
+          <CodeBlock code={inputSchema} />
+        </div>
+      )}
+      {outputSchema && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Output Schema</div>
+          <CodeBlock code={outputSchema} />
+        </div>
+      )}
+      {script && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Script</div>
+          <CodeBlock code={script} />
+        </div>
+      )}
+      {proposedSummary && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Proposed Tool</div>
+          <CodeBlock code={proposedSummary} />
         </div>
       )}
     </div>
@@ -752,16 +1438,61 @@ export const CreateOrUpdateToolRequest = memo(({ args }: ToolRequestProps) => {
 });
 CreateOrUpdateToolRequest.displayName = 'CreateOrUpdateToolRequest';
 
+// p1_system_tool (action=test)
 export const TestToolRequest = memo(({ args }: ToolRequestProps) => {
   const toolId = args.toolId as string | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const action = args.action as string | undefined;
+  const cloneFrom = args.cloneFrom as string | undefined;
+  const name = args.name as string | undefined;
+  const description = args.description as string | undefined;
+  const categories = args.categories as string[] | undefined;
+  const inputSchema = args.inputSchema as Record<string, unknown> | undefined;
+  const outputSchema = args.outputSchema as Record<string, unknown> | undefined;
+  const script = args.script as string | undefined;
+  const useTemplate = args.useTemplate as boolean | undefined;
+  const proposedTool = args.proposedTool as Record<string, unknown> | undefined;
+  const testAction = args.testAction as string | undefined;
+  const commitId = args.commitId as string | undefined;
+  const timeout =
+    typeof args.timeout === 'number' && Number.isFinite(args.timeout)
+      ? `${args.timeout}ms`
+      : undefined;
+  const toolDefinition =
+    args.toolDefinition && typeof args.toolDefinition === 'object'
+      ? (args.toolDefinition as Record<string, unknown>)
+      : undefined;
+  const toolPath =
+    toolDefinition && typeof toolDefinition.toolPath === 'string'
+      ? (toolDefinition.toolPath as string)
+      : undefined;
+  const testArgs = args.args as Record<string, unknown> | undefined;
   return (
     <BaseRequestPreview
       icon={<TestTube size={14} className="text-amber-400" />}
       title={`Test Tool ${toolId || ''}`.trim()}
       reason={reason}
     >
-      {toolId && <KeyValueRow label="Tool ID" value={toolId} mono />}
+      <KeyValueGrid
+        rows={[
+          { label: 'Tool ID', value: toolId, mono: true },
+          { label: 'Action', value: action },
+          { label: 'Clone From', value: cloneFrom, mono: true },
+          { label: 'Name', value: name },
+          { label: 'Description', value: description },
+          { label: 'Categories', value: categories },
+          { label: 'Input Schema', value: inputSchema, mono: true },
+          { label: 'Output Schema', value: outputSchema, mono: true },
+          { label: 'Script', value: script, mono: true },
+          { label: 'Template', value: useTemplate },
+          { label: 'Proposed', value: proposedTool, mono: true },
+          { label: 'Test Action', value: testAction },
+          { label: 'Commit', value: commitId, mono: true },
+          { label: 'Timeout', value: timeout },
+          { label: 'Tool Path', value: toolPath, mono: true },
+          { label: 'Args', value: testArgs, mono: true },
+        ]}
+      />
     </BaseRequestPreview>
   );
 });
@@ -783,6 +1514,9 @@ export const TestAgentRequest = memo(({ args }: ToolRequestProps) => {
       : undefined;
   const agentConfig = args.agentConfig as Record<string, unknown> | undefined;
   const updates = args.updates as Record<string, unknown> | undefined;
+  const sessionId = args.sessionId as string | undefined;
+  const agentConfigJson = formatJsonBlock(agentConfig, 1200);
+  const updatesJson = formatJsonBlock(updates, 1200);
   const examplePhrasesRaw =
     (agentConfig?.examplePhrases as Array<{ phrase?: string }> | undefined) ||
     (updates?.examplePhrases as Array<{ phrase?: string }> | undefined) ||
@@ -802,6 +1536,19 @@ export const TestAgentRequest = memo(({ args }: ToolRequestProps) => {
       {agentId && <KeyValueRow label="Agent ID" value={agentId} mono />}
       {typeof maxPrompts === 'number' && <KeyValueRow label="Max Prompts" value={maxPrompts} />}
       {typeof waitSeconds === 'number' && <KeyValueRow label="Wait" value={`${waitSeconds}s`} />}
+      {sessionId && <KeyValueRow label="Session" value={sessionId} mono />}
+      {agentConfigJson && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Agent Config</div>
+          <CodeBlock code={agentConfigJson} />
+        </div>
+      )}
+      {updatesJson && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Updates</div>
+          <CodeBlock code={updatesJson} />
+        </div>
+      )}
       {promptPreview.length > 0 && (
         <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-300">
           <div className="text-slate-500 mb-2">
@@ -907,129 +1654,267 @@ ClearEvaluationRequest.displayName = 'ClearEvaluationRequest';
 // Agent management continued
 export const DeleteAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-rose-300">
-        <Trash2 size={14} />
-        <span className="font-medium text-sm">Delete Agent</span>
-      </div>
-      {agentId && <div className="text-xs text-slate-500">Agent: {agentId}</div>}
-    </div>
+    <BaseRequestPreview
+      icon={<Trash2 size={14} className="text-rose-400" />}
+      title="Delete Agent"
+      reason={reason}
+    >
+      <KeyValueGrid rows={[{ label: 'Agent ID', value: agentId, mono: true }]} />
+    </BaseRequestPreview>
   );
 });
 DeleteAgentRequest.displayName = 'DeleteAgentRequest';
 
 export const PreviewAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
+  const url = args.url as string | undefined;
+  const ownerId = args.ownerId as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <Eye size={14} className="text-purple-400" />
-        <span className="font-medium text-sm">Preview Agent</span>
-      </div>
-      {agentId && <div className="text-xs text-slate-500">Agent: {agentId}</div>}
-    </div>
+    <BaseRequestPreview
+      icon={<Eye size={14} className="text-purple-400" />}
+      title="Preview Agent"
+      reason={reason}
+    >
+      <KeyValueGrid
+        rows={[
+          { label: 'Share URL', value: url, mono: true },
+          { label: 'Owner ID', value: ownerId, mono: true },
+          { label: 'Public ID', value: agentId, mono: true },
+        ]}
+      />
+    </BaseRequestPreview>
   );
 });
 PreviewAgentRequest.displayName = 'PreviewAgentRequest';
 
 export const GetAgentVersionsRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <List size={14} className="text-purple-400" />
-        <span className="font-medium text-sm">Get Agent Versions</span>
-      </div>
-      {agentId && <div className="text-xs text-slate-500">Agent: {agentId}</div>}
-    </div>
+    <BaseRequestPreview
+      icon={<List size={14} className="text-purple-400" />}
+      title="Get Agent Versions"
+      reason={reason}
+    >
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Agent ID', value: agentId, mono: true },
+        ]}
+      />
+    </BaseRequestPreview>
   );
 });
 GetAgentVersionsRequest.displayName = 'GetAgentVersionsRequest';
 
 export const GetAgentVersionRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
-  const version = args.version as number | undefined;
+  const versionId =
+    typeof args.versionId === 'number' && Number.isFinite(args.versionId) ? args.versionId : undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <Eye size={14} className="text-purple-400" />
-        <span className="font-medium text-sm">Get Agent Version {version || ''}</span>
-      </div>
-      {agentId && <div className="text-xs text-slate-500">Agent: {agentId}</div>}
-    </div>
+    <BaseRequestPreview
+      icon={<Eye size={14} className="text-purple-400" />}
+      title={`Get Agent Version ${versionId ?? ''}`.trim()}
+      reason={reason}
+    >
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Agent ID', value: agentId, mono: true },
+          { label: 'Version', value: versionId },
+        ]}
+      />
+    </BaseRequestPreview>
   );
 });
 GetAgentVersionRequest.displayName = 'GetAgentVersionRequest';
 
 export const CompareAgentVersionsRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
+  const fromVersion =
+    typeof args.fromVersion === 'number' && Number.isFinite(args.fromVersion)
+      ? args.fromVersion
+      : undefined;
+  const toVersion =
+    typeof args.toVersion === 'number' && Number.isFinite(args.toVersion)
+      ? args.toVersion
+      : undefined;
+  const action = args.action as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <GitCompare size={14} className="text-purple-400" />
-        <span className="font-medium text-sm">Compare Agent Versions</span>
-      </div>
-      {agentId && <div className="text-xs text-slate-500">Agent: {agentId}</div>}
-    </div>
+    <BaseRequestPreview
+      icon={<GitCompare size={14} className="text-purple-400" />}
+      title="Compare Agent Versions"
+      reason={reason}
+    >
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Agent ID', value: agentId, mono: true },
+          { label: 'From Version', value: fromVersion },
+          { label: 'To Version', value: toVersion },
+        ]}
+      />
+    </BaseRequestPreview>
   );
 });
 CompareAgentVersionsRequest.displayName = 'CompareAgentVersionsRequest';
 
 // Task management
 export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
-  const name = args.name as string | undefined;
+  const action = args.action as string | undefined;
   const taskId = args.taskId as string | undefined;
+  const cloneFrom = args.cloneFrom as string | undefined;
+  const name = args.name as string | undefined;
+  const description = args.description as string | undefined;
+  const categories = Array.isArray(args.categories) ? args.categories : undefined;
+  const status = args.status as string | undefined;
+  const trigger = args.trigger;
+  const sequence = args.sequence;
+  const nextRunAt = args.nextRunAt as string | undefined;
+  const search = args.search as string | undefined;
+  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const triggerJson = formatJsonBlock(trigger, 1000);
+  const sequenceJson = formatJsonBlock(sequence, 1000);
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex flex-wrap items-center gap-2 text-blue-200">
         <Plus size={14} />
         <span className="font-medium text-sm">
-          {taskId ? 'Update' : 'Create'} Task {name || ''}
+          {action === 'clone'
+            ? 'Clone Task'
+            : taskId
+              ? 'Update Task'
+              : 'Create Task'}
         </span>
+        {name && <span className="text-[11px] font-mono text-blue-200/70">{name}</span>}
       </div>
+      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {description && <div className="text-xs text-slate-300">{description}</div>}
+      {categories && categories.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          {categories.map(category => (
+            <span
+              key={category as string}
+              className="rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-blue-200"
+            >
+              {String(category)}
+            </span>
+          ))}
+        </div>
+      )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Task ID', value: taskId, mono: true },
+          { label: 'Clone From', value: cloneFrom, mono: true },
+          { label: 'Status', value: status },
+          { label: 'Next Run', value: nextRunAt, mono: true },
+          { label: 'Search', value: search },
+        ]}
+      />
+      {triggerJson && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Trigger</div>
+          <CodeBlock code={triggerJson} />
+        </div>
+      )}
+      {sequenceJson && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-500">Sequence</div>
+          <CodeBlock code={sequenceJson} />
+        </div>
+      )}
     </div>
   );
 });
 CreateOrUpdateTaskRequest.displayName = 'CreateOrUpdateTaskRequest';
 
 export const ListTasksRequest = memo(({ args }: ToolRequestProps) => {
+  const action = args.action as string | undefined;
+  const search = args.search as string | undefined;
+  const status = args.status as string | undefined;
+  const categories = Array.isArray(args.categories) ? args.categories : undefined;
+  const nextRunAt = args.nextRunAt as string | undefined;
   const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-slate-200">
         <List size={14} className="text-blue-400" />
         <span className="font-medium text-sm">List Tasks</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {search && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {search}
+        </div>
+      )}
+      {categories && categories.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          {categories.map(category => (
+            <span
+              key={category as string}
+              className="rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-blue-200"
+            >
+              {String(category)}
+            </span>
+          ))}
+        </div>
+      )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Status', value: status },
+          { label: 'Next Run', value: nextRunAt, mono: true },
+          { label: 'Search', value: search },
+        ]}
+      />
     </div>
   );
 });
 ListTasksRequest.displayName = 'ListTasksRequest';
 
 export const ViewTaskRequest = memo(({ args }: ToolRequestProps) => {
+  const action = args.action as string | undefined;
   const taskId = args.taskId as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
+    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="flex items-center gap-2 text-slate-200">
         <Eye size={14} className="text-blue-400" />
         <span className="font-medium text-sm">View Task</span>
       </div>
-      {taskId && <div className="text-xs text-slate-500">Task: {taskId}</div>}
+      {taskId && (
+        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+          {taskId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
     </div>
   );
 });
 ViewTaskRequest.displayName = 'ViewTaskRequest';
 
 export const DeleteTaskRequest = memo(({ args }: ToolRequestProps) => {
+  const action = args.action as string | undefined;
   const taskId = args.taskId as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-rose-300">
+    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="flex items-center gap-2 text-rose-200">
         <Trash2 size={14} />
         <span className="font-medium text-sm">Delete Task</span>
       </div>
-      {taskId && <div className="text-xs text-slate-500">Task: {taskId}</div>}
+      {taskId && (
+        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+          {taskId}
+        </div>
+      )}
+      <KeyValueGrid rows={[{ label: 'Action', value: action }]} />
     </div>
   );
 });
