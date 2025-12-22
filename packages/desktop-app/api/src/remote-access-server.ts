@@ -34,6 +34,7 @@ import {
 } from './routers/remote-access-user-chat-router.js';
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
+import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router.js';
 import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
 import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE, REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
@@ -342,6 +343,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use(subdomainResolver);
   console.log('✅ [RemoteAccess] Subdomain resolver middleware mounted');
 
+  app.use(createRemoteAccessWebhookRouter());
+
   // Get services from DI container
   const remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
@@ -543,6 +546,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
   };
+
 
   const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
     createRemoteAccessPublicChatRouters();
@@ -836,6 +840,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/remote-access/public/api', requireApiKey, publicChatApiRouter);
   // Static chat pages must render even before an API key is provided so the user can submit one.
   app.use('/remote-access/public', publicChatStaticRouter);
+  app.use(createRemoteAccessWebhookRouter());
 
   // /chats route for public chat pages (used by local tunnel provider and cloudflare)
   const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
@@ -1115,7 +1120,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
    * to work for both public and user chat.
    *
    * @param method - HTTP method ('get', 'post', 'put', 'delete')
-   * @param path - Route path (without prefix, e.g., '/tools/execute')
+   * @param path - Route path (without prefix, e.g., '/agents/:agentId/tools/execute')
    * @param handler - Request handler function
    */
   type HttpMethod = 'get' | 'post' | 'put' | 'delete' | 'patch';
@@ -1207,13 +1212,75 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   // Proxy /public/* endpoints to the main server (used by web dashboards)
+  // The main server doesn't have /public/* routes - it has the routes directly (e.g., /agents, /chats)
+  // So we strip the /public prefix when proxying
   app.use('/public', async (req: any, res: any) => {
     if (req.method === 'OPTIONS') {
       res.status(200).end();
       return;
     }
 
-    await proxyRequestToMainServer(req, res);
+    try {
+      // Use req.path (not req.originalUrl) to strip the /public prefix
+      // e.g., /public/agents -> /agents
+      const targetPath = req.path || '/';
+      const queryString = req.originalUrl.includes('?')
+        ? req.originalUrl.substring(req.originalUrl.indexOf('?'))
+        : '';
+      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${queryString}`;
+
+      const headers: Record<string, string> = {
+        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        ...(req.headers['x-aglit-authorization']
+          ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
+          : {}),
+        ...(req.headers['x-aglit-user-token']
+          ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
+          : {}),
+        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+      };
+      const cloudflareEmailHeader =
+        (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+        (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+      if (cloudflareEmailHeader) {
+        headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
+      }
+      if (typeof req.headers['x-aglit-user-email'] === 'string') {
+        headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
+      }
+
+      console.log(`🔀 [RemoteAccess] Proxying /public request: ${req.method} ${req.originalUrl} -> ${targetUrl}`);
+
+      const response = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method)
+          ? undefined
+          : JSON.stringify(req.body),
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        if (!['content-encoding', 'transfer-encoding'].includes(key.toLowerCase())) {
+          res.setHeader(key, value);
+        }
+      });
+
+      const contentType = response.headers.get('content-type') ?? '';
+      if (contentType.includes('application/json')) {
+        const data = await response.json();
+        res.json(data);
+      } else {
+        const buffer = await response.arrayBuffer();
+        res.end(Buffer.from(buffer));
+      }
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to proxy /public request to main server:', error);
+      res.status(502).json({
+        error: 'proxy_error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
+      });
+    }
   });
 
   // Proxy API requests needed by remote chat UI back to the main desktop API
@@ -2340,9 +2407,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // - Public chat: requireApiKey middleware (API key or public access)
   // - User chat: userChatSecurity middleware (OAuth/remote session token)
   //
-  // Two route patterns are provided for each:
-  // 1. /tools/execute - agent ID derived from subdomain
-  // 2. /agents/:agentId/tools/execute - explicit agent ID (validated against subdomain)
+  // Route pattern:
+  // - /agents/:agentId/tools/execute - explicit agent ID (validated against subdomain)
 
   const handleToolExecutionProxy = async (req: any, res: any, agentId: string) => {
     const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
@@ -2386,21 +2452,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  // Route 1: /tools/execute - agent ID derived from subdomain
-  registerChatRoute('post', '/tools/execute', async (req: any, res: any) => {
-    const resolvedAgentId = req.resolvedAgent?.agentId;
-
-    if (!resolvedAgentId) {
-      return res.status(400).json({
-        error: 'Bad Request',
-        message: 'Agent ID could not be determined from subdomain',
-      });
-    }
-
-    await handleToolExecutionProxy(req, res, resolvedAgentId);
-  });
-
-  // Route 2: /agents/:agentId/tools/execute - explicit agent ID (validated against subdomain)
+  // /agents/:agentId/tools/execute - explicit agent ID (validated against subdomain)
   registerChatRoute('post', '/agents/:agentId/tools/execute', async (req: any, res: any) => {
     const { agentId } = req.params;
     const resolvedAgentId = req.resolvedAgent?.agentId;

@@ -3,12 +3,17 @@ import { memo } from 'react';
 import { Terminal } from 'lucide-react';
 
 import { ToolRequestProps } from '../../shared';
+import { KeyValueGrid } from '../../browserPreviewUtils';
 
 /** Request preview for p1_terminal_session (open) */
 export const OpenTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.reason || args.x_aglit_ai_tool_reason;
   const workingDirectory = args.cwd || args.working_directory || args.workingDirectory;
   const shell = args.shell;
+  const action = args.action as string | undefined;
+  const windowId = args.windowId as string | undefined;
+  const closeAll = args.close_all_for_session as boolean | undefined;
+  const terminalProfileId = args.terminalProfileId as string | undefined;
 
   return (
     <div className="space-y-3">
@@ -37,6 +42,17 @@ export const OpenTerminalRequest = memo(({ args }: ToolRequestProps) => {
           )}
         </div>
       )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Text', value: args.text },
+          { label: 'Submit', value: args.submit_command },
+          { label: 'Window', value: windowId, mono: true },
+          { label: 'Close All', value: closeAll },
+          { label: 'Profile', value: terminalProfileId, mono: true },
+          { label: 'Reason', value: reason },
+        ]}
+      />
     </div>
   );
 });

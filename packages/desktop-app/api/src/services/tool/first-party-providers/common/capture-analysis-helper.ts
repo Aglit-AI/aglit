@@ -194,6 +194,10 @@ export async function analyzeImageAttachment(params: AnalyzeParams): Promise<str
       agentConfig,
       model: model ?? null,
       imageAttachment,
+      // Mark as sub-invocation so it doesn't emit session_stop when exiting.
+      // This process runs within the context of the main session and shouldn't
+      // affect the main session's lifecycle.
+      isSubInvocation: true,
     });
 
     try {

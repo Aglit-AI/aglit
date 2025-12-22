@@ -21,15 +21,32 @@ function getVenvPythonPath(): string {
 function isUsableModel(modelPath: string): boolean {
   try {
     const stats = fs.statSync(modelPath);
-    return stats.isFile() && stats.size > 1024;
+    // Follow symlinks - check realpath size
+    const realStats = fs.statSync(fs.realpathSync(modelPath));
+    return realStats.isFile() && realStats.size > 1024;
   } catch {
     return false;
   }
 }
 
 function hasModel(): boolean {
-  const modelsDir = path.join(PathManager.getUserDataPath(), 'python-venvs', 'vision', 'models');
-  return MODEL_CANDIDATES.some(fileName => isUsableModel(path.join(modelsDir, fileName)));
+  // Check venv models dir first (preferred location)
+  const venvModelsDir = path.join(PathManager.getUserDataPath(), 'python-venvs', 'vision', 'models');
+  if (MODEL_CANDIDATES.some(fileName => isUsableModel(path.join(venvModelsDir, fileName)))) {
+    return true;
+  }
+
+  // Also check resources/vision/models for dev mode
+  try {
+    const resourcesModelsDir = PathManager.getDesktopResourcesPath('vision', 'models');
+    if (MODEL_CANDIDATES.some(fileName => isUsableModel(path.join(resourcesModelsDir, fileName)))) {
+      return true;
+    }
+  } catch {
+    // getDesktopResourcesPath may throw in some environments
+  }
+
+  return false;
 }
 
 export function isVisionRuntimeReady(): boolean {

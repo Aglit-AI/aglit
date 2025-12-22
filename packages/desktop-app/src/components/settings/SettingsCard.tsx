@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 
 type ClassValue = string | false | null | undefined;
 
@@ -18,7 +18,7 @@ interface SettingsCardProps {
   bodyClassName?: string;
 }
 
-export function SettingsCard({
+export const SettingsCard = memo(function SettingsCard({
   icon,
   title,
   statusSlot,
@@ -48,4 +48,4 @@ export function SettingsCard({
       </div>
     </section>
   );
-}
+});

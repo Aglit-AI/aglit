@@ -20,7 +20,7 @@ gem install openapi_client
 require 'openapi_client'
 
 config = OpenapiClient::Configuration.new
-config.base_path = "http://127.0.0.1:49117"
+config.base_path = "http://127.0.0.1:49217"
 api = OpenapiClient::ChatsApi.new(OpenapiClient::ApiClient.new(config))
 
 body = OpenapiClient::CreateChatRequest.new(

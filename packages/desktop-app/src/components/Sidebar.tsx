@@ -7,7 +7,7 @@ import {
   fetchProviderSetupStatus,
 } from '@/utils/setupChecks';
 
-import React from 'react';
+import React, { memo } from 'react';
 
 import {
   AggregatedBugReport,
@@ -41,7 +41,8 @@ import {
 
 import { getApiUrl } from '../config/api';
 import { systemTools } from '../generated/tool-client';
-import api from '../hooks/api';
+import api from '../api/api-client';
+import { typedApi } from '../api/typed-api';
 import { useAutoUpdater } from '../hooks/useAutoUpdater';
 import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
@@ -70,7 +71,7 @@ interface SidebarProps {
   onToggleCollapse?: () => void;
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   onNavigate,
   currentView = 'home',
   className = '',
@@ -220,7 +221,7 @@ export function Sidebar({
   const handleOpenGetApi = React.useCallback(async () => {
     const endpoint = getApiUrl('/bug-reports?limit=50');
     try {
-      await api.openExternal(endpoint);
+      await typedApi.post('/system/open-external', { url: endpoint });
       setApiHint('Opened Get Bugs API in your browser.');
     } catch (error) {
       console.warn('Failed to open Get Bugs API endpoint:', error);
@@ -311,10 +312,7 @@ export function Sidebar({
     setIsSigningIn(true);
     try {
       // Get OAuth URL from the backend
-      const response = await api.call<{ authUrl?: string }>({
-        method: 'GET',
-        path: '/oauth/google/auth-url',
-      });
+      const response = await typedApi.get('/oauth/google/auth-url');
 
       if (!response.authUrl) {
         throw new Error('Failed to get OAuth URL from server');
@@ -341,10 +339,7 @@ export function Sidebar({
     setIsSigningIn(true);
     try {
       // Get Apple OAuth URL from the backend
-      const response = await api.call<{ authUrl?: string; error?: string; message?: string }>({
-        method: 'GET',
-        path: '/oauth/apple/auth-url',
-      });
+      const response = await typedApi.get('/oauth/apple/auth-url');
 
       if (response.error) {
         // Apple Sign In not configured
@@ -386,15 +381,11 @@ export function Sidebar({
 
       try {
         // Check if user is authenticated via OAuth router
-        const response = await api.call<{ user?: UserType }>({
-          method: 'GET',
-          path: '/oauth/user',
-        });
+        const response = await typedApi.get('/oauth/user');
 
         if (response.user) {
-          const user = response.user;
-
-          setUser(user);
+          // Cast to UserType since API types have the same structure
+          setUser(response.user as UserType);
           setIsSigningIn(false);
           return;
         }
@@ -500,10 +491,7 @@ export function Sidebar({
   const handleSignOut = async () => {
     try {
       // Call the proper logout API endpoint
-      await api.call({
-        method: 'POST',
-        path: '/oauth/logout',
-      });
+      await typedApi.post('/oauth/logout', {});
 
       setUser(null);
     } catch (error) {
@@ -531,10 +519,8 @@ export function Sidebar({
 
     setIsDeletingAccount(true);
     try {
-      const response = await api.call<{ message?: string }>({
-        method: 'POST',
-        path: '/oauth/delete-account',
-        body: { source: 'desktop-app' },
+      const response = await typedApi.post('/oauth/delete-account', {
+        source: 'desktop-app',
       });
 
       const message =
@@ -839,13 +825,11 @@ export function Sidebar({
     const checkAuthStatus = async () => {
       try {
         // Check if user is authenticated via OAuth router
-        const response = await api.call<{ user?: UserType }>({
-          method: 'GET',
-          path: '/oauth/user',
-        });
+        const response = await typedApi.get('/oauth/user');
 
         if (response.user) {
-          setUser(response.user);
+          // Cast to UserType since API types have the same structure
+          setUser(response.user as UserType);
         }
       } catch {
         // User not authenticated, stay as guest
@@ -1834,4 +1818,4 @@ export function Sidebar({
       </Dialog>
     </>
   );
-}
+});

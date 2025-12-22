@@ -1,0 +1,80 @@
+  # --------------------------------------------------------------------------
+  # OAUTH
+  # --------------------------------------------------------------------------
+  /oauth/user:
+    get:
+      operationId: getOAuthUser
+      summary: Get current authenticated user
+      tags: [OAuth]
+      responses:
+        '200':
+          description: Current authenticated user (empty if not authenticated)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthUserResponse'
+        '204':
+          description: Not authenticated
+
+  /oauth/google/auth-url:
+    get:
+      operationId: getGoogleAuthUrl
+      summary: Get Google OAuth authorization URL
+      tags: [OAuth]
+      responses:
+        '200':
+          description: Google OAuth URL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthAuthUrlResponse'
+
+  /oauth/apple/auth-url:
+    get:
+      operationId: getAppleAuthUrl
+      summary: Get Apple Sign In authorization URL
+      tags: [OAuth]
+      responses:
+        '200':
+          description: Apple Sign In URL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthAuthUrlResponse'
+
+  /oauth/logout:
+    post:
+      operationId: logout
+      summary: Log out current user
+      tags: [OAuth]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Logged out successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+
+  /oauth/delete-account:
+    post:
+      operationId: deleteAccount
+      summary: Delete user account
+      tags: [OAuth]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteAccountRequest'
+      responses:
+        '200':
+          description: Account deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteAccountResponse'

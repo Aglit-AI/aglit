@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { AlertCircle, CheckCircle, Info, X } from 'lucide-react';
@@ -10,7 +10,7 @@ interface ToastNotificationProps {
   onClose: () => void;
 }
 
-const ToastNotification: React.FC<ToastNotificationProps> = ({ toast, onClose }) => {
+const ToastNotification = memo(function ToastNotification({ toast, onClose }: ToastNotificationProps) {
   const [isVisible, setIsVisible] = useState(true);
 
   useEffect(() => {
@@ -68,14 +68,14 @@ const ToastNotification: React.FC<ToastNotificationProps> = ({ toast, onClose })
       </div>
     </div>
   );
-};
+});
 
 interface ToastContainerProps {
   toasts: Toast[];
   onRemoveToast: (id: string) => void;
 }
 
-export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onRemoveToast }) => {
+export const ToastContainer = memo(function ToastContainer({ toasts, onRemoveToast }: ToastContainerProps) {
   if (toasts.length === 0) return null;
 
   const content = (
@@ -89,4 +89,4 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onRemove
   );
 
   return ReactDOM.createPortal(content, document.body);
-};
+});

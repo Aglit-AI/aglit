@@ -1,10 +1,12 @@
+import { memo } from 'react';
+
 import { SearchListLayoutProps } from './types';
 
 /**
  * Layout component that shows either list view OR detail view (full-page each)
  * When selectedId is provided, shows detail view with back button
  */
-export function SearchListLayout({
+export const SearchListLayout = memo(function SearchListLayout({
   children,
   selectedId,
   onBack: _onBack,
@@ -19,4 +21,4 @@ export function SearchListLayout({
 
   // Show list view
   return <div className={`h-full flex flex-col min-h-0 ${className}`}>{listView}</div>;
-}
+});

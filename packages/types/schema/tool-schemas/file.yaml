@@ -22,6 +22,10 @@ p1_file_session:
     - annotate: Attach annotations to an asset
     - search: Search file contents or names using ripgrep/fd
 
+    Direct tool IDs also exist (`p1_file_view`, `p1_file_write`, `p1_file_update`,
+    `p1_file_delete`, `p1_file_search`, `p1_file_image_analyze`, `p1_file_annotate`) for
+    clients that prefer dedicated schemas.
+
     **Path Resolution:**
     - Relative paths resolve from the session's working directory
     - Use "./" prefix for session-relative files
@@ -195,6 +199,282 @@ p1_file_session:
         enum: [content, file]
         description: For search - content or file search mode
     required: [success, action]
+
+p1_file_view:
+  displayName: View File
+  description: Read file contents (optionally a line range).
+  inputSchema:
+    type: object
+    properties:
+      file_path:
+        type: string
+        description: Path to the file. Use "./" for session directory or "/" for absolute paths
+      line_range_start:
+        type: number
+        description: Starting line number for view (0-indexed)
+      line_range_end:
+        type: number
+        description: Ending line number for view (0-indexed)
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: [file_path]
+  outputSchema:
+    type: object
+    properties:
+      content:
+        type: array
+        description: Result content
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Whether the call failed
+      _meta:
+        type: object
+        description: Operation metadata
+    required: [content, isError]
+
+p1_file_write:
+  displayName: Write File
+  description: Create or overwrite a file with content.
+  inputSchema:
+    type: object
+    properties:
+      file_path:
+        type: string
+        description: Path to the file. Use "./" for session directory or "/" for absolute paths
+      content:
+        type: string
+        description: File contents to write
+      overwrite:
+        type: boolean
+        description: Set true to replace an existing file (backup created)
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: [file_path, content]
+  outputSchema:
+    type: object
+    properties:
+      content:
+        type: array
+        description: Result content
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Whether the call failed
+      _meta:
+        type: object
+        description: Operation metadata
+    required: [content, isError]
+
+p1_file_update:
+  displayName: Update File
+  description: Modify an existing file by replacing/deleting/inserting text.
+  inputSchema:
+    type: object
+    properties:
+      file_path:
+        type: string
+        description: Path to the file. Use "./" for session directory or "/" for absolute paths
+      content:
+        type: string
+        description: Replacement text (required unless mode is "delete")
+      start_line:
+        type: number
+        description: 1-indexed start line
+      end_line:
+        type: number
+        description: 1-indexed end line
+      line_numbers:
+        type: array
+        description: Specific line numbers to update
+        items:
+          type: number
+      mode:
+        type: string
+        enum: [replace, delete, insert_after]
+        description: How to apply content
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: [file_path]
+  outputSchema:
+    type: object
+    properties:
+      content:
+        type: array
+        description: Result content
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Whether the call failed
+      _meta:
+        type: object
+        description: Operation metadata
+    required: [content, isError]
+
+p1_file_delete:
+  displayName: Delete File
+  description: Delete a file.
+  inputSchema:
+    type: object
+    properties:
+      file_path:
+        type: string
+        description: Path to the file. Use "./" for session directory or "/" for absolute paths
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: [file_path]
+  outputSchema:
+    type: object
+    properties:
+      content:
+        type: array
+        description: Result content
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Whether the call failed
+      _meta:
+        type: object
+        description: Operation metadata
+    required: [content, isError]
+
+p1_file_search:
+  displayName: Search Files
+  description: Search file contents or names using ripgrep/fd.
+  inputSchema:
+    type: object
+    properties:
+      pattern:
+        type: string
+        description: Regex pattern for content search
+      file_pattern:
+        type: string
+        description: Glob pattern for file name search
+      path:
+        type: string
+        description: Directory to search in
+      glob:
+        type: string
+        description: Glob filter (e.g., "*.ts")
+      type:
+        type: string
+        description: File type filter (e.g., "ts", "py")
+      case_sensitive:
+        type: boolean
+        description: Case-sensitive search (default true)
+      max_results:
+        type: number
+        description: Maximum results (default 50)
+      context_lines:
+        type: number
+        description: Context lines around matches
+      hidden:
+        type: boolean
+        description: Include hidden files
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: []
+  outputSchema:
+    type: object
+    properties:
+      content:
+        type: array
+        description: Result content
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Whether the call failed
+      _meta:
+        type: object
+        description: Operation metadata
+    required: [content, isError]
+
+p1_file_image_analyze:
+  displayName: Analyze Image
+  description: Analyze an image using vision AI.
+  inputSchema:
+    type: object
+    properties:
+      file_path:
+        type: string
+        description: Path to the image file
+      query:
+        type: string
+        description: Question or instructions for the analysis
+      provider:
+        type: string
+        enum: [default, claude, gemini, qwen, codex]
+        description: LLM provider
+      model:
+        type: string
+        description: Model override
+      windowId:
+        type: string
+        description: Terminal session for path resolution
+    required: [file_path, query]
+  outputSchema:
+    type: object
+    properties:
+      content:
+        type: array
+        description: Result content
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Whether the call failed
+      _meta:
+        type: object
+        description: Operation metadata
+    required: [content, isError]
+
+p1_file_annotate:
+  displayName: Annotate Asset
+  description: Highlight image regions or text spans on a session asset.
+  inputSchema:
+    type: object
+    properties:
+      assetPath:
+        type: string
+        description: Session asset URI (aglit-ai://session/...) or absolute path
+      label:
+        type: string
+        description: Label for single boundingBox annotation
+      boundingBox:
+        type: object
+        description: Single bounding box polygon coordinates
+      imageAnnotations:
+        type: array
+        description: Image regions to highlight
+      textSpans:
+        type: array
+        description: Text file spans to highlight
+    required: [assetPath]
+  outputSchema:
+    type: object
+    properties:
+      content:
+        type: array
+        description: Result content
+        items:
+          type: object
+      isError:
+        type: boolean
+        description: Whether the call failed
+      _meta:
+        type: object
+        description: Operation metadata
+    required: [content, isError]
 
 # DEPRECATED: Annotate asset is now an action in p1_file (action: annotate)
 # p1_asset_annotate_asset:

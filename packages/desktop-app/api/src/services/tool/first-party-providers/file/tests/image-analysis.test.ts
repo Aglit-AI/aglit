@@ -14,9 +14,9 @@
 import { spawn } from 'child_process';
 import * as fs from 'fs';
 
+import { TestHarness } from '../../../../../../../../tests/integration/helpers/tool-test-harness';
+
 const TEST_IMAGE_PATH = '/tmp/aglit-test-image-analysis.png';
-const SERVER_PORT = process.env.SERVER_PORT || '49117';
-const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
 
@@ -240,85 +240,6 @@ function adler32(data: Buffer): number {
 }
 
 /**
- * Call the execute_tool API endpoint using MCP-compliant format
- */
-async function executeToolAPI(
-  toolName: string,
-  args: Record<string, any>,
-  agentId: string
-): Promise<{ success: boolean; response: string; error?: string }> {
-  const sessionId = `test-session-${Date.now()}`;
-
-  try {
-    // MCP-compliant request format as expected by executeAgentTool
-    const response = await fetch(`${SERVER_URL}/agents/${agentId}/tools/execute`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        params: {
-          name: toolName,
-          arguments: args,
-        },
-        _meta: {
-          sessionId,
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      const text = await response.text();
-      return { success: false, response: '', error: `HTTP ${response.status}: ${text}` };
-    }
-
-    const result = await response.json();
-
-    // Handle JSON-RPC error response
-    if (result.error) {
-      return { success: false, response: '', error: result.error.message || JSON.stringify(result.error) };
-    }
-
-    // Extract text from MCP CallToolResult format
-    const content = result?.content || result?.result?.content;
-    let text = '';
-
-    if (Array.isArray(content)) {
-      text = content
-        .filter((c: any) => c.type === 'text')
-        .map((c: any) => c.text)
-        .join('\n');
-    } else if (typeof content === 'string') {
-      text = content;
-    } else {
-      text = JSON.stringify(result);
-    }
-
-    const isError = result?.isError === true;
-
-    return {
-      success: !isError && text.length > 20,
-      response: text,
-      error: isError ? text : undefined,
-    };
-  } catch (error: any) {
-    return { success: false, response: '', error: error.message };
-  }
-}
-
-/**
- * Check if the dev server is running
- */
-async function checkServerHealth(): Promise<boolean> {
-  try {
-    const response = await fetch(`${SERVER_URL}/health`, { method: 'GET' });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Get test agent ID for a specific provider
  */
 function getTestAgentId(provider: Provider): string {
@@ -328,46 +249,19 @@ function getTestAgentId(provider: Provider): string {
 /**
  * Create a test agent for a specific provider via the API
  */
-async function createTestAgent(provider: Provider): Promise<boolean> {
+async function createTestAgent(harness: TestHarness, provider: Provider): Promise<boolean> {
   const agentId = getTestAgentId(provider);
 
   try {
-    // First check if agent already exists
-    const checkResponse = await fetch(`${SERVER_URL}/agents/${agentId}`, {
-      method: 'GET',
-    });
-
-    if (checkResponse.ok) {
-      console.log(`   Agent ${agentId} already exists`);
-      return true;
-    }
-
-    // Create the agent with minimal config for image analysis
-    const agentConfig = {
+    await harness.createTestAgent({
       id: agentId,
       name: `Test Image Analysis (${provider})`,
       shortDescription: `Test agent for image analysis using ${provider} provider`,
       provider: provider,
       toolIds: ['p1_file_image_analyze'],
-      systemPrompt: 'You are a helpful assistant that analyzes images. When given an image, describe what you see concisely.',
-      hidden: true, // Don't show in UI
-    };
-
-    const createResponse = await fetch(`${SERVER_URL}/agents`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(agentConfig),
+      systemPrompt:
+        'You are a helpful assistant that analyzes images. When given an image, describe what you see concisely.',
     });
-
-    if (!createResponse.ok) {
-      const text = await createResponse.text();
-      console.log(`   Failed to create agent ${agentId}: ${text}`);
-      return false;
-    }
-
-    console.log(`   Created test agent: ${agentId}`);
     return true;
   } catch (error: any) {
     console.log(`   Error creating agent ${agentId}: ${error.message}`);
@@ -378,12 +272,12 @@ async function createTestAgent(provider: Provider): Promise<boolean> {
 /**
  * Ensure all test agents exist
  */
-async function ensureTestAgents(): Promise<Map<Provider, boolean>> {
+async function ensureTestAgents(harness: TestHarness): Promise<Map<Provider, boolean>> {
   const results = new Map<Provider, boolean>();
 
   console.log('🔧 Ensuring test agents exist...');
   for (const provider of TARGET_PROVIDERS) {
-    const success = await createTestAgent(provider);
+    const success = await createTestAgent(harness, provider);
     results.set(provider, success);
   }
 
@@ -391,6 +285,7 @@ async function ensureTestAgents(): Promise<Map<Provider, boolean>> {
 }
 
 describe('ImageAnalysisTool E2E Tests', () => {
+  let harness: TestHarness;
   let serverAvailable = false;
   let agentStatus: Map<Provider, boolean> = new Map();
 
@@ -406,22 +301,26 @@ describe('ImageAnalysisTool E2E Tests', () => {
       console.log('❌ Failed to create test image');
     }
 
-    console.log(`🔍 Checking server at ${SERVER_URL}...`);
-    serverAvailable = await checkServerHealth();
+    harness = new TestHarness();
+    console.log(`🔍 Checking server at ${harness.baseUrl}...`);
+    serverAvailable = await harness.ensureServerAvailable();
     if (!serverAvailable) {
       console.log('⚠️ Server not available - tests will be skipped');
       console.log('   Start the dev server with: pnpm run dev');
       return;
     }
 
-    console.log(`🔧 Ensuring image-analysis test agents exist via ${SERVER_URL}...`);
-    agentStatus = await ensureTestAgents();
+    console.log(`🔧 Ensuring image-analysis test agents exist via ${harness.baseUrl}...`);
+    agentStatus = await ensureTestAgents(harness);
   }, 60000);
 
-  afterAll(() => {
+  afterAll(async () => {
     if (fs.existsSync(TEST_IMAGE_PATH)) {
       fs.unlinkSync(TEST_IMAGE_PATH);
       console.log('🧹 Cleaned up test image');
+    }
+    if (harness) {
+      await harness.cleanup();
     }
   });
 
@@ -443,20 +342,22 @@ describe('ImageAnalysisTool E2E Tests', () => {
       console.log(`\n🧪 Testing ${provider.toUpperCase()} image analysis via ${agentId}...`);
 
       const startTime = Date.now();
-      const result = await executeToolAPI(
+      const result = await harness.executeTool(
         'p1_file_image_analyze',
         {
           file_path: TEST_IMAGE_PATH,
           query: 'Describe this image briefly. What colors and shapes do you see?',
-          x_aglit_ai_tool_reason: 'Testing image analysis capability',
         },
-        agentId
+        agentId,
+        { sessionId: `image-analysis-${Date.now().toString(36)}` }
       );
       const duration = Date.now() - startTime;
 
       const icon = result.success ? '✅' : '❌';
       console.log(`${icon} ${provider.toUpperCase()} (${duration}ms):`);
-      console.log(`   Response: ${result.response.slice(0, 300)}${result.response.length > 300 ? '...' : ''}`);
+      console.log(
+        `   Response: ${result.response.slice(0, 300)}${result.response.length > 300 ? '...' : ''}`
+      );
 
       if (result.error) {
         console.log(`   Error: ${result.error}`);
@@ -465,20 +366,11 @@ describe('ImageAnalysisTool E2E Tests', () => {
       // Check for known error patterns that indicate provider issues
       const responseText = `${result.response} ${result.error ?? ''}`.toLowerCase();
       const isProviderError =
-        responseText.includes('provider finished without returning') ||
-        responseText.includes('provider exited with code') ||
+        harness.looksLikeProviderMisconfiguration(result) ||
         responseText.includes('no such file or directory') ||
         responseText.includes('permission denied') ||
-        responseText.includes('api key') ||
-        responseText.includes('authentication') ||
-        responseText.includes('rate limit') ||
-        responseText.includes('quota') ||
-        responseText.includes('unauthorized') ||
         responseText.includes('not found') ||
         responseText.includes('failed to') ||
-        responseText.includes('cannot connect') ||
-        responseText.includes('connection refused') ||
-        responseText.includes('econnrefused') ||
         responseText.includes('network') ||
         responseText.includes('error:');
 

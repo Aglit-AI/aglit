@@ -325,6 +325,12 @@ export class SystemToolsProvider {
       // ────────────────────────────────────────────
       // ENTITY MEMORY TOOLS
       // ────────────────────────────────────────────
+      case 'p1_system_app_memory':
+        return this.handleAppMemoryAction(args);
+
+      case 'p1_system_website_memory':
+        return this.handleWebsiteMemoryAction(args);
+
       case 'p1_system_list_app_memories':
         return this.listAppMemories(args);
 
@@ -1366,6 +1372,56 @@ export class SystemToolsProvider {
   // ENTITY MEMORY HANDLERS
   // ────────────────────────────────────────────
 
+  private async handleAppMemoryAction(args: Record<string, any>): Promise<CallToolResult> {
+    switch (args?.action) {
+      case 'list':
+        return this.listAppMemories(args);
+      case 'get':
+        return this.getAppMemories(args);
+      case 'create':
+        return this.createAppMemory(args);
+      case 'update':
+        return this.updateAppMemory(args);
+      case 'delete':
+        return this.deleteAppMemory(args);
+      default:
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'action must be one of: list, get, create, update, delete',
+            },
+          ],
+          isError: true,
+        };
+    }
+  }
+
+  private async handleWebsiteMemoryAction(args: Record<string, any>): Promise<CallToolResult> {
+    switch (args?.action) {
+      case 'list':
+        return this.listWebsiteMemories(args);
+      case 'get':
+        return this.getWebsiteMemories(args);
+      case 'create':
+        return this.createWebsiteMemory(args);
+      case 'update':
+        return this.updateWebsiteMemory(args);
+      case 'delete':
+        return this.deleteWebsiteMemory(args);
+      default:
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'action must be one of: list, get, create, update, delete',
+            },
+          ],
+          isError: true,
+        };
+    }
+  }
+
   private async listAppMemories(args: Record<string, any>): Promise<CallToolResult> {
     try {
       const { agentId, appId } = args;
@@ -1377,19 +1433,28 @@ export class SystemToolsProvider {
       }
       if (appId) {
         const memories = await appMemoryService.getAppMemories(agentId, appId);
+        const data = {
+          success: true,
+          operation: 'listed',
+          memories: { [appId]: memories },
+          total: memories.length,
+        };
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify({ memories: { [appId]: memories }, total: memories.length }),
+              text: JSON.stringify(data),
             },
           ],
+          _meta: { result: data },
         };
       }
       const allMemories = await appMemoryService.getAllAppMemories(agentId);
       const total = Object.values(allMemories).reduce((sum, arr) => sum + arr.length, 0);
+      const data = { success: true, operation: 'listed', memories: allMemories, total };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ memories: allMemories, total }) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        _meta: { result: data },
       };
     } catch (error) {
       return {
@@ -1415,8 +1480,10 @@ export class SystemToolsProvider {
         };
       }
       const memories = await appMemoryService.getAppMemories(agentId, appId);
+      const data = { success: true, operation: 'retrieved', appId, memories };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ appId, memories }) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        _meta: { result: data },
       };
     } catch (error) {
       return {
@@ -1442,8 +1509,10 @@ export class SystemToolsProvider {
         };
       }
       const memory = await appMemoryService.createAppMemory(agentId, appId, content);
+      const data = { success: true, operation: 'created', memory };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ success: true, memory }) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        _meta: { result: data },
       };
     } catch (error) {
       return {
@@ -1469,8 +1538,10 @@ export class SystemToolsProvider {
         };
       }
       const memory = await appMemoryService.updateAppMemory(agentId, appId, memoryId, content);
+      const data = { success: !!memory, operation: 'updated', memory };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ success: !!memory, memory }) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        _meta: { result: data },
       };
     } catch (error) {
       return {
@@ -1496,8 +1567,10 @@ export class SystemToolsProvider {
         };
       }
       const success = await appMemoryService.deleteAppMemory(agentId, appId, memoryId);
+      const data = { success, operation: 'deleted' };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ success }) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        _meta: { result: data },
       };
     } catch (error) {
       return {
@@ -1518,19 +1591,28 @@ export class SystemToolsProvider {
       }
       if (domain) {
         const memories = await websiteMemoryService.getWebsiteMemories(agentId, domain);
+        const data = {
+          success: true,
+          operation: 'listed',
+          memories: { [domain]: memories },
+          total: memories.length,
+        };
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify({ memories: { [domain]: memories }, total: memories.length }),
+              text: JSON.stringify(data),
             },
           ],
+          _meta: { result: data },
         };
       }
       const allMemories = await websiteMemoryService.getAllWebsiteMemories(agentId);
       const total = Object.values(allMemories).reduce((sum, arr) => sum + arr.length, 0);
+      const data = { success: true, operation: 'listed', memories: allMemories, total };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ memories: allMemories, total }) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        _meta: { result: data },
       };
     } catch (error) {
       return {
@@ -1556,8 +1638,10 @@ export class SystemToolsProvider {
         };
       }
       const memories = await websiteMemoryService.getWebsiteMemories(agentId, domain);
+      const data = { success: true, operation: 'retrieved', domain, memories };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ domain, memories }) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        _meta: { result: data },
       };
     } catch (error) {
       return {
@@ -1583,8 +1667,10 @@ export class SystemToolsProvider {
         };
       }
       const memory = await websiteMemoryService.createWebsiteMemory(agentId, domain, content);
+      const data = { success: true, operation: 'created', memory };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ success: true, memory }) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        _meta: { result: data },
       };
     } catch (error) {
       return {
@@ -1615,8 +1701,10 @@ export class SystemToolsProvider {
         memoryId,
         content
       );
+      const data = { success: !!memory, operation: 'updated', memory };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ success: !!memory, memory }) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        _meta: { result: data },
       };
     } catch (error) {
       return {
@@ -1642,8 +1730,10 @@ export class SystemToolsProvider {
         };
       }
       const success = await websiteMemoryService.deleteWebsiteMemory(agentId, domain, memoryId);
+      const data = { success, operation: 'deleted' };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ success }) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        _meta: { result: data },
       };
     } catch (error) {
       return {

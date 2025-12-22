@@ -1,10 +1,10 @@
 import { create } from 'zustand';
 
-import api from '../hooks/api';
+import { typedApi } from '../api/typed-api';
 
 interface AgentStatus {
   isOnline: boolean;
-  lastHeartbeat?: string;
+  lastHeartbeat: string | null;
   remoteMcpEnabled: boolean;
   remotePublicChatEnabled: boolean;
   remotePublicChatDomain: string | null;
@@ -13,6 +13,18 @@ interface AgentStatus {
   isActive: boolean;
   tunnelStatus: string | null;
 }
+
+const normalizeAgentStatus = (status?: Partial<AgentStatus> | null): AgentStatus => ({
+  isOnline: status?.isOnline ?? false,
+  lastHeartbeat: status?.lastHeartbeat ?? null,
+  remoteMcpEnabled: status?.remoteMcpEnabled ?? false,
+  remotePublicChatEnabled: status?.remotePublicChatEnabled ?? false,
+  remotePublicChatDomain: status?.remotePublicChatDomain ?? null,
+  remotePublicChatUrl: status?.remotePublicChatUrl ?? null,
+  tunnelUrl: status?.tunnelUrl ?? null,
+  isActive: status?.isActive ?? false,
+  tunnelStatus: status?.tunnelStatus ?? null,
+});
 
 interface AgentStatusState {
   // State that components can subscribe to
@@ -55,6 +67,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
         ? { ...current, ...updates }
         : {
             isOnline: false,
+            lastHeartbeat: null,
             remoteMcpEnabled: false,
             remotePublicChatEnabled: false,
             remotePublicChatDomain: null,
@@ -78,15 +91,12 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
   // Refresh single agent status
   refreshAgent: async (agentId: string) => {
     try {
-      const status = await api.call<AgentStatus>({
-        method: 'GET',
-        path: `/agents/${agentId}/status`,
-      });
+      const status = await typedApi.get('/agents/{agentId}/status', { params: { agentId } });
 
       set(state => ({
         statuses: {
           ...state.statuses,
-          [agentId]: status,
+          [agentId]: normalizeAgentStatus(status),
         },
         lastUpdate: Date.now(),
       }));
@@ -102,16 +112,13 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
     try {
       // Use batch endpoint instead of N individual API calls for better performance
       // This reduces load time from ~2s to ~200ms for 15 agents
-      const allStatuses = await api.call<Record<string, AgentStatus>>({
-        method: 'GET',
-        path: `/agents/statuses`,
-      });
+      const allStatuses = await typedApi.get('/agents/statuses');
 
       // Filter to only the agentIds we care about
       const statusMap: Record<string, AgentStatus> = {};
       agentIds.forEach(agentId => {
         if (allStatuses[agentId]) {
-          statusMap[agentId] = allStatuses[agentId];
+          statusMap[agentId] = normalizeAgentStatus(allStatuses[agentId]);
         }
       });
 
@@ -131,17 +138,14 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       // Fallback to individual calls if batch endpoint fails
       try {
         const statusPromises = agentIds.map(async agentId => {
-          const status = await api.call<AgentStatus>({
-            method: 'GET',
-            path: `/agents/${agentId}/status`,
-          });
+          const status = await typedApi.get('/agents/{agentId}/status', { params: { agentId } });
           return { agentId, status };
         });
 
         const results = await Promise.all(statusPromises);
         const statusMap: Record<string, AgentStatus> = {};
         results.forEach(({ agentId, status }) => {
-          statusMap[agentId] = status;
+          statusMap[agentId] = normalizeAgentStatus(status);
         });
 
         set(state => ({

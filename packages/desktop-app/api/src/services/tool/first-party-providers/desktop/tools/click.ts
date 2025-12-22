@@ -31,7 +31,7 @@ export class DesktopClickTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Click using coordinates taken directly from the most recent screenshot. For app windows pass the bundle ID + windowId and provide X/Y relative to the screenshot (0,0 = top-left of the capture). Use `"desktop"` as the appId to perform raw desktop/screen clicks.';
+    return 'Click using coordinates taken directly from the most recent screenshot. For app windows pass the bundle ID and provide X/Y relative to the screenshot (0,0 = top-left of the capture). windowId is optional - if omitted, clicks the frontmost window. Use `"desktop"` as the appId to perform raw desktop/screen clicks.';
   }
 
   get shortDescription(): string {
@@ -69,12 +69,9 @@ export class DesktopClickTool extends BaseDesktopTool {
       throw new Error('clickType must be one of: left, right, double, touchpad_expand');
     }
 
+    // windowId is optional - if not provided, we'll use the frontmost window
     const normalizedWindow = this.normalizeWindowId(args.windowId);
-    if (!isDesktopTarget) {
-      if (normalizedWindow === undefined) {
-        throw new Error('windowId is required and must be a valid window identifier');
-      }
-    } else if (args.windowId !== undefined && normalizedWindow === undefined) {
+    if (args.windowId !== undefined && normalizedWindow === undefined) {
       throw new Error('windowId must be a valid window identifier when provided');
     }
 
@@ -124,10 +121,26 @@ export class DesktopClickTool extends BaseDesktopTool {
         });
       }
 
-      const normalizedWindowId = this.normalizeWindowId(originalWindowId);
+      let normalizedWindowId = this.normalizeWindowId(originalWindowId);
+
+      // If windowId not provided, get the frontmost window for this app
       if (normalizedWindowId === undefined) {
-        throw new Error('windowId is required and must be a valid window identifier');
+        const windows = await this.desktopService.getWindows(appId);
+        if (!windows || windows.length === 0) {
+          return this.formatErrorResult(`No windows found for ${appId}. Is the app open?`, {
+            appId,
+            x: args.x,
+            y: args.y,
+          });
+        }
+        // Use frontmost window (first in list) or first available
+        const frontmost = windows.find(w => w.isFrontmost) ?? windows[0];
+        normalizedWindowId = frontmost.id;
+        console.log(
+          `[DesktopClick] No windowId provided, using frontmost window ${normalizedWindowId} for ${appId}`
+        );
       }
+
       const inputX = args.x;
       const inputY = args.y;
       const treatInputAsScreen = requestedCoordinateSystem === 'screen';
@@ -377,37 +390,28 @@ export class DesktopClickTool extends BaseDesktopTool {
           `**Coordinates:** ${coordinateSummary}\n` +
           (windowBounds
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
-            : '') +
-          {
-            appId,
-            appBundleId: appId,
-            appName,
-            x: screenX,
-            y: screenY,
-            clickType,
-            method,
-            focusAttempted,
-            focusSucceeded,
-            coordinateSystem,
-            coordinateSummary,
-            screenCoordinates: { x: screenX, y: screenY },
-            windowCoordinates,
-            windowId: originalWindowId ?? windowId,
-            windowTitle: targetWindow?.title,
-            windowBounds,
-            timestamp: new Date().toISOString(),
-            desktopAppleBundleId: appId,
-          },
+            : ''),
         {
           appId,
           appName,
-          windowId,
-          windowTitle: targetWindow?.title,
+          x: screenX,
+          y: screenY,
+          clickType,
+          method,
+          focusAttempted,
+          focusSucceeded,
           coordinateSystem,
+          coordinateSummary,
           screenCoordinates: { x: screenX, y: screenY },
           windowCoordinates,
-          action: 'click',
-          source: interactionSource,
+          windowId: originalWindowId ?? windowId,
+          windowTitle: targetWindow?.title,
+          windowBounds,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          appId,
+          windowId: String(originalWindowId ?? windowId),
         }
       );
 

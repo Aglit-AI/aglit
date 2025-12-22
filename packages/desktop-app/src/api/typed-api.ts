@@ -1,7 +1,7 @@
 /**
  * Typed API Client with Path-Literal Type Inference
  *
- * This module provides a type-safe wrapper around the UnifiedAPIService
+ * This module provides a type-safe wrapper around the API client
  * that automatically infers request and response types based on the API path.
  *
  * Usage:
@@ -29,7 +29,7 @@ import type {
   RequestBody,
   ResponseBody,
 } from '@aglit-ai/types/generated/api-types';
-import api from '../hooks/api';
+import api from './api-client';
 
 // Re-export types for convenience
 export type { paths, components, ApiPaths };
@@ -117,6 +117,7 @@ type PostOptions<P extends PostPaths> = RequiresPathParams<P, 'post'> extends tr
       params?: PathParams<P, 'post'>;
     };
 
+
 /**
  * Options for PUT requests
  */
@@ -134,10 +135,12 @@ type PutOptions<P extends PutPaths> = RequiresPathParams<P, 'put'> extends true
 type DeleteOptions<P extends DeletePaths> = RequiresPathParams<P, 'delete'> extends true
   ? {
       params: PathParams<P, 'delete'>;
+      query?: QueryParams<P, 'delete'>;
       body?: RequestBody<P, 'delete'>;
     }
   : {
       params?: PathParams<P, 'delete'>;
+      query?: QueryParams<P, 'delete'>;
       body?: RequestBody<P, 'delete'>;
     };
 
@@ -260,10 +263,11 @@ export const typedApi = {
     options?: DeleteOptions<P>
   ): Promise<ResponseBody<P, 'delete'>> {
     const resolvedPath = resolvePath(path as string, options?.params as Record<string, string>);
+    const queryString = buildQueryString(options?.query as Record<string, unknown>);
 
     return api.call({
       method: 'DELETE',
-      path: resolvedPath,
+      path: resolvedPath + queryString,
       body: options?.body,
     });
   },

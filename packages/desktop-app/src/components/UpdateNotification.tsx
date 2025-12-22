@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 
 import { AlertCircle, CheckCircle, Download, RotateCw, X } from 'lucide-react';
 
@@ -28,7 +28,7 @@ interface UpdateNotificationProps {
   duration?: number;
 }
 
-const UpdateNotification: React.FC<UpdateNotificationProps> = ({
+const UpdateNotification = memo(function UpdateNotification({
   type,
   updateInfo,
   progress,
@@ -38,7 +38,7 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
   onInstall,
   autoClose = false,
   duration = 10000,
-}) => {
+}: UpdateNotificationProps) {
   const [isVisible, setIsVisible] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
 
@@ -244,7 +244,7 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
       </div>
     </div>
   );
-};
+});
 
 interface UpdateNotificationContainerProps {
   notifications: Array<{
@@ -259,12 +259,12 @@ interface UpdateNotificationContainerProps {
   onInstall?: () => Promise<{ success: boolean; error?: string } | void>;
 }
 
-export const UpdateNotificationContainer: React.FC<UpdateNotificationContainerProps> = ({
+export const UpdateNotificationContainer = memo(function UpdateNotificationContainer({
   notifications,
   onRemoveNotification,
   onDownload,
   onInstall,
-}) => {
+}: UpdateNotificationContainerProps) {
   if (notifications.length === 0) return null;
 
   return (
@@ -284,4 +284,4 @@ export const UpdateNotificationContainer: React.FC<UpdateNotificationContainerPr
       ))}
     </div>
   );
-};
+});

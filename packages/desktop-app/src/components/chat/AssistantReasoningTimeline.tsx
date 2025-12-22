@@ -247,6 +247,61 @@ export const AssistantReasoningTimeline = memo(
     onToolClick,
     onStreamPreviewClick,
   }: AssistantReasoningTimelineProps) => {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const [isAtBottom, setIsAtBottom] = useState(true);
+    const didInitialScrollRef = useRef(false);
+
+    const setRefs = useCallback(
+      (node: HTMLDivElement | null) => {
+        containerRef.current = node;
+        if (!scrollRef) {
+          return;
+        }
+        if (typeof scrollRef === 'function') {
+          scrollRef(node);
+        } else {
+          scrollRef.current = node;
+        }
+      },
+      [scrollRef]
+    );
+
+    useEffect(() => {
+      const node = containerRef.current;
+      if (!node) {
+        return;
+      }
+
+      const handleScroll = () => {
+        const threshold = 120;
+        const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+        setIsAtBottom(distanceFromBottom <= threshold);
+      };
+
+      node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
+
+      requestAnimationFrame(() => {
+        handleScroll();
+      });
+
+      return () => {
+        node.removeEventListener('scroll', handleScroll);
+      };
+    }, []);
+
+    const scrollToBottom = useCallback((behavior: 'auto' | 'smooth' = 'auto') => {
+      const node = containerRef.current;
+      if (!node) {
+        return;
+      }
+      const targetTop = node.scrollHeight - node.clientHeight;
+      if (behavior === 'smooth' && typeof node.scrollTo === 'function') {
+        node.scrollTo({ top: Math.max(targetTop, 0), behavior: 'smooth' });
+      } else {
+        node.scrollTop = Math.max(targetTop, 0);
+      }
+    }, []);
+
     const messagesSignature = useMemo(
       () => messages.map((message, index) => buildMessageSignature(message, index)).join('|'),
       [messages]
@@ -471,9 +526,34 @@ export const AssistantReasoningTimeline = memo(
       ? `max-h-[70vh] overflow-y-auto pr-1 ${className}`
       : 'max-h-[70vh] overflow-y-auto pr-1';
 
+    useEffect(() => {
+      if (!rows.length || !containerRef.current) {
+        return;
+      }
+
+      if (!didInitialScrollRef.current) {
+        didInitialScrollRef.current = true;
+        const raf = requestAnimationFrame(() => {
+          scrollToBottom('auto');
+          setIsAtBottom(true);
+        });
+        return () => cancelAnimationFrame(raf);
+      }
+
+      if (!isAtBottom) {
+        return;
+      }
+
+      const raf = requestAnimationFrame(() => {
+        scrollToBottom('auto');
+      });
+
+      return () => cancelAnimationFrame(raf);
+    }, [rows.length, isAtBottom, scrollToBottom]);
+
     if (rows.length === 0) {
       return (
-        <div ref={scrollRef} className={containerClassName}>
+        <div ref={setRefs} className={containerClassName}>
           <div className="rounded-xl border border-slate-800/60 bg-slate-900/60 px-6 py-4 text-sm text-slate-300">
             No reasoning steps were captured for this session.
           </div>
@@ -482,7 +562,7 @@ export const AssistantReasoningTimeline = memo(
     }
 
     return (
-      <div ref={scrollRef} className={containerClassName}>
+      <div ref={setRefs} className={containerClassName}>
         <div className="relative pl-4 sm:pl-5">
           {rows.map(row => {
             const isMessage = row.kind === 'message';

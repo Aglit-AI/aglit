@@ -29,7 +29,7 @@
       "description": "Lifecycle status of the task."
     },
     "trigger": {
-      "$ref": "#/definitions/TimeBasedTrigger"
+      "$ref": "#/definitions/TaskTriggers"
     },
     "sequence": {
       "$ref": "#/definitions/TaskSequenceGraph"
@@ -40,6 +40,16 @@
     }
   },
   "definitions": {
+    "TaskTriggers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/TaskTrigger"
+      }
+    },
+    "TaskTrigger": {
+      "oneOf": [{ "$ref": "#/definitions/TimeBasedTrigger" }, { "$ref": "#/definitions/WebhookTrigger" }]
+    },
     "TimeBasedTrigger": {
       "type": "object",
       "additionalProperties": false,
@@ -93,6 +103,25 @@
           "then": { "required": ["daysOfWeek"] }
         }
       ]
+    },
+    "WebhookTrigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "webhook",
+          "description": "Trigger type for remote event delivery."
+        },
+        "eventType": {
+          "type": "string",
+          "description": "Event type to match against webhook deliveries."
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Optional agent scope for the event subscription."
+        }
+      },
+      "required": ["type", "eventType"]
     },
     "TaskSequenceGraph": {
       "type": "object",

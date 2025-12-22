@@ -1,11 +1,11 @@
 import react from '@vitejs/plugin-react-swc';
-import { defineConfig, loadEnv } from 'vite';
-import path from 'path';
-import * as fs from 'fs';
 import * as dotenv from 'dotenv';
+import * as fs from 'fs';
+import path from 'path';
+import { defineConfig, loadEnv } from 'vite';
 
-const reactPath = path.resolve(__dirname, 'node_modules/react');
-const reactDomPath = path.resolve(__dirname, 'node_modules/react-dom');
+const reactPath = path.resolve(__dirname, '../../node_modules/react');
+const reactDomPath = path.resolve(__dirname, '../../node_modules/react-dom');
 
 const loadMonorepoEnv = (mode: string): Record<string, string> => {
   const envFileName = mode === 'production' ? '.env.production' : '.env.development';
@@ -31,7 +31,7 @@ export default defineConfig(async ({ mode }) => {
 
   // Use bundled env vars for production builds
   const isBundledBuild = mode === 'production';
-  const serverPort = env.SERVER_PORT || '49117';
+  const serverPort = env.SERVER_PORT || '49217';
   const apiBaseUrl = env.VITE_API_BASE_URL || `http://localhost:${serverPort}`;
   const desktopPort = env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
 

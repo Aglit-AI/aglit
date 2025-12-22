@@ -3,6 +3,7 @@ import { memo } from 'react';
 import { CheckCircle2, Clock } from 'lucide-react';
 
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
+import { KeyValueGrid } from '../../browserPreviewUtils';
 
 /** Actual tool output format from wait-tool.ts */
 interface WaitToolOutput {
@@ -15,6 +16,10 @@ interface WaitToolOutput {
 /** Response preview for p1_system_wait - shows how long the agent waited */
 export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const typedResult = extractTypedOutput<WaitToolOutput>(undefined, _meta);
+  const result = extractTypedOutput<{ success?: boolean; waited?: number }>(
+    _meta?.result,
+    _meta
+  );
   const success = !isError && typedResult !== null;
 
   const actualSeconds = typedResult?.actualSeconds ?? (args.seconds as number) ?? 5;
@@ -33,6 +38,12 @@ export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
           <div className="text-sm text-slate-400 italic">{reason}</div>
         </div>
       )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: result?.success ?? success },
+          { label: 'Waited', value: result?.waited ?? actualSeconds },
+        ]}
+      />
     </div>
   );
 });

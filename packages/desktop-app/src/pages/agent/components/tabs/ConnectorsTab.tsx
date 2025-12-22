@@ -2,11 +2,11 @@ import { getAssetPath } from '@/utils/assets';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { AgentConfig, Provider } from '@aglit-ai/types';
+import { Provider } from '@aglit-ai/types';
 import { Plug, Server, Terminal } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import api from '../../../../hooks/api';
+import api from '../../../../api/api-client';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
 import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
@@ -17,6 +17,7 @@ import { ClaudeDesktopConnectorSection } from './connectors/ClaudeDesktopConnect
 import { CliConnectorSection } from './connectors/CliConnectorSection';
 import { RemoteConnectorSection } from './connectors/RemoteConnectorSection';
 import { StdIoConnectorSection } from './connectors/StdIoConnectorSection';
+import type { ApiAgent } from '../../../../types/api';
 
 type MCPProvider = 'mcp' | 'stdio';
 
@@ -31,7 +32,7 @@ type ConnectorProvider =
   | 'qwen-code';
 
 interface ConnectorsTabProps {
-  item: AgentConfig;
+  item: ApiAgent;
   onLaunchAgent: (agentId: string, message?: string) => void;
 }
 

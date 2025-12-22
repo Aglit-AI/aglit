@@ -45,19 +45,19 @@ window.__performanceMonitor.takeMemorySnapshot()
 **Backend API Access:**
 ```bash
 # Get all backend metrics
-curl http://localhost:49117/api/performance/export
+curl http://localhost:49217/api/performance/export
 
 # Get backend memory stats
-curl http://localhost:49117/api/performance/memory
+curl http://localhost:49217/api/performance/memory
 
 # Get slow operations (>100ms)
-curl http://localhost:49117/api/performance/slow
+curl http://localhost:49217/api/performance/slow
 
 # Get top 20 slowest operations
-curl http://localhost:49117/api/performance/slowest?limit=20
+curl http://localhost:49217/api/performance/slowest?limit=20
 
 # Stream real-time metrics (SSE)
-curl http://localhost:49117/api/performance/stream
+curl http://localhost:49217/api/performance/stream
 ```
 
 ## Frontend Performance Monitoring
@@ -186,7 +186,7 @@ The backend service automatically logs warnings for operations slower than 100ms
 
 ### API Endpoints
 
-All endpoints are available at `http://localhost:49117/api/performance/*`
+All endpoints are available at `http://localhost:49217/api/performance/*`
 
 #### GET /stats
 Returns all performance statistics for all instrumented methods.
@@ -256,7 +256,7 @@ Server-Sent Events stream for real-time metrics monitoring.
 
 **Example:**
 ```javascript
-const eventSource = new EventSource('http://localhost:49117/api/performance/stream');
+const eventSource = new EventSource('http://localhost:49217/api/performance/stream');
 
 eventSource.addEventListener('metric', (event) => {
   const metric = JSON.parse(event.data);
@@ -299,10 +299,10 @@ console.table(slow);
 **Backend:**
 ```bash
 # Get slowest operations
-curl http://localhost:49117/api/performance/slowest?limit=10 | jq
+curl http://localhost:49217/api/performance/slowest?limit=10 | jq
 
 # Get operations slower than 50ms
-curl "http://localhost:49117/api/performance/slow?threshold=50" | jq
+curl "http://localhost:49217/api/performance/slow?threshold=50" | jq
 ```
 
 ### Step 2: Monitor Memory Growth
@@ -315,7 +315,7 @@ window.__performanceMonitor.getMemory()
 
 **Backend:**
 ```bash
-curl http://localhost:49117/api/performance/memory | jq
+curl http://localhost:49217/api/performance/memory | jq
 ```
 
 Look for:
@@ -329,7 +329,7 @@ Look for:
 // Frontend + Backend combined
 const data = {
   frontend: window.__performanceMonitor.export(),
-  backend: await fetch('http://localhost:49117/api/performance/export').then(r => r.json()),
+  backend: await fetch('http://localhost:49217/api/performance/export').then(r => r.json()),
   timestamp: new Date().toISOString()
 };
 
@@ -410,7 +410,7 @@ function MyComponent() {
 console.log(window.__performanceMonitor.enabled);
 
 // Backend
-curl http://localhost:49117/api/performance/export
+curl http://localhost:49217/api/performance/export
 ```
 
 2. Enable in production:

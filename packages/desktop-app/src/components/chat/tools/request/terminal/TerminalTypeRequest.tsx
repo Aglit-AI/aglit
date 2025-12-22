@@ -4,6 +4,7 @@ import { Terminal } from 'lucide-react';
 
 import { CodePreview } from '../../../live-stream/CodePreview';
 import { ToolRequestProps, normalizeTerminalOutput } from '../../shared';
+import { KeyValueGrid } from '../../browserPreviewUtils';
 
 /** Request preview for p1_terminal_session (type) - shows the command being sent */
 export const TerminalTypeRequest = memo(({ args }: ToolRequestProps) => {
@@ -11,6 +12,9 @@ export const TerminalTypeRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = args.windowId;
   const submitCommand = args.submit_command;
   const reason = args.reason || args.x_aglit_ai_tool_reason;
+  const action = args.action as string | undefined;
+  const closeAll = args.close_all_for_session as boolean | undefined;
+  const terminalProfileId = args.terminalProfileId as string | undefined;
 
   const normalizedCommand = useMemo(
     () => (command ? normalizeTerminalOutput(command) : undefined),
@@ -52,6 +56,17 @@ export const TerminalTypeRequest = memo(({ args }: ToolRequestProps) => {
           />
         </div>
       )}
+      <KeyValueGrid
+        rows={[
+          { label: 'Action', value: action },
+          { label: 'Text', value: command },
+          { label: 'Submit', value: submitCommand },
+          { label: 'Window', value: windowId, mono: true },
+          { label: 'Close All', value: closeAll },
+          { label: 'Profile', value: terminalProfileId, mono: true },
+          { label: 'Reason', value: reason },
+        ]}
+      />
     </div>
   );
 });

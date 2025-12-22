@@ -1236,7 +1236,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           const authUrlParams = new URLSearchParams({
             client_id: clientInfo.clientId,
             response_type: 'code',
-            redirect_uri: oauthProvider.redirectUrl.toString(),
+            redirect_uri: oauthProvider.redirectUrl!.toString(),
             state: state,
             code_challenge: codeChallenge,
             code_challenge_method: 'S256',

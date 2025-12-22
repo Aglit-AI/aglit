@@ -12,6 +12,7 @@ export interface ProviderModelInfo {
   name: string;
   supportsVision?: boolean;
   isDefault?: boolean;
+  isDefaultVision?: boolean;
 }
 
 /**
@@ -38,8 +39,8 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   ],
   gemini: [
     // { id: 'gemini-3-pro', name: 'gemini-3-pro', supportsVision: true, isDefault: true, },
-    { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true, isDefault: true,  },
-    { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', supportsVision: true},
+    { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true, isDefault: true },
+    { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', supportsVision: true, isDefaultVision: true },
     { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', supportsVision: true },
   ],
   qwen: [
@@ -83,7 +84,10 @@ export function getDefaultVisionModel(
   provider: Provider | null | undefined
 ): ProviderModelInfo | undefined {
   const visionModels = getVisionModels(provider);
-  // First try to find a vision model marked as default
+  // First try to find a vision model explicitly marked as default for vision
+  const explicitDefaultVision = visionModels.find(m => m.isDefaultVision);
+  if (explicitDefaultVision) return explicitDefaultVision;
+  // Then try to find a vision model marked as default
   const defaultVision = visionModels.find(m => m.isDefault);
   if (defaultVision) return defaultVision;
   // Otherwise, check if the provider's default model supports vision

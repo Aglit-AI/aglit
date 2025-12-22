@@ -15,10 +15,10 @@ p1_browser_session:
   description: |
     Manage browser sessions and navigation. Operations:
     - list: List all active browser sessions.
-    - navigate: Navigate to a URL in a Playwright session.
-    - navigate_with_debugger: Navigate with Playwright + Chrome DevTools Protocol debugging enabled.
+    - navigate: Navigate to a URL in a Playwright session. Use the app view tools to see parsed content or use Javascript to search for fields.
+    - navigate_with_debugger: Navigate with Playwright + Chrome DevTools Protocol debugging enabled. Use the app view tools to see parsed content or use Javascript to search for fields.
       This launches a fresh, sandboxed profile without user cookies.
-    - navigate_with_network_logs: Navigate with full network logging enabled. This restarts Chrome and closes existing Chrome windows.
+    - navigate_with_network_logs: Navigate with full network logging enabled. This restarts Chrome and closes existing Chrome windows. Use the app view tools to see parsed content or use Javascript to search for fields.
   inputSchema:
     type: object
     properties:

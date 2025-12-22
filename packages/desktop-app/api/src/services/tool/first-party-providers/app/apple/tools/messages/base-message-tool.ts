@@ -21,7 +21,7 @@ export abstract class BaseMessageTool extends BaseAppleTool {
   }
 
   /**
-   * Validate recipient format (phone number, email, or contact name)
+   * Validate recipient format (phone number or email only - contact names are NOT supported)
    */
   protected validateRecipient(recipient: string): void {
     if (!recipient || recipient.trim().length === 0) {
@@ -32,11 +32,11 @@ export abstract class BaseMessageTool extends BaseAppleTool {
     const isPhoneNumber = /^[\d\s\-\+\(\)]+$/.test(recipient);
     // Email validation (basic)
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient);
-    // Contact name (anything else with reasonable length)
-    const isContactName = recipient.length >= 2 && recipient.length <= 100;
 
-    if (!isPhoneNumber && !isEmail && !isContactName) {
-      throw new Error('Recipient must be a valid phone number, email address, or contact name');
+    if (!isPhoneNumber && !isEmail) {
+      throw new Error(
+        'Recipient must be a valid phone number (e.g., +14025551234) or email address. Contact names are NOT supported - use the Contacts tool to look up phone numbers first.'
+      );
     }
   }
 

@@ -153,6 +153,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     this.providers.set(providerKey, provider);
 
     const toolsFromProvider = provider.getTools();
+    console.log(`📦 [FirstPartyTools] Registering ${toolsFromProvider.length} tools from ${provider.name}`);
 
     for (const tool of toolsFromProvider) {
       const toolId = tool.id;
@@ -173,7 +174,13 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
       if (!validToolIds.includes(toolId as any)) {
         // Skip tools not in schema - these should be consolidated
+        console.log(`⚠️ [FirstPartyTools] Skipping ${toolId} - not in schema`);
         continue;
+      }
+
+      // Debug: log memory tools registration
+      if (toolId.includes('memory')) {
+        console.log(`✅ [FirstPartyTools] Registering memory tool: ${toolId}`);
       }
 
       // Prefer spec-backed metadata when available to avoid drift between runtime

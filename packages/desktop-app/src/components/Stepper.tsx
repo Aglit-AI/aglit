@@ -4,7 +4,7 @@
  * A flexible stepper/progress indicator component that can be used for multi-step workflows.
  * Supports linear and non-linear flows, custom icons, and various visual states.
  */
-import React from 'react';
+import React, { memo } from 'react';
 
 import { Check, LucideIcon } from 'lucide-react';
 
@@ -42,7 +42,7 @@ interface StepperProps {
   className?: string;
 }
 
-export function Stepper({
+export const Stepper = memo(function Stepper({
   steps,
   currentStepKey,
   onStepClick,
@@ -236,4 +236,4 @@ export function Stepper({
       })}
     </div>
   );
-}
+});

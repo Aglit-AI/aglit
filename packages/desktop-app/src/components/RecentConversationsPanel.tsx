@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 
-import api from '../hooks/api';
+import api from '../api/api-client';
 import { useToast } from '../hooks/useToast';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';

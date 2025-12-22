@@ -6,6 +6,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreVertical } from '
 import { systemTools } from '../../../generated/tool-client';
 import { useToast } from '../../../hooks/useToast';
 import { Dialog } from '../../Dialog';
+import { SecureImage } from '../../shared/SecureMedia';
 
 type DebuggerTab = 'overview' | 'tools' | 'frames' | 'settings';
 
@@ -341,13 +342,10 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
               className="relative aspect-video rounded-lg overflow-hidden border border-slate-700/50 bg-slate-900"
             >
               {imageSrc ? (
-                <img
-                  src={imageSrc.startsWith('file://') ? imageSrc : imageSrc}
+                <SecureImage
+                  src={imageSrc}
                   alt={`Frame ${globalIdx + 1}`}
                   className="w-full h-full object-cover"
-                  onError={e => {
-                    (e.target as HTMLImageElement).style.display = 'none';
-                  }}
                 />
               ) : (
                 <div className="flex items-center justify-center h-full text-slate-600 text-xs">

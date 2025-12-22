@@ -11,7 +11,7 @@
  */
 import type { TypedToolId, ToolInput, ToolOutput } from '@aglit-ai/types';
 
-import api from './api';
+import api from '../api/api-client';
 
 // =============================================================================
 // Tool Execution Types
@@ -25,6 +25,7 @@ export interface ToolExecutionResult<T = unknown> {
   data?: T;
   error?: string;
   isError?: boolean;
+  raw?: unknown;
 }
 
 /**
@@ -45,6 +46,12 @@ export interface ToolExecutionMetaOptions {
   terminalSessionId?: string;
   /** Whether to hide user actions from agent */
   hiddenFromConversation?: boolean;
+  /** Optional profile overrides for tool execution */
+  profiles?: {
+    browser?: string;
+    terminal?: string;
+    desktopApp?: string;
+  };
 }
 
 /**
@@ -82,6 +89,11 @@ interface ToolExecutionRequest {
     source?: string;
     terminalSessionId?: string;
     hiddenFromConversation?: boolean;
+  };
+  profiles?: {
+    browser?: string;
+    terminal?: string;
+    desktopApp?: string;
   };
 }
 
@@ -139,6 +151,7 @@ export async function executeTool<TToolId extends TypedToolId>(
     source = 'user', // Default to 'user' for UI-initiated calls
     terminalSessionId,
     hiddenFromConversation = true, // Default to true to hide UI tools from recents
+    profiles,
   } = options;
 
   // In remote chat modes (public/user), we MUST use the server-resolved agent ID from window.__AGENT_ID__
@@ -155,7 +168,10 @@ export async function executeTool<TToolId extends TypedToolId>(
   // For remote chat: ALWAYS use server-resolved agent ID (prevents injection attacks)
   // For desktop: default to root-agent (custom agents don't have system tools)
   // Note: providedAgentId is intentionally ignored in remote mode for security
-  const agentId = isRemoteChatMode && resolvedAgentId ? resolvedAgentId : 'root-agent';
+  const agentId =
+    isRemoteChatMode && resolvedAgentId
+      ? resolvedAgentId
+      : (_providedAgentId?.trim() || 'root-agent');
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -186,6 +202,7 @@ export async function executeTool<TToolId extends TypedToolId>(
       hiddenFromConversation, // Always include (defaults to true for UI tools)
       ...(terminalSessionId && { terminalSessionId }),
     },
+    ...(profiles ? { profiles } : {}),
   };
 
   try {
@@ -219,6 +236,7 @@ export async function executeTool<TToolId extends TypedToolId>(
         success: false,
         error: errorText,
         isError: true,
+        raw: toolResult,
       };
     }
 
@@ -226,6 +244,7 @@ export async function executeTool<TToolId extends TypedToolId>(
       success: true,
       data: actualData,
       isError: false,
+      raw: toolResult,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -2,7 +2,6 @@ import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } f
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
-  AgentConfig,
   Provider,
   REMOTE_ACCESS_ERRORS,
   REMOTE_ACCESS_ROUTES,
@@ -23,11 +22,12 @@ import {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
-import api from '../hooks/api';
+import api from '../api/api-client';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import type { ApiAgent } from '../types/api';
 import {
   generateEncryptionKeyPair,
   setServerEncryptionPublicKey,
@@ -199,7 +199,7 @@ const detectEmbedded = (): boolean => {
   return isMobile || isInIframe;
 };
 
-const normalizeExamplePhrases = (input: unknown): AgentConfig['examplePhrases'] => {
+const normalizeExamplePhrases = (input: unknown): ApiAgent['examplePhrases'] => {
   if (!Array.isArray(input)) {
     return [];
   }
@@ -238,11 +238,11 @@ const normalizeExamplePhrases = (input: unknown): AgentConfig['examplePhrases'] 
     .filter((item): item is { phrase: string; tags?: string[] } => Boolean(item?.phrase));
 };
 
-const normalizeAgentForRemoteChat = (agent: AgentConfig | null | undefined): AgentConfig | null => {
+const normalizeAgentForRemoteChat = (agent: ApiAgent | null | undefined): ApiAgent | null => {
   if (!agent) {
     return null;
   }
-  const raw = agent as AgentConfig & { example_phrases?: unknown };
+  const raw = agent as ApiAgent & { example_phrases?: unknown };
   const exampleSource = Array.isArray(raw.examplePhrases)
     ? raw.examplePhrases
     : Array.isArray(raw.example_phrases)
@@ -263,7 +263,7 @@ export function RemoteChatPage() {
   if (typeof window !== 'undefined' && !(window as any).__CHAT_MODE__) {
     (window as any).__CHAT_MODE__ = 'public';
   }
-  const [agent, setAgent] = useState<AgentConfig | null>(null);
+  const [agent, setAgent] = useState<ApiAgent | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -1335,20 +1335,20 @@ export function RemoteChatPage() {
   // Check for injected config first (always available, even without auth)
   useEffect(() => {
     const injectedAgentId = (window as any).__AGENT_ID__;
-    const injectedAgentConfig = (window as any).__AGENT_CONFIG__;
+    const injectedApiAgent = (window as any).__AGENT_CONFIG__;
 
-    if (injectedAgentId && injectedAgentConfig) {
+    if (injectedAgentId && injectedApiAgent) {
       console.log('[RemoteChatPage] Using injected agent config:', {
         agentId: injectedAgentId,
-        examplePhrasesCount: Array.isArray(injectedAgentConfig.examplePhrases)
-          ? injectedAgentConfig.examplePhrases.length
+        examplePhrasesCount: Array.isArray(injectedApiAgent.examplePhrases)
+          ? injectedApiAgent.examplePhrases.length
           : 0,
-        examplePhrases: Array.isArray(injectedAgentConfig.examplePhrases)
-          ? injectedAgentConfig.examplePhrases
+        examplePhrases: Array.isArray(injectedApiAgent.examplePhrases)
+          ? injectedApiAgent.examplePhrases
           : [],
       });
       setAgentId(injectedAgentId);
-      const normalized = normalizeAgentForRemoteChat(injectedAgentConfig as AgentConfig);
+      const normalized = normalizeAgentForRemoteChat(injectedApiAgent as ApiAgent);
       console.log('[RemoteChatPage] Normalized agent config:', {
         examplePhrasesCount: normalized?.examplePhrases?.length ?? 0,
         examplePhrases: normalized?.examplePhrases ?? [],
@@ -1615,15 +1615,15 @@ export function RemoteChatPage() {
 
         setAgentId(effectiveId);
 
-        const response = await api.call<{ success?: boolean; agent?: AgentConfig }>({
+        const response = await api.call<{ success?: boolean; agent?: ApiAgent }>({
           method: 'GET',
           path: '/agents/:agentId',
           params: { agentId: effectiveId },
         });
 
         const resolvedAgent =
-          (response && 'agent' in response ? (response.agent as AgentConfig | undefined) : null) ??
-          (response as unknown as AgentConfig | null);
+          (response && 'agent' in response ? (response.agent as ApiAgent | undefined) : null) ??
+          (response as unknown as ApiAgent | null);
 
         if (resolvedAgent) {
           setAgent(normalizeAgentForRemoteChat(resolvedAgent));

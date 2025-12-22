@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import type { FooterAction } from './types';
 
 export type { FooterAction } from './types';
@@ -9,7 +11,7 @@ interface PageFooterProps {
   paddingClassName?: string;
 }
 
-export function PageFooter({
+export const PageFooter = memo(function PageFooter({
   leftActions = [],
   rightActions = [],
   className = '',
@@ -85,4 +87,4 @@ export function PageFooter({
       </div>
     </div>
   );
-}
+});

@@ -4,7 +4,7 @@ import { Provider, SessionConversation } from '@aglit-ai/types';
 import { BarChart3 } from 'lucide-react';
 
 import { ChatDialog } from '../../../../components/chat/dialog/ChatDialog';
-import api from '../../../../hooks/api';
+import api from '../../../../api/api-client';
 import { Agent } from '../../../../stores/agentStore';
 import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
 import { EvaluationDetailsDialog } from './EvaluationDetailsDialog';

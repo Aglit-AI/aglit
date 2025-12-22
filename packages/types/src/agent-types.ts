@@ -5,9 +5,10 @@ import type {
   AgentExamplePhrase,
   AgentToolSettings,
 } from './generated/agent-interface';
+import type { components } from './generated/api-types';
 import type { ProviderModelSettings } from './provider-types';
 
-export interface AgentSecurityConfig {
+export interface AgentSecurityConfig extends Record<string, unknown> {
   /** Execution mode - always 'real-machine' now that VMs are removed */
   mode?: 'real-machine';
   /**
@@ -183,45 +184,20 @@ export interface AgentToolContext extends AgentToolSettings {
 
 /**
  * Restricts agent usage to specific teammates or domains.
+ * Sourced from OpenAPI schema types (SSOT).
  */
-export interface AgentAccessControl {
-  /** Explicit list of email addresses allowed to run or edit the agent. */
-  allowedEmails: string[];
-  /**
-   * Domain allowlist (e.g., `example.com`). Users matching one of these domains
-   * can interact with the agent unless explicitly restricted elsewhere.
-   */
-  allowedDomains: string[];
-}
 
 /**
  * Tracks the source of an imported resource (agent, profile, tool).
- * When present, indicates the resource was imported from an external source.
+ * Sourced from OpenAPI schema types (SSOT).
  */
-export interface ImportSource {
-  /** Original resource ID from the source */
-  agentId: string;
-  /** ISO timestamp when the resource was imported */
-  importedAt: string;
-  /** Original URL from which the resource was imported */
-  sourceUrl?: string;
-}
+export type ImportSource = components['schemas']['ImportSource'];
 
 /**
  * API credential issued for a given agent.
+ * Sourced from OpenAPI schema types (SSOT).
  */
-export interface ApiKey {
-  /** Unique identifier for this API key record. */
-  id: string;
-  /** Human-friendly label shown in the UI. */
-  name: string;
-  /** The actual secret value used for authentication. */
-  key: string;
-  /** ISO timestamp when the key was created. */
-  createdAt: string;
-  /** ISO timestamp of the most recent usage, if available. */
-  lastUsed?: string;
-}
+export type ApiKey = components['schemas']['ApiKey'];
 
 /**
  * Persisted configuration for an agent, including metadata, tools, and security posture.
@@ -255,7 +231,7 @@ export interface AgentConfig
 
   /**
    * Maximum size (in bytes) for tool response content before truncation.
-   * Defaults to 10KB (10240 bytes). Set to null for no limit.
+   * Defaults to 20KB (20480 bytes). Set to null for no limit.
    */
   maxToolResponseSize?: number | null;
 
@@ -274,9 +250,6 @@ export interface AgentConfig
 
   /** Security policy controlling what the agent is permitted to do. */
   securityConfig?: AgentSecurityConfig;
-
-  /** Optional allowlist restrictions for agent access. */
-  accessControl?: AgentAccessControl;
 
   /** Whether remote MCP connector access is enabled for this agent (for Claude Web/Mobile, ChatGPT, etc.). */
   remoteMcpEnabled?: boolean;

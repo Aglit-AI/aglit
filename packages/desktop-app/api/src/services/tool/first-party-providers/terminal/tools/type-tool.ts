@@ -159,6 +159,9 @@ export class TypeTool {
         throw new Error(`Unable to initialize terminal ${resolvedTerminalId}`);
       }
 
+      // Check if a command is already running BEFORE sending input
+      const commandAlreadyRunning = !!session.activeCommandEntryId;
+
       const waitForOutput = processedInput.includes('\n') || processedInput.includes('\r');
       const sendResult = await terminalService.sendInput(
         resolvedTerminalId,
@@ -186,9 +189,18 @@ export class TypeTool {
         }
       }
 
-      // Add process status warning if still running
+      // Add clear warning if a command was already running when we sent input
       let processStatusSection = '';
-      if (isProcessRunning && waitForOutput) {
+      if (commandAlreadyRunning && submitCommand) {
+        // This is the critical case: user tried to run a NEW command while one was already running
+        // The text was just appended to stdin, NOT executed as a new shell command
+        processStatusSection = `\n\n🚨 **WARNING: COMMAND NOT EXECUTED** - A previous command was still running when this input was sent. Your text "${rawText}" was appended to the terminal's input buffer but was NOT executed as a new shell command. The text is just sitting at the prompt or was consumed by the running process.
+
+**What to do:**
+1. Wait for the current command to finish, OR
+2. Send \`Ctrl+C\` to stop the running command first, THEN re-send your command
+3. Use \`p1_terminal_session {"action":"view"}\` to see the terminal state`;
+      } else if (isProcessRunning && waitForOutput) {
         processStatusSection = `\n\n⚠️ **Process Status: RUNNING** - A command is still executing (e.g., dev server, watcher, long-running task). Do NOT send additional commands to this terminal until the process completes or you intentionally stop it with Ctrl+C.`;
       }
 
@@ -224,6 +236,10 @@ Live output continues in the terminal stream. Use \`p1_terminal_session\` with \
           toolId: TERMINAL_SESSION_TOOL_ID,
           processStatus,
           isProcessRunning,
+          // Flag when input was sent while another command was already running
+          // This means the input was NOT executed as a new command
+          commandAlreadyRunning,
+          inputAppendedNotExecuted: commandAlreadyRunning && submitCommand,
         },
       };
       response.metadata = {
@@ -256,6 +272,8 @@ Live output continues in the terminal stream. Use \`p1_terminal_session\` with \
         lastOutputLength: normalizedOutput.length,
         processStatus,
         isProcessRunning,
+        commandAlreadyRunning,
+        inputAppendedNotExecuted: commandAlreadyRunning && submitCommand,
       };
       if (!targetMeta.action) {
         targetMeta.action = 'type';
@@ -271,6 +289,8 @@ Live output continues in the terminal stream. Use \`p1_terminal_session\` with \
         output: normalizedOutput || undefined,
         processStatus,
         isProcessRunning,
+        commandAlreadyRunning,
+        inputAppendedNotExecuted: commandAlreadyRunning && submitCommand,
       };
 
       if (context?.agentId && sessionId && resolvedTerminalId) {

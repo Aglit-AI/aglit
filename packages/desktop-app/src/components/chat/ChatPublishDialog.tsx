@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 
-import type { AgentConfig } from '@aglit-ai/types';
+import type { ApiAgent } from '../../types/api';
 
 import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 import { PublishConfiguratorDialog } from '../../pages/agent/components/shared/PublishConfiguratorDialog';
@@ -10,11 +10,11 @@ import { PublishModal } from '../../pages/agent/components/shared/PublishModal';
 
 interface ChatPublishDialogProps {
   isOpen: boolean;
-  agent: AgentConfig | null;
+  agent: ApiAgent | null;
   onClose: () => void;
 }
 
-export function ChatPublishDialog({ isOpen, agent, onClose }: ChatPublishDialogProps) {
+export const ChatPublishDialog = memo(function ChatPublishDialog({ isOpen, agent, onClose }: ChatPublishDialogProps) {
   const {
     subscriptionTier,
     isPublished,
@@ -98,4 +98,4 @@ export function ChatPublishDialog({ isOpen, agent, onClose }: ChatPublishDialogP
       />
     </PublishModal>
   );
-}
+});

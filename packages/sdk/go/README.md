@@ -27,7 +27,7 @@ import (
 
 func main() {
   cfg := desktop.NewConfiguration()
-  cfg.Servers = desktop.ServerConfigurations{{URL: "http://127.0.0.1:49117"}}
+  cfg.Servers = desktop.ServerConfigurations{{URL: "http://127.0.0.1:49217"}}
   api := desktop.NewChatsApi(desktop.NewAPIClient(cfg))
 
   chat, _, err := api.CreateChat(context.Background()).CreateChatRequest(desktop.CreateChatRequest{

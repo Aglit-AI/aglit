@@ -23,7 +23,16 @@ export interface TimeBasedTrigger {
   cronExpression?: string;
 }
 
-export type TaskTrigger = TimeBasedTrigger;
+export interface WebhookTrigger {
+  /** Trigger type for remote event delivery. */
+  type: 'webhook';
+  /** Event type to match against webhook deliveries. */
+  eventType: string;
+  /** Optional agent scope for the event subscription. */
+  agentId?: string;
+}
+
+export type TaskTrigger = TimeBasedTrigger | WebhookTrigger;
 
 export const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';
 
@@ -161,7 +170,7 @@ export interface Task {
   /** Current lifecycle state for scheduling. */
   status: TaskStatus;
   /** Scheduling trigger metadata. */
-  trigger: TaskTrigger;
+  trigger: TaskTrigger[];
   /** Action graph executed when the trigger fires. */
   sequence: TaskSequenceGraph;
   /** ISO timestamp when the task was created. */
@@ -182,7 +191,7 @@ export interface CreateTaskRequest {
   /** Optional categories for organizing the task. */
   categories?: string[];
   /** Desired schedule / trigger definition. */
-  trigger: TaskTrigger;
+  trigger: TaskTrigger[];
   /** Sequence of actions to execute. */
   sequence: TaskSequenceGraph;
   /** Optional initial status (defaults to 'draft'). */
@@ -199,7 +208,7 @@ export interface UpdateTaskRequest {
   /** Updated lifecycle status. */
   status?: TaskStatus;
   /** Updated trigger definition. */
-  trigger?: TaskTrigger;
+  trigger?: TaskTrigger[];
   /** Updated action graph. */
   sequence?: TaskSequenceGraph;
   /** Optional override for next scheduled run. */

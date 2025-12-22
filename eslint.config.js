@@ -1,6 +1,7 @@
 const js = require('@eslint/js');
 const tseslint = require('@typescript-eslint/eslint-plugin');
 const tsparser = require('@typescript-eslint/parser');
+const aglitEslint = require('./tools/eslint');
 
 module.exports = [
   js.configs.recommended,
@@ -58,6 +59,7 @@ module.exports = [
     },
     plugins: {
       '@typescript-eslint': tseslint,
+      aglit: aglitEslint,
     },
     rules: {
       // TypeScript specific rules
@@ -99,6 +101,18 @@ module.exports = [
             'Use PathManager.getAppInstallationPath() instead of hardcoded dist-electron paths for Electron compatibility',
         },
       ],
+    },
+  },
+  {
+    files: ['packages/desktop-app/src/components/chat/tools/request/**/*.tsx'],
+    rules: {
+      'aglit/require-tool-preview-fields': ['warn', { mode: 'request' }],
+    },
+  },
+  {
+    files: ['packages/desktop-app/src/components/chat/tools/response/**/*.tsx'],
+    rules: {
+      'aglit/require-tool-preview-fields': ['warn', { mode: 'response' }],
     },
   },
   {

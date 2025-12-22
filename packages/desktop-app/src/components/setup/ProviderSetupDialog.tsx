@@ -4,7 +4,7 @@ import {
   InteractiveTerminal,
   type TerminalStreamStatus,
 } from '@/components/terminal/InteractiveTerminal';
-import api from '@/hooks/api';
+import api from '@/api/api-client';
 import { useToastStore } from '@/hooks/useToast';
 import { useProviderSettingsStore as providerSettingsStore } from '@/stores/providerSettingsStore';
 import { getAssetPath } from '@/utils/assets';

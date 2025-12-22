@@ -1,16 +1,10 @@
 import { useCallback, useState } from 'react';
 
-import type {
-  AllToolsResponse,
-  AvailableToolsResponse,
-  Plan,
-  SubscriptionStatusResponse,
-  UserSubscriptionData,
-} from '@aglit-ai/types';
+import type { Plan, UserSubscriptionData } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { MCPTool } from '../types/toolTypes';
-import api from './api';
+import { typedApi } from '../api/typed-api';
 
 const normalizeToolObject = (tool: any): MCPTool => {
   const canonicalName = tool.name || tool.id;
@@ -40,14 +34,8 @@ export function useAllTools() {
       setLoading(true);
       setError(null);
 
-      // Always get all available tools from the system
-      const path = '/user/tools';
-      const response = await api.call<AllToolsResponse>({
-        method: 'GET',
-        path,
-      });
-      // Handle both old and new response formats
-      const rawTools = response.tools || response.availableTools || [];
+      const response = await typedApi.get('/user/tools');
+      const rawTools = response.tools ?? [];
       // API should provide id already, but fallback to name if needed for backwards compatibility
       const tools = rawTools.map(normalizeToolObject);
       setTools(tools);
@@ -64,14 +52,9 @@ export function useAllTools() {
     async (_userId: string): Promise<{ available: MCPTool[]; unavailable: MCPTool[] }> => {
       try {
         setError(null);
-        const response = await api.call<AvailableToolsResponse>({
-          method: 'GET',
-          path: '/user/tools',
-        });
-        const available = (response.tools || response.availableTools || []).map(
-          normalizeToolObject
-        );
-        const unavailable = (response.unavailableTools || []).map(normalizeToolObject);
+        const response = await typedApi.get('/user/tools');
+        const available = (response.tools ?? []).map(normalizeToolObject);
+        const unavailable = (response.unavailableTools ?? []).map(normalizeToolObject);
         return {
           available,
           unavailable,
@@ -159,10 +142,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
 
       // First check if user is authenticated before calling subscription API
       try {
-        const userResponse = await api.call<{ user?: { email?: string } }>({
-          method: 'GET',
-          path: '/oauth/user',
-        });
+        const userResponse = await typedApi.get('/oauth/user');
         // /oauth/user returns 204 with empty body when not authenticated
         if (!userResponse?.user) {
           set({ isLoading: false });
@@ -175,10 +155,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
       }
 
       // Call the subscription status API (backend handles token refresh automatically)
-      const response = await api.call<SubscriptionStatusResponse>({
-        method: 'GET',
-        path: '/subscriptions/status',
-      });
+      const response = await typedApi.get('/subscriptions/status');
 
       // Update subscription with data from API, adding computed tier property
       const tier = planToTier(response.subscription.plan);

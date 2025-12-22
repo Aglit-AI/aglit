@@ -560,10 +560,11 @@ export const SecureImage = memo(function SecureImage({
   ...props
 }: SecureImageProps) {
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
-  const [isLoading, setIsLoading] = useState(true);
   const mountedRef = useRef(true);
   const currentUrlRef = useRef<string | undefined>(undefined);
   const currentAssetKeyRef = useRef<string | undefined>(undefined);
+  // Keep last good src to prevent flash - simple approach
+  const lastGoodSrcRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -575,7 +576,6 @@ export const SecureImage = memo(function SecureImage({
   useEffect(() => {
     if (!src) {
       setDataSrc(undefined);
-      setIsLoading(false);
       currentUrlRef.current = undefined;
       return;
     }
@@ -597,7 +597,7 @@ export const SecureImage = memo(function SecureImage({
       const cached = getCachedAssetDataUrl(cacheKey);
       if (cached) {
         setDataSrc(cached);
-        setIsLoading(false);
+        lastGoodSrcRef.current = cached;
         onSignedUrlReady?.(cached);
         return;
       }
@@ -606,41 +606,35 @@ export const SecureImage = memo(function SecureImage({
     // Check if URL needs secure fetching
     if (!needsSecureFetch) {
       setDataSrc(src);
-      setIsLoading(false);
+      lastGoodSrcRef.current = src;
       onSignedUrlReady?.(src);
       return;
     }
-
-    setIsLoading(true);
 
     fetchWithSignedHeaders(src, { assetId: cacheKey })
       .then(dataUrl => {
         if (mountedRef.current && currentUrlRef.current === src) {
           setDataSrc(dataUrl);
-          setIsLoading(false);
+          lastGoodSrcRef.current = dataUrl;
           onSignedUrlReady?.(dataUrl);
         }
-        // Data URLs don't need cleanup like blob URLs
       })
       .catch(error => {
         console.warn('[SecureImage] Failed to fetch with signed headers:', error);
         if (mountedRef.current && currentUrlRef.current === src) {
-          // Fall back to unsigned URL (will likely fail, but shows error)
           setDataSrc(src);
-          setIsLoading(false);
         }
       });
   }, [src, assetId, onSignedUrlReady]);
 
-  if (isLoading) {
+  // Show last good src while loading to prevent flash
+  const displaySrc = dataSrc ?? lastGoodSrcRef.current;
+
+  if (!displaySrc) {
     return fallback ? <>{fallback}</> : null;
   }
 
-  if (!dataSrc) {
-    return null;
-  }
-
-  return <img src={dataSrc} alt={alt} {...props} />;
+  return <img src={displaySrc} alt={alt} {...props} />;
 });
 
 // ============================================================================
@@ -815,8 +809,6 @@ export function useSignedUrl(url: string | undefined): {
   const [signedUrl, setSignedUrl] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
   const lastResolvedUrlRef = useRef<string | undefined>(undefined);
-
-  // Track the URL we're currently processing to avoid duplicate fetches
   const currentUrlRef = useRef<string | undefined>(undefined);
   const mountedRef = useRef(true);
 
@@ -828,47 +820,40 @@ export function useSignedUrl(url: string | undefined): {
   }, []);
 
   useEffect(() => {
-    // Skip if URL hasn't changed
     if (url === currentUrlRef.current) {
       return;
     }
 
-    // Store the new URL we're processing
     const processingUrl = url;
     currentUrlRef.current = url;
 
     if (!url) {
-      setSignedUrl(undefined);
+      // Don't clear signedUrl - keep last good value to prevent flash
       setIsLoading(false);
       return;
     }
 
-    // Check if URL needs secure fetching
-    const needsSecureFetch = urlNeedsSecureFetch(url);
-
-    if (!needsSecureFetch) {
+    if (!urlNeedsSecureFetch(url)) {
       setSignedUrl(url);
+      lastResolvedUrlRef.current = url;
       setIsLoading(false);
       return;
     }
 
-    // Start loading
     setIsLoading(true);
 
     fetchWithSignedHeaders(url)
       .then(dataUrl => {
-        // Only update state if we're still processing this URL and component is mounted
         if (mountedRef.current && currentUrlRef.current === processingUrl) {
           setSignedUrl(dataUrl);
           lastResolvedUrlRef.current = dataUrl;
           setIsLoading(false);
         }
-        // Data URLs don't need cleanup like blob URLs
       })
       .catch(error => {
         console.warn('[useSignedUrl] fetch failed:', error);
         if (mountedRef.current && currentUrlRef.current === processingUrl) {
-          // Fall back to previously resolved URL to avoid flicker while retrying
+          // Keep last good URL on error
           setSignedUrl(lastResolvedUrlRef.current ?? url);
           setIsLoading(false);
         }

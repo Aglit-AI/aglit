@@ -57,8 +57,10 @@ interface AppViewWindow {
   vision?: {
     indexPath: string;
     indexUri: string;
-    status: string;
-    elementCount: number;
+    /** s = size [width, height] */
+    s: number[];
+    /** e = elements [{b: bbox, t: text, k: kind, l: label}] */
+    e: Array<{ b?: number[]; t?: string; k?: string; l?: string }>;
   } | null;
 }
 
@@ -151,8 +153,12 @@ export class DesktopViewTool extends BaseDesktopTool {
         );
       }
 
-      // Collect all available window IDs for the response
-      const allWindowIds = windows.map(w => ({ id: String(w.id), title: w.title }));
+      // Collect all available window IDs for the response (include bounds so LLM can see window sizes)
+      const allWindowIds = windows.map(w => ({
+        id: String(w.id),
+        title: w.title,
+        bounds: w.bounds,
+      }));
 
       // If a specific windowId is requested, filter to just that window
       let prioritizedWindows: Array<{
@@ -350,15 +356,7 @@ export class DesktopViewTool extends BaseDesktopTool {
             this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
             capture.screenshot.screenshotPath,
           vision: capture.vision
-            ? {
-                indexPath: capture.vision.indexPath,
-                indexUri:
-                  capture.vision.sessionAssetUri ??
-                  this.toSessionAssetUri(capture.vision.indexPath) ??
-                  capture.vision.indexPath,
-                status: capture.vision.payload.analysisSummary.status,
-                elementCount: capture.vision.payload.elements.length,
-              }
+            ? this.formatVisionPayload(capture.vision)
             : null,
         })),
         // Include all available windows so agent knows what other windows exist
@@ -381,7 +379,8 @@ export class DesktopViewTool extends BaseDesktopTool {
       const primaryWindowId = String(captures[0]?.windowId ?? prioritizedWindows[0]?.id ?? '');
 
       return {
-        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+        // Use compact JSON to avoid bloating vision elements (70 elements × 150 bytes pretty-printed = 10KB+)
+        content: [{ type: 'text', text: JSON.stringify(result) }],
         isError: false,
         _meta: {
           ...result,
@@ -644,15 +643,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         bounds: capture.bounds,
         screenshot: capture.screenshot,
         vision: capture.vision
-          ? {
-              indexPath: capture.vision.indexPath,
-              indexUri:
-                capture.vision.sessionAssetUri ??
-                this.toSessionAssetUri(capture.vision.indexPath) ??
-                capture.vision.indexPath,
-              status: capture.vision.payload.analysisSummary.status,
-              elementCount: capture.vision.payload.elements.length,
-            }
+          ? this.formatVisionPayload(capture.vision)
           : null,
       })),
       format,
@@ -1249,16 +1240,12 @@ export class DesktopViewTool extends BaseDesktopTool {
     if (frameCacheKey) {
       const cachedPayload = DesktopViewTool.getVisionPayloadFromFrameCache(frameCacheKey);
       if (cachedPayload) {
-        const merged = this.mergeVisionMetadata(
-          { ...cachedPayload, imagePath: params.screenshotPath },
-          params.metadata
-        );
         const cachedIndexPath = path.join(params.artifactPath, 'index.json');
-        await fs.promises.writeFile(cachedIndexPath, JSON.stringify(merged, null, 2), 'utf8');
+        await fs.promises.writeFile(cachedIndexPath, JSON.stringify(cachedPayload), 'utf8');
         return {
           indexPath: cachedIndexPath,
           sessionAssetUri: this.toSessionAssetUri(cachedIndexPath),
-          payload: merged,
+          payload: cachedPayload,
         };
       }
     }
@@ -1291,25 +1278,14 @@ export class DesktopViewTool extends BaseDesktopTool {
       return await analyze();
     }
 
+    // Compact placeholder: s=size[w,h], e=elements
     const placeholderPayload: ScreenVisionPayload = {
-      version: 1,
-      generatedAt: new Date().toISOString(),
-      imagePath: params.screenshotPath,
-      imageSize: { width: 0, height: 0 },
-      elements: [],
-      analysisSummary: {
-        status: 'pending',
-        notes: ['Vision analysis running in the background. Refresh index.json for updates.'],
-      },
-      metadata: params.metadata,
+      s: [0, 0], // size [width, height] - placeholder
+      e: [], // elements - empty until analysis completes
     };
     const placeholderPath = path.join(params.artifactPath, 'index.json');
     try {
-      await fs.promises.writeFile(
-        placeholderPath,
-        JSON.stringify(placeholderPayload, null, 2),
-        'utf8'
-      );
+      await fs.promises.writeFile(placeholderPath, JSON.stringify(placeholderPayload), 'utf8');
     } catch (error) {
       console.warn(
         '⚠️ [DesktopView] Failed to write deferred vision placeholder, falling back to synchronous analysis:',
@@ -1329,19 +1305,23 @@ export class DesktopViewTool extends BaseDesktopTool {
     };
   }
 
-  private mergeVisionMetadata(
-    payload: ScreenVisionPayload,
-    metadata?: Record<string, unknown>
-  ): ScreenVisionPayload {
-    if (!metadata || Object.keys(metadata).length === 0) {
-      return payload;
-    }
+  /**
+   * Format vision payload for tool response.
+   * Includes all elements inline (compact JSON keeps size manageable).
+   * Compact format: s=[w,h], e=[{b=[x,y,w,h], t=text, k=kind, l=label}]
+   */
+  private formatVisionPayload(vision: {
+    indexPath: string;
+    sessionAssetUri?: string;
+    payload: ScreenVisionPayload;
+  }): NonNullable<AppViewWindow['vision']> {
     return {
-      ...payload,
-      metadata: {
-        ...(payload.metadata ?? {}),
-        ...metadata,
-      },
+      indexPath: vision.indexPath,
+      indexUri: vision.sessionAssetUri ?? this.toSessionAssetUri(vision.indexPath) ?? vision.indexPath,
+      // Include actual content inline - compact format: s=[w,h], e=[{b,t,k,l}]
+      // b=[x,y,width,height] bbox in pixels, t=text, k=kind (omit for text), l=label
+      s: vision.payload.s,
+      e: vision.payload.e,
     };
   }
 
@@ -1361,16 +1341,12 @@ export class DesktopViewTool extends BaseDesktopTool {
     frameUri: string,
     payload: ScreenVisionPayload
   ): void {
-    const normalized = this.cloneVisionPayload(payload);
-    if (normalized.metadata) {
-      normalized.metadata = undefined;
-    }
     if (this.frameVisionCache.size >= this.FRAME_VISION_CACHE_LIMIT) {
       const oldestKey = this.frameVisionCache.keys().next().value;
       if (oldestKey) {
         this.frameVisionCache.delete(oldestKey);
       }
     }
-    this.frameVisionCache.set(frameUri, normalized);
+    this.frameVisionCache.set(frameUri, this.cloneVisionPayload(payload));
   }
 }

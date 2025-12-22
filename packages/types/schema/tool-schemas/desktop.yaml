@@ -143,7 +143,7 @@ p1_desktop_window:
           list: List open windows for the app.
           get: Fetch details for a specific window.
           view: Capture window screenshot and UI metadata.
-          screenshot: Take a screenshot of a specific window.
+          screenshot: Take a screenshot of a specific window. Requires windowId.
           update_bounds: Move or resize a window.
           close: Close a specific window.
           get_menu: Retrieve the app menu structure.
@@ -156,7 +156,7 @@ p1_desktop_window:
         description: Bundle ID of the application (use "desktop" for desktop scope)
       windowId:
         type: number
-        description: Window ID to target
+        description: Window ID to target (required for screenshot, get, close, update_bounds)
       windowTitle:
         type: string
         description: Window title to match
@@ -255,6 +255,49 @@ p1_desktop_window:
                   type: number
             screenshotPath:
               type: string
+            vision:
+              type: object
+              description: |
+                Vision analysis with detected UI elements. Compact format:
+                - s: [width, height] - image size in pixels
+                - e: elements array where each element has:
+                  - b: [x, y, w, h] - bounding box in pixels (top-left origin)
+                  - t: text content (if present, element type is "text")
+                  - k: kind/type (button, icon, etc. - omitted for text elements)
+                  - l: label (icon label or button label)
+                To click an element, use center: x + w/2, y + h/2
+              properties:
+                indexPath:
+                  type: string
+                  description: Path to the vision index.json file
+                indexUri:
+                  type: string
+                  description: Session-relative URI to the index file
+                s:
+                  type: array
+                  description: Image size as [width, height] in pixels
+                  items:
+                    type: integer
+                e:
+                  type: array
+                  description: UI elements. Each has b=[x,y,w,h] bbox, t=text, k=kind, l=label
+                  items:
+                    type: object
+                    properties:
+                      b:
+                        type: array
+                        description: Bounding box [x, y, width, height] in pixels
+                        items:
+                          type: integer
+                      t:
+                        type: string
+                        description: Text content (if present, element is text type)
+                      k:
+                        type: string
+                        description: Kind/type (button, icon, etc. - omitted for text)
+                      l:
+                        type: string
+                        description: Label (icon or button label)
       window:
         type: object
         description: Window details for get action

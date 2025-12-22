@@ -281,7 +281,7 @@ export class QwenAdapter implements ProviderAdapter {
 
     const serverConfig = {
       command: nodeExecutable,
-      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId],
+      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId, '--use-desktop-approvals'],
       env,
       timeout: mcpTimeoutMs,
     };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AlertTriangle, Key } from 'lucide-react';
 
@@ -15,7 +15,7 @@ interface ApiKeyLoginDialogProps {
   onSuccess: () => void;
 }
 
-export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps) {
+export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps) {
   const [apiKey, setApiKey] = useState('');
   const [validating, setValidating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -169,4 +169,4 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
       </form>
     </Dialog>
   );
-}
+});

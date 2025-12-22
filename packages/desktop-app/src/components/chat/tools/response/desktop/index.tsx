@@ -27,6 +27,7 @@ import {
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
+import { KeyValueGrid } from '../../browserPreviewUtils';
 
 interface CapturedFrame {
   path?: string;
@@ -432,12 +433,30 @@ export const DesktopAppResponse = memo((props: ToolResponseProps) => {
   if (action === 'list') {
     return <DesktopListOpenApplicationsResponse {...props} />;
   }
+  const result = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    app?: Record<string, unknown>;
+    apps?: unknown[];
+    count?: number;
+    focusedWindowId?: number;
+  }>(props._meta?.result, props._meta);
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
         <AppWindow size={16} />
         <span className="font-medium">Desktop App</span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: result?.success },
+          { label: 'Operation', value: result?.operation },
+          { label: 'App', value: result?.app },
+          { label: 'Apps', value: result?.apps },
+          { label: 'Count', value: result?.count },
+          { label: 'Focused', value: result?.focusedWindowId },
+        ]}
+      />
     </div>
   );
 });
@@ -473,12 +492,42 @@ export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
   if (action === 'stop_recording') {
     return <DesktopStopRecordingResponse {...props} />;
   }
+  const result = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    windows?: unknown[];
+    window?: Record<string, unknown>;
+    screenshotPath?: string;
+    bounds?: Record<string, unknown>;
+    menus?: unknown[];
+    displays?: unknown[];
+    primaryDisplay?: number;
+    recordingId?: string;
+    filePath?: string;
+    duration?: number;
+  }>(props._meta?.result, props._meta);
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
         <Layout size={16} />
         <span className="font-medium">Desktop Window</span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: result?.success },
+          { label: 'Operation', value: result?.operation },
+          { label: 'Windows', value: result?.windows },
+          { label: 'Window', value: result?.window },
+          { label: 'Screenshot', value: result?.screenshotPath, mono: true },
+          { label: 'Bounds', value: result?.bounds },
+          { label: 'Menus', value: result?.menus },
+          { label: 'Displays', value: result?.displays },
+          { label: 'Primary', value: result?.primaryDisplay },
+          { label: 'Recording', value: result?.recordingId, mono: true },
+          { label: 'File', value: result?.filePath, mono: true },
+          { label: 'Duration', value: result?.duration },
+        ]}
+      />
     </div>
   );
 });
@@ -505,12 +554,34 @@ export const DesktopInputResponse = memo((props: ToolResponseProps) => {
   if (action === 'get_cursor_position') {
     return <DesktopGetCursorPositionResponse {...props} />;
   }
+  const result = extractTypedOutput<{
+    success?: boolean;
+    operation?: string;
+    x?: number;
+    y?: number;
+    typed?: string;
+    direction?: string;
+    amount?: number;
+    screenshotPath?: string;
+  }>(props._meta?.result, props._meta);
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
         <Move3D size={16} />
         <span className="font-medium">Desktop Input</span>
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: result?.success },
+          { label: 'Operation', value: result?.operation },
+          { label: 'X', value: result?.x },
+          { label: 'Y', value: result?.y },
+          { label: 'Typed', value: result?.typed },
+          { label: 'Direction', value: result?.direction },
+          { label: 'Amount', value: result?.amount },
+          { label: 'Screenshot', value: result?.screenshotPath, mono: true },
+        ]}
+      />
     </div>
   );
 });

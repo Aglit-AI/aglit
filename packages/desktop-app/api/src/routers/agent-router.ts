@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
+import type { components } from '@aglit-ai/types';
 import {
   AgentExamplePhrase,
   AgentToolContext,
@@ -145,7 +146,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const formatMemoriesResponse = (
     data: AgentMemoriesData | null,
     memoryEnabled: boolean
-  ): Record<string, any> => ({
+  ): components['schemas']['AgentMemoriesResponse'] => ({
     text: data?.text ?? null,
     updatedAt: data?.updatedAt ?? null,
     sizeBytes: data?.sizeBytes ?? 0,
@@ -504,7 +505,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   // MCP-compliant tools execution endpoint with optional streaming
   const executeToolHandler = (req: any, res: any) => {
-    verboseLog('🔧 [AgentRouter] Direct tool execution via /tools/execute endpoint');
+    verboseLog('🔧 [AgentRouter] Direct tool execution via /agents/:agentId/tools/execute endpoint');
     return agentManagementService.executeAgentTool(req, res);
   };
 
@@ -1287,63 +1288,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     }
   };
 
-  // Access Control endpoints
-  const getAccessControlHandler = async (req: any, res: any) => {
-    try {
-      const { agentId } = req.params;
-
-      // Get agent to verify it exists
-      const agent = await agentManagementService.getAgent(agentId);
-      if (!agent) {
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-
-      // For now, return default access control configuration
-      // In a real implementation, this would load from storage
-      const accessControlConfig = {
-        allowedEmails: [],
-        allowedDomains: [],
-        ...agent.accessControl, // Use existing config if available
-      };
-
-      res.json(accessControlConfig);
-    } catch (error) {
-      console.error('Get access control error:', error);
-      res.status(500).json({ error: 'Failed to get access control configuration' });
-    }
-  };
-
-  const updateAccessControlHandler = async (req: any, res: any) => {
-    try {
-      const { agentId } = req.params;
-      const accessControlConfig = req.body;
-
-      // Get agent to verify it exists
-      const agent = await agentManagementService.getAgent(agentId);
-      if (!agent) {
-        return res.status(404).json({ error: 'Agent not found' });
-      }
-
-      // Update agent with access control configuration
-      const updatedAgent = await agentManagementService.updateAgent(agentId, {
-        accessControl: accessControlConfig,
-      });
-
-      if (!updatedAgent) {
-        return res.status(404).json({ error: 'Failed to update agent' });
-      }
-
-      res.json({
-        success: true,
-        message: 'Access control configuration updated successfully',
-        accessControl: accessControlConfig,
-      });
-    } catch (error) {
-      console.error('Update access control error:', error);
-      res.status(500).json({ error: 'Failed to update access control configuration' });
-    }
-  };
-
   // API Keys management endpoints
   const getApiKeysHandler = createTypedHandler<'/agents/{agentId}/api-keys', 'get'>(
     async (req, res) => {
@@ -1814,16 +1758,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/:agentId/configure-chatgpt',
       method: 'POST',
       handler: configureChatGPTHandler,
-    },
-    {
-      path: '/:agentId/access-control',
-      method: 'GET',
-      handler: getAccessControlHandler,
-    },
-    {
-      path: '/:agentId/access-control',
-      method: 'PUT',
-      handler: updateAccessControlHandler,
     },
     {
       path: '/:agentId/api-keys',

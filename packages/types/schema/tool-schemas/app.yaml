@@ -214,7 +214,7 @@ p1_app_notes:
 
 p1_app_mail:
   displayName: Mail
-  description: Read/search/send email and list mailboxes in the Mail app.
+  description: Read and send email, or list recent messages in a mailbox.
   inputSchema:
     type: object
     properties:
@@ -280,12 +280,12 @@ p1_app_mail:
         description: Whether action completed successfully
       operation:
         type: string
-        description: The operation that was performed (read_inbox, read_message, search, send, list_mailboxes)
+        description: The operation that was performed (list, read, send)
     required: [success, operation]
 
 p1_app_messages:
   displayName: Messages
-  description: Send and list messages via the Messages app.
+  description: Send and list messages via the Messages app. Use phone numbers or email addresses for recipients (contact names are not supported).
   inputSchema:
     type: object
     properties:
@@ -298,7 +298,7 @@ p1_app_messages:
           list: List recent messages.
       recipient:
         type: string
-        description: Recipient phone number or email
+        description: Recipient phone number (e.g., +14025551234) or email address. Contact names are NOT supported - use the Contacts tool to look up phone numbers first.
       message:
         type: string
         description: Message text to send
@@ -538,7 +538,7 @@ p1_app_call:
           end: Stop recording and return the final transcript.
       phoneNumber:
         type: string
-        description: Phone number to call (required for start, e.g., +15555550100)
+        description: Phone number to call (required for start, e.g., +14025551234)
     required: [operation]
   outputSchema:
     type: object

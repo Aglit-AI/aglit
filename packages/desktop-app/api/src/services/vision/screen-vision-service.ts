@@ -11,46 +11,34 @@ import { singleton } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
 import { ensureVisionRuntimeInstall } from './vision-runtime-manager';
 
+/**
+ * Compact vision element format:
+ * - k: kind (optional - if t exists, kind is implicitly "text")
+ * - b: bbox as [x, y, width, height] array
+ * - t: text content
+ * - l: label (for icons/buttons)
+ */
 export interface ScreenVisionElement {
-  id: string;
-  type: string;
-  bbox: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  };
-  normalizedBBox: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  };
-  confidence?: number;
-  text?: string | null;
-  iconLabel?: string | null;
-  source: 'detector' | 'ocr' | 'placeholder';
+  /** k=kind (optional - if t exists, kind is implicitly "text") */
+  k?: string;
+  /** b=bbox [x, y, width, height] in pixels */
+  b: [number, number, number, number];
+  /** t=text content */
+  t?: string;
+  /** l=label (for icons/buttons) */
+  l?: string;
 }
 
+/**
+ * Compact vision payload format:
+ * - s: size as [width, height] array
+ * - e: elements array
+ */
 export interface ScreenVisionPayload {
-  version: number;
-  generatedAt: string;
-  imagePath: string;
-  imageSize: {
-    width: number;
-    height: number;
-  };
-  elements: ScreenVisionElement[];
-  ocrSummary?: {
-    text?: string | null;
-    engine?: string | null;
-    notes?: string[];
-  };
-  analysisSummary: {
-    status: 'pending' | 'complete' | 'error';
-    notes: string[];
-  };
-  metadata?: Record<string, unknown>;
+  /** s=size [width, height] in pixels */
+  s: [number, number];
+  /** e=elements */
+  e: ScreenVisionElement[];
 }
 
 export interface ScreenVisionResult {
@@ -112,45 +100,38 @@ export class ScreenVisionService {
     const cached = this.cache.get(hash);
     if (cached) {
       console.log(`[Perf] Vision cache hit for hash ${hash.substring(0, 8)}`);
-      const merged = this.mergeMetadata(cached, params.metadata);
-      // If cached payload has bboxes in resized coordinates (which it should, as cache key is resized image hash),
-      // we might need to rescaling again if we want correct output?
-      // Actually, if we cache the RESIZED payload, we should rescale it before returning every time,
-      // OR we cache the rescaled payload if the hash key included the original dimensions (it doesn't).
-      // The hash is of the RESIZED image. So the cached payload matches the RESIZED image.
-      // So we MUST rescale it to match the ORIGINAL image requested in this call.
+      // Deep clone to avoid mutating cache
+      const payload: ScreenVisionPayload = JSON.parse(JSON.stringify(cached));
+      // Rescale to original coordinates if image was downscaled
       if (originalSize && resizedSize && originalSize.width !== resizedSize.width) {
-        this.rescalePayload(merged, originalSize, resizedSize);
+        this.rescalePayload(payload, originalSize, resizedSize);
       }
       const indexPath = path.join(params.outputDir, 'index.json');
-      await fs.promises.writeFile(indexPath, JSON.stringify(merged, null, 2), 'utf8');
-      return { indexPath, payload: merged };
+      await fs.promises.writeFile(indexPath, JSON.stringify(payload), 'utf8');
+      return { indexPath, payload };
     }
 
     const detectorStart = performance.now();
     const detectorPayload = await this.runVisionWorker({
       imagePath: sourceImagePath,
       outputDir: params.outputDir,
-      metadata: params.metadata,
     });
     console.log(`[Perf] Vision detector took ${(performance.now() - detectorStart).toFixed(2)}ms`);
 
-    const payloadForCache = this.stripMetadata(detectorPayload);
     // Cache the raw (unscaled) payload for the resized image
-    this.cache.set(hash, JSON.parse(JSON.stringify(payloadForCache))); 
+    this.cache.set(hash, JSON.parse(JSON.stringify(detectorPayload)));
 
-    const merged = this.mergeMetadata(payloadForCache, params.metadata);
-    
+    // Rescale to original coordinates if image was downscaled
     if (originalSize && resizedSize && originalSize.width !== resizedSize.width) {
-      this.rescalePayload(merged, originalSize, resizedSize);
+      this.rescalePayload(detectorPayload, originalSize, resizedSize);
     }
 
     const detectorIndexPath = path.join(params.outputDir, 'index.json');
-    await fs.promises.writeFile(detectorIndexPath, JSON.stringify(merged, null, 2), 'utf8');
+    await fs.promises.writeFile(detectorIndexPath, JSON.stringify(detectorPayload), 'utf8');
     console.log(
       `[Vision] analyzeScreenshot completed in ${(performance.now() - analyzeStart).toFixed(2)}ms`
     );
-    return { indexPath: detectorIndexPath, payload: merged };
+    return { indexPath: detectorIndexPath, payload: detectorPayload };
   }
 
   prewarmWorker(): void {
@@ -243,15 +224,17 @@ export class ScreenVisionService {
     const scaleX = original.width / resized.width;
     const scaleY = original.height / resized.height;
 
-    payload.imageSize = { width: original.width, height: original.height };
-    for (const element of payload.elements) {
-      if (element.bbox) {
-        element.bbox.x = Math.round(element.bbox.x * scaleX);
-        element.bbox.y = Math.round(element.bbox.y * scaleY);
-        element.bbox.width = Math.round(element.bbox.width * scaleX);
-        element.bbox.height = Math.round(element.bbox.height * scaleY);
+    // s = size [width, height]
+    payload.s = [original.width, original.height];
+    // e = elements
+    for (const element of payload.e) {
+      if (element.b) {
+        // b = bbox [x, y, width, height]
+        element.b[0] = Math.round(element.b[0] * scaleX);
+        element.b[1] = Math.round(element.b[1] * scaleY);
+        element.b[2] = Math.round(element.b[2] * scaleX);
+        element.b[3] = Math.round(element.b[3] * scaleY);
       }
-      // normalizedBBox should be resolution-independent, so no change needed
     }
   }
 
@@ -369,11 +352,9 @@ export class ScreenVisionService {
       const raw = await fs.promises.readFile(indexPath, 'utf8');
       const payload = JSON.parse(raw) as ScreenVisionPayload;
 
-      // Verify the payload has actual elements (not just placeholders)
-      if (payload.analysisSummary?.status === 'error') {
-        throw new Error(
-          `Vision analysis failed: ${payload.analysisSummary.notes?.join(', ') || 'Unknown error'}`
-        );
+      // Verify the payload has elements (e = elements)
+      if (!payload.e || payload.e.length === 0) {
+        throw new Error('Vision analysis returned no elements');
       }
 
       return payload;
@@ -392,32 +373,6 @@ export class ScreenVisionService {
     } finally {
       fs.promises.unlink(metadataPath).catch(() => undefined);
     }
-  }
-
-  private mergeMetadata(
-    payload: ScreenVisionPayload,
-    metadata?: Record<string, unknown>
-  ): ScreenVisionPayload {
-    if (!metadata || Object.keys(metadata).length === 0) {
-      return payload;
-    }
-    return {
-      ...payload,
-      metadata: {
-        ...(payload.metadata ?? {}),
-        ...metadata,
-      },
-    };
-  }
-
-  private stripMetadata(payload: ScreenVisionPayload): ScreenVisionPayload {
-    if (!payload.metadata || Object.keys(payload.metadata).length === 0) {
-      return payload;
-    }
-    return {
-      ...payload,
-      metadata: undefined,
-    };
   }
 
   private async ensureWorker(): Promise<NonNullable<typeof this.worker>> {

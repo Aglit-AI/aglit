@@ -25,6 +25,7 @@ const { spawnSync } = require('child_process');
 const SPEC_PATHS = {
   desktop: require.resolve('@aglit-ai/types/schema/api.openapi.yaml'),
   tools: require.resolve('@aglit-ai/types/schema/tools-api.openapi.yaml'),
+  'provider-spi': require.resolve('@aglit-ai/types/schema/provider-spi.openapi.yaml'),
 };
 
 const TARGETS = {
@@ -66,11 +67,17 @@ const TARGETS = {
   },
 };
 
+const SPEC_OUTPUT_OVERRIDES = {
+  'provider-spi': {
+    typescript: path.join(__dirname, '..', 'provider-spi', 'typescript', 'generated'),
+  },
+};
+
 function parseArgs(argv) {
   const args = {
     run: false,
     runner: 'openapi-generator', // openapi-generator | docker
-    specs: ['desktop', 'tools'],
+    specs: ['desktop', 'tools', 'provider-spi'],
     langs: Object.keys(TARGETS),
   };
   for (let i = 0; i < argv.length; i++) {
@@ -159,6 +166,14 @@ function generateOne({ fs, runner, specPath, lang, outDir, run }) {
   return { ok: (res.status ?? 1) === 0, status: res.status ?? 1 };
 }
 
+function resolveOutDir(specName, targetName, target) {
+  const override = SPEC_OUTPUT_OVERRIDES[specName]?.[targetName];
+  if (override) {
+    return path.join(override, specName);
+  }
+  return path.join(target.outDir, specName);
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const langs = args.langs;
@@ -200,7 +215,7 @@ function main() {
         console.warn(`Skipping unknown target "${targetName}"`);
         continue;
       }
-      const outDir = path.join(target.outDir, specName);
+      const outDir = resolveOutDir(specName, targetName, target);
       const res = generateOne({
         fs,
         runner: args.runner,

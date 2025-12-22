@@ -1,18 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
-import {
-  AskLLMActionConfig,
-  AskLLMActionNode,
-  BUILDER_SHORTCUT_COPY,
-  Task,
-  TaskActionNode,
-  TaskRun,
-  TaskRunDetail,
-  TaskSequenceEdge,
-  TaskStatus,
-  TimeBasedTaskFrequency,
-  TimeBasedTrigger,
-} from '@aglit-ai/types';
+import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types';
 import {
   AlertCircle,
   CalendarClock,
@@ -27,6 +15,7 @@ import {
   Workflow,
 } from 'lucide-react';
 
+import type { components } from '@aglit-ai/types/generated/api-types';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { ConfirmDialog } from '../../components/Dialog';
 import {
@@ -40,6 +29,12 @@ import {
   type TabConfig,
 } from '../../components/layouts';
 import {
+  type Task,
+  type TaskRun,
+  type TaskRunDetail,
+  type TaskStatus,
+  type TaskTrigger,
+  useCancelTask,
   useCreateTask,
   useDeleteTask,
   useRecordTaskRun,
@@ -56,6 +51,14 @@ interface TaskListItem extends BaseListItem {
   nextRunAt?: string;
   categories: string[];
 }
+
+type TimeBasedTrigger = components['schemas']['TimeBasedTrigger'];
+type WebhookTrigger = components['schemas']['WebhookTrigger'];
+type TimeBasedTaskFrequency = TimeBasedTrigger['frequency'];
+type TaskActionNode = components['schemas']['TaskActionNode'];
+type AskLLMActionNode = components['schemas']['AskLLMActionNode'];
+type AskLLMActionConfig = AskLLMActionNode['config'];
+type TaskSequenceEdge = components['schemas']['TaskSequenceEdge'];
 
 interface DetailsFormState {
   name: string;
@@ -82,6 +85,10 @@ interface TaskTriggerTabProps {
   form: TriggerFormState;
   onChange: (updates: Partial<TriggerFormState>) => void;
   onToggleDay: (dayIndex: number) => void;
+  webhookTriggers: WebhookTrigger[];
+  onAddWebhookTrigger: () => void;
+  onUpdateWebhookTrigger: (index: number, updates: Partial<WebhookTrigger>) => void;
+  onRemoveWebhookTrigger: (index: number) => void;
 }
 
 interface TaskActionTabProps {
@@ -96,6 +103,9 @@ interface TaskRunsTabProps {
   isLoading: boolean;
   onRefresh: () => void;
   onRequestRun: () => void;
+  onCancelRun: () => void;
+  canCancel: boolean;
+  isCancelling: boolean;
   selectedRunId: string | null;
   onSelectRun: (runId: string) => void;
 }
@@ -133,6 +143,44 @@ function getDefaultTrigger(): TriggerFormState {
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   };
 }
+
+const getTimeTrigger = (triggers?: TaskTrigger[] | null): TimeBasedTrigger | null => {
+  if (!Array.isArray(triggers)) {
+    return null;
+  }
+  const match = triggers.find(trigger => trigger.type === 'time');
+  return (match as TimeBasedTrigger) ?? null;
+};
+
+const getWebhookTriggers = (triggers?: TaskTrigger[] | null): WebhookTrigger[] => {
+  if (!Array.isArray(triggers)) {
+    return [];
+  }
+  return triggers.filter(trigger => trigger.type === 'webhook') as WebhookTrigger[];
+};
+
+const normalizeWebhookTriggers = (triggers: WebhookTrigger[]): WebhookTrigger[] =>
+  triggers
+    .map(trigger => ({
+      ...trigger,
+      eventType: trigger.eventType?.trim() ?? '',
+      agentId: trigger.agentId?.trim() || undefined,
+    }))
+    .filter(trigger => trigger.eventType.length > 0);
+
+const upsertTimeTrigger = (
+  triggers: TaskTrigger[] | null | undefined,
+  timeTrigger: TimeBasedTrigger
+): TaskTrigger[] => {
+  const next = Array.isArray(triggers) ? [...triggers] : [];
+  const index = next.findIndex(trigger => trigger.type === 'time');
+  if (index >= 0) {
+    next[index] = timeTrigger;
+  } else {
+    next.push(timeTrigger);
+  }
+  return next;
+};
 
 const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onChange }) => {
   return (
@@ -213,6 +261,10 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   form,
   onChange,
   onToggleDay,
+  webhookTriggers,
+  onAddWebhookTrigger,
+  onUpdateWebhookTrigger,
+  onRemoveWebhookTrigger,
 }) => {
   const timezoneOptions = useMemo(() => {
     const supportedValuesOf = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] })
@@ -339,6 +391,67 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             </p>
           </div>
         )}
+      </DetailSectionCard>
+
+      <DetailSectionCard
+        title="Webhook triggers"
+        description="Listen for incoming webhook events and run this task when they match."
+      >
+        <div className="space-y-4">
+          {webhookTriggers.length === 0 ? (
+            <p className="text-sm text-slate-400">
+              No webhook triggers yet. Add one to respond to external events.
+            </p>
+          ) : (
+            webhookTriggers.map((trigger, index) => (
+              <div
+                key={`webhook-${index}`}
+                className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4"
+              >
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      Event type
+                    </label>
+                    <input
+                      value={trigger.eventType}
+                      onChange={e => onUpdateWebhookTrigger(index, { eventType: e.target.value })}
+                      placeholder="github.push"
+                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      Agent ID (optional)
+                    </label>
+                    <input
+                      value={trigger.agentId || ''}
+                      onChange={e => onUpdateWebhookTrigger(index, { agentId: e.target.value })}
+                      placeholder="root-agent"
+                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="mt-4 flex justify-end">
+                  <button
+                    onClick={() => onRemoveWebhookTrigger(index)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40"
+                  >
+                    <Trash2 size={14} />
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+          <button
+            onClick={onAddWebhookTrigger}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
+          >
+            <Copy size={14} />
+            Add webhook trigger
+          </button>
+        </div>
       </DetailSectionCard>
     </div>
   );
@@ -486,6 +599,9 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
   isLoading,
   onRefresh,
   onRequestRun,
+  onCancelRun,
+  canCancel,
+  isCancelling,
   selectedRunId,
   onSelectRun,
 }) => {
@@ -551,6 +667,14 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
         description="Monitor when this task executed and the outcome."
         headerRight={
           <div className="flex items-center gap-2">
+            <button
+              onClick={onCancelRun}
+              disabled={!canCancel || isCancelling}
+              className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <RotateCcw size={14} />
+              Cancel run
+            </button>
             <button
               onClick={onRefresh}
               className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
@@ -761,6 +885,7 @@ function findFirstAskNode(form: WorkflowFormState): AskLLMActionNode | null {
 export function TasksPage() {
   const { data: tasks = [], isLoading, error } = useTasks();
   const createTaskMutation = useCreateTask();
+  const cancelTaskMutation = useCancelTask();
   const updateTaskMutation = useUpdateTask();
   const deleteTaskMutation = useDeleteTask();
   const recordRunMutation = useRecordTaskRun();
@@ -777,6 +902,7 @@ export function TasksPage() {
     status: 'draft',
   });
   const [triggerForm, setTriggerForm] = useState<TriggerFormState>(getDefaultTrigger);
+  const [webhookTriggers, setWebhookTriggers] = useState<WebhookTrigger[]>([]);
   const [workflowForm, setWorkflowForm] = useState<WorkflowFormState>(createDefaultWorkflowForm);
 
   const [isSavingAll, setIsSavingAll] = useState(false);
@@ -801,6 +927,7 @@ export function TasksPage() {
     if (!currentTask) {
       setDetailsForm({ name: '', description: '', categories: [], status: 'draft' });
       setTriggerForm(getDefaultTrigger());
+      setWebhookTriggers([]);
       setWorkflowForm(createDefaultWorkflowForm());
       return;
     }
@@ -816,11 +943,12 @@ export function TasksPage() {
       status: currentTask.status,
     });
 
-    const trigger = currentTask.trigger as TriggerFormState;
+    const trigger = getTimeTrigger(currentTask.trigger) ?? getDefaultTrigger();
     setTriggerForm({
       ...trigger,
       daysOfWeek: normalizeDays(trigger.daysOfWeek),
     });
+    setWebhookTriggers(getWebhookTriggers(currentTask.trigger));
     setWorkflowForm(cloneWorkflowFromTask(currentTask));
   }, [currentTask]);
 
@@ -832,6 +960,8 @@ export function TasksPage() {
   const runs: TaskRun[] = runsData?.runs || [];
 
   const isRecordingRun = recordRunMutation.isPending;
+  const isCancellingRun = cancelTaskMutation.isPending;
+  const canCancelRun = runs.some(run => run.status === 'running');
 
   useEffect(() => {
     if (!currentTask) {
@@ -940,6 +1070,30 @@ export function TasksPage() {
     });
   }, []);
 
+  const handleAddWebhookTrigger = useCallback(() => {
+    setWebhookTriggers(prev => [
+      ...prev,
+      {
+        type: 'webhook',
+        eventType: '',
+        agentId: '',
+      },
+    ]);
+  }, []);
+
+  const handleUpdateWebhookTrigger = useCallback(
+    (index: number, updates: Partial<WebhookTrigger>) => {
+      setWebhookTriggers(prev =>
+        prev.map((trigger, idx) => (idx === index ? { ...trigger, ...updates } : trigger))
+      );
+    },
+    []
+  );
+
+  const handleRemoveWebhookTrigger = useCallback((index: number) => {
+    setWebhookTriggers(prev => prev.filter((_, idx) => idx !== index));
+  }, []);
+
   const hasDetailsChanges = useMemo(() => {
     if (!currentTask) return false;
 
@@ -965,14 +1119,19 @@ export function TasksPage() {
 
   const hasTriggerChanges = useMemo(() => {
     if (!currentTask) return false;
-    return (
+    const currentTimeTrigger = getTimeTrigger(currentTask.trigger) ?? getDefaultTrigger();
+    const timeChanged =
       JSON.stringify(triggerForm) !==
       JSON.stringify({
-        ...(currentTask.trigger as TriggerFormState),
-        daysOfWeek: normalizeDays((currentTask.trigger as TriggerFormState).daysOfWeek),
-      })
-    );
-  }, [currentTask, triggerForm]);
+        ...currentTimeTrigger,
+        daysOfWeek: normalizeDays(currentTimeTrigger.daysOfWeek),
+      });
+    const currentWebhookTriggers = normalizeWebhookTriggers(getWebhookTriggers(currentTask.trigger));
+    const webhookChanged =
+      JSON.stringify(normalizeWebhookTriggers(webhookTriggers)) !==
+      JSON.stringify(currentWebhookTriggers);
+    return timeChanged || webhookChanged;
+  }, [currentTask, triggerForm, webhookTriggers]);
 
   const hasActionChanges = useMemo(() => {
     if (!currentTask) {
@@ -1026,6 +1185,22 @@ export function TasksPage() {
     }
   }, [currentTask, deleteTaskMutation, tasks, toast]);
 
+  const handleCancelRun = useCallback(async () => {
+    if (!currentTask) return;
+    try {
+      const response = await cancelTaskMutation.mutateAsync(currentTask.id);
+      if (response.cancelled) {
+        toast.success('Cancellation requested');
+      } else {
+        toast.info(response.message || 'No running task to cancel.');
+      }
+      await refetchRuns();
+    } catch (error) {
+      toast.error('Failed to cancel task');
+      console.error('Failed to cancel task:', error);
+    }
+  }, [cancelTaskMutation, currentTask, refetchRuns, toast]);
+
   const handleCloneTask = useCallback(async () => {
     if (!currentTask) return;
     try {
@@ -1038,7 +1213,9 @@ export function TasksPage() {
         counter += 1;
       }
 
-      const triggerClone = JSON.parse(JSON.stringify(currentTask.trigger ?? getDefaultTrigger()));
+      const triggerClone = JSON.parse(
+        JSON.stringify(currentTask.trigger ?? [getDefaultTrigger()])
+      );
       const sequenceClone = JSON.parse(
         JSON.stringify(
           currentTask.sequence ?? {
@@ -1095,9 +1272,11 @@ export function TasksPage() {
           delete payload.cronExpression;
         }
 
+        const normalizedWebhooks = normalizeWebhookTriggers(webhookTriggers);
+        const updatedTriggers = upsertTimeTrigger(normalizedWebhooks, payload);
         await updateTaskMutation.mutateAsync({
           taskId: currentTask.id,
-          updates: { trigger: payload },
+          updates: { trigger: updatedTriggers },
         });
       }
 
@@ -1129,6 +1308,7 @@ export function TasksPage() {
     hasActionChanges,
     detailsForm,
     triggerForm,
+    webhookTriggers,
     workflowForm,
     updateTaskMutation,
     toast,
@@ -1147,11 +1327,12 @@ export function TasksPage() {
       status: currentTask.status,
     });
 
-    const trigger = currentTask.trigger as TriggerFormState;
+    const trigger = getTimeTrigger(currentTask.trigger) ?? getDefaultTrigger();
     setTriggerForm({
       ...trigger,
       daysOfWeek: normalizeDays(trigger.daysOfWeek),
     });
+    setWebhookTriggers(getWebhookTriggers(currentTask.trigger));
 
     setWorkflowForm(cloneWorkflowFromTask(currentTask));
   }, [currentTask]);
@@ -1187,9 +1368,10 @@ export function TasksPage() {
           finishedAt: now,
           summary: 'Manual test run recorded from Tasks UI',
           triggerSnapshot: {
-            type: currentTask.trigger.type,
-            frequency: (currentTask.trigger as TimeBasedTrigger).frequency,
+            type: getTimeTrigger(currentTask.trigger)?.type ?? 'manual',
+            frequency: getTimeTrigger(currentTask.trigger)?.frequency,
             nextRunAt: currentTask.nextRunAt ?? null,
+            triggers: currentTask.trigger,
           },
           actionSnapshot: {
             workflow: workflowSnapshot,
@@ -1237,13 +1419,17 @@ export function TasksPage() {
       },
       {
         id: 'trigger',
-        label: 'Trigger',
+        label: 'Triggers',
         icon: <CalendarClock size={14} />,
         component: TaskTriggerTab as React.ComponentType<{ item: any; [key: string]: any }>,
         additionalProps: {
           form: triggerForm,
           onChange: updateTriggerForm,
           onToggleDay: toggleDayOfWeek,
+          webhookTriggers,
+          onAddWebhookTrigger: handleAddWebhookTrigger,
+          onUpdateWebhookTrigger: handleUpdateWebhookTrigger,
+          onRemoveWebhookTrigger: handleRemoveWebhookTrigger,
         },
       },
       {
@@ -1266,6 +1452,9 @@ export function TasksPage() {
           isLoading: runsLoading,
           onRefresh: () => refetchRuns(),
           onRequestRun: () => setIsTestDialogOpen(true),
+          onCancelRun: handleCancelRun,
+          canCancel: canCancelRun,
+          isCancelling: isCancellingRun,
           selectedRunId,
           onSelectRun: setSelectedRunId,
         },
@@ -1277,11 +1466,18 @@ export function TasksPage() {
       triggerForm,
       updateTriggerForm,
       toggleDayOfWeek,
+      webhookTriggers,
+      handleAddWebhookTrigger,
+      handleUpdateWebhookTrigger,
+      handleRemoveWebhookTrigger,
       workflowForm,
       setWorkflowForm,
       runs,
       runsLoading,
       refetchRuns,
+      handleCancelRun,
+      canCancelRun,
+      isCancellingRun,
       selectedRunId,
       setSelectedRunId,
       setIsTestDialogOpen,

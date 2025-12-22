@@ -2,7 +2,7 @@ import { type CSSProperties, memo, useCallback, useEffect, useMemo, useState } f
 
 import { type SessionConversation } from '@aglit-ai/types';
 
-import api from '../../../hooks/api';
+import api from '../../../api/api-client';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamWindowBaseProps } from './live-stream-props';
 import {
@@ -14,32 +14,6 @@ import {
 import { ChatDialog } from '../dialog/ChatDialog';
 
 type ChatLiveStreamWindowProps = LiveStreamWindowBaseProps;
-
-const emptyMessageFallback = 'No messages yet.';
-
-const toMessageText = (value: unknown): string => {
-  if (typeof value === 'string') {
-    return value.trim();
-  }
-  return '';
-};
-
-const selectLatestMessage = (
-  messages: SessionConversation['messages'],
-  role: 'user' | 'assistant'
-): string => {
-  if (!Array.isArray(messages)) {
-    return emptyMessageFallback;
-  }
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i];
-    if (message?.role === role) {
-      const content = toMessageText(message.content);
-      return content || emptyMessageFallback;
-    }
-  }
-  return emptyMessageFallback;
-};
 
 const mergeStreamClassNames = (...values: Array<string | undefined>): string =>
   values.filter(Boolean).join(' ');
@@ -112,15 +86,6 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
     }, 4000);
     return () => window.clearInterval(intervalId);
   }, [agentId, fetchConversation, resolvedSessionId, status]);
-
-  const latestUserMessage = useMemo(
-    () => selectLatestMessage(conversation?.messages ?? [], 'user'),
-    [conversation?.messages]
-  );
-  const latestAssistantMessage = useMemo(
-    () => selectLatestMessage(conversation?.messages ?? [], 'assistant'),
-    [conversation?.messages]
-  );
 
   const title = useMemo(() => {
     const app = appName?.trim() || 'Chat';
@@ -217,7 +182,7 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
         supportsInteract={false}
       />
       <div
-        className="flex min-h-0 flex-1 flex-col gap-2 px-3 pb-3 pt-2 text-xs text-slate-200"
+        className="flex min-h-0 flex-1"
         style={{ minHeight: `calc(${previewHeight - 10}px - ${PREVIEW_HEADER_HEIGHT}px)` }}
       >
         {loading && !conversation ? (
@@ -229,24 +194,26 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
             {errorMessage}
           </div>
         ) : (
-          <>
-            <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 px-2.5 py-2">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-                Request
-              </div>
-              <div className="mt-1 text-[12px] leading-snug text-slate-100 line-clamp-3">
-                {latestUserMessage}
-              </div>
-            </div>
-            <div className="rounded-lg border border-slate-800/70 bg-slate-950/80 px-2.5 py-2">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-                Response
-              </div>
-              <div className="mt-1 text-[12px] leading-snug text-slate-100 line-clamp-3">
-                {latestAssistantMessage}
-              </div>
-            </div>
-          </>
+          <ChatDialog
+            isOpen
+            onClose={() => undefined}
+            agentId={agentId}
+            initialSession={conversation}
+            allowSessionActions={false}
+            hideHeader
+            layout="public"
+            inlineModeOverride
+            useCardChrome={false}
+            useOverlayChrome={false}
+            showInlineLiveStreamDock={false}
+            streamPreferencesOverride={{
+              app: false,
+              browser: false,
+              desktop: false,
+              terminal: false,
+            }}
+            containerClassName="h-full chat-live-stream-preview"
+          />
         )}
       </div>
     </div>

@@ -27,7 +27,7 @@ import org.openapitools.client.model.CreateChatRequest;
 public class ChatExample {
   public static void main(String[] args) throws ApiException {
     ApiClient client = Configuration.getDefaultApiClient();
-    client.setBasePath("http://127.0.0.1:49117");
+    client.setBasePath("http://127.0.0.1:49217");
     ChatsApi api = new ChatsApi(client);
 
     var body = new CreateChatRequest()

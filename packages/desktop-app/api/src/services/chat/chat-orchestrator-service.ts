@@ -79,6 +79,12 @@ export interface ProviderInvocationRequest {
    * the provider to respond with text, not execute tools.
    */
   disableTools?: boolean;
+  /**
+   * When true, this is a sub-invocation (e.g., image analysis using a different provider).
+   * Sub-invocations should NOT emit session_stop events when they exit, since they share
+   * the same sessionId as the main invocation but are independent processes.
+   */
+  isSubInvocation?: boolean;
 }
 
 export interface ProviderInvocationHandle {
@@ -2249,6 +2255,16 @@ export class ChatOrchestratorService {
       console.log(
         `[ChatOrchestratorService] Process for session ${sessionId} exited (code=${code}, signal=${signal})`
       );
+
+      // Sub-invocations (e.g., image analysis using a different provider) should NOT
+      // emit session_stop or affect session lifecycle. They share the same sessionId
+      // as the main invocation but are independent short-lived processes.
+      if (request.isSubInvocation) {
+        console.log(
+          `[ChatOrchestratorService] Skipping session lifecycle for sub-invocation ${sessionId}`
+        );
+        return;
+      }
 
       const isFinalized = wasSessionFinalized(sessionId);
 

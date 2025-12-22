@@ -1,0 +1,56 @@
+# Remote Access Webhook API
+# Routes: /remote-access/webhooks/*
+# These routes are exposed via subdomain routing for published agents.
+
+/remote-access/webhooks/{eventType}:
+  post:
+    operationId: remoteAccessWebhookEvent
+    summary: Deliver a webhook event to tasks
+    description: |
+      Accepts a webhook event and triggers tasks that subscribe to the matching event type.
+      Agent ID is resolved from the subdomain. API key authentication is required.
+    tags: [Remote Access - Webhooks]
+    parameters:
+      - name: eventType
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: agentId
+        in: query
+        required: false
+        description: Optional agent fallback for localhost/dev webhook requests.
+        schema:
+          type: string
+    requestBody:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: true
+    responses:
+      '200':
+        description: Webhook processed
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessWebhookResponse'
+      '400':
+        description: Missing or invalid parameters
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '401':
+        description: Unauthorized
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'
+      '500':
+        description: Webhook processing failed
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteAccessError'

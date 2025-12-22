@@ -121,6 +121,32 @@
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
 
+  /tasks/{taskId}/cancel:
+    post:
+      operationId: cancelTask
+      summary: Cancel a running task
+      tags: [Tasks]
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Cancellation requested
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelTaskResponse'
+
   /tasks/{taskId}/runs:
     get:
       operationId: listTaskRuns

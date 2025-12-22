@@ -2,6 +2,7 @@ const { runTerminalExample } = require('./terminal');
 const { runBrowserExample } = require('./browser');
 const { runAppExample } = require('./app');
 const { runChatExample } = require('./chat');
+const { runOpenAIExample } = require('./openai-sdk');
 const { baseUrl, agentId } = require('./shared');
 
 async function run() {
@@ -15,6 +16,13 @@ async function run() {
 
   const app = await runAppExample();
   console.log('[run-all] app ok', app);
+
+  const openai = await runOpenAIExample();
+  if (openai?.skipped) {
+    console.log('[run-all] openai skipped', openai.reason ?? '');
+  } else {
+    console.log('[run-all] openai ok', openai);
+  }
 
   const chat = await runChatExample();
   console.log('[run-all] chat ok', chat);

@@ -11,7 +11,7 @@ export type CreateChatAttachment = {
 export type CreateChatInput = {
   baseUrl: string;
   /**
-   * Agent that executes the `p1_system_create_chat` tool (usually `root-agent`).
+   * Agent that executes the `p1_system_chat` tool (usually `root-agent`).
    */
   executorAgentId: string;
   /**
@@ -42,9 +42,10 @@ export async function createChat(params: CreateChatInput): Promise<{
       jsonrpc: '2.0',
       id: requestId,
       params: {
-        name: 'p1_system_create_chat',
+        name: 'p1_system_chat',
         arguments: {
-          initial_text: params.initialText,
+          action: 'send_message',
+          message: params.initialText,
           agent_id: params.targetAgentId ?? params.executorAgentId,
           provider: params.provider,
           context: params.context,

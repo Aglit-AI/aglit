@@ -817,7 +817,7 @@ export class GeminiAdapter implements ProviderAdapter {
     projectEntry.mcpServers[serverName] = {
       type: 'stdio',
       command: nodeExecutable,
-      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId],
+      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId, '--use-desktop-approvals'],
       env,
       timeout: mcpTimeoutMs,
     };
@@ -975,6 +975,7 @@ export class GeminiAdapter implements ProviderAdapter {
           params.agentId,
           '--session-id',
           params.sessionId,
+          '--use-desktop-approvals',
         ],
         env,
         timeout: mcpTimeoutMs,

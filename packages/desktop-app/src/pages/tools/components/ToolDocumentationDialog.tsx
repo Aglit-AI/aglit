@@ -1,6 +1,6 @@
 import { Dialog } from '@/components/Dialog';
 import { DocsExamples } from '@/components/docs/DocsExamples';
-import api from '@/hooks/api';
+import { typedApi } from '@/api/typed-api';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -356,7 +356,7 @@ export function ToolDocumentationDialog({
     const fetchTools = async () => {
       setLoading(true);
       try {
-        const data: any = await api.call({ method: 'GET', path: '/user/tools' });
+        const data: any = await typedApi.get('/user/tools');
         const builtinTools: ToolListItem[] = data.tools || [];
         setTools(builtinTools);
       } catch (err) {

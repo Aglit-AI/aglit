@@ -1,4 +1,4 @@
-import { ButtonHTMLAttributes, ReactNode } from 'react';
+import { ButtonHTMLAttributes, memo, ReactNode } from 'react';
 
 type PillButtonWidth = 'auto' | 'fixed';
 
@@ -9,7 +9,7 @@ interface PillButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   width?: PillButtonWidth;
 }
 
-export function PillButton({
+export const PillButton = memo(function PillButton({
   active = false,
   badge,
   count,
@@ -48,4 +48,4 @@ export function PillButton({
       ) : null}
     </button>
   );
-}
+});

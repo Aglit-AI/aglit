@@ -567,6 +567,7 @@ import {
   SessionManager,
   setupCSRFMiddleware,
   startRemoteAccessServer,
+  startRemoteWebhookServer,
   StorageManager,
   StreamStateRepository,
   SubscriptionService,
@@ -575,8 +576,8 @@ import {
   TaskService,
   TerminalProfileService,
   TerminalService,
-  ToolsProviderService,
   ToolMetricsService,
+  ToolsProviderService,
   UserInformationService,
   WarmSessionManager,
   WindowRecordingService,
@@ -584,9 +585,9 @@ import {
 
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 
+import { ensureVisionRuntimeInBackground } from '../api/src/services/vision/vision-runtime-manager';
 import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
-import { ensureVisionRuntimeInBackground } from '../api/src/services/vision/vision-runtime-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
 
 const rawSelfAutomationId =
@@ -3801,6 +3802,16 @@ async function initializeServices() {
         console.error('❌ Failed to start Remote Access Server:', remoteServerError);
         console.error('⚠️  Published agents (MCP/Chat) will not be accessible');
         // Don't fail startup if remote access server fails
+      }
+
+      console.log('\n🔧 Starting Remote Webhook Server...');
+      try {
+        const remoteWebhookPort = parseInt(process.env.REMOTE_WEBHOOK_PORT || '49120', 10);
+        await startRemoteWebhookServer({ port: remoteWebhookPort });
+        console.log('✅ Remote Webhook Server started successfully');
+      } catch (remoteWebhookError) {
+        console.error('❌ Failed to start Remote Webhook Server:', remoteWebhookError);
+        console.error('⚠️  Webhook triggers will not be accessible');
       }
 
       console.log('Available integrations:');

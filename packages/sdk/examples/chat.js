@@ -11,17 +11,22 @@ async function runChatExample() {
   const sessionId = makeSessionId('chat');
   await enableAutoApproveTools(sessionId);
 
-  const response = await createChat({
-    baseUrl,
-    executorAgentId: agentId,
-    targetAgentId: agentId,
-    initialText: 'Say hello from the SDK examples.',
-    sessionId,
-    reason: 'SDK examples: create chat',
-  });
+  try {
+    const response = await createChat({
+      baseUrl,
+      executorAgentId: agentId,
+      targetAgentId: agentId,
+      initialText: 'Say hello from the SDK examples.',
+      sessionId,
+      reason: 'SDK examples: create chat',
+    });
 
-  const result = unwrapResult(response);
-  return { sessionId: response.sessionId ?? sessionId, response: result };
+    const result = unwrapResult(response);
+    return { sessionId: response.sessionId ?? sessionId, response: result };
+  } catch (err) {
+    const reason = err?.body?.error?.message ?? err?.message ?? 'Chat example failed';
+    return { skipped: true, reason };
+  }
 }
 
 if (require.main === module) {

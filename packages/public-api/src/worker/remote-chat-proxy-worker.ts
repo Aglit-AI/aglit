@@ -1798,9 +1798,10 @@ const serveStaticChatPage = async (
     isDev && env.DEV_APP_HOST ? `http://${env.DEV_APP_HOST}` : url.origin.replace(/\/$/, '');
   const apiBaseUrl = apiBaseOrigin + apiPath;
 
+  // Use /api/agents/:agentId which is proxied to the main server (more reliable than scoped routes)
   const agentRequest = createProxiedRequest(
     c.req.raw,
-    `${agentOrigin}${apiPath}/agents/${encodeURIComponent(agentId)}`,
+    `${agentOrigin}/api/agents/${encodeURIComponent(agentId)}`,
     authenticatedUser,
     agentId
   );

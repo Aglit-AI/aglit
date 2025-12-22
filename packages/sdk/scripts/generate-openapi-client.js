@@ -27,6 +27,7 @@ function parseArgs(argv) {
 
 const DESKTOP_API_OPENAPI_PATH = require.resolve('@aglit-ai/types/schema/api.openapi.yaml');
 const TOOLS_API_OPENAPI_PATH = require.resolve('@aglit-ai/types/schema/tools-api.openapi.yaml');
+const PROVIDER_SPI_OPENAPI_PATH = require.resolve('@aglit-ai/types/schema/provider-spi.openapi.yaml');
 
 const args = parseArgs(process.argv.slice(2));
 if (args.list) {
@@ -43,11 +44,16 @@ if (args.list) {
   process.exit(0);
 }
 if (!args.lang || !args.out) {
-  console.error('Usage: generate:clients -- --spec desktop|tools --lang <generator> --out <dir> [--run] [--runner docker|openapi-generator]');
+  console.error('Usage: generate:clients -- --spec desktop|tools|provider-spi --lang <generator> --out <dir> [--run] [--runner docker|openapi-generator]');
   process.exit(1);
 }
 
-const specPath = args.spec === 'tools' ? TOOLS_API_OPENAPI_PATH : DESKTOP_API_OPENAPI_PATH;
+let specPath = DESKTOP_API_OPENAPI_PATH;
+if (args.spec === 'tools') {
+  specPath = TOOLS_API_OPENAPI_PATH;
+} else if (args.spec === 'provider-spi') {
+  specPath = PROVIDER_SPI_OPENAPI_PATH;
+}
 const outDir = path.resolve(process.cwd(), args.out);
 
 const dockerCommand = [

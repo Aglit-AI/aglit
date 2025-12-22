@@ -5,6 +5,7 @@ import { CheckCircle2, Terminal } from 'lucide-react';
 
 import { CodePreview } from '../../../live-stream/CodePreview';
 import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '../../shared';
+import { KeyValueGrid } from '../../browserPreviewUtils';
 
 /** Response preview for p1_terminal_session (type) - shows both command and output */
 export const TerminalTypeResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
@@ -15,6 +16,19 @@ export const TerminalTypeResponse = memo(({ args, result, isError, _meta }: Tool
   const output = typedResult?.output;
   const windowId = typedResult?.windowId || args.windowId;
   const exitCode = typedResult?.exitCode;
+  const {
+    success: resultSuccess,
+    sessionId,
+    shell,
+    workingDirectory,
+    executionMode,
+    content,
+    rows,
+    cols,
+    processStatus,
+    isProcessRunning,
+    sessions,
+  } = typedResult || {};
 
   const normalizedCommand = useMemo(
     () => (command ? normalizeTerminalOutput(command) : undefined),
@@ -27,14 +41,16 @@ export const TerminalTypeResponse = memo(({ args, result, isError, _meta }: Tool
   );
 
   const hasOutput = Boolean(normalizedOutput);
-  const success = !isError && (exitCode === undefined || exitCode === 0);
+  const commandSuccess = !isError && (exitCode === undefined || exitCode === 0);
 
   return (
     <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
-        {success ? <CheckCircle2 size={16} /> : <Terminal size={16} />}
+      <div
+        className={`flex items-center gap-2 ${commandSuccess ? 'text-emerald-300' : 'text-rose-300'}`}
+      >
+        {commandSuccess ? <CheckCircle2 size={16} /> : <Terminal size={16} />}
         <span className="font-medium">
-          {success ? 'Command Executed' : `Command Failed (exit ${exitCode})`}
+          {commandSuccess ? 'Command Executed' : `Command Failed (exit ${exitCode})`}
         </span>
       </div>
       {windowId && (
@@ -63,13 +79,13 @@ export const TerminalTypeResponse = memo(({ args, result, isError, _meta }: Tool
         )}
         {hasOutput && (
           <div
-            className={`rounded-lg border overflow-hidden ${success ? 'border-emerald-500/40' : 'border-rose-500/40'}`}
+            className={`rounded-lg border overflow-hidden ${commandSuccess ? 'border-emerald-500/40' : 'border-rose-500/40'}`}
           >
             <div
-              className={`px-3 py-2 border-b ${success ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-rose-500/10 border-rose-500/40'}`}
+              className={`px-3 py-2 border-b ${commandSuccess ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-rose-500/10 border-rose-500/40'}`}
             >
               <span
-                className={`text-xs uppercase tracking-wide ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+                className={`text-xs uppercase tracking-wide ${commandSuccess ? 'text-emerald-300' : 'text-rose-300'}`}
               >
                 Output
               </span>
@@ -86,6 +102,24 @@ export const TerminalTypeResponse = memo(({ args, result, isError, _meta }: Tool
           <div className="text-sm text-slate-500 italic">No output</div>
         )}
       </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Success', value: resultSuccess ?? commandSuccess },
+          { label: 'Window', value: windowId, mono: true },
+          { label: 'Session', value: sessionId, mono: true },
+          { label: 'Shell', value: shell },
+          { label: 'CWD', value: workingDirectory, mono: true },
+          { label: 'Mode', value: executionMode },
+          { label: 'Output', value: output, mono: true },
+          { label: 'Exit', value: exitCode },
+          { label: 'Content', value: content, mono: true },
+          { label: 'Rows', value: rows },
+          { label: 'Cols', value: cols },
+          { label: 'Status', value: processStatus },
+          { label: 'Running', value: isProcessRunning },
+          { label: 'Sessions', value: sessions },
+        ]}
+      />
     </div>
   );
 });

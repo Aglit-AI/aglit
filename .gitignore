@@ -1,3 +1,4 @@
+native/camera-capture-helper/.build/
 packages/desktop-app/native/audio-capture-helper/.build
 packages/public-api/.wrangler/state*
 packages/web-app/dist-app

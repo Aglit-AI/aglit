@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 
 import {
   Camera,
@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import { SecureImage } from '../../shared/SecureMedia';
 import { CodePreview } from '../live-stream/CodePreview';
 import { ScreenshotPreview } from './screenshot-preview';
 
@@ -69,50 +70,55 @@ export const BrowserNavigateResponsePreview = memo(
     screenshotUrl,
     windowId,
     success = true,
-  }: BrowserNavigateResponsePreviewProps) => (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
-        {success ? <CheckCircle size={16} /> : <XCircle size={16} />}
-        <span className="font-medium">{success ? 'Page Loaded' : 'Navigation Failed'}</span>
-      </div>
-      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-4 py-3 space-y-2">
-        <div className="flex items-start gap-2 text-sm">
-          <ExternalLink size={14} className="text-blue-400 shrink-0 mt-0.5" />
-          <a
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-mono text-blue-200 hover:text-blue-100 underline break-all text-xs"
-          >
-            {url}
-          </a>
+  }: BrowserNavigateResponsePreviewProps) => {
+    const [imageError, setImageError] = useState(false);
+
+    return (
+      <div className="space-y-3">
+        <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
+          {success ? <CheckCircle size={16} /> : <XCircle size={16} />}
+          <span className="font-medium">{success ? 'Page Loaded' : 'Navigation Failed'}</span>
         </div>
-        {title && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Title:</span>
-            <span className="text-slate-300 truncate">{title}</span>
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-4 py-3 space-y-2">
+          <div className="flex items-start gap-2 text-sm">
+            <ExternalLink size={14} className="text-blue-400 shrink-0 mt-0.5" />
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-blue-200 hover:text-blue-100 underline break-all text-xs"
+            >
+              {url}
+            </a>
+          </div>
+          {title && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">Title:</span>
+              <span className="text-slate-300 truncate">{title}</span>
+            </div>
+          )}
+          {windowId && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">Browser:</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
+                {windowId}
+              </code>
+            </div>
+          )}
+        </div>
+        {screenshotUrl && !imageError && (
+          <div className="rounded-lg border border-slate-700/60 overflow-hidden">
+            <SecureImage
+              src={screenshotUrl}
+              alt={title || 'Page screenshot'}
+              className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+              onError={() => setImageError(true)}
+            />
           </div>
         )}
-        {windowId && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Browser:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
-              {windowId}
-            </code>
-          </div>
-        )}
       </div>
-      {screenshotUrl && (
-        <div className="rounded-lg border border-slate-700/60 overflow-hidden">
-          <img
-            src={screenshotUrl}
-            alt={title || 'Page screenshot'}
-            className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
-          />
-        </div>
-      )}
-    </div>
-  )
+    );
+  }
 );
 BrowserNavigateResponsePreview.displayName = 'BrowserNavigateResponsePreview';
 

@@ -12,6 +12,12 @@ import {
 const PASTE_TAG_START = '<x_aglit_ai_pasted>';
 const PASTE_TAG_END = '</x_aglit_ai_pasted>';
 
+/** Detect if user is on a touch-primary device (mobile/tablet) */
+const isTouchDevice = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia('(pointer: coarse)').matches;
+};
+
 interface PastedContentInputProps {
   value: string;
   onChange: (value: string) => void;
@@ -100,7 +106,11 @@ export const PastedContentInput = memo(function PastedContentInput({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.key === 'Enter' && event.shiftKey) {
+      // On mobile (touch devices), Enter inserts a newline instead of sending
+      // On desktop, Shift+Enter inserts a newline
+      const shouldInsertNewline =
+        event.key === 'Enter' && (event.shiftKey || isTouchDevice());
+      if (shouldInsertNewline) {
         event.preventDefault();
         const selection = window.getSelection();
         // Prefer native line break insertion when supported
@@ -127,7 +137,8 @@ export const PastedContentInput = memo(function PastedContentInput({
         emitChange();
         return;
       }
-      if (event.key === 'Enter' && !event.shiftKey) {
+      // On desktop, Enter without Shift sends the message
+      if (event.key === 'Enter' && !event.shiftKey && !isTouchDevice()) {
         onKeyDown?.(event);
         return;
       }

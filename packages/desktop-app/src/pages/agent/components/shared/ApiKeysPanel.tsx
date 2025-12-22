@@ -1,4 +1,4 @@
-import api from '@/hooks/api';
+import api from '@/api/api-client';
 import { Agent } from '@/stores/agentStore';
 
 import { useEffect, useState } from 'react';

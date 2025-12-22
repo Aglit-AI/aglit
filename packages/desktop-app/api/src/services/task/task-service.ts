@@ -72,13 +72,15 @@ export class TaskService {
     const now = new Date();
     const isoDate = now.toISOString().slice(0, 10);
 
-    return {
-      type: 'time',
-      frequency: 'once',
-      startDate: isoDate,
-      timeOfDay: '09:00',
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-    };
+    return [
+      {
+        type: 'time',
+        frequency: 'once',
+        startDate: isoDate,
+        timeOfDay: '09:00',
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      },
+    ];
   }
 
   private createDefaultSequence(): CreateTaskRequest['sequence'] {
@@ -227,6 +229,7 @@ export class TaskService {
   async getTaskRunList(taskId: string): Promise<TaskRunListResponse> {
     const runs = await this.listTaskRuns(taskId);
     return {
+      success: true,
       taskId: ensureTaskId(taskId),
       runs,
     };
@@ -239,6 +242,7 @@ export class TaskService {
     }
 
     return {
+      success: true,
       taskId: ensureTaskId(taskId),
       run,
     };

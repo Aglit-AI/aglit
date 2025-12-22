@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 export type SidebarIcon = React.ComponentType<{
   size?: number | string;
@@ -21,7 +21,7 @@ interface SidebarNavButtonProps {
 const baseClassNames =
   'group relative w-full flex items-center rounded-2xl font-semibold tracking-tight transition-all duration-300';
 
-export const SidebarNavButton: React.FC<SidebarNavButtonProps> = ({
+export const SidebarNavButton = memo(function SidebarNavButton({
   collapsed,
   icon: Icon,
   label,
@@ -32,7 +32,7 @@ export const SidebarNavButton: React.FC<SidebarNavButtonProps> = ({
   trailing,
   badge,
   className = '',
-}) => {
+}: SidebarNavButtonProps) {
   const typographyClass = nested ? 'text-[13px]' : 'text-sm';
   const spacingClass = collapsed
     ? 'justify-center px-2 py-2.5'
@@ -68,4 +68,4 @@ export const SidebarNavButton: React.FC<SidebarNavButtonProps> = ({
       )}
     </button>
   );
-};
+});

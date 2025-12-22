@@ -2295,7 +2295,8 @@ export class AgentManagementService {
         args.x_aglit_ai_tool_reason = normalizedToolReason;
       }
 
-      const approvalBypassed = this.isApprovalBypassed(_meta);
+      // Check if desktop approval flow is enabled (opt-in, defaults to false for SDK/API)
+      const enableDesktopApprovals = this.useDesktopApprovals(_meta);
       // Check both static agent config AND dynamic args for approval requirement
       const staticRequiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName, args);
       const dynamicRequiresApproval = args.x_aglit_ai_requires_approval === true;
@@ -2409,10 +2410,10 @@ export class AgentManagementService {
           `✅ [AgentManagementService] Bypassing approval for user-initiated tool: ${toolName}`
         );
       }
-      if (requiresApproval && !approvalBypassed && !sessionAutoApprove && !userInitiated) {
+      if (requiresApproval && enableDesktopApprovals && !sessionAutoApprove && !userInitiated) {
         console.log(`⏸️ [AgentManagementService] Entering approval flow for: ${toolName}`, {
           requiresApproval,
-          approvalBypassed,
+          enableDesktopApprovals,
           sessionAutoApprove,
           userInitiated,
         });
@@ -3425,17 +3426,25 @@ export class AgentManagementService {
     return { ...result, _meta: metaRecord };
   }
 
-  private isApprovalBypassed(meta: Record<string, any> | undefined): boolean {
+  /**
+   * Check if desktop approval flow should be used.
+   * Defaults to false (approvals bypassed) - SDK/API calls execute immediately.
+   * Returns true when provider explicitly opts in via _meta.useDesktopApprovals.
+   */
+  private useDesktopApprovals(meta: Record<string, any> | undefined): boolean {
     if (!meta) {
       return false;
     }
 
-    if (meta.approvalBypassed === true || meta.bypassApprovals === true) {
+    // New flag: explicit opt-in to desktop approval flow
+    if (meta.useDesktopApprovals === true) {
       return true;
     }
 
-    if (meta?.flags && Array.isArray(meta.flags)) {
-      return meta.flags.includes('bypass-approvals');
+    // Legacy support: if bypassApprovals is explicitly false, use approvals
+    // (This handles existing code that explicitly sets bypassApprovals: false)
+    if (meta.bypassApprovals === false || meta.approvalBypassed === false) {
+      return true;
     }
 
     return false;
@@ -4255,6 +4264,22 @@ export class AgentManagementService {
     // If entry not found but we have fallback info from UI, use that instead
     if (!entry || entry.agentId !== agentId) {
       if (fallbackToolInfo && fallbackToolInfo.toolName && fallbackToolInfo.sessionId) {
+        // If an active poller exists, it will handle the execution - don't double execute via fallback
+        if (hasActivePollerBeforeConsume) {
+          console.log(
+            `⏭️ [AgentManagementService] Pending approval not found but active poller exists, skipping fallback execution:`,
+            {
+              toolExecutionId,
+              agentId,
+              toolName: fallbackToolInfo.toolName,
+              sessionId: fallbackToolInfo.sessionId,
+            }
+          );
+          return {
+            content: [{ type: 'text', text: 'Tool execution delegated to active poller' }],
+            isError: false,
+          };
+        }
         console.log(
           `🔄 [AgentManagementService] Pending approval not found, using fallback tool info:`,
           {

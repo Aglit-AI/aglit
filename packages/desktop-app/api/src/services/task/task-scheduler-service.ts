@@ -21,7 +21,9 @@ type WorkflowContext = {
   taskName: string;
   runId: string;
   triggeredAt: string;
-  trigger: TaskTrigger;
+  trigger: TaskTrigger[];
+  triggerSource: 'time' | 'webhook' | 'manual';
+  event?: WebhookEvent;
   results: Record<string, unknown>;
   nodes: Record<
     string,
@@ -39,6 +41,14 @@ type WorkflowContext = {
   logs: TaskRunLogEntry[];
 };
 
+type WebhookEvent = {
+  agentId: string;
+  eventType: string;
+  payload: unknown;
+  headers: Record<string, string>;
+  receivedAt: string;
+};
+
 type ConditionOutcome = 'true' | 'false' | 'default';
 
 interface NodeExecutionResult {
@@ -50,6 +60,13 @@ interface NodeExecutionResult {
 
 const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
+
+class TaskCancelledError extends Error {
+  constructor(taskId: string) {
+    super(`Task ${taskId} was cancelled.`);
+    this.name = 'TaskCancelledError';
+  }
+}
 
 function parseInteger(value: string): number | null {
   const parsed = Number.parseInt(value, 10);
@@ -273,6 +290,33 @@ function computeEarliestTriggerTime(trigger: TimeBasedTrigger): Date | null {
   }
 }
 
+function getTimeTrigger(triggers: TaskTrigger[] | null | undefined): TimeBasedTrigger | null {
+  if (!Array.isArray(triggers)) {
+    return null;
+  }
+  const match = triggers.find(trigger => trigger.type === 'time');
+  return (match as TimeBasedTrigger) ?? null;
+}
+
+function matchesWebhookTrigger(triggers: TaskTrigger[] | null | undefined, event: WebhookEvent): boolean {
+  if (!Array.isArray(triggers)) {
+    return false;
+  }
+  return triggers.some(trigger => {
+    if (trigger.type !== 'webhook') {
+      return false;
+    }
+    const webhookTrigger = trigger as { eventType?: string; agentId?: string };
+    if (!webhookTrigger.eventType || webhookTrigger.eventType !== event.eventType) {
+      return false;
+    }
+    if (webhookTrigger.agentId && webhookTrigger.agentId !== event.agentId) {
+      return false;
+    }
+    return true;
+  });
+}
+
 function computeNextRunForDaily(trigger: TimeBasedTrigger, from: Date): Date | null {
   const at = parseTimeOfDay(trigger.timeOfDay);
   if (!at) {
@@ -463,6 +507,7 @@ export class TaskSchedulerService {
   private timer: NodeJS.Timeout | null = null;
   private disposed = false;
   private readonly runningTasks = new Set<string>();
+  private readonly cancelRequested = new Set<string>();
 
   constructor(
     @inject(TaskService) private readonly taskService: TaskService,
@@ -499,6 +544,51 @@ export class TaskSchedulerService {
     console.log('🛑 [TaskScheduler] Stopped');
   }
 
+  public requestCancel(taskId: string): boolean {
+    if (!this.runningTasks.has(taskId)) {
+      return false;
+    }
+    this.cancelRequested.add(taskId);
+    return true;
+  }
+
+  private ensureNotCancelled(taskId: string): void {
+    if (this.cancelRequested.has(taskId)) {
+      throw new TaskCancelledError(taskId);
+    }
+  }
+
+  public async triggerWebhookEvent(event: WebhookEvent): Promise<{ matchedTaskIds: string[] }> {
+    let tasks: Task[] = [];
+    try {
+      tasks = await this.taskService.listTasks();
+    } catch (error) {
+      console.error('❌ [TaskScheduler] Failed to list tasks for webhook:', error);
+      return { matchedTaskIds: [] };
+    }
+
+    const matchingTasks = tasks.filter(
+      task =>
+        task.status === 'active' &&
+        matchesWebhookTrigger(task.trigger, event)
+    );
+
+    const matchedTaskIds: string[] = [];
+
+    for (const task of matchingTasks) {
+      if (this.runningTasks.has(task.id)) {
+        continue;
+      }
+      this.runningTasks.add(task.id);
+      matchedTaskIds.push(task.id);
+      void this.executeTask(task, { triggerSource: 'webhook', triggerEvent: event }).finally(() => {
+        this.runningTasks.delete(task.id);
+      });
+    }
+
+    return { matchedTaskIds };
+  }
+
   private async tick(): Promise<void> {
     if (this.disposed) {
       return;
@@ -519,7 +609,7 @@ export class TaskSchedulerService {
         continue;
       }
 
-      if (!task.trigger) {
+      if (!task.trigger || task.trigger.length === 0) {
         continue;
       }
 
@@ -537,14 +627,22 @@ export class TaskSchedulerService {
       }
 
       this.runningTasks.add(task.id);
-      void this.executeTask(task).finally(() => {
+      void this.executeTask(task, { triggerSource: 'time' }).finally(() => {
         this.runningTasks.delete(task.id);
       });
     }
   }
 
   private async ensureNextRun(task: Task, now: Date): Promise<Date | null> {
-    if (task.trigger.frequency === 'once' && task.lastRunAt) {
+    const timeTrigger = getTimeTrigger(task.trigger);
+    if (!timeTrigger) {
+      if (task.nextRunAt) {
+        await this.taskService.updateTask(task.id, { nextRunAt: null });
+      }
+      return null;
+    }
+
+    if (timeTrigger.frequency === 'once' && task.lastRunAt) {
       if (task.nextRunAt) {
         await this.taskService.updateTask(task.id, { nextRunAt: null });
       }
@@ -556,24 +654,40 @@ export class TaskSchedulerService {
       return existing;
     }
 
-    const next = computeNextRunAt(task.trigger, now);
+    const next = computeNextRunAt(timeTrigger, now);
     await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
     return next;
   }
 
-  private async executeTask(task: Task): Promise<void> {
+  private async executeTask(
+    task: Task,
+    options?: { triggerSource?: WorkflowContext['triggerSource']; triggerEvent?: WebhookEvent }
+  ): Promise<void> {
     const startedAt = new Date();
     const runId = randomUUID();
+    const triggerSource = options?.triggerSource ?? 'time';
     const workflowContext: WorkflowContext = {
       taskId: task.id,
       taskName: task.name,
       runId,
       triggeredAt: startedAt.toISOString(),
       trigger: task.trigger,
+      triggerSource,
+      event: options?.triggerEvent,
       results: {},
       nodes: {},
       logs: [],
     };
+
+    if (options?.triggerEvent) {
+      workflowContext.results.webhook = {
+        eventType: options.triggerEvent.eventType,
+        agentId: options.triggerEvent.agentId,
+        payload: options.triggerEvent.payload,
+        headers: options.triggerEvent.headers,
+        receivedAt: options.triggerEvent.receivedAt,
+      };
+    }
 
     const edges = task.sequence.edges ?? [];
     const nodes = task.sequence.nodes ?? [];
@@ -586,20 +700,31 @@ export class TaskSchedulerService {
     let runStatus: TaskRunDetail['status'] = 'succeeded';
     let failureReason: string | null = null;
 
-    for (const entry of entryNodes) {
-      const result = await this.executeFromNode(
-        task,
-        entry,
-        workflowContext,
-        nodeMap,
-        edgesByFrom,
-        new Set()
-      );
+    try {
+      for (const entry of entryNodes) {
+        const result = await this.executeFromNode(
+          task,
+          entry,
+          workflowContext,
+          nodeMap,
+          edgesByFrom,
+          new Set()
+        );
 
-      if (result.status === 'failed') {
+        if (result.status === 'failed') {
+          runStatus = 'failed';
+          failureReason = result.error?.message ?? `Node ${result.nodeId ?? entry} failed`;
+          break;
+        }
+      }
+    } catch (error) {
+      if (error instanceof TaskCancelledError) {
+        runStatus = 'cancelled';
+        failureReason = 'Cancelled by user';
+        this.appendLog(workflowContext, 'warn', failureReason);
+      } else {
         runStatus = 'failed';
-        failureReason = result.error?.message ?? `Node ${result.nodeId ?? entry} failed`;
-        break;
+        failureReason = error instanceof Error ? error.message : 'Task execution failed';
       }
     }
 
@@ -608,11 +733,15 @@ export class TaskSchedulerService {
     const summary =
       runStatus === 'succeeded'
         ? `Executed ${executedCount} workflow node${executedCount === 1 ? '' : 's'} successfully.`
-        : `Workflow stopped after ${executedCount} node${executedCount === 1 ? '' : 's'} due to error: ${failureReason}`;
+        : runStatus === 'cancelled'
+          ? `Workflow cancelled after ${executedCount} node${executedCount === 1 ? '' : 's'}.`
+          : `Workflow stopped after ${executedCount} node${executedCount === 1 ? '' : 's'} due to error: ${failureReason}`;
 
     const triggerSnapshot = {
-      ...task.trigger,
+      triggerSource,
+      triggers: task.trigger,
       scheduledNextRun: task.nextRunAt ?? null,
+      event: options?.triggerEvent ?? null,
     };
 
     const actionSnapshot = {
@@ -636,12 +765,15 @@ export class TaskSchedulerService {
     }
 
     const nextRef = runStatus === 'succeeded' ? finishedAt : new Date();
-    const next = computeNextRunAt(task.trigger, nextRef);
+    const timeTrigger = getTimeTrigger(task.trigger);
+    const next = timeTrigger ? computeNextRunAt(timeTrigger, nextRef) : null;
     try {
       await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
     } catch (error) {
       console.error('⚠️ [TaskScheduler] Failed to update nextRunAt:', error);
     }
+
+    this.cancelRequested.delete(task.id);
   }
 
   private async executeNode(
@@ -649,6 +781,7 @@ export class TaskSchedulerService {
     node: TaskActionNode,
     context: WorkflowContext
   ): Promise<NodeExecutionResult> {
+    this.ensureNotCancelled(task.id);
     const startedAt = new Date().toISOString();
     context.nodes[node.id] = {
       id: node.id,
@@ -925,6 +1058,7 @@ export class TaskSchedulerService {
     edgesByFrom: Map<string, TaskSequenceEdge[]>,
     activeStack: Set<string>
   ): Promise<{ status: 'succeeded' | 'failed'; nodeId?: string; error?: Error }> {
+    this.ensureNotCancelled(task.id);
     const node = nodeMap.get(nodeId);
     if (!node) {
       return { status: 'succeeded' };
@@ -977,6 +1111,7 @@ export class TaskSchedulerService {
       }
 
       for (let index = 0; index < maxItems; index += 1) {
+        this.ensureNotCancelled(task.id);
         const item = iterable[index];
         context.results[itemKey] = item;
         context.nodes[node.id] = {

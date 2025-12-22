@@ -23,8 +23,8 @@ import org.openapitools.client.model.CreateChatRequest
 
 object ChatExample extends App {
   val cfg = new Configuration(
-    basePath = "http://127.0.0.1:49117",
-    server = new ServerConfiguration("http://127.0.0.1:49117")
+    basePath = "http://127.0.0.1:49217",
+    server = new ServerConfiguration("http://127.0.0.1:49217")
   )
   val api = new ChatsApi(ApiInvoker(cfg))
 

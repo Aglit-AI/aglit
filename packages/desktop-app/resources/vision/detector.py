@@ -290,36 +290,21 @@ def fallback_elements(width: float, height: float) -> List[Dict[str, Any]]:
     if width <= 0 or height <= 0:
         return []
 
+    # Compact keys: k=kind, b=bbox[x,y,w,h], l=label
     elements: List[Dict[str, Any]] = [
         {
-            "id": "screen",
-            "type": "screen",
-            "bbox": {"x": 0.0, "y": 0.0, "width": float(width), "height": float(height)},
-            "normalizedBBox": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0},
-            "confidence": 0.6,
-            "text": None,
-            "iconLabel": None,
-            "source": "placeholder",
+            "k": "screen",  # kind
+            "b": [0, 0, int(width), int(height)],  # bbox
         }
     ]
 
     if height >= 48:
-        menu_bar_height = float(min(80, math.floor(height * 0.07)))
+        menu_bar_height = min(80, int(height * 0.07))
         elements.append(
             {
-                "id": "menu-bar",
-                "type": "menu_bar",
-                "bbox": {"x": 0.0, "y": 0.0, "width": float(width), "height": menu_bar_height},
-                "normalizedBBox": {
-                    "x": 0.0,
-                    "y": 0.0,
-                    "width": 1.0,
-                    "height": menu_bar_height / max(height, 1.0),
-                },
-                "confidence": 0.35,
-                "text": None,
-                "iconLabel": "menu",
-                "source": "placeholder",
+                "k": "menu_bar",  # kind
+                "b": [0, 0, int(width), menu_bar_height],  # bbox
+                "l": "menu",  # label
             }
         )
 
@@ -338,73 +323,43 @@ def build_payload(
 
     elements: List[Dict[str, Any]] = []
 
+    # Compact key names: b=bbox[x,y,w,h], t=text, k=kind, l=label
     for det in detector_entries:
-        elements.append(
-            {
-                "id": det.id,
-                "type": classify_label(det.label),
-                "bbox": {
-                    "x": float(det.bbox[0]),
-                    "y": float(det.bbox[1]),
-                    "width": float(det.bbox[2] - det.bbox[0]),
-                    "height": float(det.bbox[3] - det.bbox[1]),
-                },
-                "normalizedBBox": normalize_bbox(det.bbox, width, height),
-                "confidence": float(det.confidence),
-                "text": None,
-                "iconLabel": det.label,
-                "source": "detector",
-            }
-        )
+        element: Dict[str, Any] = {
+            "k": classify_label(det.label),  # kind
+            "b": [  # bbox [x, y, width, height]
+                int(round(det.bbox[0])),
+                int(round(det.bbox[1])),
+                int(round(det.bbox[2] - det.bbox[0])),
+                int(round(det.bbox[3] - det.bbox[1])),
+            ],
+        }
+        if det.label:
+            element["l"] = det.label  # label
+        elements.append(element)
 
     for ocr_entry in ocr_entries:
         bbox = ocr_entry["bbox"]
+        # Text elements: b + t only (kind is implicit when t exists)
         elements.append(
             {
-                "id": ocr_entry["id"],
-                "type": "text",
-                "bbox": {
-                    "x": float(bbox[0]),
-                    "y": float(bbox[1]),
-                    "width": float(bbox[2] - bbox[0]),
-                    "height": float(bbox[3] - bbox[1]),
-                },
-                "normalizedBBox": normalize_bbox(bbox, width, height),
-                "confidence": float(ocr_entry["confidence"]),
-                "text": ocr_entry["text"],
-                "iconLabel": None,
-                "source": "ocr",
+                "b": [  # bbox [x, y, width, height]
+                    int(round(bbox[0])),
+                    int(round(bbox[1])),
+                    int(round(bbox[2] - bbox[0])),
+                    int(round(bbox[3] - bbox[1])),
+                ],
+                "t": ocr_entry["text"],  # text
             }
         )
 
     if fallback or not elements:
         elements = fallback_elements(width, height)
 
-    ocr_text = " ".join(entry.get("text", "") for entry in ocr_entries).strip()
-    ocr_summary = {
-        "text": ocr_text or None,
-        "engine": "EasyOCR" if ocr_entries else None,
-        "notes": [] if ocr_entries else ["OCR unavailable or produced no text."],
-    }
-
-    analysis_notes: List[str] = []
-    if not detector_entries:
-        analysis_notes.append('YOLO detections unavailable; provide a trained model via AGLIT_VISION_MODEL or --model.')
-    if not ocr_entries:
-        analysis_notes.append('OCR backend returned no text.')
-
+    # Minimal payload: s=size, e=elements
     payload = {
-        "version": 1,
-        "generatedAt": datetime.now(timezone.utc).isoformat(),
-        "imagePath": str(image_path),
-        "imageSize": {"width": int(width), "height": int(height)},
-        "elements": elements,
-        "ocrSummary": ocr_summary,
-        "analysisSummary": {
-            "status": "complete" if not fallback else "pending",
-            "notes": analysis_notes,
-        },
-        "metadata": convert_to_python_types(metadata) if metadata else {},
+        "s": [int(width), int(height)],  # image size [width, height]
+        "e": elements,  # elements
     }
 
     return payload
@@ -463,7 +418,7 @@ def main() -> None:
         )
 
         index_path = output_dir / "index.json"
-        index_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        index_path.write_text(json.dumps(payload), encoding="utf-8")
         return {
             "indexPath": str(index_path),
             "status": "ok",

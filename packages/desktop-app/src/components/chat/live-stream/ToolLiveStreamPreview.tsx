@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { LiveStream } from '@aglit-ai/types';
 import { Loader2, Terminal } from 'lucide-react';
 
+import { SecureImage } from '../../shared/SecureMedia';
 import { TerminalStreamView } from './TerminalStreamView';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
@@ -232,7 +233,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       <div className="relative bg-slate-950">
         {displayFrameSrc ? (
           <div className="relative w-full overflow-hidden bg-black">
-            <img
+            <SecureImage
               src={displayFrameSrc}
               alt="Live stream preview"
               className="h-auto w-full select-none object-contain"

@@ -432,6 +432,13 @@ final class ScreenCaptureHelper {
         return content
     }
 
+    /// Invalidate the content cache to force fresh enumeration on next capture.
+    /// Called when a window is not found in the cached content (newly created window).
+    private func invalidateContentCache() {
+        cachedContent = nil
+        contentCacheTime = nil
+    }
+
     /// Pre-warm the content cache at startup and start background refresh
     func warmup() async {
         do {
@@ -541,16 +548,32 @@ final class ScreenCaptureHelper {
             guard let sessionKey = command.sessionKey, !sessionKey.isEmpty else {
                 throw HelperError.invalidCommand("sessionKey is required when keepAlive is enabled")
             }
-            let session = try await getOrCreateStreamSession(key: sessionKey, command: command)
 
-            // Window status is already set during session creation and updated when
-            // the underlying stream detects visibility changes. Skip the expensive
-            // checkWindowStatus call on every frame to improve capture performance.
-
-            let timeout = command.timeoutMs ?? 5000
-            return try await session.nextFrame(timeoutMs: timeout)
+            // Try with cached content first, retry with fresh content on missingWindow
+            do {
+                let session = try await getOrCreateStreamSession(key: sessionKey, command: command)
+                let timeout = command.timeoutMs ?? 5000
+                return try await session.nextFrame(timeoutMs: timeout)
+            } catch HelperError.missingWindow(_) {
+                // Window not in cache - remove stale session, invalidate cache, retry with fresh content
+                if let staleSession = removeStreamSession(for: sessionKey) {
+                    await staleSession.stop()
+                }
+                invalidateContentCache()
+                let session = try await getOrCreateStreamSession(key: sessionKey, command: command)
+                let timeout = command.timeoutMs ?? 5000
+                return try await session.nextFrame(timeoutMs: timeout)
+            }
         }
-        return try await singleFrameCapture(command: command)
+
+        // Single frame capture with retry on missing window
+        do {
+            return try await singleFrameCapture(command: command)
+        } catch HelperError.missingWindow(_) {
+            // Window not in cache - invalidate and retry once with fresh content
+            invalidateContentCache()
+            return try await singleFrameCapture(command: command)
+        }
     }
 
     /// Check the current visibility status of a window
