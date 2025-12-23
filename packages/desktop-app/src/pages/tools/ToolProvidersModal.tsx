@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { GradientButton } from '../../components/GradientButton';
-import { typedApi } from '../../api/typed-api';
+import { executeTool } from '../../hooks/useToolsAPI';
 import type {
   ApiToolProvider,
   ApiToolProviderStatusSummary,
@@ -54,12 +54,16 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     try {
       setLoading(true);
       console.log('🔍 [ToolProvidersModal] Loading MCP providers...');
-      const response = await typedApi.get('/tool-providers');
+      const response = await executeTool({
+        toolName: 'p1_system_mcp',
+        args: { action: 'list' },
+        reason: 'UI: Load MCP providers',
+      });
 
       console.log('📋 [ToolProvidersModal] Provider response:', {
         success: response.success,
-        providerCount: response.providers?.length || 0,
-        providers: response.providers?.map(p => ({
+        providerCount: response.data?.providers?.length || 0,
+        providers: response.data?.providers?.map(p => ({
           id: p.id,
           name: p.name,
           status: p.status,
@@ -68,7 +72,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       });
 
       if (response.success) {
-        setProviders(response.providers ?? []);
+        setProviders(response.data?.providers ?? []);
       } else {
         console.error('❌ [ToolProvidersModal] Failed to load providers:', response.error);
       }
@@ -81,15 +85,19 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
   const loadStatus = async () => {
     try {
-      const response = await typedApi.get('/tool-providers/status/summary');
+      const response = await executeTool({
+        toolName: 'p1_system_mcp',
+        args: { action: 'status_summary' },
+        reason: 'UI: Load MCP provider status summary',
+      });
 
       console.log('📊 [ToolProvidersModal] Status response:', {
         success: response.success,
-        summary: response.summary,
+        summary: response.data?.summary,
       });
 
       if (response.success) {
-        setStatus(response.summary ?? null);
+        setStatus((response.data?.summary as ApiToolProviderStatusSummary) ?? null);
       } else {
         console.error('❌ [ToolProvidersModal] Failed to load status:', response.error);
       }
@@ -198,7 +206,11 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
         payload.url = trimmedUrl;
       }
 
-      const response = await typedApi.post('/tool-providers', payload);
+      const response = await executeTool({
+        toolName: 'p1_system_mcp',
+        args: { action: 'create', ...payload },
+        reason: 'UI: Add MCP provider',
+      });
 
       if (response.success) {
         setNewProvider(createEmptyProviderState());
@@ -235,8 +247,10 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
     try {
       setLoading(true);
-      await typedApi.delete('/tool-providers/{providerId}', {
-        params: { providerId },
+      await executeTool({
+        toolName: 'p1_system_mcp',
+        args: { action: 'delete', providerId },
+        reason: 'UI: Remove MCP provider',
       });
 
       await loadProviders();
@@ -250,15 +264,15 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
   const handleInitiateOAuth = async (providerId: string) => {
     try {
-      const response = await typedApi.post(
-        '/tool-providers/{providerId}/oauth',
-        {},
-        { params: { providerId } }
-      );
+      const response = await executeTool({
+        toolName: 'p1_system_mcp',
+        args: { action: 'oauth', providerId },
+        reason: 'UI: Start MCP provider OAuth',
+      });
 
-      if (response.success && response.authUrl) {
+      if (response.success && response.data?.authUrl) {
         // Open OAuth URL in browser
-        window.open(response.authUrl, '_blank');
+        window.open(response.data.authUrl, '_blank');
       }
     } catch (error) {
       console.error('Failed to initiate OAuth:', error);
@@ -268,8 +282,10 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
   const handleTestConnection = async (providerId: string) => {
     try {
       setLoading(true);
-      await typedApi.get('/tool-providers/{providerId}/status', {
-        params: { providerId },
+      await executeTool({
+        toolName: 'p1_system_mcp',
+        args: { action: 'status', providerId },
+        reason: 'UI: Test MCP provider status',
       });
 
       await loadProviders();
@@ -284,11 +300,11 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
   const handleReconnect = async (providerId: string) => {
     try {
       setLoading(true);
-      await typedApi.post(
-        '/tool-providers/{providerId}/reconnect',
-        {},
-        { params: { providerId } }
-      );
+      await executeTool({
+        toolName: 'p1_system_mcp',
+        args: { action: 'reconnect', providerId },
+        reason: 'UI: Reconnect MCP provider',
+      });
 
       await loadProviders();
       await loadStatus();

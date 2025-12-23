@@ -82,6 +82,30 @@ export class DesktopClickTool extends BaseDesktopTool {
     if (isDesktopTarget && args.coordinateSystem === 'window') {
       throw new Error('Desktop clicks must use screen coordinates');
     }
+
+    // Validate drag parameters - both must be provided together
+    const hasDragToX = args.dragToX !== undefined;
+    const hasDragToY = args.dragToY !== undefined;
+    if (hasDragToX !== hasDragToY) {
+      throw new Error('dragToX and dragToY must both be provided together');
+    }
+    if (hasDragToX && hasDragToY) {
+      if (typeof args.dragToX !== 'number' || typeof args.dragToY !== 'number') {
+        throw new Error('dragToX and dragToY must be numbers');
+      }
+      if (args.dragToX < 0 || args.dragToY < 0) {
+        throw new Error('dragToX and dragToY must be non-negative');
+      }
+      // Cannot combine drag with special click types
+      if (args.clickType && args.clickType !== 'left') {
+        throw new Error('Drag operations only support left click (default). Remove clickType or set to "left"');
+      }
+    }
+
+    // Validate release parameter (only relevant when drag coordinates provided)
+    if (args.release !== undefined && typeof args.release !== 'boolean') {
+      throw new Error('release must be a boolean');
+    }
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -313,6 +337,96 @@ export class DesktopClickTool extends BaseDesktopTool {
       let focusAttempted = false;
       let focusSucceeded = false;
 
+      // Check if this is a drag operation
+      const isDragOperation =
+        args.dragToX !== undefined &&
+        args.dragToY !== undefined;
+      let dragEndScreenX: number | undefined;
+      let dragEndScreenY: number | undefined;
+      let dragEndWindowCoordinates: { x: number; y: number } | undefined;
+
+      // Calculate drag end coordinates if this is a drag operation
+      if (isDragOperation) {
+        // Apply same coordinate transformations to drag end point
+        let dragWindowCoords = treatInputAsScreen
+          ? { x: args.dragToX - windowBounds.x, y: args.dragToY - windowBounds.y }
+          : { x: args.dragToX, y: args.dragToY };
+
+        // Apply scaling if we have screenshot metadata
+        if (shouldScaleToWindow && latestScreenshotMetadata) {
+          const metadataApp = latestScreenshotMetadata.appBundleId
+            ? String(latestScreenshotMetadata.appBundleId).toLowerCase()
+            : null;
+          if (!metadataApp || metadataApp === normalizedBundleId) {
+            let dimensions: { width: number; height: number } | null = null;
+            if (
+              typeof latestScreenshotMetadata.imageWidth === 'number' &&
+              typeof latestScreenshotMetadata.imageHeight === 'number'
+            ) {
+              dimensions = {
+                width: latestScreenshotMetadata.imageWidth,
+                height: latestScreenshotMetadata.imageHeight,
+              };
+            } else if (latestScreenshotMetadata.screenshotPath) {
+              dimensions = await this.getImageDimensions(latestScreenshotMetadata.screenshotPath);
+            }
+            if (
+              dimensions &&
+              dimensions.width > 0 &&
+              dimensions.height > 0 &&
+              windowBounds.width > 0 &&
+              windowBounds.height > 0
+            ) {
+              const scaleX = windowBounds.width / dimensions.width;
+              const scaleY = windowBounds.height / dimensions.height;
+              dragWindowCoords = {
+                x: Math.round(dragWindowCoords.x * scaleX),
+                y: Math.round(dragWindowCoords.y * scaleY),
+              };
+            }
+          }
+        }
+
+        // Validate drag end coordinates are within window bounds
+        const dragWithinBounds =
+          dragWindowCoords.x >= 0 &&
+          dragWindowCoords.y >= 0 &&
+          dragWindowCoords.x < windowBounds.width &&
+          dragWindowCoords.y < windowBounds.height;
+
+        if (!dragWithinBounds) {
+          return this.formatErrorResult(
+            `Drag end coordinates must fall within the captured window bounds (width ${windowBounds.width}, height ${windowBounds.height}).`,
+            {
+              appId,
+              appName,
+              windowId,
+              dragToX: args.dragToX,
+              dragToY: args.dragToY,
+              bounds: windowBounds,
+            }
+          );
+        }
+
+        const computedDragEndX = windowBounds.x + dragWindowCoords.x;
+        const computedDragEndY = windowBounds.y + dragWindowCoords.y;
+        dragEndScreenX = computedDragEndX;
+        dragEndScreenY = computedDragEndY;
+        dragEndWindowCoordinates = dragWindowCoords;
+
+        // Validate drag end coordinates are within screen bounds
+        const dragValidation = await this.desktopService.validateCoordinates(
+          computedDragEndX,
+          computedDragEndY
+        );
+        if (!dragValidation.valid) {
+          return this.formatErrorResult(
+            dragValidation.reason || 'Drag end coordinates are outside screen bounds',
+            { dragToX: dragEndScreenX, dragToY: dragEndScreenY, validation: dragValidation }
+          );
+        }
+      }
+
       const clickAction = async () => {
         if (!isDesktopTarget) {
           focusAttempted = true;
@@ -344,6 +458,17 @@ export class DesktopClickTool extends BaseDesktopTool {
           return;
         }
 
+        // Perform drag operation if drag coordinates are provided
+        if (isDragOperation && dragEndScreenX !== undefined && dragEndScreenY !== undefined) {
+          console.log(
+            `🖱️  [DesktopClick] Performing drag from (${screenX}, ${screenY}) to (${dragEndScreenX}, ${dragEndScreenY})`
+          );
+          await this.desktopService.drag(screenX, screenY, dragEndScreenX, dragEndScreenY);
+          method = this.desktopService.getAutomationMethod();
+          console.log(`✅ [DesktopClick] Drag performed using ${method}`);
+          return;
+        }
+
         await this.desktopService.click(screenX, screenY, clickType);
         method = this.desktopService.getAutomationMethod();
         console.log(`✅ [DesktopClick] Click performed using ${method}`);
@@ -366,8 +491,18 @@ export class DesktopClickTool extends BaseDesktopTool {
       windowBounds = targetWindow?.bounds ?? windowBounds;
       coordinateSummary = buildCoordinateSummary();
 
+      // Build drag coordinate summary if this was a drag operation
+      const release = args.release !== false; // defaults to true
+      const buildDragSummary = () => {
+        if (!isDragOperation || !dragEndWindowCoordinates || !dragEndScreenX || !dragEndScreenY) {
+          return '';
+        }
+        return `**Drag To:** window (${dragEndWindowCoordinates.x}, ${dragEndWindowCoordinates.y}) → screen (${dragEndScreenX}, ${dragEndScreenY})\n**Released:** ${release ? 'Yes' : 'No'}\n`;
+      };
+
+      const actionLabel = isDragOperation ? 'Drag' : 'Click';
       const result = this.formatSuccessResult(
-        `Click performed in ${appName}${
+        `${actionLabel} performed in ${appName}${
           originalWindowId
             ? ` (window ${originalWindowId})`
             : windowId
@@ -377,7 +512,7 @@ export class DesktopClickTool extends BaseDesktopTool {
           `**App:** ${appName}\n` +
           `**Bundle ID:** ${appId}\n` +
           (windowId ? `**Window ID:** ${windowId}\n` : '') +
-          `**Type:** ${clickType}\n` +
+          `**Type:** ${isDragOperation ? 'drag' : clickType}\n` +
           `**Method:** ${method}\n` +
           `**Focus:** ${
             !focusAttempted
@@ -388,6 +523,7 @@ export class DesktopClickTool extends BaseDesktopTool {
           }\n` +
           `**Coordinate System:** ${coordinateSystem}\n` +
           `**Coordinates:** ${coordinateSummary}\n` +
+          buildDragSummary() +
           (windowBounds
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
             : ''),
@@ -396,7 +532,7 @@ export class DesktopClickTool extends BaseDesktopTool {
           appName,
           x: screenX,
           y: screenY,
-          clickType,
+          clickType: isDragOperation ? 'drag' : clickType,
           method,
           focusAttempted,
           focusSucceeded,
@@ -407,6 +543,13 @@ export class DesktopClickTool extends BaseDesktopTool {
           windowId: originalWindowId ?? windowId,
           windowTitle: targetWindow?.title,
           windowBounds,
+          ...(isDragOperation && {
+            dragTo: {
+              screenCoordinates: { x: dragEndScreenX, y: dragEndScreenY },
+              windowCoordinates: dragEndWindowCoordinates,
+            },
+            released: release,
+          }),
           timestamp: new Date().toISOString(),
         },
         {
@@ -423,8 +566,10 @@ export class DesktopClickTool extends BaseDesktopTool {
         appName,
       });
 
-      // Build toolReason for app click
-      const toolReason = `Click at (${screenX}, ${screenY}) in ${appName || appId}`;
+      // Build toolReason for app click or drag
+      const toolReason = isDragOperation
+        ? `Drag from (${screenX}, ${screenY}) to (${dragEndScreenX}, ${dragEndScreenY}) in ${appName || appId}`
+        : `Click at (${screenX}, ${screenY}) in ${appName || appId}`;
 
       const finalResult = (
         annotation

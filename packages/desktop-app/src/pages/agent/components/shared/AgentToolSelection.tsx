@@ -53,7 +53,7 @@ export function AgentToolSelection({
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [showOnlySelected, setShowOnlySelected] = useState(true); // Default to true to show selected tools
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 6;
+  const itemsPerPage = 4;
 
   // Configure dialog state
   const [showConfigureDialog, setShowConfigureDialog] = useState(false);
@@ -264,7 +264,7 @@ export function AgentToolSelection({
               )}
             </div>
             <div className="flex-1 overflow-auto">
-              <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 {paginatedTools.map(tool => (
                   <ToolCard
                     key={tool.id}

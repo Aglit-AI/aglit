@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, useCallback } from 'react';
 import { Dialog } from '../Dialog';
-import api from '../../api/api-client';
+import { typedApi } from '../../api/typed-api';
 import { Loader2, Monitor, AppWindow, RefreshCw, Camera, ChevronDown } from 'lucide-react';
 
 interface WindowInfo {
@@ -58,17 +58,14 @@ export const AppPickerDialog = memo(function AppPickerDialog({
     setLoading(true);
     setError(null);
     try {
-      const response = await api.call<{ applications: ApplicationInfo[] }>({
-        method: 'GET',
-        path: '/desktop-sessions/running-applications',
-      });
-      setApplications(response.applications || []);
+      const response = await typedApi.get('/desktop-sessions/running-applications');
+      setApplications((response.applications as ApplicationInfo[]) || []);
       // Auto-expand frontmost app
-      const frontmost = response.applications.find(app => app.frontmost);
+      const frontmost = (response.applications as ApplicationInfo[])?.find(app => app.frontmost);
       if (frontmost) {
         setExpandedApp(frontmost.appId);
-      } else if (response.applications.length > 0) {
-        setExpandedApp(response.applications[0].appId);
+      } else if ((response.applications as ApplicationInfo[])?.length > 0) {
+        setExpandedApp((response.applications as ApplicationInfo[])[0].appId);
       }
     } catch (err) {
       console.error('Failed to fetch applications:', err);
@@ -88,17 +85,13 @@ export const AppPickerDialog = memo(function AppPickerDialog({
     const captureKey = `${app.appId}:${window.id}`;
     setCapturing(captureKey);
     try {
-      const response = await api.call<{ success: boolean; screenshot: CapturedScreenshot }>({
-        method: 'POST',
-        path: '/desktop-sessions/capture-window',
-        body: {
-          appId: app.appId,
-          windowId: window.id,
-        },
+      const response = await typedApi.post('/desktop-sessions/capture-window', {
+        appId: app.appId,
+        windowId: window.id,
       });
 
-      if (response.success && response.screenshot) {
-        onScreenshotCaptured(response.screenshot);
+      if (response.success && (response as { success?: boolean; screenshot?: CapturedScreenshot }).screenshot) {
+        onScreenshotCaptured((response as { success?: boolean; screenshot?: CapturedScreenshot }).screenshot!);
         onClose();
       } else {
         setError('Failed to capture screenshot');

@@ -8,7 +8,7 @@ import {
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
-import { typedApi } from '../api/typed-api';
+import { executeTool } from '../hooks/useToolsAPI';
 import { ensureAgentName } from '../utils/agentName';
 import type { ApiAgent, ApiKey } from '../types/api';
 
@@ -194,8 +194,17 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   }
 
   try {
-    const data = await typedApi.get('/agents');
-    const agents: Agent[] = (data.agents ?? []).map(agent => mapAgentConfigToAgent(agent));
+    const result = await executeTool({
+      toolName: 'p1_system_agent',
+      args: { action: 'list' },
+      reason: 'UI: Load agents',
+    });
+    if (!result.success || !result.data?.agents) {
+      throw new Error(result.error || 'Failed to load agents');
+    }
+    const agents: Agent[] = (result.data.agents ?? []).map(agent =>
+      mapAgentConfigToAgent(agent)
+    );
     // Deduplicate by id to avoid duplicates after migrations
     const seen = new Set<string>();
     const unique = agents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
@@ -354,7 +363,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   },
   deleteAgent: async (id: string) => {
     // Persist deletion to backend (IPC or REST depending on environment)
-    await typedApi.delete('/agents/{agentId}', { params: { agentId: id } });
+    const result = await executeTool({
+      toolName: 'p1_system_agent',
+      args: { action: 'delete', agentId: id },
+      reason: 'UI: Delete agent',
+    });
+    if (!result.success) {
+      throw new Error(result.error || 'Failed to delete agent');
+    }
 
     // If backend deletion succeeded, update local state
     set(state => ({

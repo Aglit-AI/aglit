@@ -25,10 +25,9 @@ npm install @aglit-ai/provider-spi-typescript
 ### Example (SSE server)
 
 ```ts
-import { ProviderSpiBase } from '@aglit-ai/provider-spi-typescript';
-import type { CreateChatRequest, ChatStreamEvent } from '@aglit-ai/provider-spi-typescript';
+import type { ProviderSpi, CreateChatRequest, ChatStreamEvent } from '@aglit-ai/provider-spi-typescript';
 
-class MyProvider extends ProviderSpiBase {
+class MyProvider implements ProviderSpi {
   async *createChat(request: CreateChatRequest): AsyncIterable<ChatStreamEvent> {
     yield { type: 'thought', text: `Processing prompt: ${request.prompt}` };
   }
@@ -40,4 +39,16 @@ class MyProvider extends ProviderSpiBase {
 ```text
 {"type":"thought","text":"Starting reasoning..."}
 {"type":"thought","text":"Calling MCP tools as needed..."}
+```
+
+### Local example server
+
+There is a runnable example server in:
+
+- `packages/sdk/provider-spi/typescript/examples/server.mjs`
+
+Run:
+
+```bash
+OPENAI_API_KEY=your_key node packages/sdk/provider-spi/typescript/examples/server.mjs
 ```

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 
 import { systemTools } from '../../generated/tool-client';
-import api from '../../api/api-client';
+import { typedApi } from '../../api/typed-api';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
 import { Dialog } from '../Dialog';
@@ -285,11 +285,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
               break;
             }
             case 'desktop':
-              // Desktop sessions use direct API - tool not yet implemented
-              response = await api.call<{ sessions: any[] }>({
-                method: 'GET',
-                path: '/desktop-sessions',
-              });
+              response = await typedApi.get('/desktop-sessions');
               break;
           }
         } catch (error) {

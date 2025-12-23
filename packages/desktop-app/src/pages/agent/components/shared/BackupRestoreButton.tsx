@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 
 import { History, Upload } from 'lucide-react';
 
-import api from '../../../../api/api-client';
+import { rawApiCall } from '../../../../api/typed-api';
 
 interface BackupRestoreButtonProps {
   provider: 'claude-desktop' | 'claude-cli' | 'codex-cli';
@@ -48,11 +48,9 @@ export function BackupRestoreButton({ provider }: BackupRestoreButtonProps) {
         const fileContent = await file.text();
         const backupConfig = JSON.parse(fileContent);
 
-        // Call restore API with the backup content
-        const response = await api.call<{ success: boolean; message: string; error?: string }>({
+        const response = await rawApiCall<{ success: boolean; message: string; error?: string }>({
           method: 'POST',
-          path: '/system/backups/:provider/restore-from-content',
-          params: { provider },
+          path: `/system/backups/${provider}/restore-from-content`,
           body: { backupConfig, filename: file.name },
         });
 

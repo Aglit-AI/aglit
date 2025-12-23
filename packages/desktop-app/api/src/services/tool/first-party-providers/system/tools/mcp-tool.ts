@@ -4,7 +4,7 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
  * Unified tool for MCP (Model Context Protocol) server management
- * Actions: search, integrate
+ * Actions: search, integrate, list, get, create, delete, status, status_summary, oauth, reconnect
  */
 export class McpTool extends BaseAgentBuilderTool {
   get id(): string {
@@ -44,6 +44,22 @@ export class McpTool extends BaseAgentBuilderTool {
         return this.searchServers(args);
       case 'integrate':
         return this.integrateWithMcp(args, context);
+      case 'list':
+        return this.listProviders();
+      case 'get':
+        return this.getProvider(args);
+      case 'create':
+        return this.createProvider(args);
+      case 'delete':
+        return this.removeProvider(args);
+      case 'status':
+        return this.getProviderStatus(args);
+      case 'status_summary':
+        return this.getProviderSummary();
+      case 'oauth':
+        return this.initiateProviderOAuth(args);
+      case 'reconnect':
+        return this.reconnectProvider(args);
       default:
         return this.createErrorResult(`Unknown action: ${(args as any).action}`);
     }
@@ -326,6 +342,251 @@ export class McpTool extends BaseAgentBuilderTool {
       return this.createErrorResult(
         `Unable to integrate with MCP server.\n\nError: ${errorMessage}`
       );
+    }
+  }
+
+  private async listProviders(): Promise<CallToolResult> {
+    if (!this.toolsProviderService) {
+      return this.createErrorResult('Tools provider service is not available.');
+    }
+
+    try {
+      const providers = await this.toolsProviderService.listProviders();
+      return this.createSuccessResult(
+        {
+          providers,
+          total: providers.length,
+        },
+        'system',
+        `Found ${providers.length} MCP provider${providers.length === 1 ? '' : 's'}.`
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to list MCP providers: ${errorMessage}`);
+    }
+  }
+
+  private async getProvider(args: P1SystemMcpInput): Promise<CallToolResult> {
+    if (!this.toolsProviderService) {
+      return this.createErrorResult('Tools provider service is not available.');
+    }
+
+    if (!args.providerId) {
+      return this.createErrorResult('providerId is required for get action.');
+    }
+
+    try {
+      const provider = await this.toolsProviderService.getProvider(args.providerId);
+      if (!provider) {
+        return this.createErrorResult(`Provider ${args.providerId} not found.`);
+      }
+      return this.createSuccessResult({ provider }, 'system');
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to get MCP provider: ${errorMessage}`);
+    }
+  }
+
+  private parseCliArgs(input: unknown): string[] | undefined {
+    if (!input) return undefined;
+    if (Array.isArray(input)) {
+      return input.map(item => String(item));
+    }
+    if (typeof input === 'string' && input.trim()) {
+      try {
+        const parsed = JSON.parse(input.trim());
+        if (Array.isArray(parsed)) {
+          return parsed.map(item => String(item));
+        }
+      } catch (_) {
+        // fall through
+      }
+      return input
+        .trim()
+        .split(/\s+/)
+        .map(part => part.trim())
+        .filter(Boolean);
+    }
+    return undefined;
+  }
+
+  private parseCliEnv(input: unknown): Record<string, string> | undefined {
+    if (!input) return undefined;
+    if (typeof input === 'object' && !Array.isArray(input)) {
+      const result: Record<string, string> = {};
+      Object.entries(input as Record<string, unknown>).forEach(([key, value]) => {
+        if (key) {
+          result[key] = value === undefined || value === null ? '' : String(value);
+        }
+      });
+      return Object.keys(result).length ? result : undefined;
+    }
+    if (typeof input === 'string' && input.trim()) {
+      const env: Record<string, string> = {};
+      input
+        .trim()
+        .split(/\r?\n/)
+        .forEach(line => {
+          const clean = line.trim();
+          if (!clean) return;
+          const [key, ...rest] = clean.split('=');
+          if (!key) return;
+          env[key.trim()] = rest.length ? rest.join('=').trim() : '';
+        });
+      return Object.keys(env).length ? env : undefined;
+    }
+    return undefined;
+  }
+
+  private async createProvider(args: P1SystemMcpInput): Promise<CallToolResult> {
+    if (!this.toolsProviderService) {
+      return this.createErrorResult('Tools provider service is not available.');
+    }
+
+    const name = args.name?.trim();
+    if (!name) {
+      return this.createErrorResult('name is required for create action.');
+    }
+
+    const normalizedType: 'http' | 'stdio' = args.connectionType === 'stdio' ? 'stdio' : 'http';
+    const url = args.url?.trim();
+
+    if (normalizedType === 'http' && !url) {
+      return this.createErrorResult('url is required for HTTP MCP providers.');
+    }
+
+    let cliConfig:
+      | {
+          provider?: 'codex' | 'claude';
+          command?: string;
+          args?: string[];
+          env?: Record<string, string>;
+          projectPath?: string;
+        }
+      | undefined;
+
+    if (normalizedType === 'stdio') {
+      const command = args.cliConfig?.command?.trim();
+      if (!command) {
+        return this.createErrorResult('cliConfig.command is required for stdio providers.');
+      }
+      cliConfig = {
+        provider: args.cliConfig?.provider,
+        command,
+        args: this.parseCliArgs(args.cliConfig?.args),
+        env: this.parseCliEnv(args.cliConfig?.env),
+        projectPath: args.cliConfig?.projectPath?.trim() || undefined,
+      };
+    }
+
+    try {
+      const provider = await this.toolsProviderService.addProvider({
+        name,
+        url,
+        description: args.description,
+        connectionType: normalizedType,
+        cliConfig,
+      });
+      return this.createSuccessResult({ provider }, 'system');
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to add MCP provider: ${errorMessage}`);
+    }
+  }
+
+  private async removeProvider(args: P1SystemMcpInput): Promise<CallToolResult> {
+    if (!this.toolsProviderService) {
+      return this.createErrorResult('Tools provider service is not available.');
+    }
+
+    if (!args.providerId) {
+      return this.createErrorResult('providerId is required for delete action.');
+    }
+
+    try {
+      await this.toolsProviderService.removeProvider(args.providerId);
+      return this.createSuccessResult(
+        { providerId: args.providerId },
+        'system',
+        `Provider ${args.providerId} removed.`
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to remove MCP provider: ${errorMessage}`);
+    }
+  }
+
+  private async getProviderStatus(args: P1SystemMcpInput): Promise<CallToolResult> {
+    if (!this.toolsProviderService) {
+      return this.createErrorResult('Tools provider service is not available.');
+    }
+
+    if (!args.providerId) {
+      return this.createErrorResult('providerId is required for status action.');
+    }
+
+    try {
+      const connectionStatus = await this.toolsProviderService.testConnection(args.providerId);
+      return this.createSuccessResult(
+        { providerId: args.providerId, connectionStatus },
+        'system'
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to check provider status: ${errorMessage}`);
+    }
+  }
+
+  private async getProviderSummary(): Promise<CallToolResult> {
+    if (!this.toolsProviderService) {
+      return this.createErrorResult('Tools provider service is not available.');
+    }
+
+    try {
+      const summary = await this.toolsProviderService.getProviderStatus();
+      return this.createSuccessResult({ summary }, 'system');
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to fetch provider summary: ${errorMessage}`);
+    }
+  }
+
+  private async initiateProviderOAuth(args: P1SystemMcpInput): Promise<CallToolResult> {
+    if (!this.toolsProviderService) {
+      return this.createErrorResult('Tools provider service is not available.');
+    }
+
+    if (!args.providerId) {
+      return this.createErrorResult('providerId is required for oauth action.');
+    }
+
+    try {
+      const oauthResult = await this.toolsProviderService.initiateOAuth(args.providerId);
+      return this.createSuccessResult(
+        { authUrl: oauthResult.authUrl, providerId: args.providerId },
+        'system'
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to initiate OAuth: ${errorMessage}`);
+    }
+  }
+
+  private async reconnectProvider(args: P1SystemMcpInput): Promise<CallToolResult> {
+    if (!this.toolsProviderService) {
+      return this.createErrorResult('Tools provider service is not available.');
+    }
+
+    if (!args.providerId) {
+      return this.createErrorResult('providerId is required for reconnect action.');
+    }
+
+    try {
+      const provider = await this.toolsProviderService.reconnectProvider(args.providerId);
+      return this.createSuccessResult({ provider }, 'system');
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to reconnect provider: ${errorMessage}`);
     }
   }
 

@@ -15,15 +15,28 @@ import {
   CallToolResult,
   CreateTaskRequest,
   Task,
+  TaskRunDetail,
   TaskStatus,
   UpdateTaskRequest,
 } from '@aglit-ai/types';
 
 import { TaskService } from '../../../../task/task-service';
+import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { container } from 'tsyringe';
 
-type TaskAction = 'create' | 'update' | 'delete' | 'clone' | 'list' | 'get';
+type TaskAction =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'clone'
+  | 'list'
+  | 'get'
+  | 'cancel'
+  | 'list_runs'
+  | 'get_run'
+  | 'record_run';
 
 /**
  * Deep merge utility that:
@@ -114,9 +127,17 @@ export class TaskTool extends BaseTool {
           return await this.listTasks(args);
         case 'get':
           return await this.getTask(args);
+        case 'cancel':
+          return await this.cancelTask(args);
+        case 'list_runs':
+          return await this.listTaskRuns(args);
+        case 'get_run':
+          return await this.getTaskRun(args);
+        case 'record_run':
+          return await this.recordTaskRun(args);
         default:
           return this.createErrorResult(
-            `Invalid action: ${action}. Valid actions: create, update, delete, clone, list, get`
+            `Invalid action: ${action}. Valid actions: create, update, delete, clone, list, get, cancel, list_runs, get_run, record_run`
           );
       }
     } catch (error) {
@@ -292,7 +313,7 @@ export class TaskTool extends BaseTool {
     });
 
     return this.createSuccessResult(
-      { success: true, tasks: filtered },
+      { success: true, operation: 'listed', tasks: filtered },
       this.formatListSummary(filtered)
     );
   }
@@ -313,7 +334,99 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
-    return this.createSuccessResult({ success: true, task }, this.formatTaskSummary(task));
+    return this.createSuccessResult(
+      { success: true, operation: 'retrieved', task },
+      this.formatTaskSummary(task)
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // CANCEL
+  // ─────────────────────────────────────────────────────────────
+
+  private async cancelTask(args: Record<string, any>): Promise<CallToolResult> {
+    const { taskId } = args;
+
+    if (!taskId) {
+      return this.createErrorResult('taskId is required for cancel action');
+    }
+
+    const scheduler = container.resolve(TaskSchedulerService);
+    const cancelled = scheduler.requestCancel(taskId);
+
+    return this.createSuccessResult({
+      success: true,
+      operation: 'cancelled',
+      taskId,
+      cancelled,
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // RUNS
+  // ─────────────────────────────────────────────────────────────
+
+  private async listTaskRuns(args: Record<string, any>): Promise<CallToolResult> {
+    const { taskId } = args;
+
+    if (!taskId) {
+      return this.createErrorResult('taskId is required for list_runs action');
+    }
+
+    const runs = await this.taskService.getTaskRunList(taskId);
+    return this.createSuccessResult({
+      success: true,
+      operation: 'runs_listed',
+      taskId,
+      runs: runs.runs ?? runs,
+    });
+  }
+
+  private async getTaskRun(args: Record<string, any>): Promise<CallToolResult> {
+    const { taskId, runId } = args;
+
+    if (!taskId) {
+      return this.createErrorResult('taskId is required for get_run action');
+    }
+    if (!runId) {
+      return this.createErrorResult('runId is required for get_run action');
+    }
+
+    const run = await this.taskService.getTaskRunDetail(taskId, runId);
+    if (!run) {
+      return this.createErrorResult(`Task run not found: ${taskId}/${runId}`);
+    }
+
+    return this.createSuccessResult({
+      success: true,
+      operation: 'run_retrieved',
+      taskId,
+      run,
+    });
+  }
+
+  private async recordTaskRun(args: Record<string, any>): Promise<CallToolResult> {
+    const { taskId, run } = args;
+
+    if (!taskId) {
+      return this.createErrorResult('taskId is required for record_run action');
+    }
+    if (!run || typeof run !== 'object') {
+      return this.createErrorResult('run payload is required for record_run action');
+    }
+
+    const payload = run as Partial<TaskRunDetail> & { status: TaskRunDetail['status'] };
+    if (!payload.status) {
+      return this.createErrorResult('run.status is required for record_run action');
+    }
+
+    const recorded = await this.taskService.recordTaskRun(taskId, payload);
+    return this.createSuccessResult({
+      success: true,
+      operation: 'run_recorded',
+      taskId,
+      run: recorded,
+    });
   }
 
   // ─────────────────────────────────────────────────────────────

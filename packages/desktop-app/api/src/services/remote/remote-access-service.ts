@@ -118,6 +118,8 @@ export interface RemoteAccessMapping {
   publicChatEnabled?: boolean;
   publicChatUrl?: string | null;
   remoteMcpEnabled?: boolean;
+  webhookEnabled?: boolean;
+  webhookUrl?: string | null;
   // Agent-specific Express app configuration
   expressPort?: number; // Port for agent's dedicated Express app (deprecated - using main port now)
   chatStreamPreferences?: ChatStreamPreferences;
@@ -663,6 +665,35 @@ export class RemoteAccessService extends EventEmitter {
         }`
       );
     }
+  }
+
+  private buildWebhookUrl(baseUrl: string): string {
+    const normalized = baseUrl.replace(/\/$/, '');
+    return `${normalized}/remote-access/webhooks/{eventType}`;
+  }
+
+  private resolveWebhookBaseUrl(mapping: RemoteAccessMapping): string | null {
+    if (!mapping.subdomainHash) {
+      return null;
+    }
+
+    if (this.tunnelProvider?.id === 'local') {
+      const port = process.env.REMOTE_WEBHOOK_PORT || '49120';
+      return `http://localhost:${port}`;
+    }
+
+    if (mapping.domain) {
+      const normalizedDomain = mapping.domain.replace(/^https?:\/\//, '').replace(/\/$/, '');
+      return `https://${normalizedDomain}`;
+    }
+
+    if (mapping.tunnelUrl) {
+      return mapping.tunnelUrl.startsWith('http')
+        ? mapping.tunnelUrl
+        : `https://${mapping.tunnelUrl.replace(/\/$/, '')}`;
+    }
+
+    return null;
   }
 
   private async disableUserRemoteAccessForOwner(force: boolean = false): Promise<void> {
@@ -1360,6 +1391,7 @@ export class RemoteAccessService extends EventEmitter {
     mapping.browserSnapshotsBySession = browserSnapshotsBySession;
     mapping.terminalSnapshotsBySession = terminalSnapshotsBySession;
     mapping.publicRequireApiKey = mapping.publicRequireApiKey !== false;
+    mapping.webhookEnabled = mapping.webhookEnabled === true;
     mapping.initialMessage =
       typeof mapping.initialMessage === 'string'
         ? mapping.initialMessage
@@ -1878,6 +1910,8 @@ export class RemoteAccessService extends EventEmitter {
         publicChatEnabled:
           options?.publicChatEnabled ?? existingMapping?.publicChatEnabled ?? false,
         publicChatUrl: existingMapping?.publicChatUrl ?? null,
+        webhookEnabled: existingMapping?.webhookEnabled ?? false,
+        webhookUrl: existingMapping?.webhookUrl ?? null,
         // Let the tunnel provider determine the appropriate URL format
         tunnelUrl: this.tunnelProvider?.buildTunnelUrl(domain) ?? `https://${domain}`,
       };
@@ -2052,6 +2086,77 @@ export class RemoteAccessService extends EventEmitter {
       return mapping;
     } catch (error) {
       console.error(`❌ [RemoteAccess] Failed to enable remote MCP for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Enable remote webhook access for an agent
+   * Uses the same subdomain hash routing as MCP servers.
+   */
+  async enableRemoteWebhook(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+    if (!this.remoteInfraConfig.features.remoteAccessEnabled) {
+      throw new Error('Remote access features are disabled by configuration');
+    }
+
+    try {
+      verboseLog(`🪝 [RemoteAccess] Enabling remote webhook for agent: ${agentId}`);
+
+      const mapping = await this.enableRemoteAccess(agentId, accessToken, true);
+
+      // For local tunnel provider, wait for the actual tunnel to start and get its URL
+      let actualTunnelUrl = mapping.tunnelUrl;
+      if (this.tunnelProvider?.id === 'local') {
+        verboseLog(`⏳ [RemoteAccess] Waiting for local tunnel to start for webhook agent: ${agentId}`);
+        const maxWaitMs = 10000;
+        const pollIntervalMs = 100;
+        const startTime = Date.now();
+
+        while (Date.now() - startTime < maxWaitMs) {
+          const tunnelEntry = this.agentTunnels.get(agentId);
+          if (tunnelEntry?.info?.url && tunnelEntry.info.status === 'active') {
+            actualTunnelUrl = tunnelEntry.info.url;
+            verboseLog(`✅ [RemoteAccess] Local tunnel started for webhook: ${actualTunnelUrl}`);
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+        }
+
+        if (!actualTunnelUrl || actualTunnelUrl === mapping.tunnelUrl) {
+          verboseLog(
+            `⚠️ [RemoteAccess] Local tunnel did not start in time for webhook, using placeholder URL`
+          );
+        }
+      }
+
+      mapping.webhookEnabled = true;
+      const baseUrl = this.resolveWebhookBaseUrl(mapping);
+      mapping.webhookUrl = baseUrl ? this.buildWebhookUrl(baseUrl) : null;
+      mapping.tunnelUrl = actualTunnelUrl;
+      mapping.updatedAt = new Date().toISOString();
+      await this.saveMapping(mapping);
+
+      verboseLog(`✅ [RemoteAccess] Remote webhook enabled for agent: ${agentId}`);
+      return mapping;
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to enable remote webhook for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  async disableRemoteWebhook(agentId: string): Promise<void> {
+    try {
+      verboseLog(`🪝 [RemoteAccess] Disabling remote webhook for agent: ${agentId}`);
+      const mapping = await this.getRemoteAccessMapping(agentId);
+      if (!mapping) {
+        return;
+      }
+      mapping.webhookEnabled = false;
+      mapping.webhookUrl = null;
+      mapping.updatedAt = new Date().toISOString();
+      await this.saveMapping(mapping);
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to disable remote webhook for agent ${agentId}:`, error);
       throw error;
     }
   }

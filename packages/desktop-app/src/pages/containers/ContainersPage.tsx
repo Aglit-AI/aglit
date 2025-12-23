@@ -46,7 +46,7 @@ import {
   type TerminalStreamStatus,
 } from '../../components/terminal/InteractiveTerminal';
 import { systemTools } from '../../generated/tool-client';
-import api from '../../api/api-client';
+import { typedApi } from '../../api/typed-api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
@@ -1003,14 +1003,11 @@ export function ContainersPage() {
 
             if (windowId) {
               try {
-                await api.call({
-                  method: 'POST',
-                  path: '/terminal/sessions/:sessionId/open-window',
-                  params: { sessionId: windowId },
-                  body: {
-                    displayName: profileForLaunch.name,
-                  },
-                });
+                await typedApi.post(
+                  '/terminal/sessions/{sessionId}/open-window',
+                  { displayName: profileForLaunch.name },
+                  { params: { sessionId: windowId } }
+                );
               } catch (openError) {
                 console.error('Failed to open native terminal window:', openError);
                 toast.error(

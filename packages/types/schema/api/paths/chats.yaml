@@ -105,6 +105,27 @@
                   message:
                     type: string
 
+  /chats/bug-reports:
+    get:
+      operationId: getChatBugReports
+      summary: Get bug reports from chat sessions
+      tags: [Chats]
+      responses:
+        '200':
+          description: Bug reports list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, bugs]
+                properties:
+                  success:
+                    type: boolean
+                  bugs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SystemBugReport'
+
   /chats/{sessionId}:
     get:
       operationId: getChat
@@ -265,3 +286,183 @@
                       $ref: '#/components/schemas/Todo'
                   summary:
                     type: object
+
+  /chats/{sessionId}/agent-mode:
+    put:
+      operationId: updateChatAgentMode
+      summary: Update chat agent mode
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agentMode:
+                  type: string
+      responses:
+        '200':
+          description: Updated agent mode
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+    patch:
+      operationId: patchChatAgentMode
+      summary: Update chat auto-approve mode
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                autoApproveTools:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated auto-approve mode
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  autoApproveTools:
+                    type: boolean
+
+  /chats/{sessionId}/errors:
+    get:
+      operationId: getChatErrors
+      summary: Get errors for a chat session
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Chat errors
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  errors:
+                    type: array
+                    items:
+                      type: object
+
+  /chats/refresh:
+    post:
+      operationId: refreshChats
+      summary: Refresh chat list
+      tags: [Chats]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Refresh result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /chats/speech-to-text:
+    post:
+      operationId: speechToText
+      summary: Transcribe audio to text
+      tags: [Chats]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                audio:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Transcription result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  transcription:
+                    type: object
+                    properties:
+                      text:
+                        type: string
+                  error:
+                    type: string
+
+  /session-live-streams/{agentId}/{sessionId}:
+    get:
+      operationId: getSessionLiveStreams
+      summary: Get live stream events for a session
+      tags: [Chats]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Live stream events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  events:
+                    type: array
+                    items:
+                      type: object
+                  snapshots:
+                    type: object
+                    additionalProperties:
+                      type: object

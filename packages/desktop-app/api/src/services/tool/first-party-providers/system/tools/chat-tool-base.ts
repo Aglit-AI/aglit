@@ -1,4 +1,3 @@
-import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -9,7 +8,6 @@ import { AgentManagementService } from '../../../../agent/agent-management-servi
 import { SessionManager } from '../../../../core/session-manager';
 import {
   ProviderIdentifier,
-  ProviderInvocationHandle,
   ChatOrchestratorService,
 } from '../../../../chat/chat-orchestrator-service';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -319,14 +317,9 @@ export abstract class ChatInvocationTool extends BaseTool {
   }
 
   /**
-   * Invoke a provider synchronously and capture its response.
-   *
-   * ⚠️ NOTE: This uses startInvocation directly without registering in activeProviderInvocations.
-   * This is intentional for short-lived synchronous invocations that:
-   * 1. Capture the response immediately
-   * 2. Clean up the handle in the finally block
-   *
-   * For long-running sessions that need proper tracking, use invokeSession() instead.
+   * Invoke a provider and capture its response using the standard path.
+   * Uses invokeSession() which goes through provider-request-handler.ts,
+   * then reads the response from the conversation log.
    */
   protected async invokeProvider(params: {
     provider: ProviderIdentifier;
@@ -340,181 +333,39 @@ export abstract class ChatInvocationTool extends BaseTool {
       mimeType: string;
     };
   }): Promise<string> {
-    // Using startInvocation directly (not invokeSession) because we need to capture stdout
-    const requestedModel =
-      typeof params.agentConfig?.providerSettings?.chatModel === 'string' &&
-      params.agentConfig.providerSettings.chatModel.trim().length > 0
-        ? params.agentConfig.providerSettings.chatModel.trim()
-        : null;
+    const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
 
-    const handle = await this.sessionOrchestrator.startInvocation({
+    const success = await invokeSession({
       provider: params.provider,
       agentId: params.agentId,
       sessionId: params.sessionId,
-      sessionPath: params.sessionPath,
-      prompt: params.prompt,
-      workingDirectory: params.sessionPath,
-      agentConfig: params.agentConfig,
+      query: params.prompt,
+      model: params.agentConfig?.providerSettings?.chatModel ?? null,
+      suppressUserMessageLog: true,
+      recordUserMessage: false,
       imageAttachment: params.imageAttachment,
-      model: requestedModel,
-      // Mark as sub-invocation so it doesn't emit session_stop when exiting.
-      // This process runs within the context of the main session and shouldn't
-      // affect the main session's lifecycle.
       isSubInvocation: true,
     });
 
-    try {
-      const response = await this.captureProviderResponse(handle);
-      return response;
-    } finally {
-      try {
-        await handle.cleanup();
-      } catch (error) {
-        console.warn('[ChatInvocationTool] Failed to cleanup provider invocation:', error);
-      }
+    if (!success) {
+      throw new Error('Provider invocation failed');
     }
-  }
 
-  private captureProviderResponse(handle: ProviderInvocationHandle): Promise<string> {
-    return new Promise((resolve, reject) => {
-      let stdoutBuffer = '';
-      let lastAssistantMessage = '';
-
-      const processChunk = (chunk: string | Buffer) => {
-        stdoutBuffer += chunk.toString();
-        let newlineIndex = stdoutBuffer.indexOf('\n');
-        while (newlineIndex !== -1) {
-          const line = stdoutBuffer.slice(0, newlineIndex);
-          stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
-          const latest = this.processProviderLine(line);
-          if (latest) {
-            lastAssistantMessage = latest;
-          }
-          newlineIndex = stdoutBuffer.indexOf('\n');
-        }
-      };
-
-      const handleStdout = (chunk: string | Buffer) => processChunk(chunk);
-      const handleStderr = (chunk: string | Buffer) => {
-        const message = chunk.toString();
-        if (message.trim().length > 0) {
-          console.warn('[ChatInvocationTool] provider stderr:', message.trim());
-        }
-      };
-
-      const detachListeners = () => {
-        (handle.stdout as EventEmitter | undefined)?.removeListener('data', handleStdout);
-        (handle.stderr as EventEmitter | undefined)?.removeListener('data', handleStderr);
-      };
-
-      (handle.stdout as EventEmitter | undefined)?.on('data', handleStdout);
-      (handle.stderr as EventEmitter | undefined)?.on('data', handleStderr);
-
-      handle.onError(error => {
-        detachListeners();
-        reject(error);
-      });
-
-      handle.onExit((code, signal) => {
-        if (stdoutBuffer.trim().length > 0) {
-          const latest = this.processProviderLine(stdoutBuffer);
-          if (latest) {
-            lastAssistantMessage = latest;
-          }
-          stdoutBuffer = '';
-        }
-        detachListeners();
-
-        if (code !== 0) {
-          reject(
-            new Error(
-              `Provider exited with code ${code ?? 'unknown'}${signal ? ` (${signal})` : ''}`
-            )
-          );
-          return;
-        }
-
-        if (!lastAssistantMessage) {
-          reject(new Error('Provider finished without returning any assistant response.'));
-          return;
-        }
-
-        resolve(lastAssistantMessage.trim());
-      });
+    // Read the last assistant message from the conversation log
+    const history = loadConversationHistory({
+      agentId: params.agentId,
+      sessionId: params.sessionId,
+      limit: 50,
     });
-  }
 
-  private processProviderLine(line: string): string | null {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      return null;
-    }
-
-    try {
-      const parsed = JSON.parse(trimmed);
-      const segments = this.extractTextSegments(parsed);
-      if (segments.length > 0) {
-        return segments.join('\n').trim();
+    // Find the last assistant message
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].role === 'assistant' && history[i].content.trim()) {
+        return history[i].content;
       }
-      return null;
-    } catch {
-      return null;
-    }
-  }
-
-  private extractTextSegments(payload: any): string[] {
-    const segments: string[] = [];
-    if (!payload || typeof payload !== 'object') {
-      return segments;
     }
 
-    const maybePush = (value?: unknown) => {
-      if (typeof value === 'string' && value.trim().length > 0) {
-        segments.push(value.trim());
-      }
-    };
-
-    maybePush(payload.text);
-    maybePush(payload.completion);
-    maybePush(payload.response);
-    maybePush(payload.answer);
-    maybePush(payload.delta);
-    maybePush(payload.output);
-    // Codex stream-json "agent_message" event: payload.message is a string
-    maybePush(payload.payload?.message);
-
-    if (Array.isArray(payload.output)) {
-      payload.output.forEach((item: any) => {
-        if (typeof item === 'string') {
-          maybePush(item);
-        } else if (item && typeof item === 'object' && 'text' in item) {
-          maybePush(item.text);
-        }
-      });
-    }
-
-    if (Array.isArray(payload.content)) {
-      payload.content.forEach((entry: any) => {
-        if (typeof entry === 'string') {
-          maybePush(entry);
-        } else if (entry && typeof entry === 'object') {
-          if (typeof entry.text === 'string') {
-            maybePush(entry.text);
-          }
-          if (Array.isArray(entry.content)) {
-            entry.content.forEach((nested: any) => {
-              if (typeof nested === 'string') {
-                maybePush(nested);
-              } else if (nested && typeof nested.text === 'string') {
-                maybePush(nested.text);
-              }
-            });
-          }
-        }
-      });
-    }
-
-    return segments;
+    throw new Error('Provider finished without returning any assistant response.');
   }
 }
 

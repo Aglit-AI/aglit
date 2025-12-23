@@ -87,6 +87,10 @@
                     properties:
                       providerSettings:
                         type: object
+                      chatProvider:
+                        type: string
+                      chatModel:
+                        type: string
                       enableAnywhereAccess:
                         type: boolean
                       requireTwoFactor:
@@ -137,9 +141,12 @@
           application/json:
             schema:
               type: object
-              required: [enabled]
               properties:
-                enabled:
+                enableAnywhereAccess:
+                  type: boolean
+                requireTwoFactor:
+                  type: boolean
+                enableActionableNotifications:
                   type: boolean
       responses:
         '200':
@@ -175,7 +182,41 @@
             application/json:
               schema:
                 type: object
-                additionalProperties: true
+                properties:
+                  success:
+                    type: boolean
+                  settings:
+                    type: object
+                    properties:
+                      userId:
+                        type: string
+                      providerSettings:
+                        type: object
+                        properties:
+                          chatProvider:
+                            type: string
+                          chatModel:
+                            type: string
+                          visionProvider:
+                            type: string
+                          visionModel:
+                            type: string
+                      chatProvider:
+                        type: string
+                      chatModel:
+                        type: string
+                      visionProvider:
+                        type: string
+                      visionModel:
+                        type: string
+                      enableAnywhereAccess:
+                        type: boolean
+                      requireTwoFactor:
+                        type: boolean
+                      createdAt:
+                        type: string
+                      updatedAt:
+                        type: string
 
     put:
       operationId: updateUserSettings
@@ -253,7 +294,7 @@
                   twoFactorRequired:
                     type: boolean
                   summary:
-                    type: object
+                    $ref: '#/components/schemas/RemoteSessionSummary'
 
     delete:
       operationId: revokeAllRemoteSessions
@@ -271,7 +312,7 @@
                   success:
                     type: boolean
                   summary:
-                    type: object
+                    $ref: '#/components/schemas/RemoteSessionSummary'
 
   /system/security/remote-sessions/{sessionId}:
     delete:
@@ -297,7 +338,7 @@
                   success:
                     type: boolean
                   summary:
-                    type: object
+                    $ref: '#/components/schemas/RemoteSessionSummary'
 
   /system/security/remote-sessions/stream:
     get:
@@ -337,7 +378,7 @@
                   success:
                     type: boolean
                   summary:
-                    type: object
+                    $ref: '#/components/schemas/RemoteSessionSummary'
 
   # --------------------------------------------------------------------------
   # SYSTEM - Remote Access Control
@@ -551,7 +592,43 @@
               schema:
                 type: object
                 required: [success]
-                additionalProperties: true
+                properties:
+                  success:
+                    type: boolean
+                  timestamp:
+                    type: string
+                  installation:
+                    type: object
+                    properties:
+                      appInstallationPath:
+                        type: string
+                        nullable: true
+                      mcpStandalonePath:
+                        type: string
+                        nullable: true
+                      mcpStandaloneRelativePath:
+                        type: string
+                        nullable: true
+                      nodeExecutablePath:
+                        type: string
+                        nullable: true
+                      claudeCliPath:
+                        type: string
+                        nullable: true
+                      codexCliPath:
+                        type: string
+                        nullable: true
+                      geminiCliPath:
+                        type: string
+                        nullable: true
+                      qwenCliPath:
+                        type: string
+                        nullable: true
+                      environment:
+                        type: object
+                        additionalProperties:
+                          type: string
+                          nullable: true
 
   /system/open-external:
     post:
@@ -709,6 +786,69 @@
                       exists:
                         type: boolean
 
+  /system/setup/providers/{providerId}/login-terminal:
+    post:
+      operationId: openProviderLoginTerminal
+      summary: Open a terminal session for provider login
+      tags: [System]
+      parameters:
+        - name: providerId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Terminal session created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      sessionId:
+                        type: string
+                      streamId:
+                        type: string
+                      windowId:
+                        type: string
+                  error:
+                    type: string
+
+  /system/mcp/{provider}/aglit:
+    delete:
+      operationId: removeMcpAglitConfig
+      summary: Remove Aglit MCP configuration for a provider
+      tags: [System]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Removal result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  removed:
+                    type: integer
+                  removedByCli:
+                    type: integer
+                  removedByFileEdit:
+                    type: integer
+                  error:
+                    type: string
+
   /system/setup-claude-cli:
     post:
       operationId: setupClaudeCli
@@ -793,3 +933,554 @@
                     type: boolean
                   error:
                     type: string
+
+  /system/backups/{provider}/restore-from-content:
+    post:
+      operationId: restoreBackupFromContent
+      summary: Restore backup from content
+      tags: [System]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  type: string
+      responses:
+        '200':
+          description: Restore result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /system/connectors/{providerId}/launch-terminal:
+    post:
+      operationId: launchConnectorTerminal
+      summary: Launch terminal for a connector
+      tags: [System]
+      parameters:
+        - name: providerId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Terminal launch result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  windowId:
+                    type: string
+
+  /system/read-tool-file:
+    post:
+      operationId: readToolFile
+      summary: Read a tool file
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toolId, filename]
+              properties:
+                toolId:
+                  type: string
+                filename:
+                  type: string
+      responses:
+        '200':
+          description: File content
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  content:
+                    type: string
+
+  /system/write-tool-file:
+    post:
+      operationId: writeToolFile
+      summary: Write a tool file
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toolId, filename, content]
+              properties:
+                toolId:
+                  type: string
+                filename:
+                  type: string
+                content:
+                  type: string
+      responses:
+        '200':
+          description: Write result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /system/setup/dependencies:
+    get:
+      operationId: getSetupDependencies
+      summary: Get setup dependencies status
+      tags: [System]
+      responses:
+        '200':
+          description: Dependencies status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      dependencies:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/DependencyItemStatus'
+                      summary:
+                        type: object
+                        required: [total, installed, required, requiredInstalled, allRequiredInstalled]
+                        properties:
+                          total:
+                            type: integer
+                          installed:
+                            type: integer
+                          required:
+                            type: integer
+                          requiredInstalled:
+                            type: integer
+                          allRequiredInstalled:
+                            type: boolean
+
+  /system/setup/dependencies/install-all:
+    post:
+      operationId: installAllDependencies
+      summary: Install all system dependencies
+      tags: [System]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Installation result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  installId:
+                    type: string
+
+  /system/traffic-light-hover:
+    post:
+      operationId: handleTrafficLightHover
+      summary: Handle traffic light hover event
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hovering:
+                  type: boolean
+                isHovered:
+                  type: boolean
+      responses:
+        '200':
+          description: Hover handled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  # --------------------------------------------------------------------------
+  # DESKTOP SESSIONS
+  # --------------------------------------------------------------------------
+  /desktop-sessions:
+    get:
+      operationId: listDesktopSessions
+      summary: List desktop sessions
+      tags: [System]
+      responses:
+        '200':
+          description: List of desktop sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sessionId:
+                          type: string
+                        agentId:
+                          type: string
+                        createdAt:
+                          type: string
+
+    post:
+      operationId: createDesktopSession
+      summary: Create a desktop session
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sessionId:
+                  type: string
+                agentId:
+                  type: string
+      responses:
+        '200':
+          description: Desktop session created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /desktop-sessions/capture-window:
+    post:
+      operationId: captureDesktopWindow
+      summary: Capture a desktop window
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                windowId:
+                  type: string
+      responses:
+        '200':
+          description: Capture result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  imageData:
+                    type: string
+                  screenshot:
+                    type: object
+                    properties:
+                      dataUrl:
+                        type: string
+                      mimeType:
+                        type: string
+                      width:
+                        type: number
+                      height:
+                        type: number
+
+  /desktop-sessions/running-applications:
+    get:
+      operationId: getRunningApplications
+      summary: Get running applications
+      tags: [System]
+      responses:
+        '200':
+          description: Running applications
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  applications:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApplicationInfo'
+
+  # --------------------------------------------------------------------------
+  # TERMINAL SESSIONS
+  # --------------------------------------------------------------------------
+  /terminal/sessions/{sessionId}/open-window:
+    post:
+      operationId: openTerminalWindow
+      summary: Open a terminal window for session
+      tags: [System]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Window opened
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  windowId:
+                    type: string
+
+  # --------------------------------------------------------------------------
+  # REMOTE ACCESS
+  # --------------------------------------------------------------------------
+  /remote-access/configure:
+    post:
+      operationId: configureRemoteAccess
+      summary: Configure remote access for an agent
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agentId:
+                  type: string
+                enabled:
+                  type: boolean
+                type:
+                  type: string
+      responses:
+        '200':
+          description: Configuration result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  publicUrl:
+                    type: string
+                  tunnelUrl:
+                    type: string
+
+  /remote-access/unpublish:
+    post:
+      operationId: unpublishRemoteAccess
+      summary: Unpublish remote access for an agent
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agentId:
+                  type: string
+                type:
+                  type: string
+      responses:
+        '200':
+          description: Unpublish result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+
+  /remote-access/agent/{agentId}/temp-url:
+    get:
+      operationId: getRemoteAccessTempUrl
+      summary: Get temporary Cloudflare URL for an agent
+      tags: [System]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Temporary URL information
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  agentId:
+                    type: string
+                  tunnelUrl:
+                    type: string
+                    nullable: true
+                  isActive:
+                    type: boolean
+                  tunnelStatus:
+                    type: string
+                    nullable: true
+                  message:
+                    type: string
+                  mapping:
+                    type: object
+                    nullable: true
+                  status:
+                    type: string
+
+  /remote-access/agent/{agentId}/chat-config:
+    get:
+      operationId: getRemoteAccessChatConfig
+      summary: Get chat configuration for remote access
+      tags: [System]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Chat configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  config:
+                    type: object
+                    properties:
+                      preferences:
+                        type: object
+                        properties:
+                          showBrowserStream:
+                            type: boolean
+                          showDesktopStream:
+                            type: boolean
+                          showTerminalStream:
+                            type: boolean
+                          hideToolUse:
+                            type: boolean
+                      requireApiKey:
+                        type: boolean
+                      customThemeCss:
+                        type: string
+                        nullable: true
+
+    put:
+      operationId: updateRemoteAccessChatConfig
+      summary: Update chat configuration for remote access
+      tags: [System]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                showBrowserStream:
+                  type: boolean
+                showTerminalStream:
+                  type: boolean
+                hideToolUse:
+                  type: boolean
+                requireApiKey:
+                  type: boolean
+                initialMessage:
+                  type: string
+                customThemeCss:
+                  type: string
+      responses:
+        '200':
+          description: Updated chat configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  config:
+                    type: object
+                    properties:
+                      preferences:
+                        type: object
+                        properties:
+                          showBrowserStream:
+                            type: boolean
+                          showDesktopStream:
+                            type: boolean
+                          showTerminalStream:
+                            type: boolean
+                          hideToolUse:
+                            type: boolean
+                      requireApiKey:
+                        type: boolean
+                      customThemeCss:
+                        type: string
+                        nullable: true

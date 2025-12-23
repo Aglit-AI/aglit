@@ -6,7 +6,8 @@ import { Provider } from '@aglit-ai/types';
 import { Plug, Server, Terminal } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import api from '../../../../api/api-client';
+import { typedApi } from '../../../../api/typed-api';
+import { executeTool } from '../../../../hooks/useToolsAPI';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
 import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
@@ -113,9 +114,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
   const handleEnableForClaudeWeb = useCallback(async () => {
     setClaudeWebConfigStatus('configuring');
     try {
-      const response = await api.call<{ success: boolean }>({
-        method: 'POST',
-        path: `/agents/${agent.id}/configure-claude`,
+      const response = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'configure_claude', agentId: agent.id },
+        reason: `UI: Configure Claude for ${agent.id}`,
       });
 
       if (response.success) {
@@ -132,10 +134,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
   const handleEnableForClaudeDesktop = useCallback(async () => {
     setClaudeDesktopConfigStatus('configuring');
     try {
-      const response = await api.call<{ success: boolean }>({
-        method: 'POST',
-        path: `/agents/${agent.id}/configure-claude`,
-        body: { autoRestart: true },
+      const response = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'configure_claude', agentId: agent.id, autoRestart: true },
+        reason: `UI: Configure Claude Desktop for ${agent.id}`,
       });
 
       if (response?.success !== false) {
@@ -172,17 +174,12 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       }
       setStatus('configuring');
       try {
-        const response = await api.call<{ success: boolean; error?: string }>({
-          method: 'POST',
-          path: '/system/connectors/:providerId/launch-terminal',
-          params: { providerId: provider },
-          body: { agentId: agent.id, agentName: agent.name ?? agent.id },
-        });
+        const response = await typedApi.post('/system/connectors/{providerId}/launch-terminal', { agentId: agent.id, agentName: agent.name ?? agent.id }, { params: { providerId: provider } });
 
         if (response?.success) {
           setStatus('success');
         } else {
-          console.error('Failed to open connector terminal:', response?.error);
+          console.error('Failed to open connector terminal:', response);
           setStatus('error');
         }
       } catch (error) {
@@ -200,13 +197,15 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
   const handleEnableForChatGPT = useCallback(async () => {
     setChatgptConfigStatus('configuring');
     try {
-      const response = await api.call<{ success: boolean; instructions?: string }>({
-        method: 'POST',
-        path: `/agents/${agent.id}/configure-chatgpt`,
+      const response = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'configure_chatgpt', agentId: agent.id },
+        reason: `UI: Configure ChatGPT for ${agent.id}`,
       });
+      const instructions = (response.data as { instructions?: string } | undefined)?.instructions;
 
-      if (response.success && response.instructions) {
-        setLocalInstructions(response.instructions);
+      if (response.success && instructions) {
+        setLocalInstructions(instructions);
         setChatgptConfigStatus('success');
       } else {
         setChatgptConfigStatus('error');
@@ -235,10 +234,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     const fetchInstallationInfo = async () => {
       setInstallationInfoLoading(true);
       try {
-        const response = await api.call<InstallationInfoResponse>({
-          method: 'GET',
-          path: '/system/installation-info',
-        });
+        const response = await typedApi.get('/system/installation-info') as InstallationInfoResponse;
 
         if (cancelled) {
           return;
@@ -308,15 +304,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
         attempts++;
 
         try {
-          const response = await api.call<{
-            success: boolean;
-            tunnelUrl: string | null;
-            isActive: boolean;
-            tunnelStatus: string | null;
-            message: string;
-          }>({
-            method: 'GET',
-            path: `/remote-access/agent/${agentId}/temp-url`,
+          const response = await typedApi.get('/remote-access/agent/{agentId}/temp-url', {
+            params: { agentId },
           });
 
           if (response.success && response.tunnelUrl) {
@@ -412,12 +401,14 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     if (!agent?.id) return;
 
     try {
-      // Just disable MCP - keep the domain if chat is still enabled
-      await api.call({
-        method: 'PUT',
-        path: `/agents/${agent.id}`,
-        body: { remoteMcpEnabled: false },
+      const result = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'update', agentId: agent.id, remoteMcpEnabled: false },
+        reason: `UI: Disable MCP for ${agent.id}`,
       });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to disable MCP');
+      }
 
       await refreshAgents();
       await useAgentStatusStore.getState().refreshAgent(agent.id);
@@ -425,6 +416,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       console.error('Failed to disable MCP:', error);
     }
   }, [agent?.id, refreshAgents]);
+
 
   const getMCPProviderIcon = (provider: MCPProvider) => {
     switch (provider) {

@@ -90,7 +90,8 @@ p1_system_todo:
 p1_system_task:
   displayName: Task
   description: |
-    Unified automation task management. Actions: create, update, delete, clone, list, get.
+    Unified automation task management. Actions: create, update, delete, clone, list, get,
+    cancel, list_runs, get_run, record_run.
     Tasks are scheduled automation workflows with triggers and sequences.
   inputSchema:
     type: object
@@ -134,8 +135,6 @@ p1_system_task:
             type: string
             enum: [webhook]
           eventType:
-            type: string
-          agentId:
             type: string
       TaskSequenceGraph:
         type: object
@@ -298,7 +297,7 @@ p1_system_task:
     properties:
       action:
         type: string
-        enum: [create, update, delete, clone, list, get]
+        enum: [create, update, delete, clone, list, get, cancel, list_runs, get_run, record_run]
         description: Operation to perform
         x_enum_presentation:
           create: Create a new task.
@@ -307,9 +306,16 @@ p1_system_task:
           clone: Clone a task.
           list: List tasks.
           get: Get a task by ID.
+          cancel: Cancel a running task.
+          list_runs: List task runs.
+          get_run: Get a task run by ID.
+          record_run: Record a task run.
       taskId:
         type: string
-        description: Task ID (required for update/delete/get)
+        description: Task ID (required for update/delete/get/cancel/list_runs/get_run/record_run)
+      runId:
+        type: string
+        description: Run ID (required for get_run)
       cloneFrom:
         type: string
         description: ID of task to clone from (for clone action)
@@ -342,22 +348,43 @@ p1_system_task:
       search:
         type: string
         description: Search filter for list action
+      run:
+        type: object
+        description: Task run payload (for record_run action)
     required: [action]
   outputSchema:
     type: object
     properties:
-      content:
+      success:
+        type: boolean
+        description: Whether operation succeeded
+      operation:
+        type: string
+        enum: [created, updated, deleted, cloned, listed, retrieved, cancelled, runs_listed, run_retrieved, run_recorded]
+        description: Operation performed
+      taskId:
+        type: string
+        description: Task ID (for single task operations)
+      task:
+        type: object
+        description: Task (for create/update/get)
+      tasks:
         type: array
-        description: Result content
+        description: List of tasks (for list)
         items:
           type: object
-      isError:
+      cancelled:
         type: boolean
-        description: Whether the call failed
-      _meta:
+        description: Whether cancellation was requested (for cancel)
+      runs:
+        type: array
+        description: Task runs (for list_runs)
+        items:
+          type: object
+      run:
         type: object
-        description: Operation metadata
-    required: [content, isError]
+        description: Task run detail (for get_run/record_run)
+    required: [success]
 
 p1_system_finalize_message:
   displayName: Finalize Message
@@ -948,13 +975,22 @@ p1_system_agent:
     - get_version: Get a specific version of an agent
     - compare_versions: Compare two versions of an agent
     - create_api_key: Create an API key for an agent
+    - list_api_keys: List API keys for an agent
+    - delete_api_key: Delete an API key for an agent
+    - get_memories: Get agent memory text
+    - update_memories: Update agent memory text
+    - clear_memories: Clear agent memory text
+    - status: Get agent status
+    - statuses: Get all agent statuses
+    - configure_claude: Configure Claude Desktop integration
+    - configure_chatgpt: Configure ChatGPT Desktop integration
   inputSchema:
     type: object
     required: [action]
     properties:
       action:
         type: string
-        enum: [create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key]
+        enum: [create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key, list_api_keys, delete_api_key, get_memories, update_memories, clear_memories, status, statuses, configure_claude, configure_chatgpt]
         description: The action to perform
         x_enum_presentation:
           create: Create a new agent.
@@ -1078,6 +1114,18 @@ p1_system_agent:
       apiKeyName:
         type: string
         description: Name for the API key (for create_api_key action)
+      apiKeyId:
+        type: string
+        description: API key ID (for delete_api_key action)
+      memoryText:
+        type: string
+        description: Memory text (for update_memories action)
+      autoRestart:
+        type: boolean
+        description: Restart Claude Desktop automatically after configuring (for configure_claude)
+      version:
+        type: string
+        description: Optional agent version label (for configure_claude)
   outputSchema:
     type: object
     properties:
@@ -1206,6 +1254,61 @@ p1_system_agent:
       apiKeyId:
         type: string
         description: API key ID (for create_api_key)
+      apiKeys:
+        type: array
+        description: API keys for an agent (for list_api_keys)
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            createdAt:
+              type: string
+            lastUsed:
+              type: string
+            key:
+              type: string
+      memories:
+        type: object
+        description: Agent memory payload (for get/update/clear memories)
+        properties:
+          text:
+            type: string
+          updatedAt:
+            type: string
+          sizeBytes:
+            type: number
+          byteLimit:
+            type: number
+          memoryEnabled:
+            type: boolean
+      agentStatus:
+        type: object
+        description: Agent status (for status action)
+        properties:
+          isOnline:
+            type: boolean
+          lastHeartbeat:
+            type: string
+          remoteMcpEnabled:
+            type: boolean
+          remotePublicChatDomain:
+            type: string
+          tunnelUrl:
+            type: string
+      agentStatuses:
+        type: object
+        description: Map of agentId to status (for statuses action)
+        additionalProperties:
+          type: object
+      configuration:
+        type: object
+        description: Connector configuration payload (for configure actions)
+      instructions:
+        type: string
+        description: Setup instructions (for configure_chatgpt)
     required: [success]
 
 p1_system_chat:
@@ -1310,6 +1413,120 @@ p1_system_chat:
         type: object
         description: Session metadata
     required: [content, isError]
+
+p1_system_tool_approval:
+  displayName: Tool Approval
+  description: |
+    Approve or reject a pending tool execution. This tool itself requires approval to prevent auto-approval loops.
+    Actions:
+    - approve: Approve a pending tool execution
+    - reject: Reject a pending tool execution with optional reason
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [approve, reject]
+        description: The action to perform
+        x_enum_presentation:
+          approve: Approve the pending tool execution.
+          reject: Reject the pending tool execution.
+      toolExecutionId:
+        type: string
+        description: The ID of the tool execution to approve/reject
+      reason:
+        type: string
+        description: Reason for rejection (for reject action)
+      tool:
+        type: object
+        description: Tool info as fallback (for cases where pending approval is not found)
+      targetSessionId:
+        type: string
+        description: Session ID where the tool is pending
+    required: [action, toolExecutionId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the action succeeded
+      action:
+        type: string
+        description: The action that was performed
+      toolExecutionId:
+        type: string
+        description: The tool execution ID that was processed
+      message:
+        type: string
+        description: Human-readable status message
+    required: [success, action]
+
+p1_system_execute_api:
+  displayName: Execute API
+  description: |
+    Execute an arbitrary API call. Used by documentation examples and testing.
+    Supports all HTTP methods and allows custom headers and body.
+  inputSchema:
+    type: object
+    properties:
+      method:
+        type: string
+        enum: [GET, POST, PUT, PATCH, DELETE]
+        description: HTTP method
+      path:
+        type: string
+        description: API path (e.g., "/agents" or "/chats/{sessionId}")
+      body:
+        type: object
+        description: Request body (for POST/PUT/PATCH)
+      headers:
+        type: object
+        description: Custom headers
+        additionalProperties:
+          type: string
+      stream:
+        type: boolean
+        description: Whether to expect a streaming response
+    required: [method, path]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the API call succeeded
+      status:
+        type: number
+        description: HTTP status code
+      data:
+        description: Response data
+      error:
+        type: string
+        description: Error message if failed
+    required: [success]
+
+p1_system_stop_session:
+  displayName: Stop Session
+  description: Stop a running chat session.
+  inputSchema:
+    type: object
+    properties:
+      sessionId:
+        type: string
+        description: The session ID to stop
+    required: [sessionId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the session was stopped
+      sessionId:
+        type: string
+        description: The session ID that was stopped
+      message:
+        type: string
+        description: Human-readable status message
+    required: [success]
 
 p1_system_update_system:
   displayName: Update System
@@ -1613,6 +1830,64 @@ p1_system_terminal_profile:
         description: Status or result message
     required: [success]
 
+p1_system_task_webhook:
+  displayName: Task Webhooks
+  description: |
+    Manage task webhook configuration and API keys. Actions: get_config, enable, disable,
+    list_api_keys, create_api_key, rename_api_key, delete_api_key.
+  inputSchema:
+    type: object
+    additionalProperties: false
+    properties:
+      action:
+        type: string
+        enum:
+          - get_config
+          - enable
+          - disable
+          - list_api_keys
+          - create_api_key
+          - rename_api_key
+          - delete_api_key
+      name:
+        type: string
+        description: API key name (for create/rename).
+      keyId:
+        type: string
+        description: API key ID (for rename/delete).
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+      enabled:
+        type: boolean
+      webhookUrl:
+        type: string
+        nullable: true
+      key:
+        type: object
+        properties:
+          id: { type: string }
+          name: { type: string }
+          key: { type: string }
+          createdAt: { type: string }
+          lastUsed: { type: string }
+      keys:
+        type: array
+        items:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+            key: { type: string }
+            createdAt: { type: string }
+            lastUsed: { type: string }
+      deleted:
+        type: boolean
+    required: [success]
+
 # Legacy terminal profile tools removed - consolidated into p1_system_terminal_profile
 
 # =============================================================================
@@ -1819,7 +2094,8 @@ p1_system_public_chat:
 p1_system_tool:
   displayName: Tool
   description: |
-    Unified custom tool management. Actions: create, update, delete, clone, test.
+    Unified custom tool management. Actions: create, update, delete, clone, test,
+    list, get, list_versions, get_metadata, rollback, metrics.
     Tools are stored under ~/.aglit-ai/tools/.
 
     ## Templates
@@ -1833,7 +2109,7 @@ p1_system_tool:
     ## Invoking Other Tools
 
     Environment variables available in your tool:
-    - AGLIT_API_URL: Full API base URL (e.g., http://127.0.0.1:49117)
+    - AGLIT_API_URL: Full API base URL (e.g., http://localhost:49117)
     - AGLIT_AGENT_ID: Agent executing the tool (e.g., root-agent)
     - AGLIT_SESSION_ID: Current session identifier
     - AGLIT_TOOL_ID: This tool's ID
@@ -1865,7 +2141,7 @@ p1_system_tool:
     properties:
       action:
         type: string
-        enum: [create, update, delete, clone, test]
+        enum: [create, update, delete, clone, test, list, get, list_versions, get_metadata, rollback, metrics]
         description: Operation to perform
         x_enum_presentation:
           create: Create a new custom tool.
@@ -1875,7 +2151,10 @@ p1_system_tool:
           test: Test a tool execution.
       toolId:
         type: string
-        description: Tool ID (required for update/delete/clone/test)
+        description: Tool ID (required for update/delete/clone/test/get/list_versions/get_metadata/rollback)
+      version:
+        type: number
+        description: Tool version (for get/rollback actions)
       cloneFrom:
         type: string
         description: ID of tool to clone from (for clone action)
@@ -1961,8 +2240,8 @@ p1_system_tool:
         description: Operation success status
       operation:
         type: string
-        enum: [created, updated, cloned, deleted]
-        description: Operation performed (CRUD actions)
+        enum: [created, updated, cloned, deleted, listed, retrieved, versions_listed, metadata_retrieved, rolled_back, metrics_loaded]
+        description: Operation performed
       toolId:
         type: string
         description: Tool ID
@@ -1997,7 +2276,38 @@ p1_system_tool:
       executionTime:
         type: number
         description: Test execution time in ms (test action)
-    required: [success, toolId]
+      tools:
+        type: array
+        description: Available tools (list action)
+        items:
+          type: object
+      unavailableTools:
+        type: array
+        description: Unavailable tools (list action)
+        items:
+          type: object
+      customTools:
+        type: array
+        description: Custom tools (list action)
+        items:
+          type: object
+      metrics:
+        type: array
+        description: Tool metrics (metrics action)
+        items:
+          type: object
+      tool:
+        type: object
+        description: Tool record (get/rollback)
+      versions:
+        type: array
+        description: Tool versions (list_versions action)
+        items:
+          type: object
+      metadata:
+        type: object
+        description: Tool metadata (get_metadata action)
+    required: [success]
 
 p1_system_mcp:
   displayName: MCP
@@ -2005,16 +2315,32 @@ p1_system_mcp:
     Manage MCP (Model Context Protocol) servers. Actions:
     - search: Search MCP server registries (Claude, Rube.dev, GitHub)
     - integrate: Connect to an MCP server (handles OAuth, registers provider, discovers tools)
+    - list: List configured MCP providers
+    - get: Get a specific MCP provider
+    - create: Add a new MCP provider
+    - delete: Remove an MCP provider
+    - status: Test MCP provider connection
+    - status_summary: Get MCP provider status summary
+    - oauth: Start OAuth for a provider
+    - reconnect: Reconnect a provider
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [search, integrate]
+        enum: [search, integrate, list, get, create, delete, status, status_summary, oauth, reconnect]
         description: The action to perform
         x_enum_presentation:
           search: Search MCP server registries.
           integrate: Integrate with an MCP server.
+          list: List MCP providers.
+          get: Get MCP provider details.
+          create: Add a new MCP provider.
+          delete: Remove an MCP provider.
+          status: Test provider connection.
+          status_summary: Get provider status summary.
+          oauth: Start OAuth flow for a provider.
+          reconnect: Reconnect a provider.
       # Search action parameters
       query:
         type: string
@@ -2040,6 +2366,29 @@ p1_system_mcp:
         type: string
         enum: [http, sse, streamable-http, stdio]
         description: Connection type (for integrate action)
+      # Provider actions
+      providerId:
+        type: string
+        description: Provider ID (for get/delete/status/oauth/reconnect)
+      cliConfig:
+        type: object
+        description: CLI config for stdio providers (for create)
+        properties:
+          provider:
+            type: string
+            enum: [codex, claude]
+          command:
+            type: string
+          args:
+            type: array
+            items:
+              type: string
+          env:
+            type: object
+            additionalProperties:
+              type: string
+          projectPath:
+            type: string
     required: [action]
   outputSchema:
     type: object
@@ -2103,6 +2452,48 @@ p1_system_mcp:
       oauthUrl:
         type: string
         description: OAuth URL (for integrate with auth)
+      # Provider responses
+      providers:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            description:
+              type: string
+            status:
+              type: string
+            requiresAuth:
+              type: boolean
+            connectionType:
+              type: string
+            url:
+              type: string
+            tools:
+              type: array
+              items:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  description:
+                    type: string
+        description: Provider list (for list)
+      provider:
+        type: object
+        description: Provider detail (for get/create/reconnect)
+      summary:
+        type: object
+        description: Provider status summary (for status_summary)
+      authUrl:
+        type: string
+        description: OAuth URL (for oauth)
+      connectionStatus:
+        type: object
+        description: Connection test result (for status)
 
 p1_system_evaluation:
   displayName: Evaluation

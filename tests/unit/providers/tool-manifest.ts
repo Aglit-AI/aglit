@@ -10,7 +10,7 @@ export interface FirstPartyToolDefinition {
 
 const PROVIDERS_ROOT = path.resolve(
   __dirname,
-  '../../packages/desktop-app/api/src/services/tool/first-party-providers'
+  '../../../packages/desktop-app/api/src/services/tool/first-party-providers'
 );
 
 const ALLOWED_PROPERTY_NAMES = new Set(['id', 'name', 'toolId']);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Database, Loader2, RefreshCcw, RotateCcw, ShieldOff } from 'lucide-react';
 
-import api from '../../../../api/api-client';
+import { typedApi } from '../../../../api/typed-api';
 import { useToast } from '../../../../hooks/useToast';
 import { BackupRestoreButton } from './BackupRestoreButton';
 
@@ -53,14 +53,12 @@ export function McpConfigManager({
     setLoading(true);
     setError(null);
     try {
-      const response = await api.call<{ success: boolean; backups: McpBackupEntry[] }>({
-        method: 'GET',
-        path: '/system/backups/:provider',
+      const response = await typedApi.get('/system/backups/{provider}', {
         params: { provider },
       });
 
       if (response.success) {
-        setBackups(response.backups || []);
+        setBackups((response.backups || []) as unknown as McpBackupEntry[]);
       } else {
         setError('Failed to load backup history.');
       }
@@ -88,18 +86,17 @@ export function McpConfigManager({
 
       setRestoring(filename);
       try {
-        const response = await api.call<{ success: boolean; message?: string; error?: string }>({
-          method: 'POST',
-          path: '/system/backups/:provider/restore',
-          params: { provider },
-          body: { backupFilename: filename },
-        });
+        const response = await typedApi.post(
+          '/system/backups/{provider}/restore',
+          { backupName: filename },
+          { params: { provider } }
+        );
 
         if (response.success) {
           info(response.message || 'Backup restored successfully.', 4000);
           await fetchBackups();
         } else {
-          alert(response.error || 'Failed to restore backup.');
+          alert('Failed to restore backup.');
         }
       } catch (err) {
         console.error('❌ Failed to restore MCP backup:', err);
@@ -122,15 +119,7 @@ export function McpConfigManager({
 
     setRemoving(true);
     try {
-      const response = await api.call<{
-        success: boolean;
-        removed?: number;
-        removedByCli?: number;
-        removedByFileEdit?: number;
-        error?: string;
-      }>({
-        method: 'DELETE',
-        path: '/system/mcp/:provider/aglit',
+      const response = await typedApi.delete('/system/mcp/{provider}/aglit', {
         params: { provider },
       });
 

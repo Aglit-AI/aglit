@@ -28,7 +28,7 @@ module.exports = {
     '^(\\.{1,2}/.*)\\.js$': '$1',
     // Map tsyringe to the pnpm-hoisted location
     '^tsyringe$': '<rootDir>/node_modules/.pnpm/tsyringe@4.10.0/node_modules/tsyringe',
-    '^reflect-metadata$': '<rootDir>/node_modules/.pnpm/reflect-metadata@0.2.2/node_modules/reflect-metadata',
+    '^reflect-metadata$': '<rootDir>/node_modules/reflect-metadata',
   },
   // Transform ESM packages - include @aglit-ai packages
   transformIgnorePatterns: [

@@ -2,7 +2,6 @@ import express, { Application } from 'express';
 import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router.js';
 import { FileStorageManager } from './services/core/file-storage-manager.js';
 
@@ -40,9 +39,6 @@ export function createRemoteWebhookServer(_config: RemoteWebhookServerConfig = {
     }
     next();
   });
-
-  const subdomainResolver = createSubdomainResolver({ allowLocalhost: true });
-  app.use(subdomainResolver);
 
   app.use(createRemoteAccessWebhookRouter());
 

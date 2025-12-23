@@ -6,7 +6,7 @@ import {
   getVisionModels,
   getDefaultVisionModel,
 } from '@aglit-ai/types';
-import api from '../api/api-client';
+import { typedApi } from '../api/typed-api';
 
 type ProviderSettings = ProviderModelSettings & {
   chatProvider: Provider;
@@ -68,18 +68,7 @@ let lastVisionProvider: Provider | null = null;
 
 export async function fetchProviderSettings(): Promise<ProviderSettings> {
   try {
-    const response = await api.call<{
-      success: boolean;
-      settings?: {
-        chatProvider?: string | null;
-        chatModel?: string | null;
-        visionProvider?: string | null;
-        visionModel?: string | null;
-      };
-    }>({
-      method: 'GET',
-      path: '/system/user-settings',
-    });
+    const response = await typedApi.get('/system/user-settings');
 
     if (response?.success && response.settings) {
       const candidateProvider = response.settings.chatProvider ?? null;

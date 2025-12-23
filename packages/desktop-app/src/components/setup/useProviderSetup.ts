@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
-import { Provider, UpdateUserSettingsRequest } from '@aglit-ai/types';
-import api from '@/api/api-client';
+import { Provider } from '@aglit-ai/types';
+import { typedApi } from '@/api/typed-api';
 import {
   ProviderSetupStatus,
   fetchProviderSetupStatus,
@@ -136,16 +136,12 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
       const visionModelToPersist =
         visionChanged && visionModelUnchangedFromPrevious ? undefined : resolvedVisionModel;
 
-      await api.call<{ success: boolean }, UpdateUserSettingsRequest>({
-        method: 'PUT',
-        path: '/system/user-settings',
-        body: {
-          providerSettings: {
-            chatProvider: finalProvider,
-            chatModel: modelToPersist,
-            visionProvider: resolvedVisionProvider,
-            visionModel: visionModelToPersist,
-          },
+      await typedApi.put('/system/user-settings', {
+        providerSettings: {
+          chatProvider: finalProvider,
+          chatModel: modelToPersist,
+          visionProvider: resolvedVisionProvider,
+          visionModel: visionModelToPersist,
         },
       });
       setUserModifiedProvider(false);

@@ -1,7 +1,7 @@
 import analyticsService from '@/analytics';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
-import api from '@/api/api-client';
+import { executeTool } from '@/hooks/useToolsAPI';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
@@ -266,16 +266,19 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     const deferredCheck = () => {
       const checkRemoteStatus = async () => {
         try {
-          // Batch API call to get all agent statuses at once instead of individual calls
-          // This reduces N HTTP requests to 1, dramatically improving load time
-          const allStatuses = await api.call<Record<string, { remoteAccessEnabled: boolean }>>({
-            method: 'GET',
-            path: `/agents/statuses`,
+          const result = await executeTool({
+            toolName: 'p1_system_agent',
+            args: { action: 'statuses' },
+            reason: 'UI: Load agent statuses',
           });
+          if (!result.success || !result.data?.agentStatuses) {
+            throw new Error(result.error || 'Failed to load agent statuses');
+          }
 
           const statusMap: Record<string, boolean> = {};
           agents.forEach(agent => {
-            statusMap[agent.id] = allStatuses[agent.id]?.remoteAccessEnabled ?? false;
+            statusMap[agent.id] =
+              result.data.agentStatuses[agent.id]?.remoteAccessEnabled ?? false;
           });
 
           setRemoteConfigStatus(statusMap);
@@ -285,19 +288,20 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             error
           );
 
-          // Fallback to individual checks if batch endpoint doesn't exist yet
           try {
             const statusMap: Record<string, boolean> = {};
             await Promise.all(
               agents.map(async agent => {
                 try {
-                  const status = await api.call<{
-                    remoteAccessEnabled: boolean;
-                  }>({
-                    method: 'GET',
-                    path: `/agents/${agent.id}/status`,
+                  const result = await executeTool({
+                    toolName: 'p1_system_agent',
+                    args: { action: 'status', agentId: agent.id },
+                    reason: `UI: Load agent status ${agent.id}`,
                   });
-                  statusMap[agent.id] = status.remoteAccessEnabled;
+                  if (!result.success || !result.data?.agentStatus) {
+                    throw new Error(result.error || 'Failed to load agent status');
+                  }
+                  statusMap[agent.id] = result.data.agentStatus.remoteAccessEnabled ?? false;
                 } catch (error) {
                   console.error(`Failed to get status for agent ${agent.id}:`, error);
                   statusMap[agent.id] = false;

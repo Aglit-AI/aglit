@@ -17,6 +17,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
+import { container } from 'tsyringe';
 import {
   ensureToolDirectory,
   resolveEntryPoint,
@@ -26,10 +27,25 @@ import {
   ToolDirectoryInfo,
 } from '../../../shared/tool-filesystem';
 import { commitToolVersion } from '../../../shared/tool-git';
+import { OAuthManager } from '../../../auth/oauth-manager';
+import { ToolMetricsService } from '../../../tool-metrics-service';
+import { ToolsProviderService } from '../../../tools-provider-service';
+import { LocalToolsProviderService } from '../../../local-tools-provider-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
-type ToolAction = 'create' | 'update' | 'delete' | 'clone' | 'test';
+type ToolAction =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'clone'
+  | 'test'
+  | 'list'
+  | 'get'
+  | 'list_versions'
+  | 'get_metadata'
+  | 'rollback'
+  | 'metrics';
 
 const DEFAULT_CUSTOM_CATEGORY = 'Desktop';
 const HIDDEN_TEST_TOOL_ID = 'system-test-tool';
@@ -140,9 +156,21 @@ export class ToolTool extends BaseAgentBuilderTool {
           return await this.cloneTool(args, context);
         case 'test':
           return await this.testTool(args, context);
+        case 'list':
+          return await this.listTools();
+        case 'get':
+          return await this.getTool(args);
+        case 'list_versions':
+          return await this.listToolVersions(args);
+        case 'get_metadata':
+          return await this.getToolMetadata(args);
+        case 'rollback':
+          return await this.rollbackTool(args);
+        case 'metrics':
+          return await this.getToolMetrics();
         default:
           return this.createErrorResult(
-            `Invalid action: ${action}. Valid actions: create, update, delete, clone, test`
+            `Invalid action: ${action}. Valid actions: create, update, delete, clone, test, list, get, list_versions, get_metadata, rollback, metrics`
           );
       }
     } catch (error) {
@@ -582,10 +610,23 @@ export class ToolTool extends BaseAgentBuilderTool {
       let exitCode = 0;
 
       try {
+        const serverPort = process.env.SERVER_PORT || process.env.PORT || '49217';
+        const apiUrl = process.env.AGLIT_API_URL || `http://localhost:${serverPort}`;
+        const env = {
+          ...process.env,
+          AGLIT_API_URL: apiUrl,
+          AGLIT_SERVER_PORT: serverPort,
+          AGLIT_AGENT_ID: context?.agentId || 'root-agent',
+          AGLIT_SESSION_ID: context?.sessionId || '',
+          AGLIT_TOOL_ID: resolvedIdentifier,
+          AGLIT_TOOL_DIR: toolPath,
+        };
+
         const result = await execAsync(command, {
           timeout,
           cwd: toolPath,
           shell: '/bin/bash',
+          env,
         });
         stdout = result.stdout;
         stderr = result.stderr;
@@ -635,6 +676,157 @@ export class ToolTool extends BaseAgentBuilderTool {
           console.warn('[ToolTool] Failed to remove staged proposed tool directory:', cleanupError);
         }
       }
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // QUERY
+  // ─────────────────────────────────────────────────────────────
+
+  private async listTools(): Promise<CallToolResult> {
+    try {
+      const toolsProviderService =
+        this.toolsProviderService ?? container.resolve(ToolsProviderService);
+      const userToolsService =
+        this.userToolsService ?? container.resolve(LocalToolsProviderService);
+      const oauthManager = container.resolve(OAuthManager);
+
+      const userId = 'default-user';
+      const allTools = await toolsProviderService.getAllProviderTools();
+
+      const availableTools: any[] = [];
+      const unavailableTools: Array<any & { reason: string }> = [];
+
+      for (const tool of allTools) {
+        const toolProviderId = (tool.providerId || '').toLowerCase();
+        const toolId = typeof tool.id === 'string' ? tool.id : '';
+        const isLocalCustomTool =
+          toolProviderId === 'local' ||
+          tool.providerType === 'local' ||
+          toolId.startsWith('local_');
+
+        if (isLocalCustomTool) {
+          continue;
+        }
+
+        if (tool.requiresAuth) {
+          const oauthProviderId = await toolsProviderService.getOAuthProviderIdForTool(tool.name);
+          const connection = oauthProviderId
+            ? oauthManager.getConnection(userId, oauthProviderId)
+            : null;
+
+          if (connection) {
+            availableTools.push(tool);
+          } else {
+            unavailableTools.push({ ...tool, reason: 'Authentication required' });
+          }
+        } else {
+          availableTools.push(tool);
+        }
+      }
+
+      const customTools = await userToolsService.getCustomTools();
+
+      return this.createSuccessResult({
+        success: true,
+        operation: 'listed',
+        tools: availableTools,
+        unavailableTools,
+        customTools,
+        total: availableTools.length + unavailableTools.length,
+        available: availableTools.length,
+        unavailable: unavailableTools.length,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to list tools: ${message}`);
+    }
+  }
+
+  private async getTool(args: Record<string, any>): Promise<CallToolResult> {
+    const { toolId, version } = args;
+    if (!toolId) {
+      return this.createErrorResult('toolId is required for get action');
+    }
+
+    if (!this.userToolsService?.getCustomTool) {
+      return this.createErrorResult('Custom tool service not available');
+    }
+
+    const tool = await this.userToolsService.getCustomTool(toolId, version);
+    if (!tool) {
+      return this.createErrorResult(`Tool not found: ${toolId}`);
+    }
+
+    return this.createSuccessResult({ success: true, operation: 'retrieved', tool });
+  }
+
+  private async listToolVersions(args: Record<string, any>): Promise<CallToolResult> {
+    const { toolId } = args;
+    if (!toolId) {
+      return this.createErrorResult('toolId is required for list_versions action');
+    }
+
+    if (!this.userToolsService?.getCustomToolVersions) {
+      return this.createErrorResult('Custom tool service not available');
+    }
+
+    const versions = await this.userToolsService.getCustomToolVersions(toolId);
+    return this.createSuccessResult({
+      success: true,
+      operation: 'versions_listed',
+      toolId,
+      versions,
+    });
+  }
+
+  private async getToolMetadata(args: Record<string, any>): Promise<CallToolResult> {
+    const { toolId } = args;
+    if (!toolId) {
+      return this.createErrorResult('toolId is required for get_metadata action');
+    }
+
+    if (!this.userToolsService?.getCustomToolMetadata) {
+      return this.createErrorResult('Custom tool service not available');
+    }
+
+    const metadata = await this.userToolsService.getCustomToolMetadata(toolId);
+    if (!metadata) {
+      return this.createErrorResult(`Tool metadata not found: ${toolId}`);
+    }
+    return this.createSuccessResult({
+      success: true,
+      operation: 'metadata_retrieved',
+      toolId,
+      metadata,
+    });
+  }
+
+  private async rollbackTool(args: Record<string, any>): Promise<CallToolResult> {
+    const { toolId, version } = args;
+    if (!toolId) {
+      return this.createErrorResult('toolId is required for rollback action');
+    }
+    if (typeof version !== 'number') {
+      return this.createErrorResult('version is required for rollback action');
+    }
+
+    if (!this.userToolsService?.rollbackToVersion) {
+      return this.createErrorResult('Custom tool service not available');
+    }
+
+    const tool = await this.userToolsService.rollbackToVersion(toolId, version);
+    return this.createSuccessResult({ success: true, operation: 'rolled_back', tool });
+  }
+
+  private async getToolMetrics(): Promise<CallToolResult> {
+    try {
+      const metricsService = container.resolve(ToolMetricsService);
+      const metrics = await metricsService.getAllMetrics();
+      return this.createSuccessResult({ success: true, operation: 'metrics_loaded', metrics });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to load tool metrics: ${message}`);
     }
   }
 
@@ -863,7 +1055,7 @@ exit 1
  * After editing, run: npm install && npm run build
  *
  * Environment variables (set by Aglit):
- *   AGLIT_API_URL      - Full API base URL (e.g., http://127.0.0.1:49117)
+ *   AGLIT_API_URL      - Full API base URL (e.g., http://localhost:49117)
  *   AGLIT_AGENT_ID     - Agent executing the tool
  *   AGLIT_SESSION_ID   - Current session identifier
  *   AGLIT_TOOL_ID      - This tool's ID
@@ -878,7 +1070,7 @@ import { ExecutionApi, Configuration } from '@aglit-ai/sdk-typescript/generated/
 // ============================================================================
 
 const config = {
-  apiUrl: process.env.AGLIT_API_URL || \`http://127.0.0.1:\${process.env.AGLIT_SERVER_PORT || '49117'}\`,
+  apiUrl: process.env.AGLIT_API_URL || \`http://localhost:\${process.env.AGLIT_SERVER_PORT || '49117'}\`,
   agentId: process.env.AGLIT_AGENT_ID || 'root-agent',
   sessionId: process.env.AGLIT_SESSION_ID,
   toolId: process.env.AGLIT_TOOL_ID,
@@ -1057,7 +1249,7 @@ const https = require('https');
 
 // Configuration helpers
 function getApiUrl() {
-  return process.env.AGLIT_API_URL || \`http://127.0.0.1:\${process.env.AGLIT_SERVER_PORT || '49117'}\`;
+  return process.env.AGLIT_API_URL || \`http://localhost:\${process.env.AGLIT_SERVER_PORT || '49117'}\`;
 }
 function getAgentId() { return process.env.AGLIT_AGENT_ID || 'root-agent'; }
 function getSessionId() { return process.env.AGLIT_SESSION_ID; }

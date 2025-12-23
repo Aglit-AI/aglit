@@ -16,7 +16,7 @@
  *   - Desktop dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/playwright-execute-javascript.test.ts --runInBand
+ *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/browser/playwright-execute-javascript.test.ts --runInBand
  */
 
 const SERVER_PORT = process.env.SERVER_PORT || '49117';

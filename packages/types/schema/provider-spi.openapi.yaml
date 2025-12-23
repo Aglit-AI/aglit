@@ -112,7 +112,7 @@ components:
     McpConnection:
       type: object
       additionalProperties: false
-      required: [url, transport]
+      required: [transport]
       properties:
         url:
           type: string
@@ -123,6 +123,19 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Header'
+        command:
+          type: string
+          description: Command to launch when using stdio transport.
+        args:
+          type: array
+          items:
+            type: string
+        env:
+          type: object
+          additionalProperties:
+            type: string
+        cwd:
+          type: string
 
     ChatStreamEvent:
       type: object

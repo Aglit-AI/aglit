@@ -56,12 +56,13 @@ export function ApiKeyGenerator({
       setError(null);
 
       const result = await executeTool({
-        toolName: 'p1_system_create_api_key',
+        toolName: 'p1_system_agent',
         args: {
+          action: 'create_api_key',
           agentId,
           name: finalKeyName,
         },
-        reason: 'UI: Create API key',
+        reason: 'UI: Create agent API key',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
 

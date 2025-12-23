@@ -4,7 +4,7 @@ import type { Plan, UserSubscriptionData } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { MCPTool } from '../types/toolTypes';
-import { typedApi } from '../api/typed-api';
+import { executeTool } from './useToolsAPI';
 
 const normalizeToolObject = (tool: any): MCPTool => {
   const canonicalName = tool.name || tool.id;
@@ -34,8 +34,12 @@ export function useAllTools() {
       setLoading(true);
       setError(null);
 
-      const response = await typedApi.get('/user/tools');
-      const rawTools = response.tools ?? [];
+      const response = await executeTool({
+        toolName: 'p1_system_tool',
+        args: { action: 'list' },
+        reason: 'UI: Load all tools',
+      });
+      const rawTools = response.data?.tools ?? [];
       // API should provide id already, but fallback to name if needed for backwards compatibility
       const tools = rawTools.map(normalizeToolObject);
       setTools(tools);
@@ -52,9 +56,13 @@ export function useAllTools() {
     async (_userId: string): Promise<{ available: MCPTool[]; unavailable: MCPTool[] }> => {
       try {
         setError(null);
-        const response = await typedApi.get('/user/tools');
-        const available = (response.tools ?? []).map(normalizeToolObject);
-        const unavailable = (response.unavailableTools ?? []).map(normalizeToolObject);
+        const response = await executeTool({
+          toolName: 'p1_system_tool',
+          args: { action: 'list' },
+          reason: 'UI: Load available tools',
+        });
+        const available = (response.data?.tools ?? []).map(normalizeToolObject);
+        const unavailable = (response.data?.unavailableTools ?? []).map(normalizeToolObject);
         return {
           available,
           unavailable,

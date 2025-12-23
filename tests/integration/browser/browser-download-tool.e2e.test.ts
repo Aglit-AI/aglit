@@ -6,7 +6,7 @@
  *   - Browser automation allowed for the chosen browser (e.g. macOS "Allow JavaScript from Apple Events")
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/tools/browser-download-file.test.ts --runInBand
+ *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/browser/browser-download-tool.e2e.test.ts --runInBand
  */
 
 import * as fs from 'fs';

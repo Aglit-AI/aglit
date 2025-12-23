@@ -11,7 +11,7 @@
  */
 import type { TypedToolId, ToolInput, ToolOutput } from '@aglit-ai/types';
 
-import api from '../api/api-client';
+import { typedApi } from '../api/typed-api';
 
 // =============================================================================
 // Tool Execution Types
@@ -206,12 +206,11 @@ export async function executeTool<TToolId extends TypedToolId>(
   };
 
   try {
-    const response = await api.call<ToolExecutionResponse<ToolOutput<TToolId>>>({
-      method: 'POST',
-      path: '/agents/:agentId/tools/execute',
-      params: { agentId },
-      body: request,
-    });
+    const response = (await typedApi.post(
+      '/agents/{agentId}/tools/execute',
+      request as any,
+      { params: { agentId } }
+    )) as unknown as ToolExecutionResponse<ToolOutput<TToolId>>;
 
     if (response.error) {
       return {

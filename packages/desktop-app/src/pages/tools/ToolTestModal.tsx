@@ -10,7 +10,7 @@ import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '../../components/chat/dialog/types';
 import { systemTools } from '../../generated/tool-client';
 import { TabContent } from '../../components/layouts/TabContent';
-import api from '../../api/api-client';
+import { resolveUrl } from '../../api/typed-api';
 import type { ApiAgent } from '../../types/api';
 import { MCPTool } from '../../types/toolTypes';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
@@ -894,7 +894,7 @@ export function ToolTestModal({
     const loadScreenshot = async () => {
       try {
         setScreenshotLoadError(null);
-        const absoluteUrl = api.resolveUrl(displayScreenshotSrc);
+        const absoluteUrl = resolveUrl(displayScreenshotSrc);
         const response = await fetch(absoluteUrl, { credentials: 'include' });
         if (!response.ok) {
           throw new Error(`Failed to load screenshot (${response.status})`);

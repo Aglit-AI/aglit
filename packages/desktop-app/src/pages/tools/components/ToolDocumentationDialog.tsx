@@ -1,6 +1,6 @@
 import { Dialog } from '@/components/Dialog';
 import { DocsExamples } from '@/components/docs/DocsExamples';
-import { typedApi } from '@/api/typed-api';
+import { executeTool } from '@/hooks/useToolsAPI';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -356,8 +356,12 @@ export function ToolDocumentationDialog({
     const fetchTools = async () => {
       setLoading(true);
       try {
-        const data: any = await typedApi.get('/user/tools');
-        const builtinTools: ToolListItem[] = data.tools || [];
+        const response = await executeTool({
+          toolName: 'p1_system_tool',
+          args: { action: 'list' },
+          reason: 'UI: Load tool catalog for docs',
+        });
+        const builtinTools: ToolListItem[] = (response.data?.tools as ToolListItem[]) || [];
         setTools(builtinTools);
       } catch (err) {
         console.error('Failed to fetch tools:', err);

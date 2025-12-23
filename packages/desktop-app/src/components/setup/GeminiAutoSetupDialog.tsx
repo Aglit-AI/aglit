@@ -1,6 +1,6 @@
 import { Dialog } from '@/components/Dialog';
 import { useStandaloneTerminalStream } from '@/components/terminal/useStandaloneTerminalStream';
-import api from '@/api/api-client';
+import { typedApi } from '@/api/typed-api';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { useCallback, useEffect, useState } from 'react';
@@ -11,7 +11,6 @@ import {
 import { ProviderSetupStatus } from '@/utils/setupChecks';
 
 import { Loader2 } from 'lucide-react';
-import { UpdateUserSettingsRequest } from '@aglit-ai/types';
 interface GeminiAutoSetupDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -34,15 +33,11 @@ export function GeminiAutoSetupDialog({
   } | null>(null);
 
   const launchGeminiTerminal = useCallback(async () => {
-    const response = await api.call<{
-      success: boolean;
-      data?: { sessionId: string; streamId: string; windowId?: string };
-      error?: string;
-    }>({
-      method: 'POST',
-      path: '/system/setup/providers/:providerId/login-terminal',
-      params: { providerId: 'gemini' },
-    });
+    const response = await typedApi.post(
+      '/system/setup/providers/{providerId}/login-terminal',
+      {},
+      { params: { providerId: 'gemini' } }
+    );
 
     if (!response?.success || !response.data) {
       throw new Error(response?.error || 'Unable to launch the CLI login. Try again in a moment.');
@@ -74,10 +69,7 @@ export function GeminiAutoSetupDialog({
 
   const checkGeminiCredentials = useCallback(async () => {
     try {
-      const response = await api.call<{ success: boolean; data?: { exists: boolean } }>({
-        method: 'GET',
-        path: '/system/setup/providers/gemini/credentials',
-      });
+      const response = await typedApi.get('/system/setup/providers/gemini/credentials');
       const exists = Boolean(response?.data?.exists);
       setHasGeminiCredentials(exists);
       return exists;
@@ -165,18 +157,14 @@ export function GeminiAutoSetupDialog({
 
       const model = getDefaultModelForProvider('gemini');
       const visionModel = getDefaultVisionModelForProvider('gemini');
-      await api.call<{ success: boolean }, UpdateUserSettingsRequest>({
-        method: 'PUT',
-        path: '/system/user-settings',
-      body: {
+      await typedApi.put('/system/user-settings', {
         providerSettings: {
           chatProvider: 'gemini',
           chatModel: model ?? undefined,
           visionProvider: 'gemini',
           visionModel: visionModel ?? undefined,
         },
-      },
-    });
+      });
 
       if (typeof window !== 'undefined') {
         window.dispatchEvent(

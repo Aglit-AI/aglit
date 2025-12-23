@@ -36,7 +36,8 @@ import {
 } from '@aglit-ai/types';
 import { chatAPI } from '../../../api/chat-api';
 import { systemTools } from '../../../generated/tool-client';
-import api from '../../../api/api-client';
+import { typedApi, rawApiCall } from '../../../api/typed-api';
+import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
@@ -1480,7 +1481,7 @@ export function useChatDialogController({
           : `${
               remoteRoute?.replace(':sessionId', encodeURIComponent(activeSessionId)) ?? basePath
             }?agentId=${encodeURIComponent(agentId)}&${cacheBuster}`;
-        const response = await api.call<{
+        const response = await rawApiCall<{
           queued?: SessionTodoItem[];
           pendingCount?: number;
         } | null>({
@@ -1514,7 +1515,7 @@ export function useChatDialogController({
         void loadViaTool();
       }
     },
-    [agentId, api]
+    [agentId]
   );
 
   const initialSessionId = initialSession?.id ?? null;
@@ -2160,15 +2161,8 @@ export function useChatDialogController({
       };
 
       try {
-        const encodedAgent = encodeURIComponent(targetAgentId);
-        const encodedSession = encodeURIComponent(targetSessionId);
-        const response = await api.call<{
-          success: boolean;
-          events?: LiveStream[];
-          snapshots?: Record<string, LiveStream>;
-        }>({
-          method: 'GET',
-          path: `/session-live-streams/${encodedAgent}/${encodedSession}`,
+        const response = await typedApi.get('/session-live-streams/{agentId}/{sessionId}', {
+          params: { agentId: targetAgentId, sessionId: targetSessionId },
         });
 
         const events = Array.isArray(response?.events) ? [...response.events] : [];
@@ -2357,7 +2351,7 @@ export function useChatDialogController({
         };
       }
     },
-    [api]
+    []
   );
 
   const hydrateSession = useCallback(
@@ -2396,7 +2390,7 @@ export function useChatDialogController({
       // reopening any session (including historical ones).
 
       try {
-        const result = await api.call<{
+        const result = await rawApiCall<{
           success: boolean;
           conversation: SessionConversation;
         }>({
@@ -2793,19 +2787,18 @@ export function useChatDialogController({
             prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' as const } : prev;
           return next;
         });
-        const path = resolveApproveToolPath(toolExecutionId, agentId);
-        if (!path) {
-          throw new Error('Unable to resolve approval endpoint');
-        }
         // Include tool info in body as fallback for cases where pending approval
         // entry is not found (e.g., after app restart or race condition)
-        await api.call({
-          method: 'POST',
-          path,
-          body: {
+        await executeTool({
+          toolName: 'p1_system_tool_approval',
+          args: {
+            action: 'approve',
+            toolExecutionId,
             tool: approval.tool,
-            sessionId: approval.sessionId ?? currentSession?.id,
+            targetSessionId: approval.sessionId ?? currentSession?.id,
           },
+          agentId,
+          reason: 'UI: Approve pending tool',
         });
         // Clear pending approval immediately after API success.
         // The tool executes in the background and results will appear in the session.
@@ -2863,20 +2856,19 @@ export function useChatDialogController({
       if (!approval) return false;
       setRejectingToolId(toolExecutionId);
       try {
-        const path = resolveRejectToolPath(toolExecutionId, agentId);
-        if (!path) {
-          throw new Error('Unable to resolve rejection endpoint');
-        }
-        await api.call({
-          method: 'POST',
-          path,
-          body: {
+        await executeTool({
+          toolName: 'p1_system_tool_approval',
+          args: {
+            action: 'reject',
+            toolExecutionId,
             reason: reason?.trim() || undefined,
             // Include tool info as fallback for cases where pending approval
             // entry is not found (e.g., after app restart)
             tool: approval.tool,
-            sessionId: approval.sessionId ?? currentSession?.id,
+            targetSessionId: approval.sessionId ?? currentSession?.id,
           },
+          agentId,
+          reason: 'UI: Reject pending tool',
         });
         setPendingToolApproval(null);
         info('Tool rejected. You can continue with a follow-up message.');
@@ -3864,7 +3856,7 @@ export function useChatDialogController({
           if (!initPath) {
             throw new Error('Unable to resolve session initialisation endpoint');
           }
-          const init = await api.call<{
+          const init = await typedApi.call<{
             success: boolean;
             sessionId?: string;
             provider?: string;
@@ -4239,7 +4231,6 @@ export function useChatDialogController({
     }
   }, [
     agentId,
-    api,
     currentSession?.id,
     info,
     message,
@@ -4550,13 +4541,11 @@ export function useChatDialogController({
         sessionDebugLog(`🛑 [abortStreaming] Stopping session: ${targetSessionId}`);
       }
       const agentIdentifier = resolvedAgent?.id ?? agentId ?? null;
-      const stopPath = resolveStopChatPath(targetSessionId, agentIdentifier);
-      if (!stopPath) {
-        throw new Error('Unable to resolve stop chat endpoint');
-      }
-      await api.call({
-        method: 'POST',
-        path: stopPath,
+      await executeTool({
+        toolName: 'p1_system_stop_session',
+        args: { sessionId: targetSessionId },
+        agentId: agentIdentifier ?? 'root-agent',
+        reason: 'UI: Stop session',
       });
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog(`✅ [abortStreaming] Stop request sent for session: ${targetSessionId}`);
@@ -4577,7 +4566,6 @@ export function useChatDialogController({
       stopLatchTimerRef.current = null;
     }
   }, [
-    api,
     resolveStopChatPath,
     resolvedAgent?.id,
     agentId,

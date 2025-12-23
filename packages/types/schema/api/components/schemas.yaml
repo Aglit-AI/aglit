@@ -131,6 +131,145 @@ components:
         details:
           type: string
 
+    # Remote Session schemas
+    RemoteSessionSummary:
+      type: object
+      required: [sessions, challenges]
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RemoteClientSession'
+        challenges:
+          type: array
+          items:
+            $ref: '#/components/schemas/RemoteTwoFactorChallenge'
+
+    RemoteClientSession:
+      type: object
+      required: [sessionId, userEmail, deviceFingerprint, deviceLabel, createdAt, status]
+      properties:
+        sessionId:
+          type: string
+        userEmail:
+          type: string
+        deviceFingerprint:
+          type: string
+        deviceLabel:
+          type: string
+        userAgent:
+          type: string
+          nullable: true
+        userAgentSummary:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+        lastActiveAt:
+          type: string
+        lastAccessedAt:
+          type: string
+          nullable: true
+        expiresAt:
+          type: string
+          nullable: true
+        revokedAt:
+          type: string
+          nullable: true
+        status:
+          type: string
+        ipAddress:
+          type: string
+          nullable: true
+        location:
+          type: object
+          nullable: true
+          properties:
+            city:
+              type: string
+              nullable: true
+            region:
+              type: string
+              nullable: true
+            country:
+              type: string
+              nullable: true
+            latitude:
+              type: number
+              nullable: true
+            longitude:
+              type: number
+              nullable: true
+            timezone:
+              type: string
+              nullable: true
+            accuracyRadiusKm:
+              type: number
+              nullable: true
+            lookupSource:
+              type: string
+              nullable: true
+            resolvedAt:
+              type: string
+              nullable: true
+        signingPublicKey:
+          type: string
+          nullable: true
+        signingKeyAlgorithm:
+          type: string
+          nullable: true
+        encryptionPublicKey:
+          type: string
+          nullable: true
+        encryptionServerPublicKey:
+          type: string
+          nullable: true
+        encryptionKeyAlgorithm:
+          type: string
+          nullable: true
+
+    RemoteTwoFactorChallenge:
+      type: object
+      required: [challengeId, userEmail, deviceFingerprint, deviceLabel, createdAt, expiresAt, attempts, status]
+      properties:
+        challengeId:
+          type: string
+        userEmail:
+          type: string
+        deviceFingerprint:
+          type: string
+        deviceLabel:
+          type: string
+        userAgent:
+          type: string
+          nullable: true
+        userAgentSummary:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+        expiresAt:
+          type: string
+        verifiedAt:
+          type: string
+          nullable: true
+        revokedAt:
+          type: string
+          nullable: true
+        status:
+          type: string
+        code:
+          type: string
+          nullable: true
+        ipAddress:
+          type: string
+          nullable: true
+        attempts:
+          type: integer
+        lastAttemptAt:
+          type: string
+          nullable: true
+
     # Agent schemas
     Agent:
       type: object
@@ -591,6 +730,7 @@ components:
           type: string
           format: date-time
 
+
     TruncatedApiKey:
       type: object
       additionalProperties: true
@@ -657,6 +797,46 @@ components:
           nullable: true
 
     # Chat schemas
+    SystemBugReport:
+      type: object
+      required: [id, bug, recordedAt, source]
+      properties:
+        id:
+          type: string
+        bug:
+          type: object
+          required: [name, description, date, stacktrace]
+          properties:
+            name:
+              type: string
+            description:
+              type: string
+            date:
+              type: string
+            stacktrace:
+              type: string
+        recordedAt:
+          type: string
+        source:
+          type: string
+          enum: [agent-finalize, user-submitted]
+        agentId:
+          type: string
+        agentName:
+          type: string
+        sessionId:
+          type: string
+        sessionTitle:
+          type: string
+        provider:
+          type: string
+        model:
+          type: string
+        reporterEmail:
+          type: string
+        reporterName:
+          type: string
+
     ConversationSummary:
       type: object
       required: [id, agentId]
@@ -1422,8 +1602,6 @@ components:
           enum: [webhook]
         eventType:
           type: string
-        agentId:
-          type: string
 
     TaskSequenceGraph:
       type: object
@@ -1655,6 +1833,71 @@ components:
     # --------------------------------------------------------------------------
     # SYSTEM SCHEMAS
     # --------------------------------------------------------------------------
+    DependencyItemStatus:
+      type: object
+      required: [id, name, description, required, isInstalled, installerAvailable]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        required:
+          type: boolean
+        isInstalled:
+          type: boolean
+        installerAvailable:
+          type: boolean
+
+    ApplicationInfo:
+      type: object
+      required: [name, appId, frontmost, windows]
+      properties:
+        name:
+          type: string
+        appId:
+          type: string
+        frontmost:
+          type: boolean
+        windows:
+          type: array
+          items:
+            type: object
+            properties:
+              windowId:
+                type: string
+              title:
+                type: string
+              visible:
+                type: boolean
+
+    AgentEvaluationItem:
+      type: object
+      required: [id, targetType, targetId, evaluation, createdAt, addressed]
+      properties:
+        id:
+          type: string
+        targetType:
+          type: string
+        targetId:
+          type: string
+        sessionId:
+          type: string
+        agentId:
+          type: string
+        evaluation:
+          type: string
+        createdAt:
+          type: string
+        addressed:
+          type: boolean
+        addressedAt:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+
     SystemSettings:
       type: object
       additionalProperties: true
@@ -1728,15 +1971,13 @@ components:
 
     RemoteAccessWebhookResponse:
       type: object
-      required: [success, receivedAt, agentId, eventType, matchedTaskIds, matchedCount]
+      required: [success, receivedAt, eventType, matchedTaskIds, matchedCount]
       properties:
         success:
           type: boolean
         receivedAt:
           type: string
           format: date-time
-        agentId:
-          type: string
         eventType:
           type: string
         matchedTaskIds:

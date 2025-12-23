@@ -47,6 +47,7 @@ import { LiveStreamControllerService } from '../../../live-stream/live-stream-co
 import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import { TaskService } from '../../../task/task-service';
+import { TaskWebhookService } from '../../../task/task-webhook-service';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -70,6 +71,7 @@ import { PreviewAgentTool } from './tools/preview-agent-tool';
 import { PublicChatTool } from './tools/public-chat-tool';
 import { SpeakTool } from './tools/speak-tool';
 import { TaskTool } from './tools/task-tool';
+import { TaskWebhookTool } from './tools/task-webhook-tool';
 import { TodoTool } from './tools/todo-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
@@ -113,6 +115,7 @@ export class SystemToolsProvider {
   private chatTool: ChatTool;
   private todoTool: TodoTool;
   private taskTool: TaskTool;
+  private taskWebhookTool: TaskWebhookTool;
   private publicChatTool: PublicChatTool;
   private agentTool: AgentTool;
   private createApiKeyTool: CreateApiKeyTool;
@@ -132,6 +135,7 @@ export class SystemToolsProvider {
     @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService,
     @inject(StreamStateRepository) private streamStateRepository: StreamStateRepository,
     @inject(TaskService) private readonly taskService: TaskService,
+    @inject(TaskWebhookService) private readonly taskWebhookService: TaskWebhookService,
     @inject(ChatHistoryService) private readonly chatHistoryService: ChatHistoryService,
     @inject(SessionTodoService) private readonly sessionTodoService: SessionTodoService,
     @inject('RemoteAccessService') private readonly remoteAccessService: RemoteAccessService,
@@ -154,6 +158,7 @@ export class SystemToolsProvider {
     this.chatTool = new ChatTool(this.agentService, this.sessionManager, this.sessionOrchestrator);
     this.todoTool = new TodoTool(this.sessionTodoService, this.chatHistoryService);
     this.taskTool = new TaskTool(this.taskService);
+    this.taskWebhookTool = new TaskWebhookTool(this.taskWebhookService);
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
     this.agentTool = new AgentTool();
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
@@ -205,6 +210,7 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
+      { ...this.toProviderTool(this.taskWebhookTool), categories: ['Builder', 'System'] },
       { ...this.toProviderTool(this.publicChatTool), categories: ['Builder', 'System'] },
       { ...this.toProviderTool(this.agentTool), categories: ['Builder', 'System'] },
       { ...this.toProviderTool(this.createApiKeyTool), categories: ['Builder', 'System'] },
@@ -301,6 +307,9 @@ export class SystemToolsProvider {
       case 'p1_system_task':
         return this.taskTool.execute(args, context);
 
+      case 'p1_system_task_webhook':
+        return this.taskWebhookTool.execute(args, context);
+
       case 'p1_system_public_chat':
         return this.publicChatTool.execute(args as P1SystemPublicChatInput, context);
 
@@ -375,7 +384,13 @@ export class SystemToolsProvider {
         return this.mcpCopyMessage('assistant', args, context);
 
       case 'p1_system_stop_session':
-        return this.mcpStopSession(args, context);
+        return this.handleStopSession(args, context);
+
+      case 'p1_system_tool_approval':
+        return this.handleToolApproval(args, context);
+
+      case 'p1_system_execute_api':
+        return this.handleExecuteApi(args, context);
 
       default:
         throw new Error(`Unknown system tool: ${toolName}`);
@@ -1366,6 +1381,205 @@ export class SystemToolsProvider {
       content: [{ type: 'text', text: 'MCP session ended' }],
       isError: false,
     };
+  }
+
+  // ────────────────────────────────────────────
+  // UI TOOL HANDLERS
+  // ────────────────────────────────────────────
+
+  private async handleStopSession(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    // For MCP context, delegate to mcpStopSession
+    if (context?.sessionId?.startsWith('remote-')) {
+      return this.mcpStopSession(args, context);
+    }
+
+    const sessionId = args?.sessionId || context?.sessionId;
+    if (!sessionId) {
+      return {
+        content: [{ type: 'text', text: 'sessionId is required' }],
+        isError: true,
+      };
+    }
+
+    try {
+      killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: true });
+
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ success: true, sessionId }) }],
+        isError: false,
+        _meta: { result: { success: true, sessionId, message: 'Session stopped' } },
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to stop session: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async handleToolApproval(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const { action, toolExecutionId, reason, tool, targetSessionId } = args;
+
+    if (!action || !['approve', 'reject'].includes(action)) {
+      return {
+        content: [{ type: 'text', text: 'action must be "approve" or "reject"' }],
+        isError: true,
+      };
+    }
+
+    if (!toolExecutionId) {
+      return {
+        content: [{ type: 'text', text: 'toolExecutionId is required' }],
+        isError: true,
+      };
+    }
+
+    const agentId = context?.agentId || 'root-agent';
+    const sessionId = targetSessionId || context?.sessionId;
+
+    try {
+      if (action === 'approve') {
+        const fallbackToolInfo =
+          tool && sessionId
+            ? {
+                toolName: tool.resolvedId || tool.name || '',
+                arguments: tool.arguments || {},
+                sessionId,
+              }
+            : undefined;
+
+        const result = await this.agentService.approvePendingTool(
+          agentId,
+          toolExecutionId,
+          fallbackToolInfo
+        );
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ success: true, action: 'approved', toolExecutionId }),
+            },
+          ],
+          isError: false,
+          _meta: { result: { success: true, action: 'approved', toolExecutionId, result } },
+        };
+      } else {
+        const fallbackInfo =
+          tool && tool.name && sessionId
+            ? {
+                fallbackToolInfo: {
+                  toolName: tool.name,
+                  arguments: tool.arguments ?? {},
+                  sessionId,
+                },
+              }
+            : undefined;
+
+        await this.agentService.rejectPendingTool(
+          agentId,
+          toolExecutionId,
+          typeof reason === 'string' ? reason : undefined,
+          fallbackInfo
+        );
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ success: true, action: 'rejected', toolExecutionId }),
+            },
+          ],
+          isError: false,
+          _meta: { result: { success: true, action: 'rejected', toolExecutionId } },
+        };
+      }
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to ${action} tool: ${error}` }],
+        isError: true,
+      };
+    }
+  }
+
+  private async handleExecuteApi(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const { method, path, body, headers } = args;
+
+    if (!method || !path) {
+      return {
+        content: [{ type: 'text', text: 'method and path are required' }],
+        isError: true,
+      };
+    }
+
+    // This tool is for internal API execution (DocsExamples)
+    // It forwards requests to the local Express server
+    try {
+      const port = process.env.PORT || process.env.SERVER_PORT || '49117';
+      const baseUrl = `http://127.0.0.1:${port}`;
+      const url = `${baseUrl}${path.startsWith('/') ? path : '/' + path}`;
+
+      const fetchOptions: RequestInit = {
+        method: method.toUpperCase(),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(headers || {}),
+        },
+      };
+
+      if (body && ['POST', 'PUT', 'PATCH'].includes(method.toUpperCase())) {
+        fetchOptions.body = JSON.stringify(body);
+      }
+
+      const response = await fetch(url, fetchOptions);
+      const contentType = response.headers.get('content-type') || '';
+      let data: unknown;
+
+      if (contentType.includes('application/json')) {
+        data = await response.json();
+      } else {
+        data = await response.text();
+      }
+
+      if (!response.ok) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                success: false,
+                status: response.status,
+                error: typeof data === 'object' ? (data as any)?.error || data : data,
+              }),
+            },
+          ],
+          isError: true,
+          _meta: { result: { success: false, status: response.status, data } },
+        };
+      }
+
+      return {
+        content: [
+          { type: 'text', text: JSON.stringify({ success: true, status: response.status, data }) },
+        ],
+        isError: false,
+        _meta: { result: { success: true, status: response.status, data } },
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: `Failed to execute API: ${error}` }],
+        isError: true,
+      };
+    }
   }
 
   // ────────────────────────────────────────────

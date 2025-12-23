@@ -7,7 +7,7 @@ import {
   getRemoteUserAuthHeaders,
 } from '../../../config/api';
 import { terminalTools } from '../../../generated/tool-client';
-import api from '../../../api/api-client';
+import { typedApi } from '../../../api/typed-api';
 import {
   decryptPayloadForSession,
   isEncryptedEnvelope,
@@ -177,7 +177,6 @@ export function useTerminalStream({
   agentId,
   hideUserActionsFromAgent = false,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
-  const apiClient = api;
 
   // Resolve terminal ID from various sources
   const metadataRecord = useMemo(() => {
@@ -535,11 +534,10 @@ export function useTerminalStream({
         },
       };
 
-      void apiClient
+      void typedApi
         .call({
           method: 'POST',
-          path: '/chats/:sessionId/user-message',
-          params: { sessionId },
+          path: `/chats/${sessionId}/user-message`,
           body,
         })
         .catch(error => {
@@ -547,7 +545,6 @@ export function useTerminalStream({
         });
     },
     [
-      apiClient,
       sessionId,
       streamId,
       resolvedTerminalSessionId,
@@ -631,7 +628,6 @@ export function useTerminalStream({
         });
     },
     [
-      apiClient,
       resolvedAgentId,
       resolvedTerminalSessionId,
       sessionId,

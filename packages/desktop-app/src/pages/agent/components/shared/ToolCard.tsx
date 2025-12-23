@@ -1,9 +1,42 @@
 import { MCPTool } from '@/types/toolTypes';
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 
-import { AgentToolContext } from '@aglit-ai/types';
+import { AgentToolContext, ExtendedJSONSchema } from '@aglit-ai/types';
 import { Check, Earth as Globe, Monitor, Play, Settings, Terminal } from 'lucide-react';
+
+interface OperationMeta {
+  name: string;
+  label: string;
+  description?: string;
+}
+
+/**
+ * Extract operation metadata from a tool's inputSchema.
+ * Looks for 'action' or 'operation' properties with enum values.
+ */
+const extractOperationMeta = (
+  schema: ExtendedJSONSchema | null | undefined
+): OperationMeta[] => {
+  if (!schema) return [];
+  const properties = (schema.properties as Record<string, any> | undefined) ?? {};
+  const candidate = properties.action ?? properties.operation;
+  const enumValues = candidate?.enum;
+  if (!Array.isArray(enumValues)) {
+    return [];
+  }
+  const presentation = candidate?.x_enum_presentation as Record<string, unknown> | undefined;
+  return enumValues
+    .filter((value): value is string => typeof value === 'string')
+    .map(value => ({
+      name: value,
+      label: value.replace(/_/g, ' '),
+      description:
+        typeof presentation?.[value] === 'string'
+          ? String(presentation[value]).trim()
+          : undefined,
+    }));
+};
 
 // Get icon for tool based on categories/provider
 const getToolCategoryIcon = (tool: MCPTool): React.ReactNode => {
@@ -68,10 +101,15 @@ export function ToolCard({
   disabled = false,
   requireApproval: _requireApproval = false,
 }: ToolCardProps) {
+  const [expandedOperation, setExpandedOperation] = useState<string | null>(null);
+
   const approvalActive = toolContext?.x_aglit_ai_requires_approval === true;
   const reasonValue = toolContext?.x_aglit_ai_tool_reason;
   const reasonHint =
     typeof reasonValue === 'string' && reasonValue.trim().length > 0 ? reasonValue.trim() : null;
+
+  // Extract operations from tool's inputSchema
+  const operations = useMemo(() => extractOperationMeta(tool.inputSchema), [tool.inputSchema]);
 
   const descriptionSections: string[] = [];
 
@@ -93,6 +131,11 @@ export function ToolCard({
   if (reasonHint) {
     descriptionSections.push(`When requesting approval this tool should explain: "${reasonHint}".`);
   }
+
+  const handleOperationClick = (e: React.MouseEvent, operationName: string) => {
+    e.stopPropagation();
+    setExpandedOperation(prev => (prev === operationName ? null : operationName));
+  };
 
   return (
     <div
@@ -149,6 +192,41 @@ export function ToolCard({
                   {section}
                 </p>
               ))}
+            </div>
+          )}
+
+          {/* Operation pills */}
+          {operations.length > 0 && (
+            <div className="mt-2">
+              <div className="flex flex-wrap gap-1.5">
+                {operations.map(op => {
+                  const isExpanded = expandedOperation === op.name;
+                  return (
+                    <button
+                      key={op.name}
+                      type="button"
+                      onClick={e => handleOperationClick(e, op.name)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                        isExpanded
+                          ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                          : 'border-slate-700/60 bg-slate-900/60 text-slate-300 hover:border-slate-600 hover:bg-slate-800/60'
+                      }`}
+                      title={op.description || `${op.label} operation`}
+                    >
+                      <span className="capitalize">{op.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {/* Expanded operation description */}
+              {expandedOperation && (
+                <div className="mt-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1.5">
+                  <p className="text-[10px] text-sky-200">
+                    {operations.find(op => op.name === expandedOperation)?.description ||
+                      `Performs the ${expandedOperation.replace(/_/g, ' ')} operation.`}
+                  </p>
+                </div>
+              )}
             </div>
           )}
         </div>

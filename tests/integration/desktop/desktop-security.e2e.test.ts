@@ -1,6 +1,6 @@
 import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 
-import { TestHarness } from './helpers/tool-test-harness';
+import { TestHarness } from '../helpers/tool-test-harness';
 
 const randomId = (prefix: string) =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;

@@ -115,10 +115,6 @@
         "eventType": {
           "type": "string",
           "description": "Event type to match against webhook deliveries."
-        },
-        "agentId": {
-          "type": "string",
-          "description": "Optional agent scope for the event subscription."
         }
       },
       "required": ["type", "eventType"]

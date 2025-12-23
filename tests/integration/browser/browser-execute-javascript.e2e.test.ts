@@ -7,10 +7,10 @@
  *   - Desktop dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/browser-execute-javascript.test.ts --runInBand
+ *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/browser/browser-execute-javascript.e2e.test.ts --runInBand
  */
 
-import { TestHarness, ToolExecutionResult } from './helpers/tool-test-harness';
+import { TestHarness, ToolExecutionResult } from '../helpers/tool-test-harness';
 
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];

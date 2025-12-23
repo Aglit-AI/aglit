@@ -42,7 +42,7 @@ import {
   TabConfig,
 } from '../../components/layouts';
 import { typedApi } from '../../api/typed-api';
-import api from '../../api/api-client';
+import { executeTool } from '../../hooks/useToolsAPI';
 import { useAgents } from '../../hooks/useAgents';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useToast } from '../../hooks/useToast';
@@ -1339,14 +1339,10 @@ const preferredModelRef = useRef<string | undefined>(undefined);
 
     (async () => {
       try {
-        const response: any = await api.call({
-          method: 'POST',
-          path: '/system/read-tool-file',
-          body: {
-            toolId: selectedTool.id,
-            filePath: path,
-          },
-        });
+        const response = await typedApi.post('/system/read-tool-file', {
+          toolId: selectedTool.id,
+          filePath: path,
+        } as any);
 
         if (cancelled) return;
 
@@ -1418,9 +1414,16 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       setLoading(true);
       setError(null);
 
-      const data = await typedApi.get('/user/tools');
+      const result = await executeTool({
+        toolName: 'p1_system_tool',
+        args: { action: 'list' },
+        reason: 'UI: List tools',
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to load tools');
+      }
 
-      const builtinTools: ExtendedToolListItem[] = (data.tools || []).map((tool: any) =>
+      const builtinTools: ExtendedToolListItem[] = (result.data.tools || []).map((tool: any) =>
         createExtendedTool(
           ToolBuilderService.mapBuiltinTool(tool),
           {
@@ -1433,7 +1436,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
           tool.createdAt || new Date().toISOString()
         )
       );
-      const customTools: ExtendedToolListItem[] = (data.customTools || []).map(
+      const customTools: ExtendedToolListItem[] = (result.data.customTools || []).map(
         (entry: CustomToolApiModel) =>
           createExtendedTool(
             ToolBuilderService.mapCustomTool(entry),
@@ -1863,9 +1866,25 @@ const preferredModelRef = useRef<string | undefined>(undefined);
 
     try {
       // Immediately save to backend to get a real ID
-      const data = await typedApi.post('/user/tools', payload);
+      const createResult = await executeTool({
+        toolName: 'p1_system_tool',
+        args: { action: 'create', ...payload },
+        reason: 'UI: Create tool',
+      });
+      if (!createResult.success || !createResult.data?.toolId) {
+        throw new Error(createResult.error || 'Failed to create tool');
+      }
 
-      const savedTool = ToolBuilderService.mapCustomTool(data as CustomToolApiModel);
+      const data = await executeTool({
+        toolName: 'p1_system_tool',
+        args: { action: 'get', toolId: createResult.data.toolId },
+        reason: 'UI: Load created tool',
+      });
+      if (!data.success || !data.data?.tool) {
+        throw new Error(data.error || 'Failed to load created tool');
+      }
+
+      const savedTool = ToolBuilderService.mapCustomTool(data.data.tool as CustomToolApiModel);
 
       const metadataSessionId =
         savedTool.metadata && typeof savedTool.metadata === 'object'
@@ -1877,7 +1896,8 @@ const preferredModelRef = useRef<string | undefined>(undefined);
         sessionId,
       };
 
-      const createdTimestamp = data.createdAt || new Date().toISOString();
+      const createdTimestamp =
+        (data.data.tool as CustomToolApiModel).createdAt || new Date().toISOString();
       const extendedSavedTool = createExtendedTool(
         savedTool,
         {
@@ -1996,10 +2016,27 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     );
 
     try {
-      const data = await typedApi.post('/user/tools', payload);
+      const createResult = await executeTool({
+        toolName: 'p1_system_tool',
+        args: { action: 'create', ...payload },
+        reason: 'UI: Clone tool',
+      });
+      if (!createResult.success || !createResult.data?.toolId) {
+        throw new Error(createResult.error || 'Failed to clone tool');
+      }
 
-      const savedTool = ToolBuilderService.mapCustomTool(data as CustomToolApiModel);
-      const clonedTimestamp = data.createdAt || new Date().toISOString();
+      const data = await executeTool({
+        toolName: 'p1_system_tool',
+        args: { action: 'get', toolId: createResult.data.toolId },
+        reason: 'UI: Load cloned tool',
+      });
+      if (!data.success || !data.data?.tool) {
+        throw new Error(data.error || 'Failed to load cloned tool');
+      }
+
+      const savedTool = ToolBuilderService.mapCustomTool(data.data.tool as CustomToolApiModel);
+      const clonedTimestamp =
+        (data.data.tool as CustomToolApiModel).createdAt || new Date().toISOString();
       const extendedSavedTool = createExtendedTool(
         savedTool,
         {
@@ -2073,29 +2110,41 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     setSaveError(null);
 
     try {
-      const data = isNewTool
-        ? await typedApi.post('/user/tools', payload)
-        : await typedApi.put('/user/tools/{toolId}', payload, {
-            params: { toolId: selectedTool.id },
-          });
+      const saveResult = await executeTool({
+        toolName: 'p1_system_tool',
+        args: {
+          action: isNewTool ? 'create' : 'update',
+          ...(isNewTool ? payload : { toolId: selectedTool.id, ...payload }),
+        },
+        reason: isNewTool ? 'UI: Create tool' : 'UI: Update tool',
+      });
+      if (!saveResult.success) {
+        throw new Error(saveResult.error || 'Failed to save tool');
+      }
+
+      const data = await executeTool({
+        toolName: 'p1_system_tool',
+        args: { action: 'get', toolId: selectedTool.id },
+        reason: 'UI: Load saved tool',
+      });
+      if (!data.success || !data.data?.tool) {
+        throw new Error(data.error || 'Failed to load saved tool');
+      }
 
       // All custom tools use main.sh
       const targetPath = formState.codeFilePath?.trim() || 'main.sh';
       const fileContent = formState.implementationContent ?? SHELL_TEMPLATE;
 
-      await api.call({
-        method: 'POST',
-        path: '/system/write-tool-file',
-        body: {
-          toolId: selectedTool.id,
-          filePath: targetPath,
-          content: fileContent,
-          makeExecutable: true,
-        },
-      });
+      await typedApi.post('/system/write-tool-file', {
+        toolId: selectedTool.id,
+        filePath: targetPath,
+        content: fileContent,
+        makeExecutable: true,
+      } as any);
 
-      const savedTool = ToolBuilderService.mapCustomTool(data as CustomToolApiModel);
-      const savedTimestamp = data.createdAt || new Date().toISOString();
+      const savedTool = ToolBuilderService.mapCustomTool(data.data.tool as CustomToolApiModel);
+      const savedTimestamp =
+        (data.data.tool as CustomToolApiModel).createdAt || new Date().toISOString();
       const extendedSavedTool = createExtendedTool(
         savedTool,
         {
@@ -2166,7 +2215,14 @@ const preferredModelRef = useRef<string | undefined>(undefined);
 
     try {
       // Delete the tool from backend
-      await typedApi.delete('/user/tools/{toolId}', { params: { toolId: selectedTool.id } });
+      const deleteResult = await executeTool({
+        toolName: 'p1_system_tool',
+        args: { action: 'delete', toolId: selectedTool.id },
+        reason: 'UI: Delete tool',
+      });
+      if (!deleteResult.success) {
+        throw new Error(deleteResult.error || 'Failed to delete tool');
+      }
 
       const remaining = tools.filter(tool => tool.id !== selectedTool.id);
       setTools(remaining);

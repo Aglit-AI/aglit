@@ -262,6 +262,9 @@ Configure via environment:
 - `AGLIT_AGENT_ID` (default `root-agent`)
 - `OPENAI_API_KEY` (optional; enables the OpenAI SDK example)
 - `OPENAI_MODEL` (optional; defaults to `gpt-4o-mini`)
+- `AGLIT_MCP_URL` (optional; enables the MCP example)
+- `AGLIT_MCP_TRANSPORT` (optional; `streamable_http` or `sse`, defaults to `streamable_http`)
+- `AGLIT_MCP_HEADERS` (optional; JSON object or array of `{name,value}` for MCP auth headers)
 
 ## OpenAPI specs
 

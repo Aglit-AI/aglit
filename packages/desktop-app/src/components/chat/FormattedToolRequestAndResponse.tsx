@@ -1365,6 +1365,19 @@ function FormattedToolRequestAndResponseComponent({
         }
         return <TestAgentRequest args={args} />;
       }
+      if (agentAction === 'create_api_key') {
+        if (showResponse) {
+          return (
+            <CreateApiKeyResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <CreateApiKeyRequest args={args} />;
+      }
       // Version actions (consolidated from p1_system_agent_version)
       if (agentAction === 'list_versions') {
         if (showResponse) {
