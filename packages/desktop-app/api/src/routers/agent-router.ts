@@ -197,7 +197,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
             remoteMapping?.enabled === true &&
             ((remoteMapping.domain && remoteMapping.domain.length > 0) ||
               (remoteMapping.tunnelUrl && remoteMapping.tunnelUrl.length > 0));
-
           if (hasRemoteAccess) {
             remoteAccessService.requestAgentStatusRefresh(agent.id);
           }

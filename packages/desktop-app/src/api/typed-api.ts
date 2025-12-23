@@ -112,9 +112,11 @@ type GetOptions<P extends GetPaths> = RequiresPathParams<P, 'get'> extends true
 type PostOptions<P extends PostPaths> = RequiresPathParams<P, 'post'> extends true
   ? {
       params: PathParams<P, 'post'>;
+      query?: QueryParams<P, 'post'>;
     }
   : {
       params?: PathParams<P, 'post'>;
+      query?: QueryParams<P, 'post'>;
     };
 
 
@@ -124,9 +126,11 @@ type PostOptions<P extends PostPaths> = RequiresPathParams<P, 'post'> extends tr
 type PutOptions<P extends PutPaths> = RequiresPathParams<P, 'put'> extends true
   ? {
       params: PathParams<P, 'put'>;
+      query?: QueryParams<P, 'put'>;
     }
   : {
       params?: PathParams<P, 'put'>;
+      query?: QueryParams<P, 'put'>;
     };
 
 /**
@@ -150,9 +154,11 @@ type DeleteOptions<P extends DeletePaths> = RequiresPathParams<P, 'delete'> exte
 type PatchOptions<P extends PatchPaths> = RequiresPathParams<P, 'patch'> extends true
   ? {
       params: PathParams<P, 'patch'>;
+      query?: QueryParams<P, 'patch'>;
     }
   : {
       params?: PathParams<P, 'patch'>;
+      query?: QueryParams<P, 'patch'>;
     };
 
 // ============================================================================
@@ -230,10 +236,11 @@ export const typedApi = {
     options?: PostOptions<P>
   ): Promise<ResponseBody<P, 'post'>> {
     const resolvedPath = resolvePath(path as string, options?.params as Record<string, string>);
+    const queryString = buildQueryString(options?.query as Record<string, unknown>);
 
     return api.call({
       method: 'POST',
-      path: resolvedPath,
+      path: resolvedPath + queryString,
       body,
     });
   },
@@ -247,10 +254,11 @@ export const typedApi = {
     options?: PutOptions<P>
   ): Promise<ResponseBody<P, 'put'>> {
     const resolvedPath = resolvePath(path as string, options?.params as Record<string, string>);
+    const queryString = buildQueryString(options?.query as Record<string, unknown>);
 
     return api.call({
       method: 'PUT',
-      path: resolvedPath,
+      path: resolvedPath + queryString,
       body,
     });
   },
@@ -281,10 +289,11 @@ export const typedApi = {
     options?: PatchOptions<P>
   ): Promise<ResponseBody<P, 'patch'>> {
     const resolvedPath = resolvePath(path as string, options?.params as Record<string, string>);
+    const queryString = buildQueryString(options?.query as Record<string, unknown>);
 
     return api.call({
       method: 'PATCH',
-      path: resolvedPath,
+      path: resolvedPath + queryString,
       body,
     });
   },
@@ -299,6 +308,25 @@ export const typedApi = {
  */
 export function createTypedApi() {
   return typedApi;
+}
+
+export function resolveUrl(path: string): string {
+  return api.resolveUrl(path);
+}
+
+/**
+ * Raw API call for special cases (streaming, FormData).
+ * Prefer typed methods (get/post/put/delete/patch) when possible.
+ */
+export async function rawApiCall<T = unknown>(request: {
+  method: string;
+  path: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+  rawResponse?: boolean;
+  isFormData?: boolean;
+}): Promise<T> {
+  return api.call<T>(request);
 }
 
 // Default export for convenience

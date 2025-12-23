@@ -353,6 +353,204 @@ paths:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
 
+  /agents/{agentId}/chat-config:
+    get:
+      operationId: getAgentChatConfig
+      summary: Get agent chat configuration
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Chat configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  config:
+                    type: object
+
+  /agents/{agentId}/tools/execute:
+    post:
+      operationId: executeAgentTool
+      summary: Execute a tool for an agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toolName]
+              properties:
+                toolName:
+                  type: string
+                args:
+                  type: object
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Tool execution result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    type: object
+
+  /agents/{agentId}/configure-chatgpt:
+    post:
+      operationId: configureAgentChatGpt
+      summary: Configure ChatGPT integration for agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Configuration result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /agents/{agentId}/configure-claude:
+    post:
+      operationId: configureAgentClaude
+      summary: Configure Claude integration for agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Configuration result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /agents/{agentId}/evaluations:
+    get:
+      operationId: getAgentEvaluations
+      summary: Get agent evaluations
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - name: includeAddressed
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Agent evaluations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  evaluations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AgentEvaluationItem'
+                  summary:
+                    type: object
+                    required: [total, addressed, unaddressed]
+                    properties:
+                      total:
+                        type: integer
+                      addressed:
+                        type: integer
+                      unaddressed:
+                        type: integer
+
+  /agents/{agentId}/tools/approval/{toolExecutionId}/approve:
+    post:
+      operationId: approveToolExecution
+      summary: Approve a pending tool execution
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Approval result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /agents/{agentId}/tools/approval/{toolExecutionId}/reject:
+    post:
+      operationId: rejectToolExecution
+      summary: Reject a pending tool execution
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Rejection result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
   /chats:
     get:
       operationId: listChats
@@ -459,6 +657,27 @@ paths:
                     type: integer
                   message:
                     type: string
+
+  /chats/bug-reports:
+    get:
+      operationId: getChatBugReports
+      summary: Get bug reports from chat sessions
+      tags: [Chats]
+      responses:
+        '200':
+          description: Bug reports list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, bugs]
+                properties:
+                  success:
+                    type: boolean
+                  bugs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SystemBugReport'
 
   /chats/{sessionId}:
     get:
@@ -620,6 +839,213 @@ paths:
                       $ref: '#/components/schemas/Todo'
                   summary:
                     type: object
+
+  /chats/{sessionId}/agent-mode:
+    put:
+      operationId: updateChatAgentMode
+      summary: Update chat agent mode
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agentMode:
+                  type: string
+      responses:
+        '200':
+          description: Updated agent mode
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+    patch:
+      operationId: patchChatAgentMode
+      summary: Update chat auto-approve mode
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                autoApproveTools:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated auto-approve mode
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  autoApproveTools:
+                    type: boolean
+
+  /chats/{sessionId}/errors:
+    get:
+      operationId: getChatErrors
+      summary: Get errors for a chat session
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Chat errors
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  errors:
+                    type: array
+                    items:
+                      type: object
+
+  /chats/refresh:
+    post:
+      operationId: refreshChats
+      summary: Refresh chat list
+      tags: [Chats]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Refresh result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /chats/speech-to-text:
+    post:
+      operationId: speechToText
+      summary: Transcribe audio to text
+      tags: [Chats]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                audio:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Transcription result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  transcription:
+                    type: object
+                    properties:
+                      text:
+                        type: string
+                  error:
+                    type: string
+
+  /chats/{sessionId}/queued-todos:
+    get:
+      operationId: getSessionQueuedTodos
+      summary: Get queued todos for a session
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Queued todos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  queued:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Todo'
+                  pendingCount:
+                    type: integer
+
+  /session-live-streams/{agentId}/{sessionId}:
+    get:
+      operationId: getSessionLiveStreams
+      summary: Get live stream events for a session
+      tags: [Chats]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Live stream events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  events:
+                    type: array
+                    items:
+                      type: object
+                  snapshots:
+                    type: object
+                    additionalProperties:
+                      type: object
 
   /user/tools:
     get:
@@ -1685,6 +2111,7 @@ paths:
                   task:
                     $ref: '#/components/schemas/Task'
 
+
   /tasks/{taskId}:
     get:
       operationId: getTask
@@ -1968,6 +2395,10 @@ paths:
                     properties:
                       providerSettings:
                         type: object
+                      chatProvider:
+                        type: string
+                      chatModel:
+                        type: string
                       enableAnywhereAccess:
                         type: boolean
                       requireTwoFactor:
@@ -2018,9 +2449,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [enabled]
               properties:
-                enabled:
+                enableAnywhereAccess:
+                  type: boolean
+                requireTwoFactor:
+                  type: boolean
+                enableActionableNotifications:
                   type: boolean
       responses:
         '200':
@@ -2056,7 +2490,41 @@ paths:
             application/json:
               schema:
                 type: object
-                additionalProperties: true
+                properties:
+                  success:
+                    type: boolean
+                  settings:
+                    type: object
+                    properties:
+                      userId:
+                        type: string
+                      providerSettings:
+                        type: object
+                        properties:
+                          chatProvider:
+                            type: string
+                          chatModel:
+                            type: string
+                          visionProvider:
+                            type: string
+                          visionModel:
+                            type: string
+                      chatProvider:
+                        type: string
+                      chatModel:
+                        type: string
+                      visionProvider:
+                        type: string
+                      visionModel:
+                        type: string
+                      enableAnywhereAccess:
+                        type: boolean
+                      requireTwoFactor:
+                        type: boolean
+                      createdAt:
+                        type: string
+                      updatedAt:
+                        type: string
 
     put:
       operationId: updateUserSettings
@@ -2134,7 +2602,7 @@ paths:
                   twoFactorRequired:
                     type: boolean
                   summary:
-                    type: object
+                    $ref: '#/components/schemas/RemoteSessionSummary'
 
     delete:
       operationId: revokeAllRemoteSessions
@@ -2152,7 +2620,7 @@ paths:
                   success:
                     type: boolean
                   summary:
-                    type: object
+                    $ref: '#/components/schemas/RemoteSessionSummary'
 
   /system/security/remote-sessions/{sessionId}:
     delete:
@@ -2178,7 +2646,7 @@ paths:
                   success:
                     type: boolean
                   summary:
-                    type: object
+                    $ref: '#/components/schemas/RemoteSessionSummary'
 
   /system/security/remote-sessions/stream:
     get:
@@ -2218,7 +2686,7 @@ paths:
                   success:
                     type: boolean
                   summary:
-                    type: object
+                    $ref: '#/components/schemas/RemoteSessionSummary'
 
   # --------------------------------------------------------------------------
   # SYSTEM - Remote Access Control
@@ -2432,7 +2900,43 @@ paths:
               schema:
                 type: object
                 required: [success]
-                additionalProperties: true
+                properties:
+                  success:
+                    type: boolean
+                  timestamp:
+                    type: string
+                  installation:
+                    type: object
+                    properties:
+                      appInstallationPath:
+                        type: string
+                        nullable: true
+                      mcpStandalonePath:
+                        type: string
+                        nullable: true
+                      mcpStandaloneRelativePath:
+                        type: string
+                        nullable: true
+                      nodeExecutablePath:
+                        type: string
+                        nullable: true
+                      claudeCliPath:
+                        type: string
+                        nullable: true
+                      codexCliPath:
+                        type: string
+                        nullable: true
+                      geminiCliPath:
+                        type: string
+                        nullable: true
+                      qwenCliPath:
+                        type: string
+                        nullable: true
+                      environment:
+                        type: object
+                        additionalProperties:
+                          type: string
+                          nullable: true
 
   /system/open-external:
     post:
@@ -2590,6 +3094,69 @@ paths:
                       exists:
                         type: boolean
 
+  /system/setup/providers/{providerId}/login-terminal:
+    post:
+      operationId: openProviderLoginTerminal
+      summary: Open a terminal session for provider login
+      tags: [System]
+      parameters:
+        - name: providerId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Terminal session created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      sessionId:
+                        type: string
+                      streamId:
+                        type: string
+                      windowId:
+                        type: string
+                  error:
+                    type: string
+
+  /system/mcp/{provider}/aglit:
+    delete:
+      operationId: removeMcpAglitConfig
+      summary: Remove Aglit MCP configuration for a provider
+      tags: [System]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Removal result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  removed:
+                    type: integer
+                  removedByCli:
+                    type: integer
+                  removedByFileEdit:
+                    type: integer
+                  error:
+                    type: string
+
   /system/setup-claude-cli:
     post:
       operationId: setupClaudeCli
@@ -2674,6 +3241,557 @@ paths:
                     type: boolean
                   error:
                     type: string
+
+  /system/backups/{provider}/restore-from-content:
+    post:
+      operationId: restoreBackupFromContent
+      summary: Restore backup from content
+      tags: [System]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  type: string
+      responses:
+        '200':
+          description: Restore result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /system/connectors/{providerId}/launch-terminal:
+    post:
+      operationId: launchConnectorTerminal
+      summary: Launch terminal for a connector
+      tags: [System]
+      parameters:
+        - name: providerId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Terminal launch result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  windowId:
+                    type: string
+
+  /system/read-tool-file:
+    post:
+      operationId: readToolFile
+      summary: Read a tool file
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toolId, filename]
+              properties:
+                toolId:
+                  type: string
+                filename:
+                  type: string
+      responses:
+        '200':
+          description: File content
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  content:
+                    type: string
+
+  /system/write-tool-file:
+    post:
+      operationId: writeToolFile
+      summary: Write a tool file
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toolId, filename, content]
+              properties:
+                toolId:
+                  type: string
+                filename:
+                  type: string
+                content:
+                  type: string
+      responses:
+        '200':
+          description: Write result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /system/setup/dependencies:
+    get:
+      operationId: getSetupDependencies
+      summary: Get setup dependencies status
+      tags: [System]
+      responses:
+        '200':
+          description: Dependencies status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      dependencies:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/DependencyItemStatus'
+                      summary:
+                        type: object
+                        required: [total, installed, required, requiredInstalled, allRequiredInstalled]
+                        properties:
+                          total:
+                            type: integer
+                          installed:
+                            type: integer
+                          required:
+                            type: integer
+                          requiredInstalled:
+                            type: integer
+                          allRequiredInstalled:
+                            type: boolean
+
+  /system/setup/dependencies/install-all:
+    post:
+      operationId: installAllDependencies
+      summary: Install all system dependencies
+      tags: [System]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Installation result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  installId:
+                    type: string
+
+  /system/traffic-light-hover:
+    post:
+      operationId: handleTrafficLightHover
+      summary: Handle traffic light hover event
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hovering:
+                  type: boolean
+                isHovered:
+                  type: boolean
+      responses:
+        '200':
+          description: Hover handled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  # --------------------------------------------------------------------------
+  # DESKTOP SESSIONS
+  # --------------------------------------------------------------------------
+  /desktop-sessions:
+    get:
+      operationId: listDesktopSessions
+      summary: List desktop sessions
+      tags: [System]
+      responses:
+        '200':
+          description: List of desktop sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sessionId:
+                          type: string
+                        agentId:
+                          type: string
+                        createdAt:
+                          type: string
+
+    post:
+      operationId: createDesktopSession
+      summary: Create a desktop session
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sessionId:
+                  type: string
+                agentId:
+                  type: string
+      responses:
+        '200':
+          description: Desktop session created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /desktop-sessions/capture-window:
+    post:
+      operationId: captureDesktopWindow
+      summary: Capture a desktop window
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                windowId:
+                  type: string
+      responses:
+        '200':
+          description: Capture result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  imageData:
+                    type: string
+                  screenshot:
+                    type: object
+                    properties:
+                      dataUrl:
+                        type: string
+                      mimeType:
+                        type: string
+                      width:
+                        type: number
+                      height:
+                        type: number
+
+  /desktop-sessions/running-applications:
+    get:
+      operationId: getRunningApplications
+      summary: Get running applications
+      tags: [System]
+      responses:
+        '200':
+          description: Running applications
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  applications:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApplicationInfo'
+
+  # --------------------------------------------------------------------------
+  # TERMINAL SESSIONS
+  # --------------------------------------------------------------------------
+  /terminal/sessions/{sessionId}/open-window:
+    post:
+      operationId: openTerminalWindow
+      summary: Open a terminal window for session
+      tags: [System]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Window opened
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  windowId:
+                    type: string
+
+  # --------------------------------------------------------------------------
+  # REMOTE ACCESS
+  # --------------------------------------------------------------------------
+  /remote-access/configure:
+    post:
+      operationId: configureRemoteAccess
+      summary: Configure remote access for an agent
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agentId:
+                  type: string
+                enabled:
+                  type: boolean
+                type:
+                  type: string
+      responses:
+        '200':
+          description: Configuration result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  publicUrl:
+                    type: string
+                  tunnelUrl:
+                    type: string
+
+  /remote-access/unpublish:
+    post:
+      operationId: unpublishRemoteAccess
+      summary: Unpublish remote access for an agent
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agentId:
+                  type: string
+                type:
+                  type: string
+      responses:
+        '200':
+          description: Unpublish result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+
+  /remote-access/agent/{agentId}/temp-url:
+    get:
+      operationId: getRemoteAccessTempUrl
+      summary: Get temporary Cloudflare URL for an agent
+      tags: [System]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Temporary URL information
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  agentId:
+                    type: string
+                  tunnelUrl:
+                    type: string
+                    nullable: true
+                  isActive:
+                    type: boolean
+                  tunnelStatus:
+                    type: string
+                    nullable: true
+                  message:
+                    type: string
+                  mapping:
+                    type: object
+                    nullable: true
+                  status:
+                    type: string
+
+  /remote-access/agent/{agentId}/chat-config:
+    get:
+      operationId: getRemoteAccessChatConfig
+      summary: Get chat configuration for remote access
+      tags: [System]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Chat configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  config:
+                    type: object
+                    properties:
+                      preferences:
+                        type: object
+                        properties:
+                          showBrowserStream:
+                            type: boolean
+                          showDesktopStream:
+                            type: boolean
+                          showTerminalStream:
+                            type: boolean
+                          hideToolUse:
+                            type: boolean
+                      requireApiKey:
+                        type: boolean
+                      customThemeCss:
+                        type: string
+                        nullable: true
+
+    put:
+      operationId: updateRemoteAccessChatConfig
+      summary: Update chat configuration for remote access
+      tags: [System]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                showBrowserStream:
+                  type: boolean
+                showTerminalStream:
+                  type: boolean
+                hideToolUse:
+                  type: boolean
+                requireApiKey:
+                  type: boolean
+                initialMessage:
+                  type: string
+                customThemeCss:
+                  type: string
+      responses:
+        '200':
+          description: Updated chat configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  config:
+                    type: object
+                    properties:
+                      preferences:
+                        type: object
+                        properties:
+                          showBrowserStream:
+                            type: boolean
+                          showDesktopStream:
+                            type: boolean
+                          showTerminalStream:
+                            type: boolean
+                          hideToolUse:
+                            type: boolean
+                      requireApiKey:
+                        type: boolean
+                      customThemeCss:
+                        type: string
+                        nullable: true
 
   # --------------------------------------------------------------------------
   # OAUTH
@@ -3703,7 +4821,7 @@ paths:
 
 # Remote Access Webhook API
 # Routes: /remote-access/webhooks/*
-# These routes are exposed via subdomain routing for published agents.
+# These routes are exposed on the remote webhook server.
 
 /remote-access/webhooks/{eventType}:
   post:
@@ -3711,18 +4829,12 @@ paths:
     summary: Deliver a webhook event to tasks
     description: |
       Accepts a webhook event and triggers tasks that subscribe to the matching event type.
-      Agent ID is resolved from the subdomain. API key authentication is required.
+      Task webhook API key authentication is required.
     tags: [Remote Access - Webhooks]
     parameters:
       - name: eventType
         in: path
         required: true
-        schema:
-          type: string
-      - name: agentId
-        in: query
-        required: false
-        description: Optional agent fallback for localhost/dev webhook requests.
         schema:
           type: string
     requestBody:
@@ -3891,6 +5003,145 @@ components:
           type: string
         details:
           type: string
+
+    # Remote Session schemas
+    RemoteSessionSummary:
+      type: object
+      required: [sessions, challenges]
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RemoteClientSession'
+        challenges:
+          type: array
+          items:
+            $ref: '#/components/schemas/RemoteTwoFactorChallenge'
+
+    RemoteClientSession:
+      type: object
+      required: [sessionId, userEmail, deviceFingerprint, deviceLabel, createdAt, status]
+      properties:
+        sessionId:
+          type: string
+        userEmail:
+          type: string
+        deviceFingerprint:
+          type: string
+        deviceLabel:
+          type: string
+        userAgent:
+          type: string
+          nullable: true
+        userAgentSummary:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+        lastActiveAt:
+          type: string
+        lastAccessedAt:
+          type: string
+          nullable: true
+        expiresAt:
+          type: string
+          nullable: true
+        revokedAt:
+          type: string
+          nullable: true
+        status:
+          type: string
+        ipAddress:
+          type: string
+          nullable: true
+        location:
+          type: object
+          nullable: true
+          properties:
+            city:
+              type: string
+              nullable: true
+            region:
+              type: string
+              nullable: true
+            country:
+              type: string
+              nullable: true
+            latitude:
+              type: number
+              nullable: true
+            longitude:
+              type: number
+              nullable: true
+            timezone:
+              type: string
+              nullable: true
+            accuracyRadiusKm:
+              type: number
+              nullable: true
+            lookupSource:
+              type: string
+              nullable: true
+            resolvedAt:
+              type: string
+              nullable: true
+        signingPublicKey:
+          type: string
+          nullable: true
+        signingKeyAlgorithm:
+          type: string
+          nullable: true
+        encryptionPublicKey:
+          type: string
+          nullable: true
+        encryptionServerPublicKey:
+          type: string
+          nullable: true
+        encryptionKeyAlgorithm:
+          type: string
+          nullable: true
+
+    RemoteTwoFactorChallenge:
+      type: object
+      required: [challengeId, userEmail, deviceFingerprint, deviceLabel, createdAt, expiresAt, attempts, status]
+      properties:
+        challengeId:
+          type: string
+        userEmail:
+          type: string
+        deviceFingerprint:
+          type: string
+        deviceLabel:
+          type: string
+        userAgent:
+          type: string
+          nullable: true
+        userAgentSummary:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+        expiresAt:
+          type: string
+        verifiedAt:
+          type: string
+          nullable: true
+        revokedAt:
+          type: string
+          nullable: true
+        status:
+          type: string
+        code:
+          type: string
+          nullable: true
+        ipAddress:
+          type: string
+          nullable: true
+        attempts:
+          type: integer
+        lastAttemptAt:
+          type: string
+          nullable: true
 
     # Agent schemas
     Agent:
@@ -4352,6 +5603,7 @@ components:
           type: string
           format: date-time
 
+
     TruncatedApiKey:
       type: object
       additionalProperties: true
@@ -4418,6 +5670,46 @@ components:
           nullable: true
 
     # Chat schemas
+    SystemBugReport:
+      type: object
+      required: [id, bug, recordedAt, source]
+      properties:
+        id:
+          type: string
+        bug:
+          type: object
+          required: [name, description, date, stacktrace]
+          properties:
+            name:
+              type: string
+            description:
+              type: string
+            date:
+              type: string
+            stacktrace:
+              type: string
+        recordedAt:
+          type: string
+        source:
+          type: string
+          enum: [agent-finalize, user-submitted]
+        agentId:
+          type: string
+        agentName:
+          type: string
+        sessionId:
+          type: string
+        sessionTitle:
+          type: string
+        provider:
+          type: string
+        model:
+          type: string
+        reporterEmail:
+          type: string
+        reporterName:
+          type: string
+
     ConversationSummary:
       type: object
       required: [id, agentId]
@@ -5183,8 +6475,6 @@ components:
           enum: [webhook]
         eventType:
           type: string
-        agentId:
-          type: string
 
     TaskSequenceGraph:
       type: object
@@ -5416,6 +6706,71 @@ components:
     # --------------------------------------------------------------------------
     # SYSTEM SCHEMAS
     # --------------------------------------------------------------------------
+    DependencyItemStatus:
+      type: object
+      required: [id, name, description, required, isInstalled, installerAvailable]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        required:
+          type: boolean
+        isInstalled:
+          type: boolean
+        installerAvailable:
+          type: boolean
+
+    ApplicationInfo:
+      type: object
+      required: [name, appId, frontmost, windows]
+      properties:
+        name:
+          type: string
+        appId:
+          type: string
+        frontmost:
+          type: boolean
+        windows:
+          type: array
+          items:
+            type: object
+            properties:
+              windowId:
+                type: string
+              title:
+                type: string
+              visible:
+                type: boolean
+
+    AgentEvaluationItem:
+      type: object
+      required: [id, targetType, targetId, evaluation, createdAt, addressed]
+      properties:
+        id:
+          type: string
+        targetType:
+          type: string
+        targetId:
+          type: string
+        sessionId:
+          type: string
+        agentId:
+          type: string
+        evaluation:
+          type: string
+        createdAt:
+          type: string
+        addressed:
+          type: boolean
+        addressedAt:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+
     SystemSettings:
       type: object
       additionalProperties: true
@@ -5489,15 +6844,13 @@ components:
 
     RemoteAccessWebhookResponse:
       type: object
-      required: [success, receivedAt, agentId, eventType, matchedTaskIds, matchedCount]
+      required: [success, receivedAt, eventType, matchedTaskIds, matchedCount]
       properties:
         success:
           type: boolean
         receivedAt:
           type: string
           format: date-time
-        agentId:
-          type: string
         eventType:
           type: string
         matchedTaskIds:

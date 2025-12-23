@@ -34,7 +34,8 @@ import {
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import { systemTools } from '../../../generated/tool-client';
-import api from '../../../api/api-client';
+import { typedApi, rawApiCall } from '../../../api/typed-api';
+import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -2591,11 +2592,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     setPublishLoading(true);
     try {
-      const config = await api.call<ApiAgent>({
-        method: 'GET',
-        path: `/agents/${currentSession?.agentId ?? agentId}`,
+      const targetAgentId = currentSession?.agentId ?? agentId;
+      const result = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'get', agentId: targetAgentId },
+        reason: `UI: Get agent ${targetAgentId}`,
       });
-      setPublishApiAgent(config);
+      if (!result.success || !result.data?.agent) {
+        throw new Error(result.error || 'Failed to load agent');
+      }
+      setPublishApiAgent(result.data.agent);
       setPublishDialogOpen(true);
     } catch (error) {
       console.error('❌ Failed to open publish dialog', error);
@@ -2617,11 +2623,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       await abortStreaming();
 
       const agentIdentifier = currentSession?.agentId ?? agent?.id ?? agentId;
-      const agentQuery = agentIdentifier ? `?agentId=${encodeURIComponent(agentIdentifier)}` : '';
-      await api
-        .call({
-          method: 'POST',
-          path: `/chats/${encodeURIComponent(targetSessionId)}/stop${agentQuery}`,
+      await typedApi
+        .post('/chats/{sessionId}/stop', {}, {
+          params: { sessionId: targetSessionId },
+          query: agentIdentifier ? { agentId: agentIdentifier } : undefined,
         })
         .catch(error => {
           console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);
@@ -2715,12 +2720,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       try {
         setRenameSubmitting(true);
-        const encodedSessionId = encodeURIComponent(targetSessionId);
-        const encodedAgentId = encodeURIComponent(agentId);
-        await api.call<{ success: boolean; title?: string }>({
-          method: 'PATCH',
-          path: `/chats/${encodedSessionId}/title?agentId=${encodedAgentId}`,
-          body: { title: trimmedTitle },
+        await typedApi.patch('/chats/{sessionId}/title', { title: trimmedTitle }, {
+          params: { sessionId: targetSessionId },
         });
         await reconnectSession();
         await refreshSessionHistory(undefined, agentId).catch(() => {});
@@ -2748,13 +2749,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       try {
-        const encodedSessionId = encodeURIComponent(targetSessionId);
-        const encodedAgentId = encodeURIComponent(agentId);
-        await api.call<{ success: boolean; autoApproveTools?: boolean }>({
-          method: 'PATCH',
-          path: `/chats/${encodedSessionId}/agent-mode?agentId=${encodedAgentId}`,
-          body: { autoApproveTools: enabled },
-        });
+        await typedApi.patch(
+          '/chats/{sessionId}/agent-mode',
+          { autoApproveTools: enabled },
+          { params: { sessionId: targetSessionId }, query: { agentId } }
+        );
         // Keep the override fresh so session context hydration doesn't flip the UI mid-flight
         autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
 
@@ -2790,11 +2789,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     try {
       setDeleteSubmitting(true);
       await abortStreaming();
-      const encodedSessionId = encodeURIComponent(targetSessionId);
-      const encodedAgentId = encodeURIComponent(agentId);
-      await api.call<{ success: boolean }>({
-        method: 'DELETE',
-        path: `/chats/${encodedSessionId}?agentId=${encodedAgentId}`,
+      await typedApi.delete('/chats/{sessionId}', {
+        params: { sessionId: targetSessionId },
+        query: { agentId },
       });
       await refreshSessionHistory(undefined, agentId).catch(() => {});
       setDeleteDialogOpen(false);
@@ -3167,7 +3164,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setProcessing();
         const formData = new FormData();
         formData.append('audio', audioBlob, 'recording.webm');
-        const result = await api.call<{
+        const result = await rawApiCall<{
           success: boolean;
           transcription?: { text: string };
           error?: string;

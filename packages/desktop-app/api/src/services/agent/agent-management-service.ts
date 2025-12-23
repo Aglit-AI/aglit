@@ -3436,18 +3436,8 @@ export class AgentManagementService {
       return false;
     }
 
-    // New flag: explicit opt-in to desktop approval flow
-    if (meta.useDesktopApprovals === true) {
-      return true;
-    }
-
-    // Legacy support: if bypassApprovals is explicitly false, use approvals
-    // (This handles existing code that explicitly sets bypassApprovals: false)
-    if (meta.bypassApprovals === false || meta.approvalBypassed === false) {
-      return true;
-    }
-
-    return false;
+    // Explicit opt-in to desktop approval flow
+    return meta.useDesktopApprovals === true;
   }
 
   private getToolOperation(args: Record<string, any> | undefined): string | undefined {

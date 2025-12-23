@@ -312,7 +312,6 @@ export function createRemoteAccessManagementRouter(
           message: 'Remote remote chat disabled successfully.',
         });
       }
-
       const mapping = await remoteAccessService.getRemoteAccessMapping(agentId);
       const subdomainHash = mapping?.subdomainHash;
 

@@ -71,6 +71,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     desktopappprofilebuilder: 'System',
     desktop: 'App',
     file: 'System',
+    modelmanagement: 'System',
     terminal: 'Shell',
     mobile: 'App',
     // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
@@ -107,6 +108,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () =>
         (await import('./first-party-providers/system/chat-builder-provider')).ChatBuilderProvider,
       async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
+      async () =>
+        (await import('./first-party-providers/model-management/model-management-provider'))
+          .ModelManagementProvider,
       async () => (await import('./first-party-providers/asset/asset-provider')).AssetProvider,
       // OSA Browser removed - now integrated into unified BrowserProvider
       // The BrowserService automatically delegates to OSA on macOS for no-sandbox profiles

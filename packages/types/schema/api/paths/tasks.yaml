@@ -46,6 +46,7 @@
                   task:
                     $ref: '#/components/schemas/Task'
 
+
   /tasks/{taskId}:
     get:
       operationId: getTask

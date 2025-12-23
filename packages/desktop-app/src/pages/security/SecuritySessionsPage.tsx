@@ -31,7 +31,7 @@ import {
   SearchListLayout,
 } from '../../components/layouts';
 import { getApiBaseUrl } from '../../config/api';
-import api from '../../api/api-client';
+import { typedApi } from '../../api/typed-api';
 
 interface SessionListItem extends BaseListItem {
   session: RemoteClientSession;
@@ -367,21 +367,15 @@ export function SecuritySessionsPage() {
   const refreshSessions = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await api.call<{
-        success: boolean;
-        summary: RemoteSessionSummary;
-        twoFactorRequired?: boolean;
-      }>({
-        method: 'GET',
-        path: '/system/security/remote-sessions',
-      });
+      const response = await typedApi.get('/system/security/remote-sessions');
 
       if (!response?.success || !response.summary) {
         setError('Unable to load remote sessions.');
         return;
       }
 
-      applySummary(response.summary);
+      // API returns OpenAPI types; cast for legacy type compatibility
+      applySummary(response.summary as unknown as RemoteSessionSummary);
       setTwoFactorRequired(response.twoFactorRequired !== false);
       setError(null);
     } catch (err) {
@@ -501,19 +495,15 @@ export function SecuritySessionsPage() {
     async (sessionId: string) => {
       setRevokingSessionId(sessionId);
       try {
-        const response = await api.call<{
-          success: boolean;
-          summary: RemoteSessionSummary;
-        }>({
-          method: 'DELETE',
-          path: `/system/security/remote-sessions/${encodeURIComponent(sessionId)}`,
+        const response = await typedApi.delete('/system/security/remote-sessions/{sessionId}', {
+          params: { sessionId },
         });
 
         if (!response?.success || !response.summary) {
           throw new Error('Failed to revoke session');
         }
 
-        applySummary(response.summary);
+        applySummary(response.summary as unknown as RemoteSessionSummary);
       } catch (err) {
         console.error('❌ Failed to revoke remote session:', err);
         alert(err instanceof Error ? err.message : 'Failed to revoke remote session');
@@ -528,19 +518,15 @@ export function SecuritySessionsPage() {
     async (challengeId: string) => {
       setCancellingChallengeId(challengeId);
       try {
-        const response = await api.call<{
-          success: boolean;
-          summary: RemoteSessionSummary;
-        }>({
-          method: 'DELETE',
-          path: `/system/security/remote-challenges/${encodeURIComponent(challengeId)}`,
+        const response = await typedApi.delete('/system/security/remote-challenges/{challengeId}', {
+          params: { challengeId },
         });
 
         if (!response?.success || !response.summary) {
           throw new Error('Failed to cancel challenge');
         }
 
-        applySummary(response.summary);
+        applySummary(response.summary as unknown as RemoteSessionSummary);
       } catch (err) {
         console.error('❌ Failed to cancel remote challenge:', err);
         alert(err instanceof Error ? err.message : 'Failed to cancel challenge');
@@ -554,19 +540,13 @@ export function SecuritySessionsPage() {
   const handleRevokeAllSessions = useCallback(async () => {
     setRevokingAll(true);
     try {
-      const response = await api.call<{
-        success: boolean;
-        summary: RemoteSessionSummary;
-      }>({
-        method: 'DELETE',
-        path: '/system/security/remote-sessions',
-      });
+      const response = await typedApi.delete('/system/security/remote-sessions');
 
       if (!response?.success || !response.summary) {
         throw new Error('Failed to revoke sessions');
       }
 
-      applySummary(response.summary);
+      applySummary(response.summary as unknown as RemoteSessionSummary);
       setError(null);
     } catch (err) {
       console.error('❌ Failed to revoke all remote sessions:', err);

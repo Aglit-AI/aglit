@@ -7,7 +7,7 @@
  *   - Dev server running (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/tools/tool-template.test.ts --runInBand
+ *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/system/tool-tool.e2e.test.ts --runInBand
  */
 
 import * as fs from 'fs';
@@ -20,10 +20,41 @@ describe('Tool Template Tests', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   const createdToolIds: string[] = [];
+  let testAgent: Awaited<ReturnType<TestHarness['createTestAgent']>>;
+
+  const sanitizeToolId = (value?: string | null): string | undefined => {
+    if (!value) return undefined;
+    return value.trim().split(/[\s\]]/)[0];
+  };
+
+  const sanitizeToolPath = (value?: string | null): string | undefined => {
+    if (!value) return undefined;
+    return value.trim().split('\n')[0];
+  };
+
+  const extractToolId = (result: { rawResult?: any; response: string }): string | undefined => {
+    const fromMeta = result.rawResult?._meta?.result?.toolId as string | undefined;
+    const fromTop = result.rawResult?.toolId as string | undefined;
+    const fromText = result.response.match(/ID: ([^\n]+)/)?.[1];
+    return sanitizeToolId(fromMeta ?? fromTop ?? fromText);
+  };
+
+  const extractToolPath = (result: { rawResult?: any; response: string }): string | undefined => {
+    const fromMeta = result.rawResult?._meta?.result?.toolPath as string | undefined;
+    const fromTop = result.rawResult?.toolPath as string | undefined;
+    const fromText = result.response.match(/Location: ([^\n]+)/)?.[1];
+    return sanitizeToolPath(fromMeta ?? fromTop ?? fromText);
+  };
 
   beforeAll(async () => {
     harness = new TestHarness();
     serverAvailable = await harness.ensureServerAvailable();
+    if (!serverAvailable) return;
+
+    testAgent = await harness.createTestAgent({
+      name: 'tool-template-test-agent',
+      toolIds: ['p1_system_tool', 'p1_terminal_session'],
+    });
   }, 30000);
 
   afterAll(async () => {
@@ -87,9 +118,8 @@ describe('Tool Template Tests', () => {
     console.log(`   ✅ Tool created: ${result.response}`);
 
     // Extract tool ID and path from result
-    const toolIdMatch = result.rawResult?.toolId || result.response.match(/ID: ([^\n]+)/)?.[1];
-    const toolPathMatch =
-      result.rawResult?.toolPath || result.response.match(/Location: ([^\n]+)/)?.[1];
+    const toolIdMatch = extractToolId(result);
+    const toolPathMatch = extractToolPath(result);
 
     expect(toolIdMatch).toBeTruthy();
     expect(toolPathMatch).toBeTruthy();
@@ -143,7 +173,8 @@ describe('Tool Template Tests', () => {
 
     // Test that main.sh invokes node correctly
     const mainSh = fs.readFileSync(path.join(toolPath, 'main.sh'), 'utf-8');
-    expect(mainSh).toContain('node dist/index.js');
+    expect(mainSh).toContain('exec node');
+    expect(mainSh).toContain('dist/index.js');
     console.log('   ✅ main.sh invokes node dist/index.js');
   }, 180000);
 
@@ -172,9 +203,8 @@ describe('Tool Template Tests', () => {
     expect(result.success).toBe(true);
     console.log(`   ✅ Tool created: ${result.response}`);
 
-    const toolIdMatch = result.rawResult?.toolId || result.response.match(/ID: ([^\n]+)/)?.[1];
-    const toolPathMatch =
-      result.rawResult?.toolPath || result.response.match(/Location: ([^\n]+)/)?.[1];
+    const toolIdMatch = extractToolId(result);
+    const toolPathMatch = extractToolPath(result);
 
     if (toolIdMatch) {
       createdToolIds.push(toolIdMatch);
@@ -245,9 +275,8 @@ describe('Tool Template Tests', () => {
     expect(result.success).toBe(true);
     console.log(`   ✅ Tool created`);
 
-    const toolIdMatch = result.rawResult?.toolId || result.response.match(/ID: ([^\n]+)/)?.[1];
-    const toolPathMatch =
-      result.rawResult?.toolPath || result.response.match(/Location: ([^\n]+)/)?.[1];
+    const toolIdMatch = extractToolId(result);
+    const toolPathMatch = extractToolPath(result);
 
     if (toolIdMatch) {
       createdToolIds.push(toolIdMatch);
@@ -301,7 +330,7 @@ describe('Tool Template Tests', () => {
 
     expect(createResult.success).toBe(true);
 
-    const toolId = createResult.rawResult?.toolId;
+    const toolId = extractToolId(createResult);
     expect(toolId).toBeTruthy();
 
     if (toolId) {

@@ -294,3 +294,201 @@
             application/json:
               schema:
                 $ref: '#/components/schemas/SuccessResponse'
+
+  /agents/{agentId}/chat-config:
+    get:
+      operationId: getAgentChatConfig
+      summary: Get agent chat configuration
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Chat configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  config:
+                    type: object
+
+  /agents/{agentId}/tools/execute:
+    post:
+      operationId: executeAgentTool
+      summary: Execute a tool for an agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toolName]
+              properties:
+                toolName:
+                  type: string
+                args:
+                  type: object
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Tool execution result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    type: object
+
+  /agents/{agentId}/configure-chatgpt:
+    post:
+      operationId: configureAgentChatGpt
+      summary: Configure ChatGPT integration for agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Configuration result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /agents/{agentId}/configure-claude:
+    post:
+      operationId: configureAgentClaude
+      summary: Configure Claude integration for agent
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Configuration result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /agents/{agentId}/evaluations:
+    get:
+      operationId: getAgentEvaluations
+      summary: Get agent evaluations
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - name: includeAddressed
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Agent evaluations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  evaluations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AgentEvaluationItem'
+                  summary:
+                    type: object
+                    required: [total, addressed, unaddressed]
+                    properties:
+                      total:
+                        type: integer
+                      addressed:
+                        type: integer
+                      unaddressed:
+                        type: integer
+
+  /agents/{agentId}/tools/approval/{toolExecutionId}/approve:
+    post:
+      operationId: approveToolExecution
+      summary: Approve a pending tool execution
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Approval result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /agents/{agentId}/tools/approval/{toolExecutionId}/reject:
+    post:
+      operationId: rejectToolExecution
+      summary: Reject a pending tool execution
+      tags: [Agents]
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Rejection result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean

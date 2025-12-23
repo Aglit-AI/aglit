@@ -1,14 +1,10 @@
 /**
  * Tests for the approval flow refactor.
  *
- * The new architecture:
+ * The architecture:
  * - Approvals are bypassed by default (SDK/API calls execute immediately)
  * - Desktop providers opt INTO approvals via `--use-desktop-approvals` flag
  * - MCP stdio server passes `_meta.useDesktopApprovals: true` when flag is set
- *
- * This is the inverse of the old approach where:
- * - Approvals were enabled by default
- * - Callers had to opt OUT with `bypassApprovals: true`
  */
 
 import 'reflect-metadata';
@@ -19,23 +15,14 @@ describe('Approval Flow - Default Bypass', () => {
    * This simulates the private method behavior in AgentManagementService.
    */
   describe('useDesktopApprovals logic', () => {
-    // Simulate the useDesktopApprovals method
+    // Simulate the useDesktopApprovals method (matches agent-management-service.ts)
     const useDesktopApprovals = (meta: Record<string, any> | undefined): boolean => {
       if (!meta) {
         return false;
       }
 
-      // New flag: explicit opt-in to desktop approval flow
-      if (meta.useDesktopApprovals === true) {
-        return true;
-      }
-
-      // Legacy support: if bypassApprovals is explicitly false, use approvals
-      if (meta.bypassApprovals === false || meta.approvalBypassed === false) {
-        return true;
-      }
-
-      return false;
+      // Explicit opt-in to desktop approval flow
+      return meta.useDesktopApprovals === true;
     };
 
     describe('Default behavior (approvals bypassed)', () => {
@@ -55,8 +42,10 @@ describe('Approval Flow - Default Bypass', () => {
         expect(useDesktopApprovals({ useDesktopApprovals: false })).toBe(false);
       });
 
-      it('should return false when bypassApprovals is true (legacy)', () => {
-        expect(useDesktopApprovals({ bypassApprovals: true })).toBe(false);
+      it('should return false when useDesktopApprovals is not a boolean true', () => {
+        expect(useDesktopApprovals({ useDesktopApprovals: 'true' })).toBe(false);
+        expect(useDesktopApprovals({ useDesktopApprovals: 1 })).toBe(false);
+        expect(useDesktopApprovals({ useDesktopApprovals: null })).toBe(false);
       });
     });
 
@@ -75,39 +64,17 @@ describe('Approval Flow - Default Bypass', () => {
         ).toBe(true);
       });
     });
-
-    describe('Legacy compatibility', () => {
-      it('should return true when bypassApprovals is explicitly false', () => {
-        expect(useDesktopApprovals({ bypassApprovals: false })).toBe(true);
-      });
-
-      it('should return true when approvalBypassed is explicitly false', () => {
-        expect(useDesktopApprovals({ approvalBypassed: false })).toBe(true);
-      });
-
-      it('should prioritize useDesktopApprovals over legacy flags', () => {
-        // New flag takes precedence
-        expect(
-          useDesktopApprovals({
-            useDesktopApprovals: true,
-            bypassApprovals: true, // Legacy says bypass, but new flag says use approvals
-          })
-        ).toBe(true);
-      });
-    });
   });
 
   describe('SDK/API vs Desktop approval behavior', () => {
+    const useDesktopApprovals = (meta: Record<string, any> | undefined): boolean => {
+      if (!meta) return false;
+      return meta.useDesktopApprovals === true;
+    };
+
     it('should document that SDK calls bypass approvals by default', () => {
       // SDK calls do NOT pass useDesktopApprovals, so approvals are bypassed
       const sdkMeta = { sessionId: 'sdk-session' };
-      const useDesktopApprovals = (meta: Record<string, any> | undefined): boolean => {
-        if (!meta) return false;
-        if (meta.useDesktopApprovals === true) return true;
-        if (meta.bypassApprovals === false || meta.approvalBypassed === false) return true;
-        return false;
-      };
-
       expect(useDesktopApprovals(sdkMeta)).toBe(false);
     });
 
@@ -118,13 +85,6 @@ describe('Approval Flow - Default Bypass', () => {
         sessionId: 'desktop-session',
         useDesktopApprovals: true,
       };
-      const useDesktopApprovals = (meta: Record<string, any> | undefined): boolean => {
-        if (!meta) return false;
-        if (meta.useDesktopApprovals === true) return true;
-        if (meta.bypassApprovals === false || meta.approvalBypassed === false) return true;
-        return false;
-      };
-
       expect(useDesktopApprovals(desktopMeta)).toBe(true);
     });
   });
@@ -283,17 +243,17 @@ describe('Test Harness - Default Bypass', () => {
   describe('Integration test behavior', () => {
     // Simulate the test harness _meta construction
     const buildTestMeta = (sessionId: string): Record<string, any> => {
-      // After refactor: test harness does NOT pass bypassApprovals
-      // because bypassing is now the default
+      // Test harness does NOT pass useDesktopApprovals
+      // because bypassing is the default
       return {
         sessionId,
       };
     };
 
-    it('should not include bypassApprovals in test harness _meta', () => {
-      const meta = buildTestMeta('test-session');
-      expect(meta).not.toHaveProperty('bypassApprovals');
-    });
+    const useDesktopApprovals = (m: Record<string, any> | undefined): boolean => {
+      if (!m) return false;
+      return m.useDesktopApprovals === true;
+    };
 
     it('should not include useDesktopApprovals in test harness _meta', () => {
       const meta = buildTestMeta('test-session');
@@ -302,15 +262,6 @@ describe('Test Harness - Default Bypass', () => {
 
     it('should result in approvals being bypassed (default behavior)', () => {
       const meta = buildTestMeta('test-session');
-
-      // Simulate useDesktopApprovals check
-      const useDesktopApprovals = (m: Record<string, any> | undefined): boolean => {
-        if (!m) return false;
-        if (m.useDesktopApprovals === true) return true;
-        if (m.bypassApprovals === false || m.approvalBypassed === false) return true;
-        return false;
-      };
-
       // Test harness should bypass approvals (default behavior)
       expect(useDesktopApprovals(meta)).toBe(false);
     });
@@ -318,17 +269,15 @@ describe('Test Harness - Default Bypass', () => {
 });
 
 describe('End-to-End Scenario Tests', () => {
+  const useDesktopApprovals = (m: Record<string, any> | undefined): boolean => {
+    if (!m) return false;
+    return m.useDesktopApprovals === true;
+  };
+
   describe('SDK/API tool execution flow', () => {
     it('should bypass approval when called from SDK without flags', () => {
       // SDK call: no flags, no useDesktopApprovals
       const meta = { sessionId: 'sdk-session' };
-
-      const useDesktopApprovals = (m: Record<string, any> | undefined): boolean => {
-        if (!m) return false;
-        if (m.useDesktopApprovals === true) return true;
-        if (m.bypassApprovals === false || m.approvalBypassed === false) return true;
-        return false;
-      };
 
       const enableApprovals = useDesktopApprovals(meta);
       const requiresApproval = true; // Tool is configured to require approval
@@ -346,13 +295,6 @@ describe('End-to-End Scenario Tests', () => {
         useDesktopApprovals: true,
       };
 
-      const useDesktopApprovals = (m: Record<string, any> | undefined): boolean => {
-        if (!m) return false;
-        if (m.useDesktopApprovals === true) return true;
-        if (m.bypassApprovals === false || m.approvalBypassed === false) return true;
-        return false;
-      };
-
       const enableApprovals = useDesktopApprovals(meta);
       const requiresApproval = true; // Tool is configured to require approval
       const shouldBlockForApproval = requiresApproval && enableApprovals;
@@ -367,13 +309,6 @@ describe('End-to-End Scenario Tests', () => {
       const meta = {
         sessionId: 'remote-chat-session',
         useDesktopApprovals: true,
-      };
-
-      const useDesktopApprovals = (m: Record<string, any> | undefined): boolean => {
-        if (!m) return false;
-        if (m.useDesktopApprovals === true) return true;
-        if (m.bypassApprovals === false || m.approvalBypassed === false) return true;
-        return false;
       };
 
       const enableApprovals = useDesktopApprovals(meta);

@@ -906,89 +906,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // ===========================================
 
   /**
-   * GET /chats/:sessionId/queue
-   * Get queued messages for a session
-   */
-  const getQueueHandler = async (req: Request, res: Response) => {
-    const { sessionId } = req.params ?? {};
-    const agentIdParam = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
-    const agentId = agentIdParam?.trim();
-
-    if (!sessionId || !agentId) {
-      res.status(400).json({ success: false, error: 'sessionId and agentId are required' });
-      return;
-    }
-
-    try {
-      // Use sessionTodoService to get items from the unified todo-list.json
-      // This ensures user-queued messages and agent todos are in the same list
-      const items = await sessionTodoService.list(agentId, sessionId);
-      const summary = await sessionTodoService.getSummary(agentId, sessionId);
-      res.json({ success: true, queued: items, pendingCount: summary.pending, summary });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to retrieve queued messages:', error);
-      res
-        .status(500)
-        .json({ success: false, error: error?.message || 'Failed to load queued messages' });
-    }
-  };
-
-  /**
-   * POST /chats/:sessionId/queue
-   * Enqueue a message for a session
-   */
-  const postQueueHandler = async (req: Request, res: Response) => {
-    const { sessionId } = req.params ?? {};
-    const { agentId: rawAgentId, message, metadata } = req.body ?? {};
-    const agentId = typeof rawAgentId === 'string' ? rawAgentId.trim() : '';
-
-    if (!sessionId || !agentId) {
-      res.status(400).json({ success: false, error: 'sessionId and agentId are required' });
-      return;
-    }
-
-    if (typeof message !== 'string' || !message.trim()) {
-      res.status(400).json({ success: false, error: 'Message must be a non-empty string' });
-      return;
-    }
-
-    try {
-      // Use sessionTodoService to add to the unified todo-list.json
-      // This ensures user-queued messages and agent todos are in the same list
-      const { item, items } = await sessionTodoService.enqueue(
-        agentId,
-        sessionId,
-        message,
-        metadata
-      );
-      const summary = await sessionTodoService.getSummary(agentId, sessionId);
-
-      emitEventToSession(sessionId, {
-        type: 'todos_updated',
-        data: {
-          pendingCount: summary.pending,
-          items,
-          summary,
-        },
-      });
-
-      res.json({ success: true, queued: item, pendingCount: summary.pending, summary });
-
-      // Don't auto-process queued messages on enqueue - this can cause race conditions
-      // where messages are processed while a tool approval is pending but not yet registered.
-      // Queue processing happens naturally when:
-      // 1. A session completes (invocation ends)
-      // 2. A tool approval is resolved
-      // 3. A session is explicitly resumed
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to enqueue message:', error);
-      res
-        .status(500)
-        .json({ success: false, error: error?.message || 'Failed to enqueue message' });
-    }
-  };
-
-  /**
    * GET /chats/:sessionId/todos
    * Get session todo list with proof of completion
    */
@@ -1451,16 +1368,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       streaming: true,
     },
     // Session-specific routes (these have :sessionId param)
-    {
-      path: '/:sessionId/queue',
-      method: 'GET',
-      handler: getQueueHandler,
-    },
-    {
-      path: '/:sessionId/queue',
-      method: 'POST',
-      handler: postQueueHandler,
-    },
     {
       path: '/:sessionId/todos',
       method: 'GET',

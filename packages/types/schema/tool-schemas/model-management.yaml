@@ -1,0 +1,182 @@
+# =============================================================================
+# SOURCE FILE - Edit this file directly
+# =============================================================================
+# Model Management Tools - Input/Output Schemas
+# Provider: p1_model_management
+#
+# Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
+# =============================================================================
+
+$defs:
+  Header:
+    type: object
+    additionalProperties: false
+    required: [name, value]
+    properties:
+      name:
+        type: string
+      value:
+        type: string
+  ProviderTransportStdout:
+    type: object
+    additionalProperties: false
+    required: [type, url]
+    properties:
+      type:
+        type: string
+        enum: [stdout]
+      url:
+        type: string
+      headers:
+        type: array
+        items:
+          $ref: '#/$defs/Header'
+  ProviderTransportStdio:
+    type: object
+    additionalProperties: false
+    required: [type, command]
+    properties:
+      type:
+        type: string
+        enum: [stdio]
+      command:
+        type: string
+      args:
+        type: array
+        items:
+          type: string
+      env:
+        type: object
+        additionalProperties:
+          type: string
+      cwd:
+        type: string
+  ProviderTransport:
+    oneOf:
+      - $ref: '#/$defs/ProviderTransportStdout'
+      - $ref: '#/$defs/ProviderTransportStdio'
+
+p1_model_management_provider:
+  displayName: Model Provider
+  description: Register, update, delete, and list custom model providers.
+  inputSchema:
+    type: object
+    additionalProperties: false
+    properties:
+      action:
+        type: string
+        enum: [list, get, register, update, delete]
+      providerId:
+        type: string
+      displayName:
+        type: string
+      transport:
+        $ref: '#/$defs/ProviderTransport'
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+      provider:
+        type: object
+      providers:
+        type: array
+        items:
+          type: object
+    required: [success]
+
+p1_model_management_model:
+  displayName: Model
+  description: Register, update, delete, and list custom models for a provider.
+  inputSchema:
+    type: object
+    additionalProperties: false
+    properties:
+      action:
+        type: string
+        enum: [list, get, register, update, delete]
+      providerId:
+        type: string
+      modelId:
+        type: string
+      displayName:
+        type: string
+      supportsVision:
+        type: boolean
+      isDefault:
+        type: boolean
+      isDefaultVision:
+        type: boolean
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+      model:
+        type: object
+      models:
+        type: array
+        items:
+          type: object
+    required: [success]
+
+p1_model_management_test_registration:
+  displayName: Test Provider
+  description: Invoke the provider SPI createChat endpoint and verify MCP tool access.
+  inputSchema:
+    type: object
+    additionalProperties: false
+    properties:
+      agentId:
+        type: string
+      providerId:
+        type: string
+      modelId:
+        type: string
+      prompt:
+        type: string
+      mcp:
+        type: object
+        additionalProperties: false
+        properties:
+          transport:
+            type: string
+            enum: [streamable_http, sse, stdio]
+          url:
+            type: string
+          headers:
+            type: array
+            items:
+              type: object
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                value:
+                  type: string
+              required: [name, value]
+          command:
+            type: string
+          args:
+            type: array
+            items:
+              type: string
+          env:
+            type: object
+            additionalProperties:
+              type: string
+          cwd:
+            type: string
+    required: [agentId, providerId, modelId]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+      message:
+        type: string
+      thought:
+        type: string
+    required: [success]

@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { FolderOpen, RefreshCw } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../components/DetailSectionCard';
-import api from '../../../api/api-client';
+import { typedApi } from '../../../api/typed-api';
 import type { ToolFormState, ToolListItem } from '../types';
 
 interface ImplementationTabProps {
@@ -51,11 +51,7 @@ export function ImplementationTab({
 
   const handleOpenDirectory = async () => {
     try {
-      await api.call({
-        method: 'POST',
-        path: '/system/open-tool-directory',
-        body: { toolId: tool.id },
-      });
+      await typedApi.post('/system/open-tool-directory', { toolId: tool.id });
     } catch (error) {
       console.error('Failed to open tool directory:', error);
       alert('Failed to open tool directory. The tool may not have filesystem code.');

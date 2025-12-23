@@ -75,7 +75,7 @@ function extractSubdomain(host: string, options: SubdomainResolutionOptions = {}
   // Handle localhost development
   if (options.allowLocalhost && lowerHost.endsWith('.localhost')) {
     const parts = hostWithoutPort.split('.');
-    return parts.length >= 3 ? parts[0] : null;
+    return parts.length >= 2 ? parts[0] : null;
   }
 
   // Handle production domains (*.domainRoot)

@@ -42,7 +42,6 @@ type WorkflowContext = {
 };
 
 type WebhookEvent = {
-  agentId: string;
   eventType: string;
   payload: unknown;
   headers: Record<string, string>;
@@ -197,6 +196,71 @@ function getValueAtPath(source: unknown, path?: string | null): unknown {
   return current;
 }
 
+function resolveTemplateValue(path: string, context: WorkflowContext): unknown {
+  const normalized = path.trim();
+  if (normalized.length === 0) {
+    return '';
+  }
+
+  if (normalized.startsWith('workflow.')) {
+    const workflowContext = {
+      taskId: context.taskId,
+      taskName: context.taskName,
+      runId: context.runId,
+      triggeredAt: context.triggeredAt,
+      trigger: context.trigger,
+      triggerSource: context.triggerSource,
+      event: context.event,
+      results: context.results,
+    };
+    return getValueAtPath(workflowContext, normalized.slice('workflow.'.length));
+  }
+
+  if (normalized.startsWith('results.')) {
+    return getValueAtPath(context.results, normalized.slice('results.'.length));
+  }
+
+  if (normalized.startsWith('webhook.')) {
+    const webhook = context.results.webhook;
+    return getValueAtPath(webhook, normalized.slice('webhook.'.length));
+  }
+
+  return getValueAtPath(context.results, normalized);
+}
+
+function resolveTemplateString(value: string, context: WorkflowContext): string {
+  return value.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_match, raw) => {
+    const resolved = resolveTemplateValue(String(raw), context);
+    if (resolved === undefined || resolved === null) {
+      return '';
+    }
+    if (typeof resolved === 'object') {
+      return JSON.stringify(resolved);
+    }
+    return String(resolved);
+  });
+}
+
+function resolveToolArguments(value: unknown, context: WorkflowContext): unknown {
+  if (typeof value === 'string') {
+    return resolveTemplateString(value, context);
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(item => resolveToolArguments(item, context));
+  }
+
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>);
+    return entries.reduce<Record<string, unknown>>((acc, [key, entryValue]) => {
+      acc[key] = resolveToolArguments(entryValue, context);
+      return acc;
+    }, {});
+  }
+
+  return value;
+}
+
 function matchesCronField(value: number, field: string): boolean {
   if (field === '*') {
     return true;
@@ -306,11 +370,8 @@ function matchesWebhookTrigger(triggers: TaskTrigger[] | null | undefined, event
     if (trigger.type !== 'webhook') {
       return false;
     }
-    const webhookTrigger = trigger as { eventType?: string; agentId?: string };
+    const webhookTrigger = trigger as { eventType?: string };
     if (!webhookTrigger.eventType || webhookTrigger.eventType !== event.eventType) {
-      return false;
-    }
-    if (webhookTrigger.agentId && webhookTrigger.agentId !== event.agentId) {
       return false;
     }
     return true;
@@ -682,7 +743,6 @@ export class TaskSchedulerService {
     if (options?.triggerEvent) {
       workflowContext.results.webhook = {
         eventType: options.triggerEvent.eventType,
-        agentId: options.triggerEvent.agentId,
         payload: options.triggerEvent.payload,
         headers: options.triggerEvent.headers,
         receivedAt: options.triggerEvent.receivedAt,
@@ -837,9 +897,10 @@ export class TaskSchedulerService {
     const startedAt = new Date();
     this.appendLog(context, 'info', `Executing tool ${node.config.toolId}`);
 
+    const resolvedArgs = resolveToolArguments(node.config.arguments ?? {}, context);
     const result = await this.toolsProviderService.executeTool(
       node.config.toolId,
-      node.config.arguments ?? {}
+      resolvedArgs as Record<string, any>
     );
 
     const finishedAt = new Date().toISOString();

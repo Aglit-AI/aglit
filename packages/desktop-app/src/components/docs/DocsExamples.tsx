@@ -1,6 +1,6 @@
 import { CopyableCodeSnippet } from '@/components/CopyableCodeSnippet';
 import { typedApi } from '@/api/typed-api';
-import api from '@/api/api-client';
+import { executeTool } from '@/hooks/useToolsAPI';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -453,7 +453,7 @@ export function DocsExamples({
     setExecutionState(prev => ({ ...prev, [example.id]: { status: 'running' } }));
     try {
       if (example.request.responseMode === 'stream') {
-        const response = await api.call<Response>({
+        const response = await typedApi.call<Response>({
           method: example.request.method,
           path: example.request.path,
           body: example.request.body,
@@ -474,13 +474,18 @@ export function DocsExamples({
         }));
         return;
       }
-      const result = await api.call({
-        method: example.request.method,
-        path: example.request.path,
-        body: example.request.body,
-        headers: example.request.headers,
+      const toolResult = await executeTool({
+        toolName: 'p1_system_execute_api',
+        args: {
+          method: example.request.method,
+          path: example.request.path,
+          body: example.request.body,
+          headers: example.request.headers,
+        },
+        reason: 'UI: Execute docs example',
       });
-      setExecutionState(prev => ({ ...prev, [example.id]: { status: 'success', data: result } }));
+      const result = toolResult.success ? toolResult.data?.data : toolResult.error;
+      setExecutionState(prev => ({ ...prev, [example.id]: { status: toolResult.success ? 'success' : 'error', data: result } }));
       setContext(prev => ({
         ...prev,
         ...extractContext(result, example.id, example.request.path),

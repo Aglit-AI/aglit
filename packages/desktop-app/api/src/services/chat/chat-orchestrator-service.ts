@@ -1483,6 +1483,7 @@ export interface InvokeSessionOptions {
   suppressUserMessageLog?: boolean;
   recordUserMessage?: boolean;
   isRecoverySession?: boolean;
+  isSubInvocation?: boolean;
   imageAttachment?: {
     path: string;
     mimeType: string;
@@ -1508,6 +1509,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     suppressUserMessageLog = false,
     recordUserMessage = true,
     isRecoverySession = false,
+    isSubInvocation = false,
     imageAttachment,
   } = options;
 
@@ -1530,6 +1532,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           suppressUserMessageLog,
           recordUserMessage,
           isRecoverySession,
+          isSubInvocation,
           imageAttachment: imageAttachment
             ? {
                 path: imageAttachment.path,

@@ -41,7 +41,6 @@ import {
 
 import { getApiUrl } from '../config/api';
 import { systemTools } from '../generated/tool-client';
-import api from '../api/api-client';
 import { typedApi } from '../api/typed-api';
 import { useAutoUpdater } from '../hooks/useAutoUpdater';
 import { useUserContext } from '../hooks/useUser';
@@ -125,10 +124,7 @@ export const Sidebar = memo(function Sidebar({
     setSystemBugLoading(true);
     setSystemBugError(null);
     try {
-      const response = await api.call<{ success: boolean; bugs: SystemBugReportRow[] }>({
-        method: 'GET',
-        path: '/chats/bug-reports',
-      });
+      const response = await typedApi.get('/chats/bug-reports');
 
       if (response?.success && Array.isArray(response.bugs)) {
         setSystemBugReports(response.bugs);
@@ -542,19 +538,7 @@ export const Sidebar = memo(function Sidebar({
   React.useEffect(() => {
     const fetchUserSettings = async () => {
       try {
-        const response = await api.call<{
-          success: boolean;
-          settings: {
-            chatProvider?: string | null;
-            chatModel?: string | null;
-            enableAnywhereAccess?: boolean;
-            requireTwoFactor?: boolean;
-            enableActionableNotifications?: boolean;
-          };
-        }>({
-          method: 'GET',
-          path: '/system/settings',
-        });
+        const response = await typedApi.get('/system/settings');
 
         if (response.success && response.settings) {
           const rawProvider =
@@ -645,17 +629,9 @@ export const Sidebar = memo(function Sidebar({
   const handleAnywhereAccessToggle = async (enabled: boolean) => {
     setIsSavingBuilderAccess(true);
     try {
-      const response = await api.call<{
-        success: boolean;
-        enableAnywhereAccess: boolean;
-        requireTwoFactor?: boolean;
-      }>({
-        method: 'PUT',
-        path: '/system/settings/anywhere-access',
-        body: {
-          enableAnywhereAccess: enabled,
-          requireTwoFactor: builderAccessTwoFactorEnabled,
-        },
+      const response = await typedApi.put('/system/settings/anywhere-access', {
+        enableAnywhereAccess: enabled,
+        requireTwoFactor: builderAccessTwoFactorEnabled,
       });
 
       setBuilderAccessEnabled(enabled);
@@ -678,16 +654,9 @@ export const Sidebar = memo(function Sidebar({
 
     setIsSavingBuilderAccess(true);
     try {
-      const response = await api.call<{
-        success: boolean;
-        requireTwoFactor?: boolean;
-      }>({
-        method: 'PUT',
-        path: '/system/settings/anywhere-access',
-        body: {
-          enableAnywhereAccess: builderAccessEnabled,
-          requireTwoFactor: enabled,
-        },
+      const response = await typedApi.put('/system/settings/anywhere-access', {
+        enableAnywhereAccess: builderAccessEnabled,
+        requireTwoFactor: enabled,
       });
 
       if (typeof response?.requireTwoFactor === 'boolean') {
@@ -711,17 +680,10 @@ export const Sidebar = memo(function Sidebar({
 
     setIsSavingBuilderAccess(true);
     try {
-      const response = await api.call<{
-        success: boolean;
-        enableActionableNotifications?: boolean;
-      }>({
-        method: 'PUT',
-        path: '/system/settings/anywhere-access',
-        body: {
-          enableAnywhereAccess: builderAccessEnabled,
-          requireTwoFactor: builderAccessTwoFactorEnabled,
-          enableActionableNotifications: enabled,
-        },
+      const response = await typedApi.put('/system/settings/anywhere-access', {
+        enableAnywhereAccess: builderAccessEnabled,
+        requireTwoFactor: builderAccessTwoFactorEnabled,
+        enableActionableNotifications: enabled,
       });
 
       if (typeof response?.enableActionableNotifications === 'boolean') {
@@ -1011,23 +973,21 @@ export const Sidebar = memo(function Sidebar({
                   }
 
                   try {
-                    const result = await api.call<{
-                      success: boolean;
-                      conversation: SessionConversation;
-                    }>({
-                      method: 'GET',
-                      path: `/chats/${sessionId}?agentId=${agentId}`,
+                    const result = await typedApi.get('/chats/{sessionId}', {
+                      params: { sessionId },
+                      query: { agentId },
                     });
 
                     if (result.success && result.conversation) {
+                      const conversation = result.conversation as unknown as SessionConversation;
                       const normalizedProvider = normalizeSessionProvider(
-                        result.conversation.sessionContext?.providerSettings?.chatProvider
+                        conversation.sessionContext?.providerSettings?.chatProvider
                       );
                       openChatDialog(
-                        result.conversation,
+                        conversation,
                         normalizedProvider,
                         savedModel,
-                        result.conversation.agentId || agentId
+                        conversation.agentId || agentId
                       );
                       return;
                     }
@@ -1403,14 +1363,7 @@ export const Sidebar = memo(function Sidebar({
                           )
                         ) {
                           try {
-                            const result = await api.call<{
-                              success: boolean;
-                              deletedCount: number;
-                              message: string;
-                            }>({
-                              method: 'DELETE',
-                              path: '/chats/all',
-                            });
+                            const result = await typedApi.delete('/chats/all');
 
                             if (result.success) {
                               try {

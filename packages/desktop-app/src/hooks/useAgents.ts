@@ -3,7 +3,6 @@ import { useCallback, useState } from 'react';
 import type { AgentToolContext } from '@aglit-ai/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { typedApi } from '../api/typed-api';
 import { executeTool } from './useToolsAPI';
 import { ensureAgentName } from '../utils/agentName';
 import type {
@@ -25,18 +24,42 @@ export const agentKeys = {
 export type AgentMemoriesResponse = ApiAgentMemoriesResponse;
 
 export async function fetchAgentMemories(agentId: string): Promise<ApiAgentMemoriesResponse> {
-  return await typedApi.get('/agents/{agentId}/memories', { params: { agentId } });
+  const result = await executeTool({
+    toolName: 'p1_system_agent',
+    args: { action: 'get_memories', agentId },
+    reason: `UI: Get agent memories for ${agentId}`,
+  });
+  if (!result.success || !result.data?.memories) {
+    throw new Error(result.error || 'Failed to get agent memories');
+  }
+  return result.data.memories as ApiAgentMemoriesResponse;
 }
 
 export async function updateAgentMemories(
   agentId: string,
   text: string
 ): Promise<ApiAgentMemoriesResponse> {
-  return await typedApi.put('/agents/{agentId}/memories', { text }, { params: { agentId } });
+  const result = await executeTool({
+    toolName: 'p1_system_agent',
+    args: { action: 'update_memories', agentId, memoryText: text },
+    reason: `UI: Update agent memories for ${agentId}`,
+  });
+  if (!result.success || !result.data?.memories) {
+    throw new Error(result.error || 'Failed to update agent memories');
+  }
+  return result.data.memories as ApiAgentMemoriesResponse;
 }
 
 export async function deleteAgentMemories(agentId: string): Promise<ApiAgentMemoriesResponse> {
-  return await typedApi.delete('/agents/{agentId}/memories', { params: { agentId } });
+  const result = await executeTool({
+    toolName: 'p1_system_agent',
+    args: { action: 'clear_memories', agentId },
+    reason: `UI: Clear agent memories for ${agentId}`,
+  });
+  if (!result.success || !result.data?.memories) {
+    throw new Error(result.error || 'Failed to clear agent memories');
+  }
+  return result.data.memories as ApiAgentMemoriesResponse;
 }
 
 // Hook to get all agents with caching
@@ -44,8 +67,15 @@ export function useAgents() {
   return useQuery({
     queryKey: agentKeys.lists(),
     queryFn: async (): Promise<ApiAgent[]> => {
-      const response = await typedApi.get('/agents');
-      return response.agents ?? [];
+      const result = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'list' },
+        reason: 'UI: List agents',
+      });
+      if (result.isError || !result.data) {
+        throw new Error(result.error || 'Failed to load agents');
+      }
+      return (result.data.agents ?? []) as ApiAgent[];
     },
     enabled:
       typeof window === 'undefined' ||
@@ -70,7 +100,15 @@ export function useCreateAgent() {
         ...agentData,
         name: ensureAgentName(agentData.name),
       };
-      return await typedApi.post('/agents', payload);
+      const result = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'create', ...payload },
+        reason: 'UI: Create agent',
+      });
+      if (result.isError || !result.data?.config) {
+        throw new Error(result.error || 'Failed to create agent');
+      }
+      return result.data.config as ApiAgent;
     },
     onSuccess: data => {
       // Optimistically add the new agent to the list cache immediately
@@ -97,7 +135,15 @@ export function useUpdateAgent() {
 
   return useMutation<ApiAgent, Error, { agentId: string; updates: ApiUpdateAgentRequest }>({
     mutationFn: async ({ agentId, updates }): Promise<ApiAgent> => {
-      return await typedApi.put('/agents/{agentId}', updates, { params: { agentId } });
+      const result = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'update', agentId, ...updates },
+        reason: 'UI: Update agent',
+      });
+      if (result.isError || !result.data?.config) {
+        throw new Error(result.error || 'Failed to update agent');
+      }
+      return result.data.config as ApiAgent;
     },
     onSuccess: (data, { agentId }) => {
       // Update the specific agent cache
@@ -141,7 +187,15 @@ export function useGetAgent(agentId: string) {
   return useQuery({
     queryKey: agentKeys.detail(agentId),
     queryFn: async (): Promise<ApiAgent> => {
-      return await typedApi.get('/agents/{agentId}', { params: { agentId } });
+      const result = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'get', agentId },
+        reason: `UI: Get agent ${agentId}`,
+      });
+      if (result.isError || !result.data?.agent) {
+        throw new Error(result.error || `Agent not found: ${agentId}`);
+      }
+      return result.data.agent as ApiAgent;
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
     enabled: !!agentId, // Only run if agentId is provided
@@ -183,9 +237,15 @@ export function useUpdateAgentTools() {
             : {}),
         };
 
-        return await typedApi.put('/agents/{agentId}', payload, {
-          params: { agentId },
+        const result = await executeTool({
+          toolName: 'p1_system_agent',
+          args: { action: 'update', agentId, ...payload },
+          reason: 'UI: Update agent tools',
         });
+        if (result.isError || !result.data?.config) {
+          throw new Error(result.error || 'Failed to update agent tools');
+        }
+        return result.data.config as ApiAgent;
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Unknown error');
         throw err;

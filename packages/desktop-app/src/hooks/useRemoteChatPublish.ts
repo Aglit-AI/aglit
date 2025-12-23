@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { ApiAgent } from '../types/api';
 
-import api from '../api/api-client';
+import { typedApi } from '../api/typed-api';
 import { executeTool } from '../hooks/useToolsAPI';
 import { type RemoteAccessResult, useDomainSetup } from '../hooks/useDomainSetup';
 import { useUserContext } from '../hooks/useUser';
@@ -113,15 +113,8 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
         attempts++;
 
         try {
-          const response = await api.call<{
-            success: boolean;
-            tunnelUrl: string | null;
-            isActive: boolean;
-            tunnelStatus: string | null;
-            message: string;
-          }>({
-            method: 'GET',
-            path: `/remote-access/agent/${targetAgentId}/temp-url`,
+          const response = await typedApi.get('/remote-access/agent/{agentId}/temp-url', {
+            params: { agentId: targetAgentId },
           });
 
           if (response.success && response.tunnelUrl) {
@@ -212,22 +205,9 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setIsLoadingChatConfig(true);
     setChatConfigError(null);
 
-    api
-      .call<{
-        success: boolean;
-        config?: {
-          preferences?: {
-            showBrowserStream?: boolean;
-            showDesktopStream?: boolean;
-            showTerminalStream?: boolean;
-            hideToolUse?: boolean;
-          };
-          requireApiKey?: boolean;
-          customThemeCss?: string | null;
-        };
-      }>({
-        method: 'GET',
-        path: `/remote-access/agent/${agentId}/chat-config`,
+    typedApi
+      .get('/remote-access/agent/{agentId}/chat-config', {
+        params: { agentId },
       })
       .then(response => {
         if (!isSubscribed) return;
@@ -370,23 +350,11 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
           payload.requireApiKey = changes.requireApiKey;
         }
 
-        const response = await api.call<{
-          success: boolean;
-          config?: {
-            preferences?: {
-              showBrowserStream?: boolean;
-              showDesktopStream?: boolean;
-              showTerminalStream?: boolean;
-              hideToolUse?: boolean;
-            };
-            requireApiKey?: boolean;
-            customThemeCss?: string | null;
-          };
-        }>({
-          method: 'PUT',
-          path: `/remote-access/agent/${agentId}/chat-config`,
-          body: payload,
-        });
+        const response = await typedApi.put(
+          '/remote-access/agent/{agentId}/chat-config',
+          payload,
+          { params: { agentId } }
+        );
 
         if (response?.success && response.config) {
           const preferences = response.config.preferences;
@@ -493,12 +461,13 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       const name = `Remote Chat ${formatted}`;
 
       const result = await executeTool({
-        toolName: 'p1_system_create_api_key',
+        toolName: 'p1_system_agent',
         args: {
+          action: 'create_api_key',
           agentId,
           name,
         },
-        reason: 'UI: Generate API key for remote chat',
+        reason: 'UI: Generate agent API key for remote chat',
         agentId,
       });
 

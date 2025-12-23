@@ -1,4 +1,4 @@
-import api from '@/api/api-client';
+import { executeTool } from '@/hooks/useToolsAPI';
 import { Agent } from '@/stores/agentStore';
 
 import { useEffect, useState } from 'react';
@@ -62,11 +62,15 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     const loadConfig = async () => {
       try {
         setLoading(true);
-        const response = await api.call<ApiKeysConfig>({
-          method: 'GET',
-          path: `/agents/${agent.id}/api-keys`,
+        const result = await executeTool({
+          toolName: 'p1_system_agent',
+          args: { action: 'list_api_keys', agentId: agent.id },
+          reason: `UI: List API keys for ${agent.id}`,
         });
-        setConfig(response);
+        if (!result.success || !result.data?.apiKeys) {
+          throw new Error(result.error || 'Failed to load API keys');
+        }
+        setConfig({ keys: result.data.apiKeys });
       } catch {
         console.warn('API keys config not found, using defaults');
       } finally {
@@ -97,7 +101,14 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     try {
       setSaving(true);
       setError(null);
-      await api.call({ method: 'DELETE', path: `/agents/${agent.id}/api-keys/${keyId}` });
+      const result = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'delete_api_key', agentId: agent.id, apiKeyId: keyId },
+        reason: `UI: Delete API key ${keyId}`,
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to delete API key');
+      }
 
       setConfig(prev => ({
         ...prev,

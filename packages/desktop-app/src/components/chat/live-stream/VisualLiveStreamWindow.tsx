@@ -20,7 +20,7 @@ import type {
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
-import api from '../../../api/api-client';
+import { executeTool } from '../../../hooks/useToolsAPI';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage, useSignedUrl } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
@@ -223,7 +223,7 @@ export type VisualLiveStreamWindowProps = VisualStreamWindowProps;
 export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   event,
   browserProfileId,
-  hideUserActionsFromAgent,
+  hideUserActionsFromAgent: _hideUserActionsFromAgent,
   variant = 'full',
   placement,
   onClose,
@@ -287,8 +287,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     if (!sessionId || !agentId) return false;
     const hasWindowId = typeof windowId === 'string' && windowId.trim().length > 0;
     switch (streamType) {
-      case 'browser':
-        return hasWindowId; // windowId
       case 'desktop':
         return true; // displayId is optional
       case 'app':
@@ -305,13 +303,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     sessionId: sessionId ?? '',
     agentId: agentId ?? '',
     streamType,
-    // windowId is unified: for browser it's the browser context ID (string),
-    // for app it's the platform window identifier, for desktop it's displayId
     windowId,
     appId: streamType === 'app' ? appId : undefined,
     displayId: desktopDisplayId,
     enabled: isInteractive && hasInteractionContext,
-    hideUserActionsFromAgent,
   });
 
   // Refs for annotation layout calculation
@@ -336,10 +331,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // State for frame playback
   const [showAllFrames, setShowAllFrames] = useState(false);
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
-
-  // State for interact mode text input
-  const [interactInputText, setInteractInputText] = useState('');
-  const interactInputRef = useRef<HTMLInputElement>(null);
 
   // Thumbnail natural sizes for click indicator positioning
   const thumbnailSizeMap = useRef<Map<number, { naturalWidth: number; naturalHeight: number }>>(
@@ -760,14 +751,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       const screenPoint =
         coordSet.screen ?? coordSet.display ?? coordSet.window ?? coordSet.viewport ?? null;
 
-      if (streamType === 'browser') {
-        return {
-          target: coordSet.viewport ?? screenPoint,
-          screen: screenPoint,
-          coordinateSystem: 'viewport',
-        };
-      }
-
       if (streamType === 'desktop') {
         if (desktopDisplayId != null && coordSet.display) {
           return {
@@ -989,49 +972,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     }
   }, [isInteractive]);
 
-  // Focus the interact input when entering interact mode (for browser streams)
-  useEffect(() => {
-    if (isInteractive && streamType === 'browser' && interactInputRef.current) {
-      // Small delay to allow UI to render
-      setTimeout(() => interactInputRef.current?.focus(), 100);
-    }
-  }, [isInteractive, streamType]);
-
-  // Handler for submitting text from the interact input bar
-  const handleInteractInputSubmit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!isInteractive || !interaction.isReady || !interactInputText.trim()) return;
-
-      const textToSend = interactInputText;
-      setInteractInputText(''); // Clear immediately for responsiveness
-
-      try {
-        // For browser, append \r to submit/press Enter
-        await interaction.type({
-          text: textToSend + '\\r',
-          reason: 'User typed text',
-        });
-      } catch (error) {
-        console.error('[VisualLiveStreamWindow] Failed to send text:', error);
-        // Restore text on error
-        setInteractInputText(textToSend);
-      }
-    },
-    [isInteractive, interaction, interactInputText]
-  );
-
-  // Handler for text input keydown (to handle Enter without shift)
-  const handleInteractInputKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        void handleInteractInputSubmit(e as unknown as React.FormEvent);
-      }
-    },
-    [handleInteractInputSubmit]
-  );
-
   // Update frame rate when mode changes
   // Increase capture frame rate when interact mode is enabled
   // Interact mode: 2 FPS (500ms interval) for smoother interaction feedback
@@ -1040,68 +980,56 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     if (!isInteractive || !hasInteractionContext || !sessionId || !agentId) return;
 
     const startInteractiveCapture = async () => {
-      if (streamType === 'browser') {
-        // For browser: update capture settings with faster frame rate
-        if (!windowId) return;
-        const path = `/chats/${sessionId}/live-streams/browser/capture-settings`;
-        await api
-          .call({
-            method: 'POST',
-            path,
-            body: { everyNthFrame: 1, interactiveMode: true },
-          })
-          .catch(() => {
-            // Screencast may not be active - that's okay, user can still interact
-          });
-      } else if (streamType === 'desktop') {
+      // Parse windowId to number if present (p1_desktop_window expects number)
+      const numericWindowId = windowId
+        ? parseInt(windowId.replace(/^window:/, ''), 10)
+        : undefined;
+
+      if (streamType === 'desktop') {
         // For desktop: start interactive capture (bypasses session-active check)
-        const displayId = desktopDisplayId ?? 1;
-        const startPath = `/chats/${sessionId}/live-streams/desktop/start-interactive-capture`;
-        await api
-          .call({
-            method: 'POST',
-            path: startPath,
-            body: { displayId, agentId, intervalMs: 500 },
-          })
-          .catch(err => {
-            console.warn(
-              '[VisualLiveStreamWindow] Failed to start desktop interactive capture:',
-              err
-            );
-          });
-      } else if (streamType === 'app' && appId && windowId) {
+        await executeTool({
+          toolName: 'p1_desktop_window',
+          args: {
+            action: 'start_live_stream',
+            appId: 'desktop',
+            display: desktopDisplayId ?? 1,
+            intervalMs: 500,
+          },
+          agentId,
+          sessionId,
+          reason: 'UI: Start interactive desktop capture',
+          userInitiated: true,
+        }).catch(err => {
+          console.warn(
+            '[VisualLiveStreamWindow] Failed to start desktop interactive capture:',
+            err
+          );
+        });
+      } else if (streamType === 'app' && appId && numericWindowId) {
         // For app: attempt to start interactive capture for smoother feedback.
-        const startPath = `/chats/${sessionId}/live-streams/app/start-interactive-capture`;
-        await api
-          .call({
-            method: 'POST',
-            path: startPath,
-            body: { appId: appId, windowId, agentId, intervalMs: 500 },
-          })
-          .catch(err => {
-            console.warn('[VisualLiveStreamWindow] Failed to start app interactive capture:', err);
-          });
+        await executeTool({
+          toolName: 'p1_desktop_window',
+          args: {
+            action: 'start_live_stream',
+            appId,
+            windowId: numericWindowId,
+            intervalMs: 500,
+          },
+          agentId,
+          sessionId,
+          reason: 'UI: Start interactive app capture',
+          userInitiated: true,
+        }).catch(err => {
+          console.warn('[VisualLiveStreamWindow] Failed to start app interactive capture:', err);
+        });
       }
     };
 
     startInteractiveCapture();
 
-    // Cleanup: Reset to default rate when interact mode is disabled or component unmounts
-    return () => {
-      if (streamType === 'browser' && windowId) {
-        const path = `/chats/${sessionId}/live-streams/browser/capture-settings`;
-        api
-          .call({
-            method: 'POST',
-            path,
-            body: { everyNthFrame: 3, interactiveMode: false },
-          })
-          .catch(() => {});
-      }
-      // For desktop/app, the interactive capture will automatically stop when the stream is
-      // no longer in interactive mode - no explicit cleanup needed as the capture loop
-      // handles this via the interactiveStreams set
-    };
+    // For desktop/app, the interactive capture will automatically stop when the stream is
+    // no longer in interactive mode - no explicit cleanup needed as the capture loop
+    // handles this via the interactiveStreams set
   }, [
     isInteractive,
     hasInteractionContext,
@@ -1518,37 +1446,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           </div>
         )}
       </div>
-
-      {/* Interact mode input bar (browser streams only, replaces timeline) */}
-      {isInteractive && streamType === 'browser' && !isPreview && (
-        <form
-          onSubmit={handleInteractInputSubmit}
-          className="flex-shrink-0 border-t border-slate-700 bg-slate-900/95 px-3 py-3"
-        >
-          <div className="flex items-center gap-2">
-            <input
-              ref={interactInputRef}
-              type="text"
-              value={interactInputText}
-              onChange={e => setInteractInputText(e.target.value)}
-              onKeyDown={handleInteractInputKeyDown}
-              placeholder="Type text and press Enter to send..."
-              className="flex-1 rounded-lg border border-slate-600 bg-slate-800/80 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
-              disabled={!interaction.isReady}
-            />
-            <button
-              type="submit"
-              disabled={!interaction.isReady || !interactInputText.trim()}
-              className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              Send
-            </button>
-          </div>
-          <p className="mt-1.5 text-xs text-slate-500">
-            Click on the image above to interact. Text will be typed and Enter pressed.
-          </p>
-        </form>
-      )}
 
       {/* Frame timeline (full variant only, with multiple frames, hidden in interact mode) */}
       {showTimeline && !isInteractive && (

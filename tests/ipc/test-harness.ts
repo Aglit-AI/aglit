@@ -12,7 +12,7 @@ import { InMemoryStorageManager } from './in-memory-storage-manager';
 import {
     collectFirstPartyToolDefinitions,
     FirstPartyToolDefinition,
-} from './tool-manifest';
+} from '../unit/providers/tool-manifest';
 
 type StubProviderTool = ProviderTool & {
   execute: (args: Record<string, any>, context?: ToolExecutionContext) => Promise<CallToolResult>;

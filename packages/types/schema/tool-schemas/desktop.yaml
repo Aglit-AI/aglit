@@ -108,10 +108,11 @@ p1_desktop_app:
 p1_desktop_window:
   displayName: Desktop Window
   description: |
-    Unified desktop window management. Actions:
+    Unified desktop window management. Use 'view' for live streaming - it handles everything automatically.
+    Actions:
     - list: List windows for an app (use appId "desktop" for desktop scope)
     - get: Fetch a specific window by windowId
-    - view: Capture window screenshots and UI metadata
+    - view: Capture window screenshots and UI metadata (recommended for live streaming)
     - screenshot: Capture a screenshot of a specific window
     - update_bounds: Move/resize a window
     - close: Close a specific window
@@ -120,6 +121,8 @@ p1_desktop_window:
     - get_displays: List connected displays (use appId "desktop")
     - start_recording: Start screen recording (use appId "desktop")
     - stop_recording: Stop screen recording (use appId "desktop")
+    - start_live_stream: Boost frame rate for user interaction (use after 'view')
+    - stop_live_stream: Return to normal frame rate
   inputSchema:
     type: object
     properties:
@@ -138,6 +141,8 @@ p1_desktop_window:
             get_displays,
             start_recording,
             stop_recording,
+            start_live_stream,
+            stop_live_stream,
           ]
         x_enum_presentation:
           list: List open windows for the app.
@@ -151,6 +156,8 @@ p1_desktop_window:
           get_displays: List connected displays.
           start_recording: Start a screen recording.
           stop_recording: Stop an active recording.
+          start_live_stream: Start or boost live stream capture for interactive mode (higher frame rate).
+          stop_live_stream: Stop live stream capture and return to normal mode.
       appId:
         type: string
         description: Bundle ID of the application (use "desktop" for desktop scope)
@@ -208,6 +215,11 @@ p1_desktop_window:
       sessionId:
         type: string
         description: Session ID to associate recording
+      intervalMs:
+        type: number
+        description: Capture interval in milliseconds for live stream (default 500 for interactive mode)
+        minimum: 100
+        maximum: 2000
     required: [action, appId]
   outputSchema:
     type: object
@@ -230,6 +242,8 @@ p1_desktop_window:
             displays_listed,
             recording_started,
             recording_stopped,
+            live_stream_started,
+            live_stream_stopped,
           ]
         description: Operation performed
       windows:
@@ -381,10 +395,10 @@ p1_desktop_input:
   displayName: Desktop Action
   description: |
     Unified desktop input. Actions:
-    - click: Click at screen or app-relative coordinates
+    - click: Click at screen or app-relative coordinates. Optionally provide dragToX/dragToY to perform click-and-drag.
     - type: Type text into an app window
     - scroll: Scroll within an application or screen
-    - drag: Drag from one coordinate to another
+    - drag: Drag from one coordinate to another (uses startX/startY/endX/endY)
     - move_cursor: Move the cursor to screen coordinates
     - get_cursor_position: Return current cursor coordinates
   inputSchema:
@@ -394,10 +408,10 @@ p1_desktop_input:
         type: string
         enum: [click, type, scroll, drag, move_cursor, get_cursor_position]
         x_enum_presentation:
-          click: Click at a coordinate or UI target.
+          click: Click at a coordinate. Add dragToX/dragToY for click-and-drag.
           type: Type text into the focused element.
           scroll: Scroll the active window.
-          drag: Drag from start to end coordinates.
+          drag: Drag from startX/startY to endX/endY coordinates.
           move_cursor: Move the cursor to a coordinate.
           get_cursor_position: Read the current cursor position.
       appId:
@@ -416,6 +430,15 @@ p1_desktop_input:
         type: string
         enum: [left, right, double, touchpad_expand]
         description: Type of click (default left)
+      dragToX:
+        type: number
+        description: X coordinate to drag to (for click-and-drag operations)
+      dragToY:
+        type: number
+        description: Y coordinate to drag to (for click-and-drag operations)
+      release:
+        type: boolean
+        description: Whether to release the mouse button after dragging (default true)
       text:
         type: string
         description: Text to type
@@ -480,4 +503,25 @@ p1_desktop_input:
       screenshotPath:
         type: string
         description: Screenshot path after action
+      dragTo:
+        type: object
+        description: Drag end coordinates (for click-and-drag operations)
+        properties:
+          screenCoordinates:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+          windowCoordinates:
+            type: object
+            properties:
+              x:
+                type: number
+              y:
+                type: number
+      released:
+        type: boolean
+        description: Whether the mouse button was released (for drag operations)
     required: [success, operation]

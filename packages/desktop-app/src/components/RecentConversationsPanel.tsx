@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 
-import api from '../api/api-client';
+import { typedApi } from '../api/typed-api';
 import { useToast } from '../hooks/useToast';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
@@ -252,12 +252,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       if (!sessionId) {
         return;
       }
-      const encodedSessionId = encodeURIComponent(sessionId);
-      const agentQuery = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
-      const result = await api.call<{ success: boolean }>({
-        method: 'POST',
-        path: `/chats/${encodedSessionId}/stop${agentQuery}`,
-      });
+      const result = await typedApi.post(
+        '/chats/{sessionId}/stop',
+        {},
+        { params: { sessionId }, query: agentId ? { agentId } : undefined }
+      );
       if (!result?.success) {
         throw new Error('Session cancellation reported failure');
       }
@@ -669,19 +668,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     setIsSearching(true);
 
-    // Debounce search requests
     searchDebounceRef.current = setTimeout(async () => {
       try {
-        const result = await api.call<{
-          success: boolean;
-          results: ConversationSearchResult[];
-        }>({
-          method: 'GET',
-          path: `/chats/search?q=${encodeURIComponent(query)}&limit=20`,
+        const result = await typedApi.get('/chats/search', {
+          query: { q: query, limit: 20 },
         });
 
         if (result?.success && result.results) {
-          setSearchResults(result.results);
+          // API returns lastActivity as string; cast for legacy type compatibility
+          setSearchResults(result.results as unknown as ConversationSearchResult[]);
           setShowSearchResults(true);
         } else {
           setSearchResults([]);
@@ -1125,19 +1120,21 @@ function ApprovalDialog({
     const results = await Promise.allSettled(
       rows.map(async row => {
         const { agentId, pausedAction } = row;
-        const toolId = pausedAction.id;
-        const pathBase = `/agents/${encodeURIComponent(agentId)}/tools/approval/${encodeURIComponent(
-          toolId
-        )}`;
+        const toolExecutionId = pausedAction.id;
 
         if (action === 'approve') {
-          await api.call({ method: 'POST', path: `${pathBase}/approve` });
+          await typedApi.post(
+            '/agents/{agentId}/tools/approval/{toolExecutionId}/approve',
+            {},
+            { params: { agentId, toolExecutionId } }
+          );
         } else {
-          await api.call({ method: 'POST', path: `${pathBase}/reject`, body: { reason } });
+          await typedApi.post(
+            '/agents/{agentId}/tools/approval/{toolExecutionId}/reject',
+            { reason },
+            { params: { agentId, toolExecutionId } }
+          );
         }
-
-        // Backend will update session state via SSE stream
-        // No need to manually update frontend state
       })
     );
 

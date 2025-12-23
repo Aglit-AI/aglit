@@ -17,6 +17,8 @@ import {
 
 import type { components } from '@aglit-ai/types/generated/api-types';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
+import { DocsButton } from '../../components/DocsButton';
+import { Dialog } from '../../components/Dialog';
 import { ConfirmDialog } from '../../components/Dialog';
 import {
   type ActionConfig,
@@ -43,6 +45,7 @@ import {
   useUpdateTask,
 } from '../../hooks/useTasks';
 import { useToast } from '../../hooks/useToast';
+import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { createBuildAction } from '../../utils/buildAction';
 
@@ -164,7 +167,6 @@ const normalizeWebhookTriggers = (triggers: WebhookTrigger[]): WebhookTrigger[] 
     .map(trigger => ({
       ...trigger,
       eventType: trigger.eventType?.trim() ?? '',
-      agentId: trigger.agentId?.trim() || undefined,
     }))
     .filter(trigger => trigger.eventType.length > 0);
 
@@ -266,6 +268,106 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   onUpdateWebhookTrigger,
   onRemoveWebhookTrigger,
 }) => {
+  const toast = useToast();
+  const [webhookConfig, setWebhookConfig] = useState<{ enabled: boolean; webhookUrl: string | null } | null>(null);
+  const [webhookConfigStatus, setWebhookConfigStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [webhookKeyName, setWebhookKeyName] = useState('');
+  const [generatedWebhookKey, setGeneratedWebhookKey] = useState<string | null>(null);
+  const [webhookKeyStatus, setWebhookKeyStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [showWebhookDocs, setShowWebhookDocs] = useState(false);
+
+  const loadWebhookConfig = useCallback(async () => {
+    setWebhookConfigStatus('loading');
+    const result = await executeTool({
+      toolName: 'p1_system_task_webhook',
+      args: { action: 'get_config' },
+      reason: 'UI: Load task webhook config',
+    });
+    if (!result.success || !result.data) {
+      setWebhookConfigStatus('error');
+      toast.error(result.error || 'Failed to load webhook config');
+      return;
+    }
+    setWebhookConfig({
+      enabled: result.data.enabled === true,
+      webhookUrl: result.data.webhookUrl ?? null,
+    });
+    setWebhookConfigStatus('idle');
+  }, [toast]);
+
+  const enableWebhooks = useCallback(async () => {
+    setWebhookConfigStatus('loading');
+    const result = await executeTool({
+      toolName: 'p1_system_task_webhook',
+      args: { action: 'enable' },
+      reason: 'UI: Enable task webhooks',
+    });
+    if (!result.success || !result.data) {
+      setWebhookConfigStatus('error');
+      toast.error(result.error || 'Failed to enable webhooks');
+      return;
+    }
+    setWebhookConfig({
+      enabled: result.data.enabled === true,
+      webhookUrl: result.data.webhookUrl ?? null,
+    });
+    setWebhookConfigStatus('idle');
+  }, [toast]);
+
+  const disableWebhooks = useCallback(async () => {
+    setWebhookConfigStatus('loading');
+    const result = await executeTool({
+      toolName: 'p1_system_task_webhook',
+      args: { action: 'disable' },
+      reason: 'UI: Disable task webhooks',
+    });
+    if (!result.success || !result.data) {
+      setWebhookConfigStatus('error');
+      toast.error(result.error || 'Failed to disable webhooks');
+      return;
+    }
+    setWebhookConfig({
+      enabled: result.data.enabled === true,
+      webhookUrl: result.data.webhookUrl ?? null,
+    });
+    setWebhookConfigStatus('idle');
+  }, [toast]);
+
+  const createWebhookApiKey = useCallback(async () => {
+    const trimmedName = webhookKeyName.trim();
+    if (!trimmedName) {
+      toast.error('Enter a name for the API key');
+      return;
+    }
+    setWebhookKeyStatus('loading');
+    const result = await executeTool({
+      toolName: 'p1_system_task_webhook',
+      args: { action: 'create_api_key', name: trimmedName },
+      reason: 'UI: Create task webhook API key',
+    });
+    if (!result.success || !result.data?.key) {
+      setWebhookKeyStatus('error');
+      toast.error(result.error || 'Failed to create API key');
+      return;
+    }
+    setGeneratedWebhookKey(result.data.key.key ?? null);
+    setWebhookKeyName('');
+    setWebhookKeyStatus('idle');
+  }, [toast, webhookKeyName]);
+
+  const handleCopyWebhookValue = useCallback(
+    async (value: string) => {
+      try {
+        await navigator.clipboard.writeText(value);
+        toast.success('Copied to clipboard');
+      } catch (error) {
+        console.error('Failed to copy webhook value:', error);
+        toast.error('Failed to copy');
+      }
+    },
+    [toast]
+  );
+
   const timezoneOptions = useMemo(() => {
     const supportedValuesOf = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] })
       .supportedValuesOf;
@@ -277,6 +379,9 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
 
   const showWeeklyControls = form.frequency === 'weekly';
   const showCronField = form.frequency === 'custom';
+  const webhookUrl = webhookConfig?.webhookUrl ?? null;
+  const webhookDocsUrl =
+    webhookUrl ?? 'https://{subdomain}.aglit.ai/remote-access/webhooks/{eventType}';
 
   return (
     <div className="space-y-6 py-8">
@@ -396,8 +501,99 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       <DetailSectionCard
         title="Webhook triggers"
         description="Listen for incoming webhook events and run this task when they match."
+        headerRight={
+          <div className="flex items-center gap-2">
+            <button
+              onClick={loadWebhookConfig}
+              disabled={webhookConfigStatus === 'loading'}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80 disabled:opacity-60"
+            >
+              <RefreshCcw size={14} />
+              Refresh
+            </button>
+            <DocsButton onClick={() => setShowWebhookDocs(true)} variant="header" />
+          </div>
+        }
       >
         <div className="space-y-4">
+          <div className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                  Webhook endpoint
+                </p>
+                <p className="mt-1 text-sm text-slate-100">
+                  {webhookConfig
+                    ? webhookConfig.enabled
+                      ? webhookUrl || 'Preparing webhook URL...'
+                      : 'Disabled'
+                    : 'Click Refresh to load webhook status.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {webhookConfig?.enabled && webhookUrl ? (
+                  <button
+                    onClick={() => handleCopyWebhookValue(webhookUrl)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
+                  >
+                    <Copy size={14} />
+                    Copy URL
+                  </button>
+                ) : null}
+                {webhookConfig?.enabled ? (
+                  <button
+                    onClick={disableWebhooks}
+                    disabled={webhookConfigStatus === 'loading'}
+                    className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40 disabled:opacity-60"
+                  >
+                    Disable
+                  </button>
+                ) : (
+                  <button
+                    onClick={enableWebhooks}
+                    disabled={webhookConfigStatus === 'loading'}
+                    className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs font-medium text-emerald-100 hover:border-emerald-400/60 hover:bg-emerald-900/40 disabled:opacity-60"
+                  >
+                    Enable
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="mt-4">
+              <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                API key
+              </label>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input
+                  value={webhookKeyName}
+                  onChange={e => setWebhookKeyName(e.target.value)}
+                  placeholder="e.g. Production Webhook"
+                  disabled={!webhookConfig?.enabled}
+                  className="flex-1 rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none disabled:opacity-60"
+                />
+                <button
+                  onClick={createWebhookApiKey}
+                  disabled={!webhookConfig?.enabled || webhookKeyStatus === 'loading'}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80 disabled:opacity-60"
+                >
+                  Generate key
+                </button>
+              </div>
+              {generatedWebhookKey ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-800/60 bg-slate-950/70 px-3 py-2">
+                  <span className="text-xs text-slate-400">Key</span>
+                  <code className="text-xs text-slate-100 break-all">{generatedWebhookKey}</code>
+                  <button
+                    onClick={() => handleCopyWebhookValue(generatedWebhookKey)}
+                    className="ml-auto inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-900/80"
+                  >
+                    <Copy size={12} />
+                    Copy
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
           {webhookTriggers.length === 0 ? (
             <p className="text-sm text-slate-400">
               No webhook triggers yet. Add one to respond to external events.
@@ -417,17 +613,6 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                       value={trigger.eventType}
                       onChange={e => onUpdateWebhookTrigger(index, { eventType: e.target.value })}
                       placeholder="github.push"
-                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                      Agent ID (optional)
-                    </label>
-                    <input
-                      value={trigger.agentId || ''}
-                      onChange={e => onUpdateWebhookTrigger(index, { agentId: e.target.value })}
-                      placeholder="root-agent"
                       className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
                     />
                   </div>
@@ -452,6 +637,83 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             Add webhook trigger
           </button>
         </div>
+        <Dialog
+          isOpen={showWebhookDocs}
+          onClose={() => setShowWebhookDocs(false)}
+          title="Webhook trigger docs"
+          maxWidth="3xl"
+        >
+          <div className="space-y-4 text-sm text-slate-200">
+            <p>
+              Send a POST request with an API key to trigger tasks that subscribe to the matching
+              event type.
+            </p>
+            <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Example request
+              </p>
+              <pre className="mt-2 whitespace-pre-wrap text-xs text-slate-100">{`curl -X POST "${webhookDocsUrl.replace('{eventType}', 'example.event')}" \\
+  -H "Content-Type: application/json" \\
+  -H "X-API-Key: YOUR_API_KEY" \\
+  -d '{
+    "message": "Hello from the webhook",
+    "ticketId": "TKT-3412",
+    "priority": "high"
+  }'`}</pre>
+            </div>
+            <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Use payload in tool arguments
+              </p>
+              <p className="mt-2 text-xs text-slate-300">
+                Tool arguments support template tokens that resolve from workflow context. The
+                webhook payload is available at <code>results.webhook.payload</code>.
+              </p>
+              <pre className="mt-2 whitespace-pre-wrap text-xs text-slate-100">{`{
+  "toolId": "p1_system_wait",
+  "arguments": {
+    "seconds": 1,
+    "reason": "Webhook says: {{results.webhook.payload.message}}"
+  }
+}`}</pre>
+            </div>
+            <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Custom tool example
+              </p>
+              <p className="mt-2 text-xs text-slate-300">
+                Configure the task to invoke one custom tool, then keep business logic inside that
+                tool (including conditional debug chat calls).
+              </p>
+              <pre className="mt-2 whitespace-pre-wrap text-xs text-slate-100">{`{
+  "toolId": "p1_custom_handle_webhook",
+  "arguments": {
+    "eventType": "{{results.webhook.eventType}}",
+    "payload": "{{results.webhook.payload}}",
+    "receivedAt": "{{results.webhook.receivedAt}}"
+  }
+}`}</pre>
+              <pre className="mt-3 whitespace-pre-wrap text-xs text-slate-100">{`// p1_custom_handle_webhook (custom tool)
+export default async function handler({ args, tools }) {
+  const openResult = await tools.execute('p1_browser_session', {
+    action: 'open',
+    url: args.payload?.url,
+    reason: 'Webhook-driven navigation',
+  });
+
+  if (openResult?.isError) {
+    await tools.execute('p1_system_chat', {
+      action: 'send_message',
+      agent_id: 'root-agent',
+      message: \`Failed to open \${args.payload?.url}. Please investigate and suggest a fix.\`,
+    });
+  }
+
+  return { success: true };
+}`}</pre>
+            </div>
+          </div>
+        </Dialog>
       </DetailSectionCard>
     </div>
   );
@@ -1076,7 +1338,6 @@ export function TasksPage() {
       {
         type: 'webhook',
         eventType: '',
-        agentId: '',
       },
     ]);
   }, []);

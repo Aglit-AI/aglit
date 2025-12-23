@@ -1,10 +1,10 @@
 import { describe, it, expect, afterEach, jest } from '@jest/globals';
 import type { AgentConfig } from '@aglit-ai/types';
-import { PathManager } from '../../packages/desktop-app/api/src/utils/path-manager';
-import type { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
-import type { TerminalProfileService } from '../../packages/desktop-app/api/src/services/profile/terminal-profile-service';
-import { ProviderProcessManagerService } from '../../packages/desktop-app/api/src/services/provider/provider-process-manager-service';
-import { ChatOrchestratorService } from '../../packages/desktop-app/api/src/services/chat/chat-orchestrator-service';
+import { PathManager } from '../../../utils/path-manager';
+import type { AgentManagementService } from '../../agent/agent-management-service';
+import type { TerminalProfileService } from '../../profile/terminal-profile-service';
+import { ProviderProcessManagerService } from '../provider-process-manager-service';
+import { ChatOrchestratorService } from '../../chat/chat-orchestrator-service';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';

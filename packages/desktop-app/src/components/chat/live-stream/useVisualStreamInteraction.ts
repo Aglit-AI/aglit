@@ -2,14 +2,14 @@ import { useCallback, useMemo } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
-import api from '../../../api/api-client';
+import { executeTool } from '../../../hooks/useToolsAPI';
 
 // ============================================================================
 // Types
 // ============================================================================
 
 /** Stream type for determining which tools to use */
-export type VisualStreamType = 'browser' | 'desktop' | 'app';
+export type VisualStreamType = 'desktop' | 'app';
 
 /** Click types supported by desktop and app tools */
 export type ClickType = 'left' | 'right' | 'double';
@@ -23,19 +23,16 @@ export interface UseVisualStreamInteractionParams {
   sessionId: string;
   /** Agent ID for tool execution */
   agentId: string;
-  /** Stream type (browser, desktop, or app) */
+  /** Stream type (desktop or app) */
   streamType: VisualStreamType;
-  /** Browser ID for browser streams */
-  windowId?: string;
   /** Bundle ID for app streams (e.g., "com.apple.finder") */
   appId?: string;
   /** Window ID for app streams */
+  windowId?: string;
   /** Display ID for desktop streams */
   displayId?: number;
   /** Whether interactions are enabled */
   enabled?: boolean;
-  /** Whether user-initiated actions should be hidden from conversation logs */
-  hideUserActionsFromAgent?: boolean;
 }
 
 /** Click event parameters */
@@ -97,7 +94,7 @@ export function getVisualStreamType(appId: string): VisualStreamType {
     case WELL_KNOWN_APP_IDS.DESKTOP:
       return 'desktop';
     default:
-      // Any bundle ID (including browsers like com.google.Chrome) is an app
+      // Any bundle ID is an app
       return 'app';
   }
 }
@@ -117,9 +114,7 @@ export function useVisualStreamInteraction({
   windowId,
   appId,
   enabled = true,
-  hideUserActionsFromAgent = false,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
-  const apiClient = api;
 
   // Determine if we have enough context for interactions
   const isReady = useMemo(() => {
@@ -127,7 +122,6 @@ export function useVisualStreamInteraction({
       return false;
     }
     switch (streamType) {
-      case 'browser':
       case 'desktop':
         return true;
       case 'app':
@@ -137,110 +131,54 @@ export function useVisualStreamInteraction({
     }
   }, [enabled, sessionId, agentId, streamType, appId, windowId]);
 
-  const executeDesktopInteraction = useCallback(
-    async (action: 'click' | 'scroll' | 'type', args: Record<string, unknown>) => {
-      if (!isReady) {
-        console.warn('[VisualStreamInteraction] Not ready for interactions');
-        return;
-      }
-
-      try {
-        await apiClient.call({
-          method: 'POST',
-          path: `/chats/${sessionId}/live-streams/desktop/${action}`,
-          body: {
-            ...args,
-            sessionId,
-            agentId,
-          },
-        });
-      } catch (error) {
-        console.error(`[VisualStreamInteraction] Desktop ${action} failed:`, error);
-        throw error;
-      }
-    },
-    [agentId, apiClient, isReady, sessionId]
-  );
-
-  const executeBrowserInteraction = useCallback(
-    async (action: 'click' | 'scroll' | 'type', args: Record<string, unknown>) => {
-      if (!isReady) {
-        console.warn('[VisualStreamInteraction] Not ready for interactions');
-        return;
-      }
-
-      try {
-        await apiClient.call({
-          method: 'POST',
-          path: `/chats/${sessionId}/live-streams/browser/${action}`,
-          body: {
-            ...args,
-            sessionId,
-            agentId,
-          },
-        });
-      } catch (error) {
-        console.error(`[VisualStreamInteraction] Browser ${action} failed:`, error);
-        throw error;
-      }
-    },
-    [agentId, apiClient, isReady, sessionId]
-  );
-
-  // Click handler
+  // Click handler using p1_desktop_input tool
   const click = useCallback(
-    async ({ x, y, clickType = 'left', reason, coordinateSystem }: ClickParams) => {
+    async ({ x, y, clickType = 'left' }: ClickParams) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
 
-      if (streamType === 'browser') {
-        await executeBrowserInteraction('click', {
-          x: normalizedX,
-          y: normalizedY,
-          windowId,
-          reason,
-          hideFromConversation: hideUserActionsFromAgent === true,
-        });
-        return;
-      }
+      const resolvedAppId = streamType === 'app' ? appId ?? '' : 'desktop';
 
-      if (streamType === 'app') {
-        const resolvedSystem: 'window' | 'screen' =
-          coordinateSystem === 'screen' ? 'screen' : 'window';
-        await executeDesktopInteraction('click', {
-          appId,
-          windowId,
-          x: normalizedX,
-          y: normalizedY,
-          clickType,
-          coordinateSystem: resolvedSystem,
-          initiatedBy: 'user',
-        });
-        return;
-      }
+      // Parse windowId to number if present (p1_desktop_input expects number)
+      const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
 
-      await executeDesktopInteraction('click', {
-        appId: 'desktop',
-        x: normalizedX,
-        y: normalizedY,
-        clickType,
-        coordinateSystem: 'screen',
-        initiatedBy: 'user',
-      });
+      try {
+        await executeTool({
+          toolName: 'p1_desktop_input',
+          args: {
+            action: 'click',
+            appId: resolvedAppId,
+            x: normalizedX,
+            y: normalizedY,
+            clickType,
+            windowId: streamType === 'app' ? numericWindowId : undefined,
+          },
+          agentId,
+          sessionId,
+          reason: 'UI: User click on live stream',
+          userInitiated: true,
+        });
+      } catch (error) {
+        console.error('[VisualStreamInteraction] Click failed:', error);
+        throw error;
+      }
     },
-    [
-      streamType,
-      executeDesktopInteraction,
-      executeBrowserInteraction,
-      appId,
-      windowId,
-      hideUserActionsFromAgent,
-    ]
+    [isReady, streamType, appId, windowId, agentId, sessionId]
   );
 
-  // Scroll handler
+  // Scroll handler using p1_desktop_input tool
   const scroll = useCallback(
     async ({ direction, deltaX, deltaY, amount = 100, x, y }: ScrollParams) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+
       let derivedDirection = direction;
       if (!derivedDirection && (deltaX != null || deltaY != null)) {
         if (Math.abs(deltaY ?? 0) >= Math.abs(deltaX ?? 0)) {
@@ -254,60 +192,42 @@ export function useVisualStreamInteraction({
         return;
       }
 
-      if (streamType === 'browser') {
-        await executeBrowserInteraction('scroll', {
-          deltaX,
-          deltaY,
-          windowId,
-          reason: 'User scroll',
-          hideFromConversation: hideUserActionsFromAgent === true,
+      const resolvedAppId = streamType === 'app' ? appId ?? '' : 'desktop';
+      const scrollAmount = Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000);
+
+      // Parse windowId to number if present (p1_desktop_input expects number)
+      const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
+
+      try {
+        await executeTool({
+          toolName: 'p1_desktop_input',
+          args: {
+            action: 'scroll',
+            appId: resolvedAppId,
+            direction: derivedDirection,
+            amount: scrollAmount,
+            x,
+            y,
+            windowId: streamType === 'app' ? numericWindowId : undefined,
+          },
+          agentId,
+          sessionId,
+          reason: 'UI: User scroll on live stream',
+          userInitiated: true,
         });
-        return;
+      } catch (error) {
+        console.error('[VisualStreamInteraction] Scroll failed:', error);
+        throw error;
       }
-
-      const payload: Record<string, unknown> = {
-        direction: derivedDirection,
-        amount: Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000),
-        x,
-        y,
-        initiatedBy: 'user',
-      };
-
-      if (streamType === 'app') {
-        await executeDesktopInteraction('scroll', {
-          ...payload,
-          appId,
-          windowId,
-        });
-        return;
-      }
-
-      await executeDesktopInteraction('scroll', {
-        ...payload,
-        appId: 'desktop',
-      });
     },
-    [
-      streamType,
-      executeDesktopInteraction,
-      executeBrowserInteraction,
-      appId,
-      windowId,
-      hideUserActionsFromAgent,
-    ]
+    [isReady, streamType, appId, windowId, agentId, sessionId]
   );
 
-  // Type handler
+  // Type handler using p1_desktop_input tool
   const type = useCallback(
     async ({ text, reason }: TypeParams) => {
-
-      if (streamType === 'browser') {
-        await executeBrowserInteraction('type', {
-          text,
-          windowId,
-          reason,
-          hideFromConversation: hideUserActionsFromAgent === true,
-        });
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
       }
 
@@ -316,21 +236,29 @@ export function useVisualStreamInteraction({
         return;
       }
 
-      await executeDesktopInteraction('type', {
-        appId,
-        windowId,
-        text,
-        reason,
-      });
+      // Parse windowId to number if present (p1_desktop_input expects number)
+      const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
+
+      try {
+        await executeTool({
+          toolName: 'p1_desktop_input',
+          args: {
+            action: 'type',
+            appId: appId ?? '',
+            text,
+            windowId: numericWindowId,
+          },
+          agentId,
+          sessionId,
+          reason: reason ?? 'UI: User typing on live stream',
+          userInitiated: true,
+        });
+      } catch (error) {
+        console.error('[VisualStreamInteraction] Type failed:', error);
+        throw error;
+      }
     },
-    [
-      streamType,
-      executeDesktopInteraction,
-      executeBrowserInteraction,
-      appId,
-      windowId,
-      hideUserActionsFromAgent,
-    ]
+    [isReady, streamType, appId, windowId, agentId, sessionId]
   );
 
   return {

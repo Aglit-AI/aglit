@@ -1,4 +1,4 @@
-import api from '@/api/api-client';
+import { typedApi } from '@/api/typed-api';
 import type { Provider, ProviderModelSettings } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import {
@@ -102,15 +102,7 @@ async function fetchProviderSettingsSafe(): Promise<{
   providerSettings: ProviderModelSettings | null;
 }> {
   try {
-    const response = await api.call<{
-      success: boolean;
-      settings?: {
-        providerSettings?: ProviderModelSettings;
-      };
-    }>({
-      method: 'GET',
-      path: '/system/user-settings',
-    });
+    const response = await typedApi.get('/system/user-settings');
 
     if (response?.success && response.settings) {
       const candidate = response.settings.providerSettings?.chatProvider ?? undefined;
@@ -180,20 +172,7 @@ async function fetchProviderSettingsSafe(): Promise<{
 
 async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
   try {
-    const response = await api.call<{
-      success: boolean;
-      claudeCodeLoggedIn: boolean;
-      codexLoggedIn: boolean;
-      geminiCodeLoggedIn: boolean;
-      qwenLoggedIn: boolean;
-      codexEvidencePaths?: string[];
-      claudeCodeEvidencePaths?: string[];
-      geminiCodeEvidencePaths?: string[];
-      qwenEvidencePaths?: string[];
-    }>({
-      method: 'GET',
-      path: '/system/cli-auth-status',
-    });
+    const response = await typedApi.get('/system/cli-auth-status');
 
     return {
       claudeCodeLoggedIn: Boolean(response?.claudeCodeLoggedIn),
@@ -222,16 +201,7 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
 
 export async function fetchDependencySetupStatus(): Promise<DependencySetupStatus> {
   try {
-    const response = await api.call<{
-      success: boolean;
-      data?: {
-        dependencies: DependencyItemStatus[];
-        summary: DependencySetupStatus['summary'];
-      };
-    }>({
-      method: 'GET',
-      path: '/system/setup/dependencies',
-    });
+    const response = await typedApi.get('/system/setup/dependencies');
 
     if (response?.success && response.data) {
       return {

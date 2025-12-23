@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-
-import { typedApi } from '../api/typed-api';
-import type { components, ResponseBody } from '@aglit-ai/types/generated/api-types';
+import type { components } from '@aglit-ai/types/generated/api-types';
+import { executeTool } from './useToolsAPI';
 
 const taskKeys = {
   all: ['tasks'] as const,
@@ -36,8 +35,8 @@ export type TaskRunDetail = ApiTaskRunDetail;
 export type TaskStatus = ApiTask['status'];
 export type TaskTrigger = ApiTaskTrigger;
 export type TaskSequenceGraph = ApiTaskSequenceGraph;
-export type TaskRunListResponse = ResponseBody<'/tasks/{taskId}/runs', 'get'>;
-export type CancelTaskResponse = ResponseBody<'/tasks/{taskId}/cancel', 'post'>;
+export type TaskRunListResponse = { success: boolean; taskId: string; runs: TaskRun[] };
+export type CancelTaskResponse = { success: boolean; taskId: string; cancelled: boolean };
 export type CreateTaskRequest = ApiCreateTaskRequest;
 export type UpdateTaskRequest = ApiUpdateTaskRequest;
 
@@ -58,8 +57,15 @@ export function useTasks() {
   return useQuery({
     queryKey: taskKeys.list(),
     queryFn: async (): Promise<Task[]> => {
-      const response = await typedApi.get('/tasks');
-      return response.tasks.map(normalizeTask);
+      const result = await executeTool({
+        toolName: 'p1_system_task',
+        args: { action: 'list' },
+        reason: 'UI: List tasks',
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to list tasks');
+      }
+      return (result.data.tasks ?? []).map(normalizeTask);
     },
     staleTime: 60 * 1000,
   });
@@ -70,11 +76,15 @@ export function useCreateTask() {
 
   return useMutation({
     mutationFn: async (payload: Partial<CreateTaskRequest>): Promise<Task> => {
-      const response = await typedApi.post(
-        '/tasks',
-        normalizeCreateTaskPayload(payload) as unknown as ApiCreateTaskRequest
-      );
-      return normalizeTask(response.task);
+      const result = await executeTool({
+        toolName: 'p1_system_task',
+        args: { action: 'create', ...normalizeCreateTaskPayload(payload) },
+        reason: 'UI: Create task',
+      });
+      if (!result.success || !result.data?.task) {
+        throw new Error(result.error || 'Failed to create task');
+      }
+      return normalizeTask(result.data.task);
     },
     onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
@@ -94,12 +104,15 @@ export function useUpdateTask() {
       taskId: string;
       updates: UpdateTaskRequest;
     }): Promise<Task> => {
-      const response = await typedApi.put(
-        '/tasks/{taskId}',
-        updates as unknown as ApiUpdateTaskRequest,
-        { params: { taskId } }
-      );
-      return normalizeTask(response.task);
+      const result = await executeTool({
+        toolName: 'p1_system_task',
+        args: { action: 'update', taskId, ...(updates as ApiUpdateTaskRequest) },
+        reason: 'UI: Update task',
+      });
+      if (!result.success || !result.data?.task) {
+        throw new Error(result.error || 'Failed to update task');
+      }
+      return normalizeTask(result.data.task);
     },
     onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
@@ -113,7 +126,14 @@ export function useDeleteTask() {
 
   return useMutation({
     mutationFn: async (taskId: string): Promise<void> => {
-      await typedApi.delete('/tasks/{taskId}', { params: { taskId } });
+      const result = await executeTool({
+        toolName: 'p1_system_task',
+        args: { action: 'delete', taskId },
+        reason: 'UI: Delete task',
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to delete task');
+      }
     },
     onSuccess: (_data, taskId) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
@@ -128,10 +148,19 @@ export function useCancelTask() {
 
   return useMutation({
     mutationFn: async (taskId: string): Promise<CancelTaskResponse> => {
-      const response = await typedApi.post('/tasks/{taskId}/cancel', undefined as never, {
-        params: { taskId },
+      const result = await executeTool({
+        toolName: 'p1_system_task',
+        args: { action: 'cancel', taskId },
+        reason: 'UI: Cancel task',
       });
-      return response;
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to cancel task');
+      }
+      return {
+        success: true,
+        taskId,
+        cancelled: result.data.cancelled === true,
+      };
     },
     onSuccess: (_response, taskId) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
@@ -146,11 +175,18 @@ export function useTaskRuns(taskId: string | null) {
       if (!taskId) {
         return { success: true, taskId: '', runs: [] };
       }
-      const response = await typedApi.get('/tasks/{taskId}/runs', { params: { taskId } });
+      const result = await executeTool({
+        toolName: 'p1_system_task',
+        args: { action: 'list_runs', taskId },
+        reason: 'UI: List task runs',
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to load task runs');
+      }
       return {
-        success: response.success,
-        taskId: response.taskId,
-        runs: response.runs.map(normalizeTaskRun),
+        success: true,
+        taskId,
+        runs: (result.data.runs ?? []).map(normalizeTaskRun),
       };
     },
     enabled: !!taskId,
@@ -169,12 +205,15 @@ export function useRecordTaskRun() {
       taskId: string;
       run: Partial<TaskRunDetail> & { status: TaskRun['status'] };
     }): Promise<TaskRunDetail> => {
-      const response = await typedApi.post(
-        '/tasks/{taskId}/runs',
-        run as components['schemas']['RecordTaskRunRequest'],
-        { params: { taskId } }
-      );
-      return normalizeTaskRunDetail(response.run);
+      const result = await executeTool({
+        toolName: 'p1_system_task',
+        args: { action: 'record_run', taskId, run },
+        reason: 'UI: Record task run',
+      });
+      if (!result.success || !result.data?.run) {
+        throw new Error(result.error || 'Failed to record task run');
+      }
+      return normalizeTaskRunDetail(result.data.run);
     },
     onSuccess: (_run, variables) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(variables.taskId) });

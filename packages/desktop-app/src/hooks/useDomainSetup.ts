@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import api from '../api/api-client';
+import { typedApi } from '../api/typed-api';
 
 type SetupStatus = 'idle' | 'running' | 'success' | 'error';
 
@@ -80,12 +80,10 @@ export function useDomainSetup(agentId?: string) {
           statusMessage: `Configuring agent for remote ${normalizedType === 'public-chat' ? 'chat' : 'MCP'}...`,
         }));
 
-        // Use the new remote access API endpoint with type parameter
-        const data = await api.call({
-          method: 'POST',
-          path: '/remote-access/configure',
-          body: { agentId, type: normalizedType },
-        });
+        const data = await typedApi.post('/remote-access/configure', {
+          agentId,
+          type: normalizedType,
+        } as { agentId?: string; type?: string });
 
         const { success, publicKey, subdomain, domain, tunnel } = data as {
           success?: boolean;
@@ -152,11 +150,10 @@ export function useDomainSetup(agentId?: string) {
         statusMessage: 'Disabling remote access and cleaning up tunnels...',
       }));
 
-      const data = await api.call<{ success: boolean; message?: string }>({
-        method: 'POST',
-        path: '/remote-access/unpublish',
-        body: { agentId, type: 'public-chat' },
-      });
+      const data = (await typedApi.post('/remote-access/unpublish', {
+        agentId,
+        type: 'public-chat',
+      } as { agentId?: string; type?: string })) as { success: boolean; message?: string };
 
       if (!data.success) {
         throw new Error(data.message || 'Unpublish operation failed');

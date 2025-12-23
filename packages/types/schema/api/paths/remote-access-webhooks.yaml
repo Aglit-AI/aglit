@@ -1,6 +1,6 @@
 # Remote Access Webhook API
 # Routes: /remote-access/webhooks/*
-# These routes are exposed via subdomain routing for published agents.
+# These routes are exposed on the remote webhook server.
 
 /remote-access/webhooks/{eventType}:
   post:
@@ -8,18 +8,12 @@
     summary: Deliver a webhook event to tasks
     description: |
       Accepts a webhook event and triggers tasks that subscribe to the matching event type.
-      Agent ID is resolved from the subdomain. API key authentication is required.
+      Task webhook API key authentication is required.
     tags: [Remote Access - Webhooks]
     parameters:
       - name: eventType
         in: path
         required: true
-        schema:
-          type: string
-      - name: agentId
-        in: query
-        required: false
-        description: Optional agent fallback for localhost/dev webhook requests.
         schema:
           type: string
     requestBody:

@@ -22,7 +22,8 @@ import {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
-import api from '../api/api-client';
+import { typedApi } from '../api/typed-api';
+import { executeTool } from '../hooks/useToolsAPI';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
@@ -1400,14 +1401,14 @@ export function RemoteChatPage() {
 
     const fetchChatConfig = async () => {
       try {
-        const payload = await api.call<{ config?: RemoteChatConfigPayload } | null>({
-          method: 'GET',
-          path: '/agents/:agentId/chat-config',
-          params: { agentId },
+        const result = await executeTool({
+          toolName: 'p1_system_get_chat_config',
+          args: { agentId },
+          reason: `UI: Get chat config for ${agentId}`,
         });
 
-        if (payload?.config) {
-          setPersistedSnapshotConfig(payload.config as RemoteChatConfigPayload);
+        if (result.success && result.data) {
+          setPersistedSnapshotConfig(result.data as RemoteChatConfigPayload);
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -1615,15 +1616,16 @@ export function RemoteChatPage() {
 
         setAgentId(effectiveId);
 
-        const response = await api.call<{ success?: boolean; agent?: ApiAgent }>({
-          method: 'GET',
-          path: '/agents/:agentId',
-          params: { agentId: effectiveId },
+        const response = await executeTool({
+          toolName: 'p1_system_agent',
+          args: { action: 'get', agentId: effectiveId },
+          reason: `UI: Get agent ${effectiveId}`,
         });
 
         const resolvedAgent =
-          (response && 'agent' in response ? (response.agent as ApiAgent | undefined) : null) ??
-          (response as unknown as ApiAgent | null);
+          (response.data && 'agent' in (response.data as any)
+            ? ((response.data as any).agent as ApiAgent | undefined)
+            : null) ?? null;
 
         if (resolvedAgent) {
           setAgent(normalizeAgentForRemoteChat(resolvedAgent));

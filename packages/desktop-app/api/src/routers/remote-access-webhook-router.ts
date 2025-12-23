@@ -1,9 +1,8 @@
 import express, { Response, NextFunction } from 'express';
 import { container } from 'tsyringe';
 
-import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
-import { ApiKeyService } from '../services/auth/api-key-service.js';
 import { TaskSchedulerService } from '../services/task/task-scheduler-service.js';
+import { TaskWebhookService } from '../services/task/task-webhook-service.js';
 
 const sanitizeWebhookHeaders = (
   headers: Record<string, unknown> | undefined
@@ -27,19 +26,15 @@ const sanitizeWebhookHeaders = (
 
 export function createRemoteAccessWebhookRouter(): express.Router {
   const router = express.Router();
-  const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const taskSchedulerService = container.resolve(TaskSchedulerService);
+  const taskWebhookService = container.resolve(TaskWebhookService);
 
   const requireWebhookApiKey = async (req: any, res: Response, next: NextFunction) => {
-    const resolvedAgentId = req.resolvedAgent?.agentId;
-    const agentIdFromQuery =
-      typeof req.query?.agentId === 'string' ? String(req.query.agentId) : null;
-    const agentId = resolvedAgentId ?? agentIdFromQuery;
-
-    if (!agentId) {
-      return res.status(400).json({
-        error: 'Bad Request',
-        message: 'Agent ID could not be determined for webhook request.',
+    const config = await taskWebhookService.getConfig();
+    if (!config.enabled) {
+      return res.status(404).json({
+        error: 'Not Found',
+        message: 'Webhook endpoint not available.',
       });
     }
 
@@ -56,8 +51,8 @@ export function createRemoteAccessWebhookRouter(): express.Router {
     }
 
     try {
-      const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
-      if (!isValid) {
+      const key = await taskWebhookService.validateApiKey(apiKey);
+      if (!key) {
         return res.status(401).json({
           error: 'Unauthorized',
           message: 'Invalid API key',
@@ -71,7 +66,6 @@ export function createRemoteAccessWebhookRouter(): express.Router {
       });
     }
 
-    (req as RemoteAccessRequest).webhookAgentId = agentId;
     return next();
   };
 
@@ -85,22 +79,12 @@ export function createRemoteAccessWebhookRouter(): express.Router {
       });
     }
 
-    const agentId = (req as RemoteAccessRequest).webhookAgentId;
-    if (!agentId) {
-      return res.status(400).json({
-        success: false,
-        error: 'missing_agent_id',
-        message: 'Agent ID could not be resolved for webhook request.',
-      });
-    }
-
     const receivedAt = new Date().toISOString();
     const headers = sanitizeWebhookHeaders(req.headers as Record<string, unknown>);
     const payload = req.body ?? null;
 
     try {
       const result = await taskSchedulerService.triggerWebhookEvent({
-        agentId,
         eventType,
         payload,
         headers,
@@ -110,7 +94,6 @@ export function createRemoteAccessWebhookRouter(): express.Router {
       res.json({
         success: true,
         receivedAt,
-        agentId,
         eventType,
         matchedTaskIds: result.matchedTaskIds,
         matchedCount: result.matchedTaskIds.length,

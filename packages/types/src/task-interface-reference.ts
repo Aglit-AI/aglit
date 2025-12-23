@@ -28,8 +28,6 @@ export interface WebhookTrigger {
   type: 'webhook';
   /** Event type to match against webhook deliveries. */
   eventType: string;
-  /** Optional agent scope for the event subscription. */
-  agentId?: string;
 }
 
 export type TaskTrigger = TimeBasedTrigger | WebhookTrigger;

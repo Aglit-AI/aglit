@@ -4,7 +4,8 @@ import { Provider, SessionConversation } from '@aglit-ai/types';
 import { BarChart3 } from 'lucide-react';
 
 import { ChatDialog } from '../../../../components/chat/dialog/ChatDialog';
-import api from '../../../../api/api-client';
+import { typedApi } from '../../../../api/typed-api';
+import { executeTool } from '../../../../hooks/useToolsAPI';
 import { Agent } from '../../../../stores/agentStore';
 import { useSessionNavigationStore } from '../../../../stores/sessionNavigationStore';
 import { EvaluationDetailsDialog } from './EvaluationDetailsDialog';
@@ -134,13 +135,14 @@ export function AgentEvaluation({
     consumeNavigation();
   }, [pendingNavigation, consumeNavigation]);
 
-  const fetchSessionData = useCallback(async (sessionId: string, agentId: string) => {
+  const fetchSessionData = useCallback(async (sessionId: string, agentId: string): Promise<SessionConversation | null> => {
     try {
-      const data = await api.call<{ conversation?: SessionConversation }>({
-        method: 'GET',
-        path: `/chats/${sessionId}?agentId=${agentId}`,
+      const data = await typedApi.get('/chats/{sessionId}', {
+        params: { sessionId },
+        query: { agentId },
       });
-      return data?.conversation ?? null;
+      // API returns OpenAPI Conversation type; cast to SessionConversation for compatibility
+      return (data?.conversation ?? null) as unknown as SessionConversation | null;
     } catch (error) {
       console.error('[AgentEvaluation] Failed to fetch session:', error);
       return null;
@@ -153,25 +155,38 @@ export function AgentEvaluation({
 
     const fetchEvaluations = async () => {
       try {
-        const data = await api.call<{
-          evaluations: any[];
-          summary?: { total: number; unaddressed: number; addressed: number };
-        }>({
-          method: 'GET',
-          path: `/agents/${agent.id}/evaluations?includeAddressed=true`,
+        const result = await executeTool({
+          toolName: 'p1_system_evaluation',
+          args: {
+            action: 'get',
+            targetType: 'agent',
+            targetId: agent.id,
+            includeAddressed: true,
+          },
+          reason: `UI: Get evaluations for ${agent.id}`,
         });
+        if (!result.success || !result.data) {
+          throw new Error(result.error || 'Failed to fetch evaluations');
+        }
+        const entries = (result.data.entries || []) as typeof evaluationData.evaluations;
+        const summary = {
+          total: entries.length,
+          unaddressed: entries.filter(entry => entry.addressed !== true).length,
+          addressed: entries.filter(entry => entry.addressed === true).length,
+        };
         setEvaluationData({
-          evaluations: data.evaluations || [],
-          summary: data.summary || { total: 0, unaddressed: 0, addressed: 0 },
+          evaluations: entries,
+          summary,
         });
 
         const errorsMap: Record<string, any> = {};
-        for (const evaluation of data.evaluations) {
-          if (evaluation.metadata?.sessionId && evaluation.metadata?.agentId) {
+        for (const evaluation of entries || []) {
+          const meta = evaluation.metadata as { sessionId?: string; agentId?: string } | undefined;
+          if (meta?.sessionId && meta?.agentId) {
             try {
-              const errorData = await api.call<any>({
-                method: 'GET',
-                path: `/chats/${evaluation.metadata.sessionId}/errors?agentId=${evaluation.metadata.agentId}`,
+              const errorData = await typedApi.get('/chats/{sessionId}/errors', {
+                params: { sessionId: meta.sessionId },
+                query: { agentId: meta.agentId },
               });
               errorsMap[evaluation.id] = errorData;
             } catch {

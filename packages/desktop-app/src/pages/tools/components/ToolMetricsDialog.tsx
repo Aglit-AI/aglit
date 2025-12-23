@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom';
 
 import { ChevronDown, ChevronUp, RefreshCw, X } from 'lucide-react';
 
-import { typedApi } from '../../../api/typed-api';
+import { executeTool } from '../../../hooks/useToolsAPI';
 
 import type { components } from '@aglit-ai/types/generated/api-types';
 
@@ -48,8 +48,12 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
     setLoading(true);
     setError(null);
     try {
-      const response = await typedApi.get('/user/tools/metrics');
-      setMetrics(response.metrics ?? []);
+      const response = await executeTool({
+        toolName: 'p1_system_tool',
+        args: { action: 'metrics' },
+        reason: 'UI: Load tool metrics',
+      });
+      setMetrics((response.data?.metrics as ToolMetricRow[]) ?? []);
     } catch (loadError) {
       console.error('Failed to load tool metrics:', loadError);
       setError('Unable to load tool metrics right now.');

@@ -3,6 +3,7 @@ const { runBrowserExample } = require('./browser');
 const { runAppExample } = require('./app');
 const { runChatExample } = require('./chat');
 const { runOpenAIExample } = require('./openai-sdk');
+const { runMcpExample } = require('./mcp');
 const { baseUrl, agentId } = require('./shared');
 
 async function run() {
@@ -22,6 +23,13 @@ async function run() {
     console.log('[run-all] openai skipped', openai.reason ?? '');
   } else {
     console.log('[run-all] openai ok', openai);
+  }
+
+  const mcp = await runMcpExample();
+  if (mcp?.skipped) {
+    console.log('[run-all] mcp skipped', mcp.reason ?? '');
+  } else {
+    console.log('[run-all] mcp ok', mcp);
   }
 
   const chat = await runChatExample();

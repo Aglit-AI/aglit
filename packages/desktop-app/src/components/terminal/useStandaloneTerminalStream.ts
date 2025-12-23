@@ -5,7 +5,7 @@ import {
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
 } from '@/config/api';
-import api from '@/api/api-client';
+import { typedApi } from '@/api/typed-api';
 import {
   decryptPayloadForSession,
   isEncryptedEnvelope,
@@ -298,11 +298,10 @@ export function useStandaloneTerminalStream({
         return;
       }
 
-      void api
+      void typedApi
         .call({
           method: 'POST',
-          path: '/system/setup/terminal/:windowId/input',
-          params: { windowId },
+          path: `/system/setup/terminal/${windowId}/input`,
           body: { data },
         })
         .catch((error: unknown) => {
@@ -318,11 +317,10 @@ export function useStandaloneTerminalStream({
         return;
       }
 
-      void api
+      void typedApi
         .call({
           method: 'POST',
-          path: '/system/setup/terminal/:windowId/resize',
-          params: { windowId },
+          path: `/system/setup/terminal/${windowId}/resize`,
           body: dimensions,
         })
         .catch((error: unknown) => {

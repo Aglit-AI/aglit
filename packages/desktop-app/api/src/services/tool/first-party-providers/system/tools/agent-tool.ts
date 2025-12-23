@@ -15,12 +15,24 @@
 
 import { AgentConfig, AgentExamplePhrase, CallToolResult, Provider } from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
+import * as fs from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
 import { container } from 'tsyringe';
 import { buildSystemPromptWithAssets } from '../../../../agent/agent-system-prompt-service';
-import { readAgentMemories } from '../../../../agent/agent-memory-storage';
+import {
+  AgentMemoriesData,
+  MEMORY_BYTE_LIMIT,
+  clearAgentMemories,
+  readAgentMemories,
+  readAgentMemoriesWithMetadata,
+  writeAgentMemories,
+} from '../../../../agent/agent-memory-storage';
 import { AgentSyncService } from '../../../../default/agent-sync-service';
-import { RemoteAccessService } from '../../../../remote/remote-access-service';
+import { RemoteAccessMapping, RemoteAccessService } from '../../../../remote/remote-access-service';
 import { ApiKeyService } from '../../../../auth/api-key-service';
+import { ClaudeDesktopAgentManager } from '../../../../agent/claude-desktop-agent-manager';
+import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -38,7 +50,16 @@ type AgentAction =
   | 'list_versions'
   | 'get_version'
   | 'compare_versions'
-  | 'create_api_key';
+  | 'create_api_key'
+  | 'list_api_keys'
+  | 'delete_api_key'
+  | 'get_memories'
+  | 'update_memories'
+  | 'clear_memories'
+  | 'status'
+  | 'statuses'
+  | 'configure_claude'
+  | 'configure_chatgpt';
 
 interface AgentToolInput {
   action: AgentAction;
@@ -65,6 +86,13 @@ interface AgentToolInput {
   name?: string;
   expiresIn?: string;
   scopes?: string[];
+  // For delete_api_key action
+  apiKeyId?: string;
+  // For memory actions
+  memoryText?: string;
+  // For configure actions
+  autoRestart?: boolean;
+  version?: string;
   // Agent config fields for create/update
   [key: string]: any;
 }
@@ -193,9 +221,27 @@ export class AgentTool extends BaseAgentBuilderTool {
         // API key action (consolidated from p1_system_create_api_key)
         case 'create_api_key':
           return await this.createApiKey(args, context);
+        case 'list_api_keys':
+          return await this.listApiKeys(args);
+        case 'delete_api_key':
+          return await this.deleteApiKey(args);
+        case 'get_memories':
+          return await this.getMemories(args);
+        case 'update_memories':
+          return await this.updateMemories(args);
+        case 'clear_memories':
+          return await this.clearMemories(args);
+        case 'status':
+          return await this.getAgentStatus(args);
+        case 'statuses':
+          return await this.getAgentStatuses();
+        case 'configure_claude':
+          return await this.configureClaude(args);
+        case 'configure_chatgpt':
+          return await this.configureChatGPT(args);
         default:
           return this.createErrorResult(
-            `Invalid action: ${action}. Valid actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key`
+            `Invalid action: ${action}. Valid actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key, list_api_keys, delete_api_key, get_memories, update_memories, clear_memories, status, statuses, configure_claude, configure_chatgpt`
           );
       }
     } catch (error) {
@@ -1196,6 +1242,503 @@ export class AgentTool extends BaseAgentBuilderTool {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to create API key: ${errorMessage}`);
+    }
+  }
+
+  private async listApiKeys(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for list_api_keys action');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
+      const apiKeys = await apiKeyService.getApiKeys(agentId);
+      const safeKeys = apiKeys.map(key => ({
+        id: key.id,
+        name: key.name,
+        createdAt: key.createdAt,
+        lastUsed: key.lastUsed,
+        key: apiKeyService.truncateApiKey(key.key),
+      }));
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          agentId,
+          apiKeys: safeKeys,
+        },
+        'system',
+        `Found ${safeKeys.length} API key(s) for agent ${agentId}.`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to list API keys: ${message}`);
+    }
+  }
+
+  private async deleteApiKey(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId, apiKeyId } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for delete_api_key action');
+    }
+    if (!apiKeyId) {
+      return this.createErrorResult('apiKeyId is required for delete_api_key action');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
+      const deleted = await apiKeyService.deleteApiKey(agentId, apiKeyId);
+      if (!deleted) {
+        return this.createErrorResult(`API key not found: ${apiKeyId}`);
+      }
+
+      return this.createSuccessResult({
+        success: true,
+        agentId,
+        apiKeyId,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to delete API key: ${message}`);
+    }
+  }
+
+  private formatMemoriesResponse(
+    data: AgentMemoriesData | null,
+    memoryEnabled: boolean
+  ): Record<string, unknown> {
+    return {
+      text: data?.text ?? null,
+      updatedAt: data?.updatedAt ?? null,
+      sizeBytes: data?.sizeBytes ?? 0,
+      byteLimit: MEMORY_BYTE_LIMIT,
+      memoryEnabled,
+    };
+  }
+
+  private async getMemories(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for get_memories action');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      const data = await readAgentMemoriesWithMetadata(agentId);
+      return this.createSuccessResult({
+        success: true,
+        agentId,
+        memories: this.formatMemoriesResponse(data, agent.memoryEnabled !== false),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to load memories: ${message}`);
+    }
+  }
+
+  private async updateMemories(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId, memoryText } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for update_memories action');
+    }
+    if (typeof memoryText !== 'string') {
+      return this.createErrorResult('memoryText must be a string');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      await writeAgentMemories(agentId, memoryText);
+      const data = await readAgentMemoriesWithMetadata(agentId);
+      return this.createSuccessResult({
+        success: true,
+        agentId,
+        memories: this.formatMemoriesResponse(data, agent.memoryEnabled !== false),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to update memories: ${message}`);
+    }
+  }
+
+  private async clearMemories(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for clear_memories action');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      await clearAgentMemories(agentId);
+      return this.createSuccessResult({
+        success: true,
+        agentId,
+        memories: this.formatMemoriesResponse(null, agent.memoryEnabled !== false),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to clear memories: ${message}`);
+    }
+  }
+
+  private async getAgentStatus(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for status action');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+      const agentStatus = await remoteAccessService.ensureAgentStatus(agentId, {
+        mapping: remoteAccessMapping,
+      });
+
+      const hasRemoteAccess =
+        remoteAccessMapping?.enabled === true &&
+        ((remoteAccessMapping.domain && remoteAccessMapping.domain.length > 0) ||
+          (remoteAccessMapping.tunnelUrl && remoteAccessMapping.tunnelUrl.length > 0));
+
+      const status = {
+        isOnline: agentStatus?.isOnline ?? false,
+        lastHeartbeat: agentStatus?.lastHeartbeat
+          ? agentStatus.lastHeartbeat.toISOString()
+          : null,
+        remoteMcpEnabled: !!(hasRemoteAccess && (agent?.remoteMcpEnabled ?? false)),
+        remotePublicChatEnabled: !!(hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false)),
+        remotePublicChatDomain: remoteAccessMapping?.domain || null,
+        remotePublicChatUrl:
+          remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
+        tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
+        isActive: remoteAccessMapping?.isActive || false,
+        tunnelUrl: remoteAccessMapping?.tunnelUrl || null,
+      };
+
+      return this.createSuccessResult({
+        success: true,
+        agentId,
+        agentStatus: status,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to get agent status: ${message}`);
+    }
+  }
+
+  private async getAgentStatuses(): Promise<CallToolResult> {
+    try {
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const agents = (await this.agentManagementService!.getAllAgents(true)) as AgentConfig[];
+
+      let remoteMappings: RemoteAccessMapping[] = [];
+      try {
+        remoteMappings = await remoteAccessService.getAllRemoteAccessMappings();
+      } catch (error) {
+        console.warn('⚠️ [AgentTool] Failed to load remote access mappings:', error);
+      }
+
+      const mappingByAgentId = new Map(remoteMappings.map(mapping => [mapping.agentId, mapping]));
+      const statusSeedPromises: Promise<unknown>[] = [];
+
+      agents.forEach((agent: AgentConfig) => {
+        const mapping = mappingByAgentId.get(agent.id);
+        if (mapping?.enabled && !remoteAccessService.getAgentStatus(agent.id)) {
+          statusSeedPromises.push(
+            remoteAccessService.ensureAgentStatus(agent.id, {
+              mapping,
+              skipVerification: true,
+            })
+          );
+        }
+      });
+
+      if (statusSeedPromises.length > 0) {
+        await Promise.allSettled(statusSeedPromises);
+      }
+
+      const statuses: Record<string, any> = {};
+      agents.forEach((agent: AgentConfig) => {
+        const remoteMapping = mappingByAgentId.get(agent.id);
+        const agentStatus = remoteAccessService.getAgentStatus(agent.id);
+
+        const hasRemoteAccess =
+          remoteMapping?.enabled === true &&
+          ((remoteMapping.domain && remoteMapping.domain.length > 0) ||
+            (remoteMapping.tunnelUrl && remoteMapping.tunnelUrl.length > 0));
+
+        if (hasRemoteAccess) {
+          remoteAccessService.requestAgentStatusRefresh(agent.id);
+        }
+
+        statuses[agent.id] = {
+          remoteAccessEnabled: remoteMapping?.enabled ?? false,
+          isOnline: agentStatus?.isOnline ?? false,
+          lastHeartbeat: agentStatus?.lastHeartbeat
+            ? agentStatus.lastHeartbeat.toISOString()
+            : null,
+          remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
+          remotePublicChatEnabled: hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false),
+          remotePublicChatDomain: remoteMapping?.domain || null,
+          remotePublicChatUrl: remoteMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
+          tunnelStatus: remoteMapping?.tunnelStatus || null,
+          isActive: remoteMapping?.isActive || false,
+          tunnelUrl: remoteMapping?.tunnelUrl || null,
+        };
+      });
+
+      return this.createSuccessResult({
+        success: true,
+        agentStatuses: statuses,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to list agent statuses: ${message}`);
+    }
+  }
+
+  private async configureClaude(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId, autoRestart = false, version } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for configure_claude action');
+    }
+
+    try {
+      const agent = await this.agentManagementService!.getAgent(agentId);
+      if (!agent) {
+        return this.createErrorResult(`Agent not found: ${agentId}`);
+      }
+
+      const claudeConfigPath = path.join(
+        os.homedir(),
+        'Library',
+        'Application Support',
+        'Claude',
+        'claude_desktop_config.json'
+      );
+
+      let config: any = { mcpServers: {} };
+
+      try {
+        const configContent = await fs.readFile(claudeConfigPath, 'utf8');
+        config = JSON.parse(configContent);
+        if (!config.mcpServers) {
+          config.mcpServers = {};
+        }
+      } catch {
+        config = { mcpServers: {} };
+      }
+
+      try {
+        const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'claude-desktop');
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const backupPath = path.join(backupDir, `claude_desktop_config.backup.${timestamp}.json`);
+
+        const exists = await fs
+          .access(claudeConfigPath)
+          .then(() => true)
+          .catch(() => false);
+        if (exists) {
+          await fs.mkdir(backupDir, { recursive: true });
+          await fs.copyFile(claudeConfigPath, backupPath);
+        }
+      } catch (backupError) {
+        console.warn('⚠️ [AgentTool] Failed to backup Claude config:', backupError);
+      }
+
+      const deprecatedScripts = [
+        path.join(process.cwd(), 'scripts', 'mcp-server.js'),
+        path.join(process.cwd(), 'scripts', 'mcp-proxy.js'),
+      ];
+      const removedServers: string[] = [];
+
+      for (const [serverName, serverConfig] of Object.entries(config.mcpServers)) {
+        const typedServerConfig = serverConfig as any;
+        let shouldRemove = false;
+
+        if (typedServerConfig.args) {
+          const hasDeprecatedScript = deprecatedScripts.some(script =>
+            typedServerConfig.args.includes(script)
+          );
+          if (hasDeprecatedScript) {
+            shouldRemove = true;
+          }
+
+          const isAglitAgent = typedServerConfig.args.some(
+            (arg: string, index: number) =>
+              arg.includes('mcp-stdio-server.js') ||
+              (arg === '--agent-id' && index < typedServerConfig.args.length - 1)
+          );
+
+          if (isAglitAgent) {
+            shouldRemove = true;
+          }
+        }
+
+        if (shouldRemove) {
+          delete config.mcpServers[serverName];
+          removedServers.push(serverName);
+        }
+      }
+
+      const versionSuffix = version ? ` (${version})` : '';
+      const serverName = `${agent.name || 'Unnamed Agent'}${versionSuffix}`;
+      const standaloneMcp = PathManager.getMCPStandalonePath();
+
+      const serverArgs = ['--agent-id', agentId, '--bypass-approvals'];
+      if (version) {
+        serverArgs.push('--version', version);
+      }
+
+      config.mcpServers[serverName] = {
+        command: 'node',
+        args: [standaloneMcp, ...serverArgs],
+        env: {
+          AGLIT_AI_PATH: PathManager.getAppInstallationPath(),
+        },
+      };
+
+      const configDir = path.dirname(claudeConfigPath);
+      await fs.mkdir(configDir, { recursive: true });
+      await fs.writeFile(claudeConfigPath, JSON.stringify(config, null, 2));
+
+      let restartResult: any = null;
+      const versionInfo = version ? ` (version: ${version})` : ' (latest version)';
+      let message = `Claude Desktop has been configured with MCP server '${serverName}'${versionInfo}.`;
+
+      if (autoRestart) {
+        try {
+          const claudeDesktopManager = new ClaudeDesktopAgentManager(this.agentManagementService!);
+          restartResult = await claudeDesktopManager.restartClaudeDesktop();
+
+          if (restartResult.success) {
+            message += ` Claude Desktop restarted successfully using ${restartResult.method} method.`;
+          } else {
+            message += ` Failed to restart Claude Desktop automatically: ${restartResult.message}. Please restart manually.`;
+          }
+        } catch (restartError) {
+          console.error('Failed to restart Claude Desktop:', restartError);
+          message += ` Failed to restart Claude Desktop automatically. Please restart manually.`;
+          restartResult = { success: false, error: String(restartError) };
+        }
+      } else {
+        message += ` Please restart Claude Desktop to see the changes.`;
+      }
+
+      if (removedServers.length > 0) {
+        message += ` Cleaned up ${removedServers.length} deprecated server(s).`;
+      }
+
+      return this.createSuccessResult({
+        success: true,
+        agentId,
+        configuration: {
+          message,
+          serverName,
+          cleanedUpServers: removedServers,
+          restartAttempted: autoRestart,
+          restartSucceeded: restartResult?.success || false,
+          restartMethod: restartResult?.method,
+          restartError: restartResult?.error,
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to configure Claude Desktop: ${message}`);
+    }
+  }
+
+  private async configureChatGPT(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for configure_chatgpt action');
+    }
+
+    try {
+      const agent = await this.agentManagementService!.getAgent(agentId);
+      if (!agent) {
+        return this.createErrorResult(`Agent not found: ${agentId}`);
+      }
+
+      let memoryText: string | null = null;
+      if (agent.memoryEnabled !== false) {
+        try {
+          memoryText = await readAgentMemories(agentId);
+        } catch (error) {
+          console.warn(`⚠️ [AgentTool] Failed to load memories for ${agentId}:`, error);
+        }
+      }
+
+      const agentDescription =
+        buildSystemPromptWithAssets(agent, memoryText) || 'A specialized AI agent';
+      const agentName = agent.name || 'Custom Agent';
+
+      const instructions = `You are "${agentName}", ${agentDescription}
+
+Available Tools:
+${(agent.toolIds ?? []).map((toolId: string, index: number) => `${index + 1}. ${toolId}`).join('\n')}
+
+Instructions:
+- Follow the agent's specific guidelines and context
+- Use the available tools to accomplish tasks effectively
+- Maintain the agent's personality and expertise focus
+- Provide clear, actionable responses based on your capabilities
+
+Agent Context:
+${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
+  .map(([tool, context]) => `- ${tool}: ${(context as any)?.customDescription || 'Standard usage'}`)
+  .join('\n')}`;
+
+      const configuration = {
+        type: 'custom_gpt_instructions',
+        name: agentName,
+        description: agentDescription,
+        instructions,
+        capabilities: agent.toolIds,
+        setup_guide: [
+          '1. Copy the instructions below',
+          '2. Create a new Custom GPT in ChatGPT',
+          '3. Paste the instructions in the "Instructions" field',
+          '4. Configure any additional settings as needed',
+          '5. Save your Custom GPT',
+        ],
+      };
+
+      return this.createSuccessResult({
+        success: true,
+        agentId,
+        configuration,
+        instructions,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to configure ChatGPT: ${message}`);
     }
   }
 }

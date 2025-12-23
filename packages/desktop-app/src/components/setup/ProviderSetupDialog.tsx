@@ -1,10 +1,12 @@
 import { Dialog } from '@/components/Dialog';
+import { DocsButton } from '@/components/DocsButton';
 import { GradientButton } from '@/components/GradientButton';
+import MarkdownRenderer from '@/components/MarkdownRenderer';
 import {
   InteractiveTerminal,
   type TerminalStreamStatus,
 } from '@/components/terminal/InteractiveTerminal';
-import api from '@/api/api-client';
+import { typedApi } from '@/api/typed-api';
 import { useToastStore } from '@/hooks/useToast';
 import { useProviderSettingsStore as providerSettingsStore } from '@/stores/providerSettingsStore';
 import { getAssetPath } from '@/utils/assets';
@@ -17,15 +19,11 @@ import {
 } from '@/utils/providerSettings';
 import { ProviderSetupStatus } from '@/utils/setupChecks';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
+import modelsDoc from '@/content/models/models.md?raw';
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
-import {
-  Provider,
-  UpdateUserSettingsRequest,
-  getProviderModels,
-  providerDisplayLabel,
-} from '@aglit-ai/types';
+import { Provider, getProviderModels, providerDisplayLabel } from '@aglit-ai/types';
 import { ArrowRight, Check, Loader2, ShieldAlert } from 'lucide-react';
 
 import { useProviderSetup } from './useProviderSetup';
@@ -61,6 +59,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   const chatProvider = providerStatus?.providerSettings?.chatProvider ?? null;
   const [_isRefreshing, setIsRefreshing] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
+  const [showDocs, setShowDocs] = useState(false);
   const { addToast } = useToastStore();
 
   useEffect(() => {
@@ -123,16 +122,12 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       setUserModifiedVisionModel(false);
       setProviderStepError(null);
 
-      await api.call<{ success: boolean }, UpdateUserSettingsRequest>({
-        method: 'PUT',
-        path: '/system/user-settings',
-        body: {
-          providerSettings: {
-            chatProvider: null,
-            chatModel: null,
-            visionProvider: null,
-            visionModel: null,
-          },
+      await typedApi.put('/system/user-settings', {
+        providerSettings: {
+          chatProvider: null,
+          chatModel: null,
+          visionProvider: null,
+          visionModel: null,
         },
       });
       if (import.meta.env.DEV) {
@@ -180,15 +175,11 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       throw new Error('Select a provider to open the CLI.');
     }
 
-    const response = await api.call<{
-      success: boolean;
-      data?: { sessionId: string; streamId: string; windowId?: string };
-      error?: string;
-    }>({
-      method: 'POST',
-      path: '/system/setup/providers/:providerId/login-terminal',
-      params: { providerId: targetProvider },
-    });
+    const response = await typedApi.post(
+      '/system/setup/providers/{providerId}/login-terminal',
+      {},
+      { params: { providerId: targetProvider } }
+    );
 
     if (!response?.success || !response.data) {
       throw new Error(response?.error || 'Unable to launch the CLI login. Try again in a moment.');
@@ -272,59 +263,73 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   };
 
   return (
-    <Dialog isOpen={isOpen} onClose={handleClose} maxWidth="4xl">
-      <div className="flex flex-col h-[80vh] max-h-[80vh] gap-5">
-        <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
-          <ProviderStep
-            title="Chat AI Provider"
-            description="Select the provider you have API access for and finish the CLI login once prompted."
-            providerComplete={providerComplete}
-            providerSelection={providerSelection}
-            defaultProvider={chatProvider}
-            selectedModel={providerModelInput}
-            onSelectProvider={handleProviderSelection}
-            onModelChange={handleProviderModelChange}
-            terminal={providerTerminalElement}
-            errorMessage={providerStepError}
-          />
-        </div>
+    <div>
+      <Dialog isOpen={isOpen} onClose={handleClose} maxWidth="4xl">
+        <div className="flex flex-col h-[80vh] max-h-[80vh] gap-5">
+          <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
+            <ProviderStep
+              title="Chat AI Provider"
+              description="Select the provider you have API access for and finish the CLI login once prompted."
+              providerComplete={providerComplete}
+              providerSelection={providerSelection}
+              defaultProvider={chatProvider}
+              selectedModel={providerModelInput}
+              onSelectProvider={handleProviderSelection}
+              onModelChange={handleProviderModelChange}
+              terminal={providerTerminalElement}
+              errorMessage={providerStepError}
+              onDocsClick={() => setShowDocs(true)}
+            />
+          </div>
 
-        <div className="flex items-center justify-between text-xs text-blue-200/70">
-          <span>
-            {providerComplete
-              ? 'Provider authentication complete.'
-              : 'Select your provider and authenticate via the CLI.'}
-          </span>
-          <div className="flex items-center gap-2">
-            {import.meta.env.DEV && (
-              <button
-                type="button"
-                onClick={handleClearSelection}
-                className="rounded-md border border-amber-300/60 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:border-amber-200/80 hover:text-white disabled:opacity-60"
-                disabled={isClearing || isSaving}
-              >
-                Clear selection (Local Dev Only)
-              </button>
-            )}
-            <GradientButton
-              onClick={() => void handleSave()}
-              disabled={isSaving}
-              className="px-6 py-2 text-sm"
-              variant="primary-light"
-            >
-              {isSaving ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <span className="flex items-center gap-2">
-                  Save
-                  <ArrowRight className="h-4 w-4" />
-                </span>
+          <div className="flex items-center justify-between text-xs text-blue-200/70">
+            <span>
+              {providerComplete
+                ? 'Provider authentication complete.'
+                : 'Select your provider and authenticate via the CLI.'}
+            </span>
+            <div className="flex items-center gap-2">
+              {import.meta.env.DEV && (
+                <button
+                  type="button"
+                  onClick={handleClearSelection}
+                  className="rounded-md border border-amber-300/60 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:border-amber-200/80 hover:text-white disabled:opacity-60"
+                  disabled={isClearing || isSaving}
+                >
+                  Clear selection (Local Dev Only)
+                </button>
               )}
-            </GradientButton>
+              <GradientButton
+                onClick={() => void handleSave()}
+                disabled={isSaving}
+                className="px-6 py-2 text-sm"
+                variant="primary-light"
+              >
+                {isSaving ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <span className="flex items-center gap-2">
+                    Save
+                    <ArrowRight className="h-4 w-4" />
+                  </span>
+                )}
+              </GradientButton>
+            </div>
           </div>
         </div>
-      </div>
-    </Dialog>
+      </Dialog>
+      <Dialog isOpen={showDocs} onClose={() => setShowDocs(false)} maxWidth="4xl">
+        <div className="px-4 py-4 sm:px-6 sm:py-6">
+          <h2 className="text-xl font-semibold text-white">Model Provider SPI</h2>
+          <p className="text-xs text-slate-400 mt-1">
+            Provider settings, SPI contract, and MCP integration notes.
+          </p>
+        </div>
+        <div className="px-4 pb-6 sm:px-6">
+          <MarkdownRenderer content={modelsDoc} />
+        </div>
+      </Dialog>
+    </div>
   );
 }
 
@@ -349,6 +354,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
   const visionProvider = providerStatus?.providerSettings?.visionProvider ?? null;
   const [_isRefreshing, setIsRefreshing] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
+  const [showDocs, setShowDocs] = useState(false);
   const { addToast } = useToastStore();
 
   useEffect(() => {
@@ -397,16 +403,12 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
       setUserModifiedVisionModel(false);
       setProviderStepError(null);
 
-      await api.call<{ success: boolean }, UpdateUserSettingsRequest>({
-        method: 'PUT',
-        path: '/system/user-settings',
-        body: {
-          providerSettings: {
-            chatProvider: null,
-            chatModel: null,
-            visionProvider: null,
-            visionModel: null,
-          },
+      await typedApi.put('/system/user-settings', {
+        providerSettings: {
+          chatProvider: null,
+          chatModel: null,
+          visionProvider: null,
+          visionModel: null,
         },
       });
       if (import.meta.env.DEV) {
@@ -463,15 +465,11 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
         title="Vision Provider Login Terminal"
         autoLaunch={isOpen && Boolean(visionProviderSelection)}
         launchTerminal={async () => {
-          const response = await api.call<{
-            success: boolean;
-            data?: { sessionId: string; streamId: string; windowId?: string };
-            error?: string;
-          }>({
-            method: 'POST',
-            path: '/system/setup/providers/:providerId/login-terminal',
-            params: { providerId: visionProviderSelection },
-          });
+          const response = await typedApi.post(
+            '/system/setup/providers/{providerId}/login-terminal',
+            {},
+            { params: { providerId: visionProviderSelection } }
+          );
 
           if (!response?.success || !response.data) {
             throw new Error(
@@ -510,60 +508,74 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
     ) : null;
 
   return (
-    <Dialog isOpen={isOpen} onClose={handleClose} maxWidth="4xl">
-      <div className="flex flex-col h-[80vh] max-h-[80vh] gap-5">
-        <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
-          <ProviderStep
-            title="Vision AI Provider"
-            description="Choose a provider with image + text support. OpenAI does not support vision."
-            providerComplete={providerComplete}
-            providerSelection={visionProviderSelection}
-            defaultProvider={visionProvider ?? chatProvider ?? null}
-            selectedModel={visionProviderModelInput}
-            onSelectProvider={handleVisionProviderSelection}
-            onModelChange={handleVisionModelChange}
-            terminal={visionProviderTerminalElement}
-            errorMessage={providerStepError}
-            isVisionStep
-          />
-        </div>
+    <div>
+      <Dialog isOpen={isOpen} onClose={handleClose} maxWidth="4xl">
+        <div className="flex flex-col h-[80vh] max-h-[80vh] gap-5">
+          <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
+            <ProviderStep
+              title="Vision AI Provider"
+              description="Choose a provider with image + text support. OpenAI does not support vision."
+              providerComplete={providerComplete}
+              providerSelection={visionProviderSelection}
+              defaultProvider={visionProvider ?? chatProvider ?? null}
+              selectedModel={visionProviderModelInput}
+              onSelectProvider={handleVisionProviderSelection}
+              onModelChange={handleVisionModelChange}
+              terminal={visionProviderTerminalElement}
+              errorMessage={providerStepError}
+              isVisionStep
+              onDocsClick={() => setShowDocs(true)}
+            />
+          </div>
 
-        <div className="flex items-center justify-between text-xs text-blue-200/70">
-          <span>
-            {providerComplete
-              ? 'Vision provider authentication complete.'
-              : 'Select your vision provider and authenticate via the CLI.'}
-          </span>
-          <div className="flex items-center gap-2">
-            {import.meta.env.DEV && (
-              <button
-                type="button"
-                onClick={handleClearSelection}
-                className="rounded-md border border-amber-300/60 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:border-amber-200/80 hover:text-white disabled:opacity-60"
-                disabled={isClearing || isSaving}
-              >
-                Clear selection (Local Dev Only)
-              </button>
-            )}
-            <GradientButton
-              onClick={() => void handleSave()}
-              disabled={isSaving}
-              className="px-6 py-2 text-sm"
-              variant="primary-light"
-            >
-              {isSaving ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <span className="flex items-center gap-2">
-                  Save
-                  <ArrowRight className="h-4 w-4" />
-                </span>
+          <div className="flex items-center justify-between text-xs text-blue-200/70">
+            <span>
+              {providerComplete
+                ? 'Vision provider authentication complete.'
+                : 'Select your vision provider and authenticate via the CLI.'}
+            </span>
+            <div className="flex items-center gap-2">
+              {import.meta.env.DEV && (
+                <button
+                  type="button"
+                  onClick={handleClearSelection}
+                  className="rounded-md border border-amber-300/60 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:border-amber-200/80 hover:text-white disabled:opacity-60"
+                  disabled={isClearing || isSaving}
+                >
+                  Clear selection (Local Dev Only)
+                </button>
               )}
-            </GradientButton>
+              <GradientButton
+                onClick={() => void handleSave()}
+                disabled={isSaving}
+                className="px-6 py-2 text-sm"
+                variant="primary-light"
+              >
+                {isSaving ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <span className="flex items-center gap-2">
+                    Save
+                    <ArrowRight className="h-4 w-4" />
+                  </span>
+                )}
+              </GradientButton>
+            </div>
           </div>
         </div>
-      </div>
-    </Dialog>
+      </Dialog>
+      <Dialog isOpen={showDocs} onClose={() => setShowDocs(false)} maxWidth="4xl">
+        <div className="px-4 py-4 sm:px-6 sm:py-6">
+          <h2 className="text-xl font-semibold text-white">Model Provider SPI</h2>
+          <p className="text-xs text-slate-400 mt-1">
+            Provider settings, SPI contract, and MCP integration notes.
+          </p>
+        </div>
+        <div className="px-4 pb-6 sm:px-6">
+          <MarkdownRenderer content={modelsDoc} />
+        </div>
+      </Dialog>
+    </div>
   );
 }
 
@@ -579,6 +591,7 @@ interface ProviderStepProps {
   terminal: ReactNode;
   errorMessage: string | null;
   isVisionStep?: boolean;
+  onDocsClick?: () => void;
 }
 
 function ProviderStep({
@@ -593,6 +606,7 @@ function ProviderStep({
   terminal,
   errorMessage,
   isVisionStep = false,
+  onDocsClick,
 }: ProviderStepProps) {
   const [currentPage, setCurrentPage] = useState(0);
 
@@ -692,22 +706,32 @@ function ProviderStep({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
-      <header className="flex items-center justify-between">
+      <header className="flex items-center justify-between gap-4">
         <div>
           <h3 className="text-sm font-semibold text-blue-100">{title}</h3>
           <p className="text-xs text-blue-200/70">{description}</p>
         </div>
-        {providerComplete ? (
-          <span className="flex items-center gap-1 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
-            <Check className="h-3 w-3" />
-            Connected
-          </span>
-        ) : (
-          <span className="flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/10 px-3 py-1 text-xs text-amber-200">
-            <ShieldAlert className="h-3 w-3" />
-            Action required
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {onDocsClick ? (
+            <DocsButton
+              onClick={onDocsClick}
+              variant="compact"
+              label="Provider Docs"
+              title="View provider SPI docs"
+            />
+          ) : null}
+          {providerComplete ? (
+            <span className="flex items-center gap-1 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
+              <Check className="h-3 w-3" />
+              Connected
+            </span>
+          ) : (
+            <span className="flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/10 px-3 py-1 text-xs text-amber-200">
+              <ShieldAlert className="h-3 w-3" />
+              Action required
+            </span>
+          )}
+        </div>
       </header>
 
       <div className="grid flex-1 min-h-0 grid-cols-[minmax(260px,1fr)_minmax(360px,2fr)] gap-6 pt-2">

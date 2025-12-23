@@ -7,7 +7,7 @@
  *   - Desktop dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/tools/custom-tool-create-execute.test.ts --runInBand
+ *   pnpm exec jest --config tests/integration/jest.config.js tests/integration/system/tool-tool-create-execute.e2e.test.ts --runInBand
  */
 
 import { TestHarness } from '../helpers/tool-test-harness';

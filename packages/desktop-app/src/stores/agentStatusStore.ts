@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import { typedApi } from '../api/typed-api';
+import { executeTool } from '../hooks/useToolsAPI';
 
 interface AgentStatus {
   isOnline: boolean;
@@ -55,7 +55,9 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
     const { statuses } = get();
     const statusList = Object.values(statuses);
     return statusList.some(
-      status => status.remoteMcpEnabled === true || status.remotePublicChatEnabled === true
+      status =>
+        status.remoteMcpEnabled === true ||
+        status.remotePublicChatEnabled === true
     );
   },
 
@@ -91,12 +93,19 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
   // Refresh single agent status
   refreshAgent: async (agentId: string) => {
     try {
-      const status = await typedApi.get('/agents/{agentId}/status', { params: { agentId } });
+      const result = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'status', agentId },
+        reason: `UI: Get agent status ${agentId}`,
+      });
+      if (!result.success || !result.data?.agentStatus) {
+        throw new Error(result.error || 'Failed to load agent status');
+      }
 
       set(state => ({
         statuses: {
           ...state.statuses,
-          [agentId]: normalizeAgentStatus(status),
+          [agentId]: normalizeAgentStatus(result.data.agentStatus),
         },
         lastUpdate: Date.now(),
       }));
@@ -112,7 +121,15 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
     try {
       // Use batch endpoint instead of N individual API calls for better performance
       // This reduces load time from ~2s to ~200ms for 15 agents
-      const allStatuses = await typedApi.get('/agents/statuses');
+      const result = await executeTool({
+        toolName: 'p1_system_agent',
+        args: { action: 'statuses' },
+        reason: 'UI: Get agent statuses',
+      });
+      if (!result.success || !result.data?.agentStatuses) {
+        throw new Error(result.error || 'Failed to load agent statuses');
+      }
+      const allStatuses = result.data.agentStatuses as Record<string, AgentStatus>;
 
       // Filter to only the agentIds we care about
       const statusMap: Record<string, AgentStatus> = {};
@@ -138,8 +155,15 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       // Fallback to individual calls if batch endpoint fails
       try {
         const statusPromises = agentIds.map(async agentId => {
-          const status = await typedApi.get('/agents/{agentId}/status', { params: { agentId } });
-          return { agentId, status };
+          const result = await executeTool({
+            toolName: 'p1_system_agent',
+            args: { action: 'status', agentId },
+            reason: `UI: Get agent status ${agentId}`,
+          });
+          if (!result.success || !result.data?.agentStatus) {
+            throw new Error(result.error || 'Failed to load agent status');
+          }
+          return { agentId, status: result.data.agentStatus };
         });
 
         const results = await Promise.all(statusPromises);

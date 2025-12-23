@@ -1,10 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import {
-  RemoteSessionSummary,
-  RemoteTwoFactorChallenge,
-  UpdateUserSettingsRequest,
-} from '@aglit-ai/types';
+import { RemoteSessionSummary, RemoteTwoFactorChallenge } from '@aglit-ai/types';
 import { Copy } from 'lucide-react';
 
 // Load debug tools
@@ -21,7 +17,6 @@ import {
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
 import { getApiBaseUrl } from './config/api';
-import api from './api/api-client';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
@@ -174,16 +169,12 @@ export default function App() {
   }, []);
 
   const primeGeminiProviderDefaults = useCallback(async () => {
-    await api.call<{ success: boolean }, UpdateUserSettingsRequest>({
-      method: 'PUT',
-      path: '/system/user-settings',
-      body: {
-        providerSettings: {
-          chatProvider: 'gemini',
-          chatModel: getDefaultModelForProvider('gemini') ?? '',
-          visionProvider: 'gemini',
-          visionModel: getDefaultVisionModelForProvider('gemini') ?? '',
-        },
+    await typedApi.put('/system/user-settings', {
+      providerSettings: {
+        chatProvider: 'gemini',
+        chatModel: getDefaultModelForProvider('gemini') ?? '',
+        visionProvider: 'gemini',
+        visionModel: getDefaultVisionModelForProvider('gemini') ?? '',
       },
     });
   }, []);
@@ -312,18 +303,13 @@ export default function App() {
 
     dependencyInstallTriggeredRef.current = true;
 
-    // Fire and forget - install dependencies in background without blocking
     const triggerBackgroundInstall = async () => {
       try {
-        const response = await api.call<{ success: boolean; installId?: string }>({
-          method: 'POST',
-          path: '/system/setup/dependencies/install-all',
-        });
+        const response = await typedApi.post('/system/setup/dependencies/install-all', undefined as never);
         if (response?.success && response.installId) {
           console.log('ℹ️ [App] Background dependency install started:', response.installId);
         }
       } catch (error) {
-        // Silent failure - dependencies can be installed later from settings
         console.warn('⚠️ [App] Background dependency install failed to start:', error);
       }
     };
@@ -357,13 +343,7 @@ export default function App() {
     const setupCheckTimer = setTimeout(() => {
       const runInitialSetupCheck = async () => {
         try {
-          const credentialsResponse = await api.call<{
-            success: boolean;
-            data?: { exists: boolean };
-          }>({
-            method: 'GET',
-            path: '/system/setup/providers/gemini/credentials',
-          });
+          const credentialsResponse = await typedApi.get('/system/setup/providers/gemini/credentials');
           const hasGeminiCredentials = Boolean(credentialsResponse?.data?.exists);
 
           const providerStatus = await fetchProviderSetupStatus();
@@ -516,22 +496,13 @@ export default function App() {
     return () => document.removeEventListener('contextmenu', handleContextMenu);
   }, [findEditableElement, isReadOnlyEditableElement]);
 
-  // Handle traffic light hover
   useEffect(() => {
     const handleMouseEnter = () => {
-      api.call({
-        method: 'POST',
-        path: '/system/traffic-light-hover',
-        body: { isHovered: true },
-      });
+      typedApi.post('/system/traffic-light-hover', { isHovered: true });
     };
 
     const handleMouseLeave = () => {
-      api.call({
-        method: 'POST',
-        path: '/system/traffic-light-hover',
-        body: { isHovered: false },
-      });
+      typedApi.post('/system/traffic-light-hover', { isHovered: false });
     };
 
     const trafficLightElement = trafficLightRef.current;
@@ -585,21 +556,17 @@ export default function App() {
     }
 
     try {
-      const response = await api.call<{
-        success: boolean;
-        summary: RemoteSessionSummary;
-      }>({
-        method: 'GET',
-        path: '/system/security/remote-sessions',
-      });
+      const response = await typedApi.get('/system/security/remote-sessions');
 
       if (!response?.success || !response.summary?.challenges) {
         pendingIds.forEach(id => knownChallengeIdsRef.current.add(id));
         return;
       }
 
+      // API returns OpenAPI types; cast for legacy type compatibility
+      const challenges = response.summary.challenges as unknown as RemoteTwoFactorChallenge[];
       const challengeMap = new Map(
-        response.summary.challenges.map(challenge => [challenge.challengeId, challenge])
+        challenges.map(challenge => [challenge.challengeId, challenge])
       );
 
       const newlyDetailed: RemoteTwoFactorChallenge[] = [];
@@ -852,10 +819,7 @@ export default function App() {
 
   const handleGeminiAutoTerminalFinished = useCallback(async () => {
     try {
-      const credentialsResponse = await api.call<{ success: boolean; data?: { exists: boolean } }>({
-        method: 'GET',
-        path: '/system/setup/providers/gemini/credentials',
-      });
+      const credentialsResponse = await typedApi.get('/system/setup/providers/gemini/credentials');
 
       if (!credentialsResponse?.data?.exists) {
         setShowGeminiAutoSetupDialog(true);
@@ -895,13 +859,7 @@ export default function App() {
 
     const verifyGeminiCreds = async () => {
       try {
-        const credentialsResponse = await api.call<{
-          success: boolean;
-          data?: { exists: boolean };
-        }>({
-          method: 'GET',
-          path: '/system/setup/providers/gemini/credentials',
-        });
+        const credentialsResponse = await typedApi.get('/system/setup/providers/gemini/credentials');
 
         if (!credentialsResponse?.data?.exists) {
           setShowGeminiAutoSetupDialog(true);
