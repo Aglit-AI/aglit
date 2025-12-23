@@ -451,7 +451,7 @@ export class SessionTodoService {
       canFinalize: false,
       summary,
       error: `Cannot finalize: ${unresolvedTodos.length} todo(s) are not resolved.`,
-      unresolvedMessage: `The following todos must be completed or marked as not possible before finalizing:\n\n${unresolvedList}\n\nUse p1_system_mark_todo_done to mark each todo as completed (with proof via tool execution) or provide a reason why it cannot be done.`,
+      unresolvedMessage: `The following todos must be completed or marked as not possible before finalizing:\n\n${unresolvedList}\n\nUse p1_todo with action: "mark_done" to mark each todo as completed (with proof via tool execution) or provide a reason why it cannot be done.`,
     };
   }
 

@@ -22,7 +22,7 @@ async function runBrowserExample() {
         arguments: {
           operation: 'navigate',
           url: 'https://example.com',
-          x_aglit_ai_tool_reason: 'SDK examples: load example.com',
+          reason: 'SDK examples: load example.com',
         },
       },
       context: { sessionId, agentId },
@@ -47,7 +47,7 @@ async function runBrowserExample() {
           operation: 'execute_javascript',
           windowId,
           code: 'document.title',
-          x_aglit_ai_tool_reason: 'SDK examples: read page title',
+          reason read page title',
         },
       },
       context: { sessionId, agentId },

@@ -668,7 +668,7 @@ export function BrowserPage() {
 
     const result = await systemTools.browserProfile(
       {
-        action: 'create',
+        action: 'create' as const,
         name: payload.name,
         description: payload.description,
         settings: Object.keys(settings).length > 0 ? settings : undefined,
@@ -681,8 +681,9 @@ export function BrowserPage() {
       throw new Error(result.error || 'Failed to create browser profile');
     }
 
-    const createdProfile = result.data.profile
-      ? normalizeProfile(result.data.profile as BrowserProfile)
+    const data = result.data as { profile?: BrowserProfile };
+    const createdProfile = data.profile
+      ? normalizeProfile(data.profile)
       : null;
 
     if (createdProfile) {
@@ -709,7 +710,7 @@ export function BrowserPage() {
 
     try {
       const result = await systemTools.browserProfile(
-        { action: 'create', name: candidateName, description: '' },
+        { action: 'create' as const, name: candidateName, description: '' },
         'Quick creating browser profile'
       );
 
@@ -717,8 +718,9 @@ export function BrowserPage() {
         throw new Error(result.error || 'Failed to create browser profile');
       }
 
-      const createdProfile = result.data.profile
-        ? normalizeProfile(result.data.profile as BrowserProfile)
+      const data = result.data as { profile?: BrowserProfile };
+      const createdProfile = data.profile
+        ? normalizeProfile(data.profile)
         : null;
 
       if (createdProfile) {
@@ -846,7 +848,7 @@ export function BrowserPage() {
       try {
         const result = await systemTools.browserProfile(
           {
-            action: 'update',
+            action: 'update' as const,
             profileId,
             name: trimmedName,
             description: trimmedDescription,
@@ -859,12 +861,13 @@ export function BrowserPage() {
           throw new Error(result.error || 'Failed to update browser profile');
         }
 
-        if (result.data.profile) {
+        const data = result.data as { profile?: BrowserProfile };
+        if (data.profile) {
           setProfiles(prev =>
             prev
               .map(profile =>
                 profile.id === profileId
-                  ? normalizeProfile(result.data!.profile as BrowserProfile)
+                  ? normalizeProfile(data.profile!)
                   : profile
               )
               .sort((a, b) => a.name.localeCompare(b.name))
@@ -1084,7 +1087,7 @@ export function BrowserPage() {
 
       const result = await systemTools.browserProfile(
         {
-          action: 'create',
+          action: 'create' as const,
           name: cloneName,
           description: selectedProfile.description || '',
           settings: clonedSettings,
@@ -1097,8 +1100,9 @@ export function BrowserPage() {
         throw new Error(result.error || 'Failed to clone browser profile');
       }
 
-      const createdProfile = result.data.profile
-        ? normalizeProfile(result.data.profile as BrowserProfile)
+      const data = result.data as { profile?: BrowserProfile };
+      const createdProfile = data.profile
+        ? normalizeProfile(data.profile)
         : null;
 
       if (createdProfile) {

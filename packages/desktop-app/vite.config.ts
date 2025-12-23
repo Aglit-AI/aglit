@@ -42,6 +42,7 @@ export default defineConfig(async ({ mode }) => {
 
   return {
     logLevel: 'warn', // Only show warnings and errors, hide transformation logs
+    clearScreen: false, // Don't clear console on rebuild - preserve logs
     plugins: [
       react(),
       // Type-check in dev mode only (vite-plugin-checker is ESM-only, breaks prod builds)

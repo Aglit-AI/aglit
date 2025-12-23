@@ -1,8 +1,8 @@
 import type { AgentConfig, AgentExamplePhrase, ToolId } from '@aglit-ai/types';
 import {
-  DEFAULT_BROWSER_PROFILE_IDS,
-  DEFAULT_DESKTOP_APP_PROFILE_IDS,
-  DEFAULT_TERMINAL_PROFILE_IDS,
+    DEFAULT_BROWSER_PROFILE_IDS,
+    DEFAULT_DESKTOP_APP_PROFILE_IDS,
+    DEFAULT_TERMINAL_PROFILE_IDS,
 } from '@aglit-ai/types';
 
 /**
@@ -12,7 +12,7 @@ import {
  * portfolio analysis, and tax calculations.
  */
 
-const CRYPTO_ACCOUNTANT_VERSION = 3;
+const CRYPTO_ACCOUNTANT_VERSION = 4;
 const CRYPTO_ACCOUNTANT_CATEGORIES: AgentConfig['categories'] = [
   'Default',
   'Finance',
@@ -34,29 +34,24 @@ export const CRYPTO_ACCOUNTANT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
 ];
 
-const CRYPTO_ACCOUNTANT_BROWSER_TOOL_IDS: ToolId[] = [
-  'custom_get_satoshi_transactions',
-  'p1_file_annotate',
-  'p1_browser_session',
-  'p1_browser_action',
-];
+const CRYPTO_ACCOUNTANT_CUSTOM_TOOL_IDS: ToolId[] = ['custom_get_satoshi_transactions'];
 
-const CRYPTO_ACCOUNTANT_FILE_TOOL_IDS: ToolId[] = [
-  'p1_file_view',
-  'p1_file_write',
-  'p1_file_update',
-  'p1_file_delete',
-];
+const CRYPTO_ACCOUNTANT_BROWSER_TOOL_IDS: ToolId[] = ['p1_browser'];
 
-const CRYPTO_ACCOUNTANT_TERMINAL_TOOL_IDS: ToolId[] = ['p1_terminal_session'];
+const CRYPTO_ACCOUNTANT_FILE_TOOL_IDS: ToolId[] = ['p1_file'];
 
-const CRYPTO_ACCOUNTANT_DESKTOP_TOOL_IDS: ToolId[] = [
-  'p1_desktop_app',
-  'p1_desktop_window',
-  'p1_desktop_input',
+const CRYPTO_ACCOUNTANT_TERMINAL_TOOL_IDS: ToolId[] = ['p1_terminal'];
+
+const CRYPTO_ACCOUNTANT_DESKTOP_TOOL_IDS: ToolId[] = ['p1_desktop'];
+
+const CRYPTO_ACCOUNTANT_SANDBOXED_TOOL_IDS: ToolId[] = [
+  ...CRYPTO_ACCOUNTANT_CUSTOM_TOOL_IDS,
+  ...CRYPTO_ACCOUNTANT_BROWSER_TOOL_IDS,
+  ...CRYPTO_ACCOUNTANT_FILE_TOOL_IDS,
 ];
 
 const CRYPTO_ACCOUNTANT_FULL_TOOL_IDS: ToolId[] = [
+  ...CRYPTO_ACCOUNTANT_CUSTOM_TOOL_IDS,
   ...CRYPTO_ACCOUNTANT_BROWSER_TOOL_IDS,
   ...CRYPTO_ACCOUNTANT_FILE_TOOL_IDS,
   ...CRYPTO_ACCOUNTANT_TERMINAL_TOOL_IDS,
@@ -152,14 +147,19 @@ interface CryptoAccountantAgentOptions {
 
 const buildToolContextOverrides = (
   toolIds: ToolId[],
-  requiresApproval: boolean
+  requiresApproval: boolean,
+  overrides: NonNullable<AgentConfig['toolIdToAgentSpecificToolContext']> = {}
 ): NonNullable<AgentConfig['toolIdToAgentSpecificToolContext']> =>
   toolIds.reduce(
     (acc, toolId) => {
-      acc[toolId] = { x_aglit_ai_requires_approval: requiresApproval };
+      const override = overrides[toolId] ?? {};
+      acc[toolId] = {
+        ...override,
+        requires_approval: requiresApproval,
+      };
       return acc;
     },
-    {} as NonNullable<AgentConfig['toolIdToAgentSpecificToolContext']>
+    { ...overrides } as NonNullable<AgentConfig['toolIdToAgentSpecificToolContext']>
   );
 
 const createCryptoAccountantAgent = (options: CryptoAccountantAgentOptions): AgentConfig => ({
@@ -199,8 +199,12 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = createCryptoAccountantAgent(
     desktopAppProfileId: CRYPTO_ACCOUNTANT_PROFILE_IDS.desktopAppProfile,
   },
   isDefault: true,
-  toolIds: CRYPTO_ACCOUNTANT_BROWSER_TOOL_IDS,
-  toolContextOverrides: buildToolContextOverrides(CRYPTO_ACCOUNTANT_BROWSER_TOOL_IDS, true),
+  toolIds: CRYPTO_ACCOUNTANT_SANDBOXED_TOOL_IDS,
+  toolContextOverrides: buildToolContextOverrides(CRYPTO_ACCOUNTANT_SANDBOXED_TOOL_IDS, true, {
+    p1_file: {
+      fixedInputs: { action: 'annotate' },
+    },
+  }),
 });
 
 export const CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT: AgentConfig = createCryptoAccountantAgent({

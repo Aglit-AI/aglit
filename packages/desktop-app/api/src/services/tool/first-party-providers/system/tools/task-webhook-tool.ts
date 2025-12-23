@@ -13,6 +13,11 @@ type TaskWebhookAction =
   | 'rename_api_key'
   | 'delete_api_key';
 
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
+
 export class TaskWebhookTool extends BaseTool {
   constructor(private readonly taskWebhookService: TaskWebhookService) {
     super();
@@ -46,6 +51,7 @@ export class TaskWebhookTool extends BaseTool {
     }
 
     try {
+      // Exhaustive switch ensures all actions are handled
       switch (action) {
         case 'get_config': {
           const config = await this.taskWebhookService.getConfig();
@@ -92,9 +98,8 @@ export class TaskWebhookTool extends BaseTool {
           return this.createSuccessResult({ success: true, deleted });
         }
         default:
-          return this.createErrorResult(
-            `Invalid action: ${action}. Valid actions: get_config, enable, disable, list_api_keys, create_api_key, rename_api_key, delete_api_key`
-          );
+          // TypeScript will error here if any TaskWebhookAction is not handled
+          return assertNever(action);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

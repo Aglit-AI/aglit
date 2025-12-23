@@ -819,6 +819,82 @@
                   error:
                     type: string
 
+  /system/setup/terminal/{windowId}/input:
+    post:
+      operationId: sendSetupTerminalInput
+      summary: Send input to a setup terminal session
+      tags: [System]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: string
+      responses:
+        '200':
+          description: Input accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /system/setup/terminal/{windowId}/resize:
+    post:
+      operationId: resizeSetupTerminal
+      summary: Resize a setup terminal session
+      tags: [System]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [cols, rows]
+              properties:
+                cols:
+                  type: number
+                rows:
+                  type: number
+      responses:
+        '200':
+          description: Resize applied
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /system/mcp/{provider}/aglit:
     delete:
       operationId: removeMcpAglitConfig

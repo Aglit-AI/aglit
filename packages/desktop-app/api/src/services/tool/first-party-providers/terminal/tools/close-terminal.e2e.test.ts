@@ -7,14 +7,14 @@
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/close-terminal.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/close-terminal.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-const TEST_TOOL_IDS = ['p1_terminal_session'] as const;
+const TEST_TOOL_IDS = ['p1_terminal'] as const;
 
 const TEST_AGENT_ID = 'test-terminal-close';
 const TEST_TIMEOUT_MS = 60000;
@@ -65,7 +65,7 @@ describe('Terminal Close Tool (p1_terminal_session) E2E', () => {
     // Open terminal
     console.log('   Opening terminal...');
     const openResult = await harness.executeTool(
-      'p1_terminal_session',
+      'p1_terminal',
       { action: 'open' },
       agentId,
       { sessionId }
@@ -81,7 +81,7 @@ describe('Terminal Close Tool (p1_terminal_session) E2E', () => {
     // Close terminal
     console.log('   Closing terminal...');
     const closeResult = await harness.executeTool(
-      'p1_terminal_session',
+      'p1_terminal',
       { action: 'close', windowId, reason: 'Test close' },
       agentId,
       { sessionId }
@@ -102,7 +102,7 @@ describe('Terminal Close Tool (p1_terminal_session) E2E', () => {
     console.log('   Opening 3 terminals...');
     for (let i = 0; i < 3; i++) {
       const openResult = await harness.executeTool(
-        'p1_terminal_session',
+        'p1_terminal',
         { action: 'open' },
         agentId,
         { sessionId }
@@ -122,7 +122,7 @@ describe('Terminal Close Tool (p1_terminal_session) E2E', () => {
     // Close all for session
     console.log('   Closing all terminals for session...');
     const closeResult = await harness.executeTool(
-      'p1_terminal_session',
+      'p1_terminal',
       {
         action: 'close',
         close_all_for_session: true,
@@ -146,7 +146,7 @@ describe('Terminal Close Tool (p1_terminal_session) E2E', () => {
     // Open terminals
     for (let i = 0; i < 2; i++) {
       await harness.executeTool(
-        'p1_terminal_session',
+        'p1_terminal',
         { action: 'open' },
         agentId,
         { sessionId }

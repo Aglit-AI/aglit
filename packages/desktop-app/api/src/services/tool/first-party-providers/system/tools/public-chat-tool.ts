@@ -1,8 +1,18 @@
-import type { CallToolResult, P1SystemPublicChatInput } from '@aglit-ai/types';
+import type { CallToolResult, P1ChatInput } from '@aglit-ai/types';
 
 import { RemoteAccessService } from '../../../../remote/remote-access-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
+
+// Extract public chat variant types from P1ChatInput
+type PublishInput = Extract<P1ChatInput, { action: 'publish' }>;
+type UnpublishInput = Extract<P1ChatInput, { action: 'unpublish' }>;
+type PublicChatInput = PublishInput | UnpublishInput;
+
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
 
 /**
  * Unified tool for public chat management
@@ -14,7 +24,7 @@ export class PublicChatTool extends BaseTool {
   }
 
   get id(): string {
-    return 'p1_system_public_chat';
+    return 'p1_chat';
   }
 
   get description(): string {
@@ -34,20 +44,24 @@ export class PublicChatTool extends BaseTool {
   }
 
   async execute(
-    args: P1SystemPublicChatInput,
+    args: PublicChatInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const agentId = args.agentId || context?.agentId;
 
-    switch (args.action) {
+    const action = args.action;
+
+    // Exhaustive switch ensures all actions are handled
+    switch (action) {
       case 'publish':
         return this.publish(agentId);
       case 'unpublish':
         return this.unpublish(agentId);
-      default:
-        return this.createErrorResult(`Unknown action: ${(args as any).action}`, {
-          windowId: 'system',
-        });
+      default: {
+        // TypeScript will error here if any action is not handled
+        const _exhaustiveCheck: never = action;
+        return assertNever(_exhaustiveCheck);
+      }
     }
   }
 
@@ -63,10 +77,15 @@ export class PublicChatTool extends BaseTool {
       this.logExecution('Publishing public chat', { agentId });
 
       const result = await this.remoteAccessService.enableRemotePublicChat(agentId);
+      const publicKey = await this.remoteAccessService.getAppPublicKey();
 
       return this.createSuccessResult(
         {
           agentId,
+          action: 'publish',
+          subdomain: result.subdomainHash,
+          domain: result.domain,
+          publicKey,
           publicChatUrl: result.publicChatUrl,
           tunnelUrl: result.tunnelUrl,
           status: 'published',
@@ -100,6 +119,7 @@ export class PublicChatTool extends BaseTool {
       return this.createSuccessResult(
         {
           agentId,
+          action: 'unpublish',
           status: 'unpublished',
         },
         'system',

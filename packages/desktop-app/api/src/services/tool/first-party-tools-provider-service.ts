@@ -137,6 +137,27 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         console.warn(`⚠️ [FirstPartyTools] Skipping provider ${providerName}:`, error);
       }
     }
+
+    // Validate that all schema-defined p1_* tools are registered (schema is SSOT)
+    // Skip tools marked as isRemoteMCPOnly - they're only exposed via remote MCP server
+    const validToolIds = getAllToolIds();
+    const missingTools = validToolIds.filter((id: string) => {
+      if (!id.startsWith('p1_')) return false;
+      if (this.tools.has(id)) return false;
+      // Skip remote-MCP-only tools - they're handled by the remote MCP router, not first-party providers
+      const schema = getToolSchema(id);
+      if (schema?.isRemoteMCPOnly) return false;
+      return true;
+    });
+
+    if (missingTools.length > 0) {
+      console.error(
+        `❌ [FirstPartyTools] Schema-defined tools NOT registered:\n  ${missingTools.join('\n  ')}`
+      );
+      throw new Error(`Missing tool implementations: ${missingTools.join(', ')}`);
+    }
+
+    console.log(`✅ [FirstPartyTools] All ${this.tools.size} schema tools registered`);
   }
 
   /**

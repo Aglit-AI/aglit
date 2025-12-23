@@ -3,9 +3,9 @@
  */
 import { useEffect, useState } from 'react';
 
-import { API_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
+import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
 import { AlertCircle, Bot as BotIcon, Loader2, X } from './icons';
 
 interface Agent {
@@ -27,6 +27,12 @@ interface AgentsSidebarProps {
 }
 
 const ROOT_AGENT_ID = 'root-agent';
+const ROOT_AGENT_FALLBACK: Agent = {
+  id: ROOT_AGENT_ID,
+  name: 'Root Agent',
+  shortDescription: 'Finish device verification and encryption setup.',
+  description: '',
+};
 
 export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -43,42 +49,30 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
     try {
       setIsLoading(true);
       setError(null);
-      const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-      });
-
-      if (!response.ok) {
-        await response.json().catch(() => ({}));
-        if (response.status === 401) {
-          setAgents([]);
-          setError('You need to sign in to view agents.');
-          return;
-        }
-        if (response.status === 404) {
-          setAgents([]);
-          setError(null);
-          return;
-        }
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-
-      const data: { success?: boolean; agents?: Agent[] } = await response.json();
+      const data = await fetchRemoteSessionJson<{ success?: boolean; agents?: Agent[] }>(
+        '/users/me/agents',
+        { method: 'GET' }
+      );
       if (data.success) {
         const agentList = Array.isArray(data.agents) ? data.agents : [];
         // With user-level anywhere access, all agents are available
-        setAgents(agentList);
+        const hasRoot = agentList.some(agent => agent.id === ROOT_AGENT_ID);
+        setAgents(hasRoot ? agentList : [ROOT_AGENT_FALLBACK, ...agentList]);
         return;
       }
-      setAgents([]);
+      setAgents([ROOT_AGENT_FALLBACK]);
     } catch (error) {
       console.error('Failed to load agents:', error);
+      const status = (error as any)?.status;
       const message = error instanceof Error ? error.message : 'Failed to load agents';
-      setError(message);
-      setAgents([]);
+      if (status === 401) {
+        setError('Verify this device in Root Agent to continue.');
+      } else if (status === 404) {
+        setError(null);
+      } else {
+        setError(message);
+      }
+      setAgents([ROOT_AGENT_FALLBACK]);
     } finally {
       setIsLoading(false);
     }

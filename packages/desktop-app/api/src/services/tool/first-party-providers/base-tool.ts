@@ -108,17 +108,18 @@ export abstract class BaseTool {
     const hasWindowId = message !== undefined;
     const windowId = hasWindowId ? messageOrWindowId : undefined;
     const resultMessage = hasWindowId ? message : messageOrWindowId;
+    const sanitizedData = this.stripOperationField(data);
 
     return {
       content: [{
         type: 'text',
-        text: resultMessage || `Tool execution successful:\n\n${JSON.stringify(data, null, 2)}`
+        text: resultMessage || `Tool execution successful:\n\n${JSON.stringify(sanitizedData, null, 2)}`
       }],
       isError: false,
       _meta: {
         ...(windowId && { windowId }),
         toolName: this.name,
-        result: data
+        result: sanitizedData
       }
     };
   }
@@ -152,6 +153,14 @@ export abstract class BaseTool {
    */
   protected logExecution(action: string, details?: any): void {
     console.log(`🔧 [${this.name.toUpperCase().replace(/ /g, '-')}] ${action}`, details || '');
+  }
+
+  protected stripOperationField<T>(data: T): T {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return data;
+    }
+    const { operation, ...rest } = data as Record<string, unknown>;
+    return rest as T;
   }
 
   private static formatDisplayName(toolId: string): string {

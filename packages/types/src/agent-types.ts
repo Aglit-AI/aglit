@@ -1,11 +1,18 @@
-import { ExtendedJSONSchema } from './api';
+// ExtendedJSONSchema now used only in generated types
+import type { components } from './generated/desktop-api-types';
 import type {
-  AgentAsset,
-  AgentConfigReference,
-  AgentExamplePhrase,
-  AgentToolSettings,
-} from './generated/agent-interface';
-import type { components } from './generated/api-types';
+  AgentAssetDef,
+  AgentConfigDef,
+  P1AgentExamplePhrase,
+  AgentToolContext,
+  AgentTool,
+} from './generated/tool-schemas';
+
+// Re-export legacy aliases for backwards compatibility
+export type AgentAsset = AgentAssetDef;
+export type AgentConfigReference = AgentConfigDef;
+export type AgentExamplePhrase = P1AgentExamplePhrase;
+export type AgentToolSettings = AgentToolContext;
 import type { ProviderModelSettings } from './provider-types';
 
 export interface AgentSecurityConfig extends Record<string, unknown> {
@@ -121,16 +128,8 @@ import type { ToolId } from './generated/tool-ids';
 
 export type ToolIdentifier = ToolId;
 
-export interface AgentTool {
-  id: string;
-  name: string;
-  description: string;
-  providerId?: string;
-  category?: string;
-  inputSchema?: ExtendedJSONSchema;
-  outputSchema?: ExtendedJSONSchema;
-  security?: string | Record<string, unknown>;
-}
+// AgentTool is now generated from schema in generated/tool-schemas.ts
+// Re-exported from index.ts via export * from './generated/tool-schemas'
 
 /**
  * Evaluation submitted for agents or tools
@@ -154,33 +153,8 @@ export interface AgentToolEvaluation {
   };
 }
 
-// New consolidated tool context structure
-/**
- * Extends schema-derived AgentToolSettings with runtime metadata.
- */
-export interface AgentToolContext extends AgentToolSettings {
-  // Tool metadata with schemas (from tools array, indexed by ID)
-  toolMetadata?: AgentTool;
-
-  // Tags for organizing and filtering tools
-  tags?: string[];
-
-  // Category for the tool (defaults to provider name for 3P MCP tools)
-  category?: string;
-
-  // Delegate-specific configuration: allowed target agents for delegation flows
-  delegateTargets?: Array<{
-    id: string;
-    name: string;
-  }>;
-
-  // Override timeout for this tool (seconds); null/undefined inherits agent/global
-  timeoutSeconds?: number | null;
-
-  // Aglit-specific tool safety controls
-  x_aglit_ai_requires_approval?: boolean;
-  x_aglit_ai_tool_reason?: boolean | string;
-}
+// AgentToolContext is now generated from schema in generated/tool-schemas.ts
+// Re-exported from index.ts via export * from './generated/tool-schemas'
 
 /**
  * Restricts agent usage to specific teammates or domains.
@@ -368,7 +342,7 @@ export const AgentConfigHelpers = {
   },
 };
 
-export type { AgentConfigReference, AgentExamplePhrase, AgentToolSettings, ToolId };
+export type { ToolId };
 
 export interface AgentMetadata {
   id: string;

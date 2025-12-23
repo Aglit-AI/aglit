@@ -6,10 +6,10 @@
  *   - macOS environment
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/desktop-metadata.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/desktop-metadata.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-desktop-metadata';

@@ -1,7 +1,59 @@
 import { CallToolResult } from '@aglit-ai/types';
 
+import type { RemoteAccessChatConfig } from '../../../../remote/remote-access-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseChatBuilderTool } from '../base-chat-builder-tool';
+
+type NormalizedChatConfig = {
+  action: 'update_config';
+  preferences: {
+    showBrowserStream: boolean;
+    showTerminalStream: boolean;
+    hideToolUse: boolean;
+  };
+  requireApiKey: boolean;
+  updatedAt: string;
+  initialMessage?: string;
+  customThemeCss?: string;
+  remotePublicChatEnabled?: boolean;
+  remotePublicChatUrl?: string;
+};
+
+const normalizeChatConfig = (config: RemoteAccessChatConfig): NormalizedChatConfig => {
+  const preferences = config.preferences || {
+    showBrowserStream: true,
+    showTerminalStream: true,
+    hideToolUse: false,
+  };
+  const normalized: NormalizedChatConfig = {
+    action: 'update_config',
+    preferences: {
+      showBrowserStream: preferences.showBrowserStream !== false,
+      showTerminalStream: preferences.showTerminalStream !== false,
+      hideToolUse: preferences.hideToolUse === true,
+    },
+    requireApiKey: config.requireApiKey !== false,
+    updatedAt: config.updatedAt,
+  };
+
+  if (typeof config.initialMessage === 'string') {
+    normalized.initialMessage = config.initialMessage;
+  }
+
+  if (typeof config.customThemeCss === 'string') {
+    normalized.customThemeCss = config.customThemeCss;
+  }
+
+  if (typeof config.remotePublicChatEnabled === 'boolean') {
+    normalized.remotePublicChatEnabled = config.remotePublicChatEnabled;
+  }
+
+  if (typeof config.remotePublicChatUrl === 'string') {
+    normalized.remotePublicChatUrl = config.remotePublicChatUrl;
+  }
+
+  return normalized;
+};
 
 export class UpdateChatConfigTool extends BaseChatBuilderTool {
   get id(): string {
@@ -40,8 +92,8 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
         hideToolUse?: boolean;
       };
       requireApiKey?: boolean;
-      initialMessage?: string | null;
-      customThemeCss?: string | null;
+      initialMessage?: string;
+      customThemeCss?: string;
     } = {};
 
     const preferences = args?.preferences;
@@ -66,13 +118,16 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
     }
 
     if (Object.prototype.hasOwnProperty.call(args, 'initialMessage')) {
-      updates.initialMessage = typeof args.initialMessage === 'string' ? args.initialMessage : null;
+      if (typeof args.initialMessage === 'string') {
+        updates.initialMessage = args.initialMessage;
+      }
     }
 
     if (Object.prototype.hasOwnProperty.call(args, 'customThemeCss')) {
       const cssValue = args.customThemeCss;
-      updates.customThemeCss =
-        typeof cssValue === 'string' && cssValue.length > 0 ? cssValue : null;
+      if (typeof cssValue === 'string') {
+        updates.customThemeCss = cssValue;
+      }
     }
 
     if (
@@ -89,7 +144,11 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
     try {
       const remoteAccess = this.requireRemoteAccessService();
       const config = await remoteAccess.updateChatSettings(agentId, updates);
-      return this.createSuccessResult(config, `Updated chat configuration for agent ${agentId}.`);
+      const normalized = normalizeChatConfig(config);
+      return this.createSuccessResult(
+        normalized,
+        `Updated chat configuration for agent ${agentId}.`
+      );
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to update chat configuration.'

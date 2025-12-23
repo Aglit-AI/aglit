@@ -14,10 +14,10 @@ type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
 
 /**
- * Extract reason from tool args, checking both `reason` and `x_aglit_ai_tool_reason`
+ * Extract reason from tool args, checking both `reason` and `reason`
  */
 export function extractReasonFromArgs(args: Record<string, unknown>, defaultReason = ''): string {
-  const candidates = [args?.reason, args?.x_aglit_ai_tool_reason];
+  const candidates = [args?.reason, args?.reason];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
       return candidate.trim();
@@ -861,7 +861,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     const candidates: Array<string | null> = [
       this.normalizeToolReason((meta as any).toolReason),
       this.normalizeToolReason((meta as any).reason),
-      this.normalizeToolReason(args?.x_aglit_ai_tool_reason),
+      this.normalizeToolReason(args?.reason),
       this.normalizeToolReason(args?.reason),
     ];
     for (const candidate of candidates) {

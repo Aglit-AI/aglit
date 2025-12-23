@@ -267,18 +267,19 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       const checkRemoteStatus = async () => {
         try {
           const result = await executeTool({
-            toolName: 'p1_system_agent',
+            toolName: 'p1_agent',
             args: { action: 'statuses' },
             reason: 'UI: Load agent statuses',
           });
-          if (!result.success || !result.data?.agentStatuses) {
+          if (!result.success || !result.data) {
             throw new Error(result.error || 'Failed to load agent statuses');
           }
 
+          const agentStatuses = result.data.agentStatuses ?? {};
           const statusMap: Record<string, boolean> = {};
           agents.forEach(agent => {
             statusMap[agent.id] =
-              result.data.agentStatuses[agent.id]?.remoteAccessEnabled ?? false;
+              agentStatuses[agent.id]?.remoteAccessEnabled ?? false;
           });
 
           setRemoteConfigStatus(statusMap);
@@ -294,14 +295,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               agents.map(async agent => {
                 try {
                   const result = await executeTool({
-                    toolName: 'p1_system_agent',
+                    toolName: 'p1_agent',
                     args: { action: 'status', agentId: agent.id },
                     reason: `UI: Load agent status ${agent.id}`,
                   });
-                  if (!result.success || !result.data?.agentStatus) {
+                  if (!result.success || !result.data) {
                     throw new Error(result.error || 'Failed to load agent status');
                   }
-                  statusMap[agent.id] = result.data.agentStatus.remoteAccessEnabled ?? false;
+                  statusMap[agent.id] = result.data.agentStatus?.remoteAccessEnabled ?? false;
                 } catch (error) {
                   console.error(`Failed to get status for agent ${agent.id}:`, error);
                   statusMap[agent.id] = false;

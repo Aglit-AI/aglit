@@ -26,19 +26,6 @@ type ChatDialogApiConfig = {
     provider: Provider
   ) => string | null | undefined;
   /**
-   * Build the REST path for fetching an existing session.
-   * Return a truthy string to override the default `/chats/:sessionId?agentId=...` endpoint.
-   */
-  buildGetSessionPath?: (sessionId: string, agentId: string | null) => string | null | undefined;
-  /**
-   * Build the REST path for approving a pending tool execution.
-   */
-  buildApproveToolPath?: (toolExecutionId: string, agentId: string) => string | null | undefined;
-  /**
-   * Build the REST path for rejecting a pending tool execution.
-   */
-  buildRejectToolPath?: (toolExecutionId: string, agentId: string) => string | null | undefined;
-  /**
    * Build the REST path for stopping a running chat session.
    */
   buildStopChatPath?: (sessionId: string, agentId: string) => string | null | undefined;

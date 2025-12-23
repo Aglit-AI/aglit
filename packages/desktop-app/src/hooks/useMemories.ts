@@ -69,8 +69,8 @@ export function useAppMemories(agentId: string | null) {
       }
 
       const result = await executeTool({
-        toolName: 'p1_system_app_memory',
-        args: { action: 'list', agentId },
+        toolName: 'p1_memory',
+        args: { action: 'list' as const, type: 'app' as const, agentId },
         reason: `UI: List all app memories for agent ${agentId}`,
       });
 
@@ -97,8 +97,8 @@ export function useAppMemoriesForApp(agentId: string | null, appId: string | nul
       }
 
       const result = await executeTool({
-        toolName: 'p1_system_app_memory',
-        args: { action: 'get', agentId, appId },
+        toolName: 'p1_memory',
+        args: { action: 'get' as const, type: 'app' as const, agentId, appId },
         reason: `UI: Get memories for app ${appId}`,
       });
 
@@ -130,8 +130,8 @@ export function useCreateAppMemory() {
       content: string;
     }): Promise<EntityMemory> => {
       const result = await executeTool({
-        toolName: 'p1_system_app_memory',
-        args: { action: 'create', agentId, appId, content },
+        toolName: 'p1_memory',
+        args: { action: 'create' as const, type: 'app' as const, agentId, appId, content },
         reason: `UI: Create memory for app ${appId}`,
       });
 
@@ -170,8 +170,8 @@ export function useUpdateAppMemory() {
       content: string;
     }): Promise<EntityMemory | null> => {
       const result = await executeTool({
-        toolName: 'p1_system_app_memory',
-        args: { action: 'update', agentId, appId, memoryId, content },
+        toolName: 'p1_memory',
+        args: { action: 'update' as const, type: 'app' as const, agentId, appId, memoryId, content },
         reason: `UI: Update memory ${memoryId} for app ${appId}`,
       });
 
@@ -208,8 +208,8 @@ export function useDeleteAppMemory() {
       memoryId: string;
     }): Promise<boolean> => {
       const result = await executeTool({
-        toolName: 'p1_system_app_memory',
-        args: { action: 'delete', agentId, appId, memoryId },
+        toolName: 'p1_memory',
+        args: { action: 'delete' as const, type: 'app' as const, agentId, appId, memoryId },
         reason: `UI: Delete memory ${memoryId} for app ${appId}`,
       });
 
@@ -245,8 +245,8 @@ export function useWebsiteMemories(agentId: string | null) {
       }
 
       const result = await executeTool({
-        toolName: 'p1_system_website_memory',
-        args: { action: 'list', agentId },
+        toolName: 'p1_memory',
+        args: { action: 'list' as const, type: 'website' as const, agentId },
         reason: `UI: List all website memories for agent ${agentId}`,
       });
 
@@ -274,8 +274,8 @@ export function useWebsiteMemoriesForDomain(agentId: string | null, domain: stri
       }
 
       const result = await executeTool({
-        toolName: 'p1_system_website_memory',
-        args: { action: 'get', agentId, domain },
+        toolName: 'p1_memory',
+        args: { action: 'get' as const, type: 'website' as const, agentId, domain },
         reason: `UI: Get memories for domain ${domain}`,
       });
 
@@ -307,8 +307,8 @@ export function useCreateWebsiteMemory() {
       content: string;
     }): Promise<EntityMemory> => {
       const result = await executeTool({
-        toolName: 'p1_system_website_memory',
-        args: { action: 'create', agentId, domain, content },
+        toolName: 'p1_memory',
+        args: { action: 'create' as const, type: 'website' as const, agentId, domain, content },
         reason: `UI: Create memory for domain ${domain}`,
       });
 
@@ -347,8 +347,8 @@ export function useUpdateWebsiteMemory() {
       content: string;
     }): Promise<EntityMemory | null> => {
       const result = await executeTool({
-        toolName: 'p1_system_website_memory',
-        args: { action: 'update', agentId, domain, memoryId, content },
+        toolName: 'p1_memory',
+        args: { action: 'update' as const, type: 'website' as const, agentId, domain, memoryId, content },
         reason: `UI: Update memory ${memoryId} for domain ${domain}`,
       });
 
@@ -385,8 +385,8 @@ export function useDeleteWebsiteMemory() {
       memoryId: string;
     }): Promise<boolean> => {
       const result = await executeTool({
-        toolName: 'p1_system_website_memory',
-        args: { action: 'delete', agentId, domain, memoryId },
+        toolName: 'p1_memory',
+        args: { action: 'delete' as const, type: 'website' as const, agentId, domain, memoryId },
         reason: `UI: Delete memory ${memoryId} for domain ${domain}`,
       });
 

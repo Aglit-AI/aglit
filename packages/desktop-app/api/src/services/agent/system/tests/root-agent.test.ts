@@ -2,7 +2,7 @@
  * Integration tests for the Root Agent hero example phrases.
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/agent/system/tests/root-agent.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/agent/system/tests/root-agent.test.ts --runInBand
  */
 
 import { ROOT_AGENT_EXAMPLE_PHRASES, ROOT_AGENT_ID } from '../root-agent';
@@ -63,7 +63,7 @@ describe('Root Agent hero example phrases', () => {
             initial_text: heroPhrase.phrase,
             enable_agent_mode: true,
             context: `Hero example phrase ${index + 1} (${title})`,
-            x_aglit_ai_tool_reason: `Hero flow: ${title}`,
+            reason: `Hero flow: ${title}`,
             __userInitiated: true,
           },
           ROOT_AGENT_ID

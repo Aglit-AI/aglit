@@ -6,7 +6,7 @@
  */
 
 import 'reflect-metadata';
-import { TestHarness } from '../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 120000;
 

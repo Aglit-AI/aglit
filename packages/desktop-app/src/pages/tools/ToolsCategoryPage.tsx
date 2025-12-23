@@ -41,10 +41,8 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
-import { typedApi } from '../../api/typed-api';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useAgents } from '../../hooks/useAgents';
-import { executeTool } from '../../hooks/useToolsAPI';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { usePageStore } from '../../stores/pageStore';
@@ -204,6 +202,17 @@ const normalizeTagLabel = (label: string, fallbackIndex: number) => {
     id: slug ? `tag-${slug}` : `tag-${fallbackIndex}`,
     name: trimmed,
   };
+};
+
+const resolveToolStoragePath = (meta: ToolMetaInfo | null, toolId: string): string => {
+  const metadata = meta?.metadata;
+  if (metadata && typeof metadata === 'object') {
+    const storagePath = (metadata as Record<string, unknown>).storagePath;
+    if (typeof storagePath === 'string' && storagePath.trim()) {
+      return storagePath.trim();
+    }
+  }
+  return toolId;
 };
 
 // Maps category strings to tool type tags (Browser, App, Terminal)
@@ -696,15 +705,16 @@ const SecurityTabContent = React.memo(
 
       void (async () => {
         try {
-          const result = await systemTools.terminalProfile({ action: 'list' }, 'UI: List terminal profiles for tool security');
+          const result = await systemTools.terminalProfile({ action: 'list' as const }, 'UI: List terminal profiles for tool security');
 
           if (cancelled) return;
 
-          if (!result.success || !result.data?.profiles) {
+          const listData = result.data as { profiles?: Array<{ id: string; name: string; description?: string; settings?: { metadata?: { categories?: string[] } } }> } | undefined;
+          if (!result.success || !listData?.profiles) {
             throw new Error(result.error || 'Failed to list terminal profiles');
           }
 
-          const profiles = result.data.profiles.map(profile => ({
+          const profiles = listData.profiles.map(profile => ({
             id: profile.id,
             name: profile.name,
             description: profile.description ?? '',
@@ -1339,14 +1349,24 @@ const preferredModelRef = useRef<string | undefined>(undefined);
 
     (async () => {
       try {
-        const response = await typedApi.post('/system/read-tool-file', {
-          toolId: selectedTool.id,
-          filePath: path,
-        } as any);
+        const toolStoragePath = resolveToolStoragePath(currentMeta, selectedTool.id);
+        const filePath = `~/.aglit-ai/tools/${toolStoragePath}/${path}`;
+        const response = await executeTool({
+          toolName: 'p1_file',
+          args: {
+            action: 'view',
+            file_path: filePath,
+          },
+          reason: 'UI: Read tool implementation file',
+        });
 
         if (cancelled) return;
 
-        let content = typeof response?.content === 'string' ? response.content : '';
+        if (!response.success) {
+          throw new Error(response.error || 'Failed to read tool file');
+        }
+
+        let content = typeof response.data?.content === 'string' ? response.data.content : '';
         if (!content.trim()) {
           content = SHELL_TEMPLATE;
         }
@@ -1387,6 +1407,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
   }, [
     selectedToolId,
     tools,
+    currentMeta,
     formState?.codeFilePath,
     formState?.type,
     formState?.implementationContent,
@@ -1415,7 +1436,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       setError(null);
 
       const result = await executeTool({
-        toolName: 'p1_system_tool',
+        toolName: 'p1_tool',
         args: { action: 'list' },
         reason: 'UI: List tools',
       });
@@ -1423,7 +1444,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
         throw new Error(result.error || 'Failed to load tools');
       }
 
-      const builtinTools: ExtendedToolListItem[] = (result.data.tools || []).map((tool: any) =>
+      const builtinTools: ExtendedToolListItem[] = (result.data.tools ?? []).map(tool =>
         createExtendedTool(
           ToolBuilderService.mapBuiltinTool(tool),
           {
@@ -1436,10 +1457,10 @@ const preferredModelRef = useRef<string | undefined>(undefined);
           tool.createdAt || new Date().toISOString()
         )
       );
-      const customTools: ExtendedToolListItem[] = (result.data.customTools || []).map(
-        (entry: CustomToolApiModel) =>
+      const customTools: ExtendedToolListItem[] = (result.data.customTools ?? []).map(
+        (entry) =>
           createExtendedTool(
-            ToolBuilderService.mapCustomTool(entry),
+            ToolBuilderService.mapCustomTool(entry as unknown as CustomToolApiModel),
             {
               createdAt: entry.createdAt || new Date().toISOString(),
               isActive: false,
@@ -1866,18 +1887,20 @@ const preferredModelRef = useRef<string | undefined>(undefined);
 
     try {
       // Immediately save to backend to get a real ID
-      const createResult = await executeTool({
-        toolName: 'p1_system_tool',
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const createResult = await (executeTool as any)({
+        toolName: 'p1_tool',
         args: { action: 'create', ...payload },
         reason: 'UI: Create tool',
       });
-      if (!createResult.success || !createResult.data?.toolId) {
+      const createData = createResult.data as { toolId?: string } | undefined;
+      if (!createResult.success || !createData?.toolId) {
         throw new Error(createResult.error || 'Failed to create tool');
       }
 
       const data = await executeTool({
-        toolName: 'p1_system_tool',
-        args: { action: 'get', toolId: createResult.data.toolId },
+        toolName: 'p1_tool',
+        args: { action: 'get' as const, toolId: createData.toolId },
         reason: 'UI: Load created tool',
       });
       if (!data.success || !data.data?.tool) {
@@ -2016,18 +2039,20 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     );
 
     try {
-      const createResult = await executeTool({
-        toolName: 'p1_system_tool',
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const createResult = await (executeTool as any)({
+        toolName: 'p1_tool',
         args: { action: 'create', ...payload },
         reason: 'UI: Clone tool',
       });
-      if (!createResult.success || !createResult.data?.toolId) {
+      const createData = createResult.data as { toolId?: string } | undefined;
+      if (!createResult.success || !createData?.toolId) {
         throw new Error(createResult.error || 'Failed to clone tool');
       }
 
       const data = await executeTool({
-        toolName: 'p1_system_tool',
-        args: { action: 'get', toolId: createResult.data.toolId },
+        toolName: 'p1_tool',
+        args: { action: 'get' as const, toolId: createData.toolId },
         reason: 'UI: Load cloned tool',
       });
       if (!data.success || !data.data?.tool) {
@@ -2110,21 +2135,25 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     setSaveError(null);
 
     try {
-      const saveResult = await executeTool({
-        toolName: 'p1_system_tool',
-        args: {
-          action: isNewTool ? 'create' : 'update',
-          ...(isNewTool ? payload : { toolId: selectedTool.id, ...payload }),
-        },
-        reason: isNewTool ? 'UI: Create tool' : 'UI: Update tool',
-      });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const saveResult = await (isNewTool
+        ? (executeTool as any)({
+            toolName: 'p1_tool',
+            args: { action: 'create', ...payload },
+            reason: 'UI: Create tool',
+          })
+        : (executeTool as any)({
+            toolName: 'p1_tool',
+            args: { action: 'update', toolId: selectedTool.id, ...payload },
+            reason: 'UI: Update tool',
+          }));
       if (!saveResult.success) {
         throw new Error(saveResult.error || 'Failed to save tool');
       }
 
       const data = await executeTool({
-        toolName: 'p1_system_tool',
-        args: { action: 'get', toolId: selectedTool.id },
+        toolName: 'p1_tool',
+        args: { action: 'get' as const, toolId: selectedTool.id },
         reason: 'UI: Load saved tool',
       });
       if (!data.success || !data.data?.tool) {
@@ -2135,12 +2164,21 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       const targetPath = formState.codeFilePath?.trim() || 'main.sh';
       const fileContent = formState.implementationContent ?? SHELL_TEMPLATE;
 
-      await typedApi.post('/system/write-tool-file', {
-        toolId: selectedTool.id,
-        filePath: targetPath,
-        content: fileContent,
-        makeExecutable: true,
-      } as any);
+      const toolStoragePath = resolveToolStoragePath(currentMeta, selectedTool.id);
+      const filePath = `~/.aglit-ai/tools/${toolStoragePath}/${targetPath}`;
+      const writeResult = await executeTool({
+        toolName: 'p1_file',
+        args: {
+          action: 'write',
+          file_path: filePath,
+          content: fileContent || '',
+          overwrite: true,
+        },
+        reason: 'UI: Write tool implementation file',
+      });
+      if (!writeResult.success) {
+        throw new Error(writeResult.error || 'Failed to write tool file');
+      }
 
       const savedTool = ToolBuilderService.mapCustomTool(data.data.tool as CustomToolApiModel);
       const savedTimestamp =
@@ -2216,7 +2254,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     try {
       // Delete the tool from backend
       const deleteResult = await executeTool({
-        toolName: 'p1_system_tool',
+        toolName: 'p1_tool',
         args: { action: 'delete', toolId: selectedTool.id },
         reason: 'UI: Delete tool',
       });

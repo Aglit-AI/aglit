@@ -22,12 +22,12 @@ describe('toolIdentifiers', () => {
   });
 
   it('canonicalizes tool identifiers safely', () => {
-    expect(canonicalizeToolIdentifier('  P1_DESKTOP_INPUT ')).toBe('p1_desktop_input');
+    expect(canonicalizeToolIdentifier('  P1_DESKTOP ')).toBe('p1_desktop');
     expect(canonicalizeToolIdentifier('')).toBe('');
   });
 
   it('detects visual interaction tools', () => {
-    expect(isDesktopVisualInteractionTool('p1_desktop_input')).toBe(true);
+    expect(isDesktopVisualInteractionTool('p1_desktop')).toBe(true);
     expect(isDesktopVisualInteractionTool('p1_desktop_click')).toBe(false);
   });
 

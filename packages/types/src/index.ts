@@ -3,7 +3,20 @@
  * Shared TypeScript types for Aglit AI
  */
 
-export * from './provider-types';
+// Provider types and helpers (Provider & ProviderModelSettings types come from tool-schemas)
+export {
+  PROVIDER_MODELS,
+  PROVIDER_LOGO_FILES,
+  getProviderModels,
+  getDefaultModel,
+  getVisionModels,
+  getDefaultVisionModel,
+  getProviderLogoFile,
+  normalizeProviderInput,
+  providerDisplayLabel,
+  normalizeSessionProvider,
+} from './provider-types';
+export type { ProviderModelInfo } from './provider-types';
 
 // API types (core only, avoiding conflicts)
 export type {
@@ -28,8 +41,59 @@ export type {
 
 // Agent types
 export * from './agent-types';
-export * from './generated/agent-interface';
-export * from './generated/api-types';
+export * from './generated/desktop-api-types';
+// Chat API types - exported selectively to avoid conflicts with message-types
+export type {
+  // Schema types (unique to Chat API)
+  SessionId,
+  InitSessionRequest,
+  InitSessionResponse,
+  GetChatResponse,
+  ListAgentsResponse,
+  GetAgentResponse,
+  AgentChatConfig,
+  ListChatsResponse,
+  SearchChatsRequest,
+  SessionEvent,
+  LiveStreamEvent,
+  // Note: ToolCall conflicts with tool-types.ts, use ChatApi.ToolCall if needed
+  // Operation input/output types
+  InitSessionInput,
+  InitSessionOutput,
+  GetChatInput,
+  GetChatOutput,
+  DeleteChatInput,
+  DeleteChatOutput,
+  StopChatInput,
+  StopChatOutput,
+  UpdateChatTitleInput,
+  SendMessageInput,
+  SendMessageOutput,
+  SendMessagePublicInput,
+  SessionEventsStreamInput,
+  ProviderStreamInput,
+  ListChatsInput,
+  ListChatsOutput,
+  SearchChatsInput,
+  SearchChatsOutput,
+  ListAgentsOutput,
+  GetAgentInput,
+  GetAgentOutput,
+  GetAgentChatConfigInput,
+  GetAgentChatConfigOutput,
+  CheckAuthOutput,
+  AuthenticateInput,
+  AuthenticateOutput,
+  GetLiveStreamStateInput,
+  GetLiveStreamStateOutput,
+  GetSessionAssetInput,
+  // Endpoint type
+  ChatApiEndpointType,
+} from './generated/chat-api-types';
+// Endpoint constants (runtime values)
+export { ChatApiEndpoint, CHAT_API_ENDPOINTS } from './generated/chat-api-types';
+// Re-export Chat API types under namespace for full access
+export * as ChatApi from './generated/chat-api-types';
 export * from './generated/tool-builder-input';
 export * from './generated/tool-ids';
 export * from './generated/tool-schemas';
@@ -37,11 +101,28 @@ export * from './generated/docs-examples';
 export * from './docs/docs-examples';
 
 // Type alias for all valid API paths (used in typed-handler.ts)
-import type { paths } from './generated/api-types';
+import type { paths } from './generated/desktop-api-types';
 export type ApiPaths = keyof paths;
 
-// Task types
-export * from './task-types';
+// Task types (avoiding duplicates with tool-schemas.ts)
+export type {
+  TaskId,
+  TaskStatus,
+  TimeBasedTaskFrequency,
+  TaskActionType,
+  ToolActionConfig,
+  Task,
+  TaskRun,
+  TaskRunLogEntry,
+  TaskRunDetail,
+  CreateTaskRequest,
+  UpdateTaskRequest,
+  TaskListResponse,
+  TaskResponse,
+  TaskRunListResponse,
+  TaskRunResponse,
+} from './task-types';
+export { DEFAULT_WORKFLOW_CONTEXT_ENV } from './task-types';
 
 // Drive types
 export * from './drive-types';
@@ -110,8 +191,7 @@ export * from './tools/auth';
 export * from './tools/setup';
 export * from './tools/tools';
 
-// Auto-generated tool schemas and types
-export * from './generated/tool-schemas';
+// Note: tool-schemas already exported above (line 34)
 
 // User types
 export * from './user-types';

@@ -258,14 +258,14 @@ export function CustomToolDocumentationDialog({
                 </li>
                 <li>
                   <span className="font-semibold text-white">Browser tools.</span> Use{' '}
-                  <code className="text-sky-200">p1_browser_session</code> (operation=navigate),{' '}
-                  <code className="text-sky-200">p1_desktop_window</code> (action=view), and{' '}
-                  <code className="text-sky-200">p1_browser_action</code>{' '}
-                  (operation=execute_javascript) for web automation.
+                  <code className="text-sky-200">p1_browser</code> (action=navigate),{' '}
+                  <code className="text-sky-200">p1_desktop</code> (action=view), and{' '}
+                  <code className="text-sky-200">p1_browser</code>{' '}
+                  (action=execute_javascript) for web automation.
                 </li>
                 <li>
                   <span className="font-semibold text-white">App tools.</span> Use{' '}
-                  <code className="text-sky-200">p1_desktop_app</code> (action=open) to launch macOS
+                  <code className="text-sky-200">p1_desktop</code> (action=open) to launch macOS
                   apps with files.
                 </li>
               </ul>

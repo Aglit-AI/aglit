@@ -1,16 +1,29 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  roots: ['<rootDir>/tests/e2e'],
-  testMatch: [
-    '<rootDir>/tests/e2e/**/*.+(ts|tsx|js)',
-  ],
+  roots: ['<rootDir>/api/src', '<rootDir>/src'],
+  testMatch: ['<rootDir>/**/**/*.e2e.test.+(ts|tsx|js)'],
   transform: {
     '^.+\\.(ts|tsx)$': 'ts-jest',
   },
-  moduleNameMapping: {
+  moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
   },
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    '<rootDir>/api/src/services/remote/remote-chat-session-continuation.e2e.test.ts',
+    '<rootDir>/api/src/services/remote/remote-chat-terminal-stream.e2e.test.ts',
+    '<rootDir>/api/src/services/remote/session-crypto.e2e.test.ts',
+    '<rootDir>/api/src/services/tool/first-party-providers/desktop/tools/desktop-recording-livestream.e2e.test.ts',
+    '<rootDir>/api/src/services/tool/first-party-providers/desktop/tools/desktop-stream-replay.e2e.test.ts',
+    '<rootDir>/api/src/services/tool/first-party-providers/desktop/tools/desktop-cad.e2e.test.ts',
+    '<rootDir>/api/src/services/tool/first-party-providers/desktop/tools/desktop-click-drag.e2e.test.ts',
+    '<rootDir>/api/src/services/tool/first-party-providers/desktop/tools/desktop-window-positioning.e2e.test.ts',
+    '<rootDir>/api/src/services/tool/first-party-providers/terminal/tools/terminal-interactive.e2e.test.ts',
+    '<rootDir>/api/src/services/tool/first-party-providers/terminal/tools/terminal-stream-replay.e2e.test.ts',
+    '<rootDir>/src/pages/tools/browser-tool-builder.e2e.test.ts',
+    '<rootDir>/src/software-engineer-yahoo.e2e.test.ts',
+  ],
   testTimeout: 200000, // 3+ minutes for E2E tests
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
   globals: {

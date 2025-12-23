@@ -26,7 +26,7 @@ interface CapturedFrame {
   streamId?: string;
 }
 
-// p1_browser_session (operation=navigate_with_network_logs)
+// p1_browser (action=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsResponse = memo(
   ({ args, isError, _meta }: ToolResponseProps) => {
     const result = extractTypedOutput<{
@@ -105,7 +105,7 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
 );
 BrowserNavigateWithNetworkLogsResponse.displayName = 'BrowserNavigateWithNetworkLogsResponse';
 
-// p1_browser_action (operation=execute_javascript)
+// p1_browser (action=execute_javascript)
 export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
     success?: boolean;
@@ -223,7 +223,7 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
 });
 BrowserExecuteJavascriptResponse.displayName = 'BrowserExecuteJavascriptResponse';
 
-// p1_browser_action (operation=list_tabs)
+// p1_browser (action=list_tabs)
 export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
     success?: boolean;
@@ -346,7 +346,7 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
 });
 BrowserListTabsResponse.displayName = 'BrowserListTabsResponse';
 
-// p1_browser_action (operation=select_file)
+// p1_browser (action=select_file)
 export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
     success?: boolean;
@@ -465,10 +465,10 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
 });
 BrowserSelectFileResponse.displayName = 'BrowserSelectFileResponse';
 
-// p1_browser_action (operation=open_tab) - reuse BrowserNavigateResponse
+// p1_browser (action=open_tab) - reuse BrowserNavigateResponse
 export { BrowserNavigateResponse as BrowserOpenTabResponse } from './BrowserNavigateResponse';
 
-// p1_browser_action (operation=close_tab)
+// p1_browser (action=close_tab)
 export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
     success?: boolean;
@@ -577,7 +577,7 @@ export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolRespo
 });
 BrowserCloseTabResponse.displayName = 'BrowserCloseTabResponse';
 
-// p1_browser_action (operation=switch_tab)
+// p1_browser (action=switch_tab)
 export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
     success?: boolean;
@@ -688,7 +688,7 @@ export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResp
 });
 BrowserSwitchTabResponse.displayName = 'BrowserSwitchTabResponse';
 
-// p1_browser_session (operation=list)
+// p1_browser (action=list)
 export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
     windowId?: string;
@@ -751,7 +751,7 @@ export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolRespons
 });
 BrowserListBrowsersResponse.displayName = 'BrowserListBrowsersResponse';
 
-// p1_browser_action (operation=view_logs)
+// p1_browser (action=view_logs)
 export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{ logs?: Array<{ level?: string; text?: string }> }>(
     _meta?.result,
@@ -876,7 +876,7 @@ export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponsePro
 });
 BrowserViewLogsResponse.displayName = 'BrowserViewLogsResponse';
 
-// p1_browser_action (operation=download_file)
+// p1_browser (action=download_file)
 export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
     success?: boolean;
@@ -984,7 +984,7 @@ export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolRespons
 });
 BrowserDownloadFileResponse.displayName = 'BrowserDownloadFileResponse';
 
-// p1_browser_action (operation=check_download_progress)
+// p1_browser (action=check_download_progress)
 export const BrowserCheckDownloadProgressResponse = memo(
   ({ isError, _meta }: ToolResponseProps) => {
     const result = extractTypedOutput<{

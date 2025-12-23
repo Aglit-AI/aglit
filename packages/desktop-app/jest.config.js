@@ -6,26 +6,23 @@ module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'jsdom',
   rootDir: repoRoot,
-  setupFilesAfterEnv: ['<rootDir>/tests/setup.ts'],
+  setupFilesAfterEnv: ['<rootDir>/packages/desktop-app/jest.setup.ts'],
   roots: [
     '<rootDir>/packages/desktop-app/src',
     '<rootDir>/packages/desktop-app/electron',
     '<rootDir>/packages/desktop-app/api/src',
-    '<rootDir>/tests',
   ],
   testMatch: [
     // Unit tests (mocked dependencies) - currently none, but ready for future tests
     '<rootDir>/packages/desktop-app/src/**/*.test.+(ts|tsx|js)',
     '<rootDir>/packages/desktop-app/electron/**/*.test.+(ts|tsx|js)',
     '<rootDir>/packages/desktop-app/api/src/**/*.test.+(ts|tsx|js)',
-    '<rootDir>/tests/unit/**/*.test.+(ts|tsx|js)',
   ],
   // Exclude from test runs
   testPathIgnorePatterns: [
     '/node_modules/',
     '<rootDir>/packages/desktop-app/dist-electron/',
     '<rootDir>/packages/desktop-app/dist/',
-    '<rootDir>/tests/e2e/',
     '\\.e2e\\.test\\.',
   ],
   // Transform ESM packages (like @aglit-ai/types) to CommonJS for Jest
@@ -43,9 +40,9 @@ module.exports = {
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/packages/desktop-app/src/$1',
     '^electron/(.*)$': '<rootDir>/packages/desktop-app/electron/$1',
-    '^tests/(.*)$': '<rootDir>/tests/$1',
+    '^tests/(.*)$': '<rootDir>/packages/desktop-app/src/testing/$1',
     '^@aglit-ai/published-agents$': '<rootDir>/packages/published-agents/src/index.ts',
-    '^mime$': '<rootDir>/tests/mocks/mime.ts',
+    '^mime$': '<rootDir>/packages/desktop-app/src/testing/mocks/mime.ts',
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
   collectCoverageFrom: [

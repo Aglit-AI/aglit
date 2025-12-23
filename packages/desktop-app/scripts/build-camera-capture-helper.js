@@ -6,14 +6,19 @@ const path = require('path');
 
 const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'camera-capture-helper');
-const releaseBinaryPath = path.join(
-  helperSourceDir,
-  '.build',
-  'release',
-  'camera-capture-helper'
-);
 const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'bin');
 const outputBinaryPath = path.join(outputDir, 'camera-capture-helper');
+
+// Check if we're building for dev or prod
+const isDevBuild = process.argv.includes('--dev') || process.env.AGLIT_DEV_BUILD === '1';
+const buildConfig = isDevBuild ? 'debug' : 'release';
+
+const binaryPath = path.join(
+  helperSourceDir,
+  '.build',
+  buildConfig,
+  'camera-capture-helper'
+);
 
 function log(message) {
   console.log(`[camera-capture-helper] ${message}`);
@@ -30,8 +35,11 @@ function ensureSwiftBinary() {
     return false;
   }
 
-  const buildArgs = ['build', '-c', 'release'];
-  log(`Building helper via "swift ${buildArgs.join(' ')}"...`);
+  const buildArgs = ['build'];
+  if (!isDevBuild) {
+    buildArgs.push('-c', 'release');
+  }
+  log(`Building helper via "swift ${buildArgs.join(' ')}" (${buildConfig} mode)...`);
   const buildResult = spawnSync('swift', buildArgs, {
     cwd: helperSourceDir,
     stdio: 'inherit',
@@ -47,9 +55,9 @@ function ensureSwiftBinary() {
     throw new Error('Failed to build camera-capture-helper (swift build exited with error).');
   }
 
-  if (!fs.existsSync(releaseBinaryPath)) {
+  if (!fs.existsSync(binaryPath)) {
     throw new Error(
-      `Camera capture helper binary not found after build: ${releaseBinaryPath}`
+      `Camera capture helper binary not found after build: ${binaryPath}`
     );
   }
 
@@ -57,8 +65,15 @@ function ensureSwiftBinary() {
 }
 
 function copyBinaryToDist() {
+  // Only copy to dist-electron for production builds
+  // Dev mode uses the binary directly from .build/debug/
+  if (isDevBuild) {
+    log(`Dev build ready at ${binaryPath}`);
+    return;
+  }
+
   fs.mkdirSync(outputDir, { recursive: true });
-  fs.copyFileSync(releaseBinaryPath, outputBinaryPath);
+  fs.copyFileSync(binaryPath, outputBinaryPath);
   fs.chmodSync(outputBinaryPath, 0o755);
   log(`Helper copied to ${outputBinaryPath}`);
 }

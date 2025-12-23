@@ -8,7 +8,7 @@
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/file/tests/file-annotate.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/file/tests/file-annotate.e2e.test.ts --runInBand
  */
 
 import * as fs from 'fs';
@@ -17,7 +17,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { SESSION_ASSET_SCHEME } from '../../../../../config/app-scheme';
-import { TestHarness } from '../../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
@@ -330,7 +330,7 @@ async function fetchChatMessages(agentId: string, sessionId: string): Promise<Ch
     throw new Error('Test harness unavailable');
   }
   const payload = await harnessInstance.getChat(sessionId, { agentId });
-  return (payload as any)?.chat?.messages ?? [];
+  return payload?.conversation?.messages ?? [];
 }
 
 function flattenToolExecutions(messages: ChatMessage[]): ToolExecution[] {

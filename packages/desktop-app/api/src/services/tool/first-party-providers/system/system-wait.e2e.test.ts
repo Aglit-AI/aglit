@@ -1,19 +1,19 @@
 /**
- * E2E tests for system wait tool (p1_system_wait)
+ * E2E tests for system wait tool (p1_system action: wait)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-wait.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-wait.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 20000;
 const TEST_AGENT_ID = 'test-system-wait';
 
-describe('System wait tool (p1_system_wait) E2E', () => {
+describe('System wait tool (p1_system wait) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -33,7 +33,7 @@ describe('System wait tool (p1_system_wait) E2E', () => {
         name: 'System Wait Test Agent',
         shortDescription: 'Test agent for system wait tool',
         provider: 'claude',
-        toolIds: ['p1_system_wait'],
+        toolIds: ['p1_system'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -53,8 +53,8 @@ describe('System wait tool (p1_system_wait) E2E', () => {
 
     const sessionId = `system-wait-${Date.now().toString(36)}`;
     const result = await harness.executeTool(
-      'p1_system_wait',
-      { seconds: 1, reason: 'E2E wait check' },
+      'p1_system',
+      { action: 'wait', seconds: 1, reason: 'E2E wait check' },
       agentId,
       { sessionId }
     );

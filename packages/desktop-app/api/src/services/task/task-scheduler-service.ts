@@ -5,10 +5,8 @@ import {
   DEFAULT_WORKFLOW_CONTEXT_ENV,
   Task,
   TaskActionNode,
-  TaskActionNodeBase,
   TaskRunDetail,
   TaskRunLogEntry,
-  TaskSequenceEdge,
   TaskTrigger,
   TimeBasedTrigger,
 } from '@aglit-ai/types';
@@ -546,22 +544,10 @@ function computeNextRunAt(trigger: TimeBasedTrigger, from: Date): Date | null {
   }
 }
 
-function findStartNodeIds(nodes: TaskActionNode[], edges: TaskSequenceEdge[]): string[] {
-  const allNodeIds = nodes.map(node => node.id);
-  const nodesWithIncoming = new Set(edges.map(edge => edge.to));
-  const startNodes = allNodeIds.filter(nodeId => !nodesWithIncoming.has(nodeId));
-  return startNodes.length > 0 ? startNodes : nodes[0] ? [nodes[0].id] : [];
-}
-
-function findEdgesFrom(edges: TaskSequenceEdge[], nodeId: string): TaskSequenceEdge[] {
-  return edges.filter(edge => edge.from === nodeId);
-}
-
 function cloneContext(context: WorkflowContext): Record<string, unknown> {
   return JSON.parse(JSON.stringify(context));
 }
 
-@singleton()
 @singleton()
 export class TaskSchedulerService {
   private readonly intervalMs: number;
@@ -749,33 +735,15 @@ export class TaskSchedulerService {
       };
     }
 
-    const edges = task.sequence.edges ?? [];
-    const nodes = task.sequence.nodes ?? [];
-    const nodeMap = new Map(nodes.map(node => [node.id, node]));
-    const edgesByFrom = new Map<string, TaskSequenceEdge[]>(
-      nodes.map(node => [node.id, findEdgesFrom(edges, node.id)])
-    );
-
-    const entryNodes = findStartNodeIds(nodes, edges);
     let runStatus: TaskRunDetail['status'] = 'succeeded';
     let failureReason: string | null = null;
 
     try {
-      for (const entry of entryNodes) {
-        const result = await this.executeFromNode(
-          task,
-          entry,
-          workflowContext,
-          nodeMap,
-          edgesByFrom,
-          new Set()
-        );
-
-        if (result.status === 'failed') {
-          runStatus = 'failed';
-          failureReason = result.error?.message ?? `Node ${result.nodeId ?? entry} failed`;
-          break;
-        }
+      const toolNode = task.sequence.tool as TaskActionNode;
+      const result = await this.executeNode(task, toolNode, workflowContext);
+      if (result.status === 'failed') {
+        runStatus = 'failed';
+        failureReason = result.error?.message ?? `Tool ${toolNode.id} failed`;
       }
     } catch (error) {
       if (error instanceof TaskCancelledError) {
@@ -852,24 +820,12 @@ export class TaskSchedulerService {
 
     const envVar =
       (node.type === 'call-tool' && node.config.contextEnvironmentVariable) ||
-      (node.type === 'condition' && node.config.contextEnvironmentVariable) ||
       DEFAULT_WORKFLOW_CONTEXT_ENV;
     const previousValue = process.env[envVar];
     process.env[envVar] = JSON.stringify(cloneContext(context));
 
     try {
-      switch (node.type) {
-        case 'call-tool':
-          return await this.executeToolNode(task, node, context);
-        case 'condition':
-          return this.executeConditionNode(task, node, context);
-        case 'ask-llm':
-          return await this.executeAskLLMNode(task, node, context);
-        case 'map':
-          return this.executeMapNode(node, context);
-        default:
-          throw new Error(`Unsupported node type: ${(node as TaskActionNodeBase).type}`);
-      }
+      return await this.executeToolNode(task, node, context);
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       this.appendLog(context, 'error', `Node ${node.id} failed: ${err.message}`);
@@ -942,300 +898,7 @@ export class TaskSchedulerService {
     };
   }
 
-  private executeConditionNode(
-    _task: Task,
-    node: Extract<TaskActionNode, { type: 'condition' }>,
-    context: WorkflowContext
-  ): NodeExecutionResult {
-    if (
-      node.config.script.language !== 'javascript' &&
-      node.config.script.language !== 'typescript'
-    ) {
-      throw new Error(`Unsupported condition script language: ${node.config.script.language}`);
-    }
-
-    const source = node.config.script.source;
-    if (typeof source !== 'string' || !source.trim()) {
-      throw new Error('Condition script source must be a non-empty string');
-    }
-
-    let outcome = false;
-    try {
-      const wrapped = `
-        const runCondition = async () => {
-          ${source}
-        };
-        runCondition();
-      `;
-      const fn = new Function(wrapped) as () => Promise<unknown>;
-      const result = fn();
-      if (result instanceof Promise) {
-        throw new Error('Condition scripts must return synchronously');
-      }
-      outcome = Boolean(result);
-    } catch (error) {
-      throw error instanceof Error ? error : new Error(String(error));
-    }
-
-    const finishedAt = new Date().toISOString();
-    context.nodes[node.id] = {
-      ...context.nodes[node.id],
-      finishedAt,
-      status: 'succeeded',
-      result: outcome,
-    };
-    context.results[node.id] = outcome;
-
-    this.appendLog(
-      context,
-      'info',
-      `Condition ${node.id} evaluated to ${outcome ? 'true' : 'false'}`
-    );
-
-    return {
-      status: 'succeeded',
-      outcome: outcome ? 'true' : 'false',
-      result: outcome,
-    };
-  }
-
-  private async executeAskLLMNode(
-    task: Task,
-    node: Extract<TaskActionNode, { type: 'ask-llm' }>,
-    context: WorkflowContext
-  ): Promise<NodeExecutionResult> {
-    const promptTemplate = node.config.promptTemplate ?? '';
-    const prompt = [
-      promptTemplate,
-      '',
-      '---',
-      'Workflow context JSON:',
-      JSON.stringify(
-        {
-          task: {
-            id: task.id,
-            name: task.name,
-          },
-          results: context.results,
-        },
-        null,
-        2
-      ),
-    ].join('\n');
-
-    this.appendLog(
-      context,
-      'info',
-      `Requesting agent ${node.config.agentId} to draft response for node ${node.id}`
-    );
-
-    const result = await this.toolsProviderService.executeTool('p1_system_test_agent', {
-      agentId: node.config.agentId,
-      prompts: [prompt],
-      maxPrompts: 1,
-      waitSeconds: 15,
-    });
-
-    const finishedAt = new Date().toISOString();
-    context.nodes[node.id] = {
-      ...context.nodes[node.id],
-      finishedAt,
-      status: result.is_error ? 'failed' : 'succeeded',
-      result,
-    };
-
-    context.results[node.id] = result;
-
-    if (result.is_error) {
-      this.appendLog(
-        context,
-        'warn',
-        `Agent ${node.config.agentId} reported error: ${JSON.stringify(result.content)}`
-      );
-      return { status: 'failed', error: new Error('Agent execution failed') };
-    }
-
-    this.appendLog(
-      context,
-      'info',
-      `Agent ${node.config.agentId} completed ask-llm node ${node.id}`
-    );
-
-    return {
-      status: 'succeeded',
-      result,
-    };
-  }
-
-  private executeMapNode(
-    node: Extract<TaskActionNode, { type: 'map' }>,
-    context: WorkflowContext
-  ): NodeExecutionResult {
-    const source = context.results[node.config.sourceKey];
-    const resolved = getValueAtPath(source, node.config.sourcePath);
-    const items = Array.isArray(resolved)
-      ? resolved
-      : Array.isArray((resolved as any)?.items)
-        ? (resolved as any).items
-        : [];
-
-    const finishedAt = new Date().toISOString();
-    context.nodes[node.id] = {
-      ...context.nodes[node.id],
-      finishedAt,
-      status: 'succeeded',
-      result: {
-        itemsPreview: items.length > 5 ? items.slice(0, 5) : items,
-        totalItems: items.length,
-        sourceKey: node.config.sourceKey,
-        sourcePath: node.config.sourcePath ?? null,
-      },
-    };
-
-    context.results[node.id] = items;
-
-    this.appendLog(
-      context,
-      'info',
-      `Map node ${node.id} prepared ${items.length} item${items.length === 1 ? '' : 's'} for iteration.`,
-      {
-        sourceKey: node.config.sourceKey,
-        sourcePath: node.config.sourcePath ?? null,
-        totalItems: items.length,
-      }
-    );
-
-    return {
-      status: 'succeeded',
-      result: items,
-    };
-  }
-
-  private async executeFromNode(
-    task: Task,
-    nodeId: string,
-    context: WorkflowContext,
-    nodeMap: Map<string, TaskActionNode>,
-    edgesByFrom: Map<string, TaskSequenceEdge[]>,
-    activeStack: Set<string>
-  ): Promise<{ status: 'succeeded' | 'failed'; nodeId?: string; error?: Error }> {
-    this.ensureNotCancelled(task.id);
-    const node = nodeMap.get(nodeId);
-    if (!node) {
-      return { status: 'succeeded' };
-    }
-
-    if (activeStack.has(nodeId)) {
-      const error = new Error(`Detected workflow cycle involving node ${nodeId}`);
-      this.appendLog(context, 'error', error.message);
-      return { status: 'failed', nodeId, error };
-    }
-
-    const nextStack = new Set(activeStack);
-    nextStack.add(nodeId);
-
-    const result = await this.executeNode(task, node, context);
-    if (result.status === 'failed') {
-      return { status: 'failed', nodeId, error: result.error };
-    }
-
-    const outgoing = edgesByFrom.get(nodeId) ?? [];
-
-    if (node.type === 'condition') {
-      const desiredOutcome = result.outcome ?? 'default';
-      const target =
-        outgoing.find(edge => edge.conditionOutcome === desiredOutcome) ??
-        outgoing.find(edge => !edge.conditionOutcome || edge.conditionOutcome === 'default');
-      if (!target) {
-        return { status: 'succeeded' };
-      }
-      return await this.executeFromNode(task, target.to, context, nodeMap, edgesByFrom, nextStack);
-    }
-
-    if (node.type === 'map') {
-      const iterable = Array.isArray(result.result)
-        ? result.result
-        : Array.isArray((result.result as any)?.items)
-          ? (result.result as any).items
-          : [];
-      const itemKey = node.config.itemContextKey || `${node.id}__currentItem`;
-      const previousValue = context.results[itemKey];
-      const totalItems = iterable.length;
-      const maxItems =
-        node.config.maxItems && node.config.maxItems > 0
-          ? Math.min(node.config.maxItems, totalItems)
-          : totalItems;
-
-      if (totalItems === 0) {
-        this.appendLog(context, 'info', `Map node ${node.id} had no iterable items.`);
-        return { status: 'succeeded' };
-      }
-
-      for (let index = 0; index < maxItems; index += 1) {
-        this.ensureNotCancelled(task.id);
-        const item = iterable[index];
-        context.results[itemKey] = item;
-        context.nodes[node.id] = {
-          ...context.nodes[node.id],
-          metadata: {
-            ...(context.nodes[node.id]?.metadata || {}),
-            currentIndex: index,
-            totalItems,
-            itemContextKey: itemKey,
-          },
-        };
-
-        for (const edge of outgoing) {
-          if (edge.conditionOutcome && edge.conditionOutcome !== 'default') {
-            continue;
-          }
-          const traverse = await this.executeFromNode(
-            task,
-            edge.to,
-            context,
-            nodeMap,
-            edgesByFrom,
-            nextStack
-          );
-          if (traverse.status === 'failed') {
-            if (previousValue === undefined) {
-              delete context.results[itemKey];
-            } else {
-              context.results[itemKey] = previousValue;
-            }
-            return traverse;
-          }
-        }
-      }
-
-      if (previousValue === undefined) {
-        delete context.results[itemKey];
-      } else {
-        context.results[itemKey] = previousValue;
-      }
-
-      return { status: 'succeeded' };
-    }
-
-    for (const edge of outgoing) {
-      if (edge.conditionOutcome && edge.conditionOutcome !== 'default') {
-        continue;
-      }
-      const traverse = await this.executeFromNode(
-        task,
-        edge.to,
-        context,
-        nodeMap,
-        edgesByFrom,
-        nextStack
-      );
-      if (traverse.status === 'failed') {
-        return traverse;
-      }
-    }
-
-    return { status: 'succeeded' };
-  }
+  // Legacy graph execution removed - tasks execute a single tool node now.
 
   private appendLog(
     context: WorkflowContext,

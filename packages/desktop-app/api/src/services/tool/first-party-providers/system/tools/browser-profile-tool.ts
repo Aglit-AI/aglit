@@ -3,6 +3,25 @@ import { container } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
+// All valid actions for p1_system_browser_profile
+type BrowserProfileAction =
+  | 'list'
+  | 'get'
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'launch'
+  | 'list_sessions'
+  | 'get_sessions'
+  | 'get_resources'
+  | 'close_resources'
+  | 'close_session';
+
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
+
 // Service interfaces (resolved at runtime)
 interface BrowserProfileService {
   listProfiles(): Promise<any[]>;
@@ -33,11 +52,11 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
   private profileService?: BrowserProfileService;
   private browserService?: BrowserService;
   get id(): string {
-    return 'p1_system_browser_profile';
+    return 'p1_browser_profile';
   }
 
   get name(): string {
-    return 'p1_system_browser_profile';
+    return 'p1_browser_profile';
   }
 
   get displayName(): string {
@@ -49,12 +68,12 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
   }
 
   get inputSchema(): ExtendedJSONSchema {
-    const schema = getToolSchema('p1_system_browser_profile')?.inputSchema;
+    const schema = getToolSchema('p1_browser_profile')?.inputSchema;
     return schema ?? { type: 'object', properties: {}, required: [] };
   }
 
   get outputSchema(): ExtendedJSONSchema | undefined {
-    return getToolSchema('p1_system_browser_profile')?.outputSchema ?? undefined;
+    return getToolSchema('p1_browser_profile')?.outputSchema ?? undefined;
   }
 
   get autoExecute(): string[] {
@@ -72,7 +91,10 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
     }
 
     try {
-      switch (action) {
+      const typedAction = action as BrowserProfileAction;
+
+      // Exhaustive switch ensures all actions are handled
+      switch (typedAction) {
         case 'list':
           return await this.listProfiles();
 
@@ -134,9 +156,8 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
           return await this.closeSession(sessionId);
 
         default:
-          return this.createErrorResult(
-            `Invalid action: ${action}. Use list, get, create, update, delete, launch, list_sessions, get_sessions, get_resources, close_resources, or close_session.`
-          );
+          // TypeScript will error here if any BrowserProfileAction is not handled
+          return assertNever(typedAction);
       }
     } catch (error) {
       return this.createErrorResult(`Browser profile operation failed: ${error}`);
@@ -149,7 +170,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
     const serializedProfiles = profiles.map(profile => this.serializeProfile(profile));
     return this.createSuccessResult({
       success: true,
-      operation: 'listed',
+      action: 'list',
       profiles: serializedProfiles,
       total: serializedProfiles.length,
     });
@@ -163,7 +184,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
     }
     return this.createSuccessResult({
       success: true,
-      operation: 'retrieved',
+      action: 'get',
       profile: this.serializeProfile(profile),
     });
   }
@@ -199,7 +220,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'created',
+      action: 'create',
       profile: this.serializeProfile(profile),
     });
   }
@@ -228,7 +249,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'updated',
+      action: 'update',
       profile: this.serializeProfile(profile),
     });
   }
@@ -238,7 +259,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
     await service.deleteProfile(profileId);
     return this.createSuccessResult({
       success: true,
-      operation: 'deleted',
+      action: 'delete',
       message: `Profile ${profileId} deleted`,
     });
   }
@@ -299,7 +320,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'launched',
+      action: 'launch',
       profile: { id: profile.id, name: profile.name, description: profile.description },
       session: {
         sessionId: session.sessionId,
@@ -324,7 +345,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
       const sessions = await browserService.getSessionsForProfile(profileId);
       return this.createSuccessResult({
         success: true,
-        operation: 'sessions_listed',
+        action: 'list_sessions',
         sessions,
         total: sessions.length,
       });
@@ -333,7 +354,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
     // Otherwise, we don't have a getAllSessions method, so return empty
     return this.createSuccessResult({
       success: true,
-      operation: 'sessions_listed',
+      action: 'list_sessions',
       sessions: [],
       total: 0,
       message: 'Provide profileId to list sessions for a specific profile',
@@ -353,7 +374,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
     const sessions = await browserService.getSessionsForProfile(profileId);
     return this.createSuccessResult({
       success: true,
-      operation: 'sessions_listed',
+      action: 'get_sessions',
       sessions,
       total: sessions.length,
     });
@@ -371,7 +392,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'resources_listed',
+      action: 'get_resources',
       resources,
       total: resources.length,
     });
@@ -406,7 +427,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: failedResources.length === 0,
-      operation: 'resources_closed',
+      action: 'close_resources',
       closedCount: closedResources.length,
       closedResources,
       failedResources,
@@ -420,7 +441,7 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
       await browserService.closeSession(sessionId);
       return this.createSuccessResult({
         success: true,
-        operation: 'session_closed',
+        action: 'close_session',
         sessionId,
       });
     } catch (error) {

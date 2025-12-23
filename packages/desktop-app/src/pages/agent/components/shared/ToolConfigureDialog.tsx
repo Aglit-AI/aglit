@@ -292,8 +292,8 @@ export function ToolConfigureDialog({
     const delegationTargets = deriveExistingDelegationTargets();
 
     const contextApproval =
-      typeof toolContext.x_aglit_ai_requires_approval === 'boolean'
-        ? toolContext.x_aglit_ai_requires_approval
+      typeof toolContext.requires_approval === 'boolean'
+        ? toolContext.requires_approval
         : undefined;
     let normalizedAutoExecute: boolean | string[] | undefined = toolContext.autoExecute as
       | boolean
@@ -324,7 +324,7 @@ export function ToolConfigureDialog({
             normalizedAutoExecute.length !== actionOptions.length
           : defaultRequireApproval;
 
-    const contextReason = toolContext.x_aglit_ai_tool_reason;
+    const contextReason = toolContext.reason;
     const reasonFlag =
       typeof contextReason === 'string'
         ? true
@@ -1193,15 +1193,15 @@ export function ToolConfigureDialog({
     }
 
     if (approvalRequired) {
-      nextContext.x_aglit_ai_requires_approval = true;
+      nextContext.requires_approval = true;
       if (reasonRequired) {
-        nextContext.x_aglit_ai_tool_reason = reasonText.trim() || 'required';
+        nextContext.reason = reasonText.trim() || 'required';
       } else {
-        delete nextContext.x_aglit_ai_tool_reason;
+        delete nextContext.reason;
       }
     } else {
-      delete nextContext.x_aglit_ai_requires_approval;
-      delete nextContext.x_aglit_ai_tool_reason;
+      delete nextContext.requires_approval;
+      delete nextContext.reason;
     }
 
     setLocalToolContext(nextContext);

@@ -10,6 +10,8 @@ import {
   ScreenCaptureKitWorker,
   type ScreenCaptureKitCaptureRequest,
   type WindowCaptureStatus,
+  type SCKWindowInfo,
+  type SCKListWindowsResult,
 } from '../screen-capture-kit-worker';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -501,6 +503,29 @@ export class WindowRecordingService {
       await worker.release(sessionKey);
     } catch (error) {
       console.warn('⚠️ [WindowRecordingService] Failed to release ScreenCaptureKit stream:', error);
+    }
+  }
+
+  /**
+   * List windows using the ScreenCaptureKit helper (fast, uses cached SCShareableContent).
+   * Returns null if ScreenCaptureKit is not available.
+   */
+  async listWindowsViaScreenCaptureKit(options?: {
+    includeOffScreen?: boolean;
+  }): Promise<SCKListWindowsResult | null> {
+    const worker = this.getScreenCaptureKitWorker();
+    if (!worker) {
+      console.log('⏱️ [WindowRecordingService] SCK worker not available');
+      return null;
+    }
+    try {
+      const start = Date.now();
+      const result = await worker.listWindows(options);
+      console.log(`⏱️ [WindowRecordingService] worker.listWindows took ${Date.now() - start}ms`);
+      return result;
+    } catch (error) {
+      console.warn('⚠️ [WindowRecordingService] Failed to list windows via ScreenCaptureKit:', error);
+      return null;
     }
   }
 

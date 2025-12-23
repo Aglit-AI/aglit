@@ -1,5 +1,6 @@
 packages:
   - packages/*
+  - packages/sdk/typescript
 
 ignoredBuiltDependencies:
   - '@hurdlegroup/robotjs'

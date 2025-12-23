@@ -14,7 +14,7 @@ interface CapturedFrame {
   streamId?: string;
 }
 
-/** Response preview for p1_browser_session (operation=navigate) */
+/** Response preview for p1_browser (action=navigate) */
 export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
     windowId?: string;

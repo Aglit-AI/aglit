@@ -1,6 +1,4 @@
 import { CopyableCodeSnippet } from '@/components/CopyableCodeSnippet';
-import { typedApi } from '@/api/typed-api';
-import { executeTool } from '@/hooks/useToolsAPI';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -11,11 +9,15 @@ import {
   type DocsExampleGroup,
   type DocsExampleLanguage,
   type DocsExampleRequest,
+  type ExtendedJSONSchema,
+  type ExtendedJSONSchemaProperty,
+  type JsonObject,
+  type JsonValue,
   buildDocsSnippets,
   resolveDocsInstallCommand,
 } from '@aglit-ai/types';
 import { Play } from 'lucide-react';
-import type { components } from '@aglit-ai/types/generated/api-types';
+import { executeTool, type ToolOutput } from '@/hooks/useToolsAPI';
 
 interface DocsExamplesProps {
   baseUrl: string;
@@ -26,7 +28,7 @@ interface DocsExamplesProps {
   toolIds?: string[];
   toolTitles?: Record<string, string>;
   toolDescriptions?: Record<string, string>;
-  toolArgsOverrides?: Record<string, Record<string, unknown>>;
+  toolArgsOverrides?: Record<string, JsonObject>;
   defaultLanguage?: DocsExampleLanguage;
   contextOverrides?: Partial<DocsExampleContext>;
   className?: string;
@@ -49,15 +51,33 @@ const DEFAULT_CONTEXT: DocsExampleContext = {
   agentId: 'root-agent',
 };
 
+const isJsonValue = (value: unknown): value is JsonValue => {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  ) {
+    return true;
+  }
+  if (Array.isArray(value)) {
+    return value.every(entry => isJsonValue(entry));
+  }
+  if (typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).every(entry => isJsonValue(entry));
+  }
+  return false;
+};
+
 const generateToolArgs = (
-  schema: any,
+  schema: ExtendedJSONSchema | undefined,
   context: DocsExampleContext,
   toolId?: string,
-  overrides?: Record<string, unknown>
+  overrides?: JsonObject
 ) => {
-  const args: Record<string, unknown> = {};
+  const args: JsonObject = {};
 
-  args.x_aglit_ai_tool_reason = 'Docs example execution';
+  args.reason = 'Docs example execution';
   const normalizedToolId = toolId?.toLowerCase() ?? '';
   const preferredAgentId =
     normalizedToolId.includes('create_chat') || normalizedToolId.includes('send_follow_up_chat')
@@ -65,17 +85,17 @@ const generateToolArgs = (
       : context.createdAgentId || context.agentId;
 
   if (schema?.properties) {
-    const props = schema.properties as Record<string, any>;
+    const props = schema.properties as Record<string, ExtendedJSONSchemaProperty>;
     const required = new Set((schema.required as string[]) || []);
 
     for (const [key, propSchema] of Object.entries(props)) {
-      if (key.startsWith('_') || key === 'x_aglit_ai_tool_reason') {
+      if (key.startsWith('_') || key === 'reason') {
         continue;
       }
 
-      if (propSchema?.example !== undefined) {
+      if (propSchema?.example !== undefined && isJsonValue(propSchema.example)) {
         args[key] = propSchema.example;
-      } else if (propSchema?.default !== undefined) {
+      } else if (propSchema?.default !== undefined && isJsonValue(propSchema.default)) {
         args[key] = propSchema.default;
       } else if (required.has(key)) {
         switch (propSchema?.type) {
@@ -131,9 +151,10 @@ const generateToolArgs = (
     if (!entry.value) {
       return;
     }
+    const value = entry.value; // Capture for type narrowing in nested scope
     Object.keys(args).forEach(key => {
       if (entry.match.test(key)) {
-        args[key] = entry.value;
+        args[key] = value;
       }
     });
   });
@@ -141,7 +162,7 @@ const generateToolArgs = (
   if (toolId && /browser_profile/i.test(toolId) && context.browserProfileId) {
     Object.keys(args).forEach(key => {
       if (/^profileId$/i.test(key)) {
-        args[key] = context.browserProfileId;
+        args[key] = context.browserProfileId!;
       }
     });
   }
@@ -149,7 +170,7 @@ const generateToolArgs = (
   if (toolId && /terminal_profile/i.test(toolId) && context.terminalProfileId) {
     Object.keys(args).forEach(key => {
       if (/^profileId$/i.test(key)) {
-        args[key] = context.terminalProfileId;
+        args[key] = context.terminalProfileId!;
       }
     });
   }
@@ -157,7 +178,7 @@ const generateToolArgs = (
   if (toolId && /desktop_app_profile/i.test(toolId) && context.desktopProfileId) {
     Object.keys(args).forEach(key => {
       if (/^profileId$/i.test(key)) {
-        args[key] = context.desktopProfileId;
+        args[key] = context.desktopProfileId!;
       }
     });
   }
@@ -171,10 +192,14 @@ const generateToolArgs = (
   return args;
 };
 
+// Extract the 'list' variant from the discriminated union to access the 'tools' property
+type P1ToolListOutput = Extract<ToolOutput<'p1_tool'>, { action: 'list' }>;
+type ToolListEntry = NonNullable<P1ToolListOutput['tools']>[number];
+
 const buildToolRequest = (
-  tool: components['schemas']['Tool'],
+  tool: ToolListEntry,
   context: DocsExampleContext,
-  overrides?: Record<string, unknown>
+  overrides?: JsonObject
 ): DocsExampleRequest => {
   const args = generateToolArgs(tool.inputSchema, context, tool.id, overrides);
   return {
@@ -208,7 +233,7 @@ const resolveTemplateString = (value: string, context: DocsExampleContext) => {
   });
 };
 
-const resolveRequestValue = (value: unknown, context: DocsExampleContext): unknown => {
+const resolveRequestValue = (value: JsonValue, context: DocsExampleContext): JsonValue => {
   if (typeof value === 'string') {
     return resolveTemplateString(value, context);
   }
@@ -217,7 +242,7 @@ const resolveRequestValue = (value: unknown, context: DocsExampleContext): unkno
   }
   if (value && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+      Object.entries(value as Record<string, JsonValue>).map(([key, entry]) => [
         key,
         resolveRequestValue(entry, context),
       ])
@@ -227,13 +252,22 @@ const resolveRequestValue = (value: unknown, context: DocsExampleContext): unkno
 };
 
 const resolveExampleRequest = (request: DocsExampleRequest, context: DocsExampleContext) => {
+  const resolvedBody = request.body
+    ? resolveRequestValue(request.body, context)
+    : undefined;
+
+  const body =
+    resolvedBody && typeof resolvedBody === 'object' && !Array.isArray(resolvedBody)
+      ? (resolvedBody as JsonObject)
+      : undefined;
+
   return {
     ...request,
     path: resolveTemplateString(request.path, context),
     headers: request.headers
       ? (resolveRequestValue(request.headers, context) as Record<string, string>)
       : undefined,
-    body: request.body ? resolveRequestValue(request.body, context) : undefined,
+    body,
   };
 };
 
@@ -372,11 +406,15 @@ export function DocsExamples({
     const fetchTools = async () => {
       setLoadingTools(true);
       try {
-        const response = await typedApi.get('/user/tools');
-        const availableTools = response.tools ?? [];
+        const response = await executeTool({
+          toolName: 'p1_tool',
+          args: { action: 'list' },
+          reason: 'UI: Load tools for docs examples',
+        });
+        const availableTools: ToolListEntry[] = response.data?.tools ?? [];
         const entries = toolIds
           .map(toolId => availableTools.find(tool => tool.id === toolId))
-          .filter((tool): tool is components['schemas']['Tool'] => Boolean(tool))
+          .filter((tool): tool is ToolListEntry => Boolean(tool))
           .map(tool => {
             const title = toolTitles?.[tool.id] || tool.name || tool.id;
             const description = toolDescriptions?.[tool.id] || tool.description;
@@ -452,54 +490,67 @@ export function DocsExamples({
   const handleExecute = useCallback(async (example: DocsExampleEntry) => {
     setExecutionState(prev => ({ ...prev, [example.id]: { status: 'running' } }));
     try {
+      const url = `${baseUrl}${example.request.path.startsWith('/') ? example.request.path : '/' + example.request.path}`;
+      const fetchOptions: RequestInit = {
+        method: example.request.method,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(example.request.headers || {}),
+        },
+      };
+
+      if (example.request.body && ['POST', 'PUT', 'PATCH'].includes(example.request.method.toUpperCase())) {
+        fetchOptions.body = JSON.stringify(example.request.body);
+      }
+
       if (example.request.responseMode === 'stream') {
-        const response = await typedApi.call<Response>({
-          method: example.request.method,
-          path: example.request.path,
-          body: example.request.body,
-          headers: example.request.headers,
-          rawResponse: true,
-        });
+        // For streaming responses, just read the first chunk
+        const response = await fetch(url, fetchOptions);
         const reader = response.body?.getReader();
         const chunk = reader ? await reader.read() : null;
         if (reader) {
           await reader.cancel();
         }
-        const decoded = chunk?.value
-          ? new TextDecoder().decode(chunk.value)
-          : 'Stream opened successfully.';
+        const result = chunk?.value ? new TextDecoder().decode(chunk.value) : 'Stream opened.';
         setExecutionState(prev => ({
           ...prev,
-          [example.id]: { status: 'success', data: decoded },
+          [example.id]: { status: response.ok ? 'success' : 'error', data: result },
         }));
         return;
       }
-      const toolResult = await executeTool({
-        toolName: 'p1_system_execute_api',
-        args: {
-          method: example.request.method,
-          path: example.request.path,
-          body: example.request.body,
-          headers: example.request.headers,
-        },
-        reason: 'UI: Execute docs example',
-      });
-      const result = toolResult.success ? toolResult.data?.data : toolResult.error;
-      setExecutionState(prev => ({ ...prev, [example.id]: { status: toolResult.success ? 'success' : 'error', data: result } }));
-      setContext(prev => ({
+
+      const response = await fetch(url, fetchOptions);
+      const contentType = response.headers.get('content-type') || '';
+      let result: unknown;
+
+      if (contentType.includes('application/json')) {
+        result = await response.json();
+      } else {
+        result = await response.text();
+      }
+
+      setExecutionState(prev => ({
         ...prev,
-        ...extractContext(result, example.id, example.request.path),
+        [example.id]: { status: response.ok ? 'success' : 'error', data: result },
       }));
-    } catch (error: any) {
+      if (response.ok) {
+        setContext(prev => ({
+          ...prev,
+          ...extractContext(result, example.id, example.request.path),
+        }));
+      }
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : error ? String(error) : 'Unknown error';
       setExecutionState(prev => ({
         ...prev,
         [example.id]: {
           status: 'error',
-          data: error?.message || error?.toString() || 'Unknown error',
+          data: message,
         },
       }));
     }
-  }, []);
+  }, [baseUrl]);
 
   const handleLanguageChange = useCallback((exampleId: string, language: DocsExampleLanguage) => {
     setActiveLanguages(prev => ({ ...prev, [exampleId]: language }));

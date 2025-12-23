@@ -6,12 +6,12 @@ import { CodePreview } from '../../../live-stream/CodePreview';
 import { ToolRequestProps, normalizeTerminalOutput } from '../../shared';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 
-/** Request preview for p1_terminal_session (type) - shows the command being sent */
+/** Request preview for p1_terminal (action=type) - shows the command being sent */
 export const TerminalTypeRequest = memo(({ args }: ToolRequestProps) => {
   const command = args.text;
   const windowId = args.windowId;
   const submitCommand = args.submit_command;
-  const reason = args.reason || args.x_aglit_ai_tool_reason;
+  const reason = args.reason;
   const action = args.action as string | undefined;
   const closeAll = args.close_all_for_session as boolean | undefined;
   const terminalProfileId = args.terminalProfileId as string | undefined;

@@ -10,7 +10,7 @@
  *   - Chrome's "Allow JavaScript from Apple Events" should be DISABLED to test the fallback
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/core/browser/__tests__/chrome-devtools-execution.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/core/browser/__tests__/chrome-devtools-execution.test.ts --runInBand
  */
 
 import { exec } from 'child_process';
@@ -61,10 +61,10 @@ async function ensureTestAgent(): Promise<boolean> {
 
   const toolContext = BROWSER_TOOLS.reduce(
     (acc, toolId) => {
-      acc[toolId] = { x_aglit_ai_requires_approval: false };
+      acc[toolId] = { requires_approval: false };
       return acc;
     },
-    {} as Record<string, { x_aglit_ai_requires_approval: boolean }>
+    {} as Record<string, { requires_approval: boolean }>
   );
 
   const agentConfig = {
@@ -297,7 +297,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
         operation: 'navigate',
         url: 'https://example.com',
         browserType: 'chrome',
-        x_aglit_ai_tool_reason: 'Test navigation',
+        reason: 'Test navigation',
       });
 
       if (navResult.success) {
@@ -351,7 +351,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return 1 + 1',
-          x_aglit_ai_tool_reason: 'Test simple math',
+          reason: 'Test simple math',
         },
         sessionId
       );
@@ -384,7 +384,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return document.querySelector("h1")?.textContent',
-          x_aglit_ai_tool_reason: 'Test DOM query',
+          reason: 'Test DOM query',
         },
         sessionId
       );
@@ -416,7 +416,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId: browserWindowId,
           code: 'throw new Error("Test error")',
-          x_aglit_ai_tool_reason: 'Test error handling',
+          reason: 'Test error handling',
         },
         sessionId
       );
@@ -458,7 +458,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
             const hrefs = links.map(a => a.href);
             return { count: links.length, hrefs: hrefs };
           `,
-          x_aglit_ai_tool_reason: 'Test complex JS',
+          reason: 'Test complex JS',
         },
         sessionId
       );
@@ -495,7 +495,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return "first"',
-          x_aglit_ai_tool_reason: 'First execution',
+          reason: 'First execution',
         },
         sessionId
       );
@@ -509,7 +509,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return "second"',
-          x_aglit_ai_tool_reason: 'Second execution',
+          reason: 'Second execution',
         },
         sessionId
       );
@@ -543,7 +543,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
             operation: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 1',
-            x_aglit_ai_tool_reason: 'Rapid test 1',
+            reason: 'Rapid test 1',
           },
           sessionId
         ),
@@ -553,7 +553,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
             operation: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 2',
-            x_aglit_ai_tool_reason: 'Rapid test 2',
+            reason: 'Rapid test 2',
           },
           sessionId
         ),
@@ -563,7 +563,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
             operation: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 3',
-            x_aglit_ai_tool_reason: 'Rapid test 3',
+            reason: 'Rapid test 3',
           },
           sessionId
         ),

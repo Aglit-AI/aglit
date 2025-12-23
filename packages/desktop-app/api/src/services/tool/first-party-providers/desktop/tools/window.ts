@@ -135,6 +135,10 @@ type DesktopWindowAction =
   | 'start_live_stream'
   | 'stop_live_stream';
 
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
+
 const normalizeAppId = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
     return undefined;
@@ -201,15 +205,15 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return 'p1_desktop_window';
+    return 'p1_desktop';
   }
 
   get name(): string {
-    return 'p1_desktop_window';
+    return 'p1_desktop';
   }
 
   get displayName(): string {
-    return 'Desktop Window';
+    return 'Desktop';
   }
 
   get description(): string {
@@ -508,7 +512,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
       }
 
       default:
-        return this.createErrorResult(`Invalid action: ${action}`);
+        return assertNever(action);
     }
   }
 }

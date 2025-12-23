@@ -4,26 +4,26 @@ import { executeTool } from '../hooks/useToolsAPI';
 
 interface AgentStatus {
   isOnline: boolean;
-  lastHeartbeat: string | null;
+  lastHeartbeat?: string;
   remoteMcpEnabled: boolean;
   remotePublicChatEnabled: boolean;
-  remotePublicChatDomain: string | null;
-  remotePublicChatUrl: string | null;
-  tunnelUrl: string | null;
+  remotePublicChatDomain?: string;
+  remotePublicChatUrl?: string;
+  tunnelUrl?: string;
   isActive: boolean;
-  tunnelStatus: string | null;
+  tunnelStatus?: string;
 }
 
 const normalizeAgentStatus = (status?: Partial<AgentStatus> | null): AgentStatus => ({
   isOnline: status?.isOnline ?? false,
-  lastHeartbeat: status?.lastHeartbeat ?? null,
+  lastHeartbeat: status?.lastHeartbeat ?? undefined,
   remoteMcpEnabled: status?.remoteMcpEnabled ?? false,
   remotePublicChatEnabled: status?.remotePublicChatEnabled ?? false,
-  remotePublicChatDomain: status?.remotePublicChatDomain ?? null,
-  remotePublicChatUrl: status?.remotePublicChatUrl ?? null,
-  tunnelUrl: status?.tunnelUrl ?? null,
+  remotePublicChatDomain: status?.remotePublicChatDomain ?? undefined,
+  remotePublicChatUrl: status?.remotePublicChatUrl ?? undefined,
+  tunnelUrl: status?.tunnelUrl ?? undefined,
   isActive: status?.isActive ?? false,
-  tunnelStatus: status?.tunnelStatus ?? null,
+  tunnelStatus: status?.tunnelStatus ?? undefined,
 });
 
 interface AgentStatusState {
@@ -69,14 +69,14 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
         ? { ...current, ...updates }
         : {
             isOnline: false,
-            lastHeartbeat: null,
+            lastHeartbeat: undefined,
             remoteMcpEnabled: false,
             remotePublicChatEnabled: false,
-            remotePublicChatDomain: null,
-            remotePublicChatUrl: null,
-            tunnelUrl: null,
+            remotePublicChatDomain: undefined,
+            remotePublicChatUrl: undefined,
+            tunnelUrl: undefined,
             isActive: false,
-            tunnelStatus: null,
+            tunnelStatus: undefined,
             ...updates,
           };
 
@@ -94,18 +94,19 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
   refreshAgent: async (agentId: string) => {
     try {
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'status', agentId },
         reason: `UI: Get agent status ${agentId}`,
       });
-      if (!result.success || !result.data?.agentStatus) {
+      if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load agent status');
       }
 
+      const agentStatus = result.data.agentStatus;
       set(state => ({
         statuses: {
           ...state.statuses,
-          [agentId]: normalizeAgentStatus(result.data.agentStatus),
+          [agentId]: normalizeAgentStatus(agentStatus),
         },
         lastUpdate: Date.now(),
       }));
@@ -122,11 +123,11 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       // Use batch endpoint instead of N individual API calls for better performance
       // This reduces load time from ~2s to ~200ms for 15 agents
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'statuses' },
         reason: 'UI: Get agent statuses',
       });
-      if (!result.success || !result.data?.agentStatuses) {
+      if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load agent statuses');
       }
       const allStatuses = result.data.agentStatuses as Record<string, AgentStatus>;
@@ -156,11 +157,11 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       try {
         const statusPromises = agentIds.map(async agentId => {
           const result = await executeTool({
-            toolName: 'p1_system_agent',
+            toolName: 'p1_agent',
             args: { action: 'status', agentId },
             reason: `UI: Get agent status ${agentId}`,
           });
-          if (!result.success || !result.data?.agentStatus) {
+          if (!result.success || !result.data) {
             throw new Error(result.error || 'Failed to load agent status');
           }
           return { agentId, status: result.data.agentStatus };

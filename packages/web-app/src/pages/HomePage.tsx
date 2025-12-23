@@ -31,6 +31,7 @@ import {
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
 import { buildUserChatPath } from '../utils/chatPaths';
+import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../utils/rootAgentContext';
 import { AppPortalHomePage } from './AppPortalHomePage';
 
@@ -323,15 +324,8 @@ function MarketingHomePage() {
       }
 
       try {
-        const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          credentials: 'include',
-        });
-
-        setHasRemoteAccess(response.ok);
+        await fetchRemoteSessionJson('/users/me/agents', { method: 'GET' });
+        setHasRemoteAccess(true);
       } catch (err) {
         setHasRemoteAccess(false);
       }

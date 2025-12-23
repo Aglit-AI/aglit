@@ -54,16 +54,18 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     try {
       setLoading(true);
       console.log('🔍 [ToolProvidersModal] Loading MCP providers...');
+      // MCP actions are consolidated into p1_tool but types aren't updated yet
       const response = await executeTool({
-        toolName: 'p1_system_mcp',
-        args: { action: 'list' },
+        toolName: 'p1_tool',
+        args: { action: 'mcp_list' as const } as any,
         reason: 'UI: Load MCP providers',
       });
 
+      const data = response.data as { providers?: ApiToolProvider[] } | undefined;
       console.log('📋 [ToolProvidersModal] Provider response:', {
         success: response.success,
-        providerCount: response.data?.providers?.length || 0,
-        providers: response.data?.providers?.map(p => ({
+        providerCount: data?.providers?.length || 0,
+        providers: data?.providers?.map(p => ({
           id: p.id,
           name: p.name,
           status: p.status,
@@ -72,7 +74,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       });
 
       if (response.success) {
-        setProviders(response.data?.providers ?? []);
+        setProviders((data?.providers ?? []) as ApiToolProvider[]);
       } else {
         console.error('❌ [ToolProvidersModal] Failed to load providers:', response.error);
       }
@@ -85,19 +87,21 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
   const loadStatus = async () => {
     try {
+      // MCP actions are consolidated into p1_tool but types aren't updated yet
       const response = await executeTool({
-        toolName: 'p1_system_mcp',
-        args: { action: 'status_summary' },
+        toolName: 'p1_tool',
+        args: { action: 'mcp_status_summary' as const } as any,
         reason: 'UI: Load MCP provider status summary',
       });
 
+      const data = response.data as { summary?: ApiToolProviderStatusSummary } | undefined;
       console.log('📊 [ToolProvidersModal] Status response:', {
         success: response.success,
-        summary: response.data?.summary,
+        summary: data?.summary,
       });
 
       if (response.success) {
-        setStatus((response.data?.summary as ApiToolProviderStatusSummary) ?? null);
+        setStatus(data?.summary ?? null);
       } else {
         console.error('❌ [ToolProvidersModal] Failed to load status:', response.error);
       }
@@ -206,9 +210,10 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
         payload.url = trimmedUrl;
       }
 
+      // MCP actions are consolidated into p1_tool but types aren't updated yet
       const response = await executeTool({
-        toolName: 'p1_system_mcp',
-        args: { action: 'create', ...payload },
+        toolName: 'p1_tool',
+        args: { action: 'mcp_create' as const, ...payload } as any,
         reason: 'UI: Add MCP provider',
       });
 
@@ -247,9 +252,10 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
     try {
       setLoading(true);
+      // MCP actions are consolidated into p1_tool but types aren't updated yet
       await executeTool({
-        toolName: 'p1_system_mcp',
-        args: { action: 'delete', providerId },
+        toolName: 'p1_tool',
+        args: { action: 'mcp_delete' as const, providerId } as any,
         reason: 'UI: Remove MCP provider',
       });
 
@@ -264,15 +270,17 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
   const handleInitiateOAuth = async (providerId: string) => {
     try {
+      // MCP actions are consolidated into p1_tool but types aren't updated yet
       const response = await executeTool({
-        toolName: 'p1_system_mcp',
-        args: { action: 'oauth', providerId },
+        toolName: 'p1_tool',
+        args: { action: 'mcp_oauth' as const, providerId } as any,
         reason: 'UI: Start MCP provider OAuth',
       });
 
-      if (response.success && response.data?.authUrl) {
+      const data = response.data as { authUrl?: string } | undefined;
+      if (response.success && data?.authUrl) {
         // Open OAuth URL in browser
-        window.open(response.data.authUrl, '_blank');
+        window.open(data.authUrl, '_blank');
       }
     } catch (error) {
       console.error('Failed to initiate OAuth:', error);
@@ -282,9 +290,10 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
   const handleTestConnection = async (providerId: string) => {
     try {
       setLoading(true);
+      // MCP actions are consolidated into p1_tool but types aren't updated yet
       await executeTool({
-        toolName: 'p1_system_mcp',
-        args: { action: 'status', providerId },
+        toolName: 'p1_tool',
+        args: { action: 'mcp_status' as const, providerId } as any,
         reason: 'UI: Test MCP provider status',
       });
 
@@ -300,9 +309,10 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
   const handleReconnect = async (providerId: string) => {
     try {
       setLoading(true);
+      // MCP actions are consolidated into p1_tool but types aren't updated yet
       await executeTool({
-        toolName: 'p1_system_mcp',
-        args: { action: 'reconnect', providerId },
+        toolName: 'p1_tool',
+        args: { action: 'mcp_reconnect' as const, providerId } as any,
         reason: 'UI: Reconnect MCP provider',
       });
 

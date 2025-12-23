@@ -1,6 +1,6 @@
 import type {
-  ToolExecutionRequest,
-  ToolExecutionResponse,
+    ToolExecutionRequest,
+    ToolExecutionResponse,
 } from '@aglit-ai/types/generated/tool-builder-input';
 
 import { buildUrl, HttpError, parseResponseBody, type FetchLike } from './http';
@@ -8,7 +8,7 @@ import { buildUrl, HttpError, parseResponseBody, type FetchLike } from './http';
 export type ToolExecutionRequestInput = Omit<ToolExecutionRequest, 'params'> & {
   params: {
     name: string;
-    arguments: { x_aglit_ai_tool_reason: string } & Record<string, unknown>;
+    arguments: { reason: string } & Record<string, unknown>;
   };
 };
 
@@ -26,9 +26,9 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
   response: Response;
 }> {
   const fetchImpl: FetchLike = params.fetch ?? fetch;
-  const reason = params.request.params.arguments?.x_aglit_ai_tool_reason;
+  const reason = params.request.params.arguments?.reason
   if (typeof reason !== 'string' || reason.trim().length === 0) {
-    throw new Error('x_aglit_ai_tool_reason is required to execute tools');
+    throw new Error('reasonexecute tools');
   }
 
   const url = buildUrl({

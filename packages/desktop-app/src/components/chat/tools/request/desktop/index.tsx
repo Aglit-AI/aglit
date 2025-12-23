@@ -29,7 +29,7 @@ import { KeyValueGrid } from '../../browserPreviewUtils';
 // p1_desktop_view
 export const DesktopViewRequest = memo(({ args }: ToolRequestProps) => {
   const appId = args.appId as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -48,7 +48,7 @@ export const DesktopClickRequest = memo(({ args }: ToolRequestProps) => {
   const x = args.x as number | undefined;
   const y = args.y as number | undefined;
   const clickType = (args.clickType || args.click_type) as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
@@ -77,7 +77,7 @@ DesktopClickRequest.displayName = 'DesktopClickRequest';
 export const DesktopTypeRequest = memo(({ args }: ToolRequestProps) => {
   const appId = args.appId as string | undefined;
   const text = args.text as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-amber-300">
@@ -100,7 +100,7 @@ export const DesktopScrollRequest = memo(({ args }: ToolRequestProps) => {
   const appId = args.appId as string | undefined;
   const direction = args.direction as string | undefined;
   const amount = args.amount as number | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -119,7 +119,7 @@ DesktopScrollRequest.displayName = 'DesktopScrollRequest';
 // p1_desktop_open
 export const DesktopOpenRequest = memo(({ args }: ToolRequestProps) => {
   const appId = args.appId as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-emerald-300">
@@ -135,7 +135,7 @@ DesktopOpenRequest.displayName = 'DesktopOpenRequest';
 // p1_desktop_close
 export const DesktopCloseRequest = memo(({ args }: ToolRequestProps) => {
   const appId = args.appId as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-rose-300">
@@ -151,7 +151,7 @@ DesktopCloseRequest.displayName = 'DesktopCloseRequest';
 // p1_desktop_screenshot
 export const DesktopScreenshotRequest = memo(({ args }: ToolRequestProps) => {
   const appId = args.appId as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
@@ -170,7 +170,7 @@ export const DesktopDragRequest = memo(({ args }: ToolRequestProps) => {
   const startY = (args.startY || args.start_y) as number | undefined;
   const endX = (args.endX || args.end_x) as number | undefined;
   const endY = (args.endY || args.end_y) as number | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
@@ -192,7 +192,7 @@ DesktopDragRequest.displayName = 'DesktopDragRequest';
 export const DesktopFocusWindowRequest = memo(({ args }: ToolRequestProps) => {
   const appId = args.appId as string | undefined;
   const windowTitle = args.windowTitle as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
@@ -207,7 +207,7 @@ DesktopFocusWindowRequest.displayName = 'DesktopFocusWindowRequest';
 
 // p1_desktop_get_cursor_position
 export const DesktopGetCursorPositionRequest = memo(({ args }: ToolRequestProps) => {
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -224,7 +224,7 @@ DesktopGetCursorPositionRequest.displayName = 'DesktopGetCursorPositionRequest';
 export const DesktopMoveCursorRequest = memo(({ args }: ToolRequestProps) => {
   const x = args.x as number | undefined;
   const y = args.y as number | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
@@ -244,7 +244,7 @@ DesktopMoveCursorRequest.displayName = 'DesktopMoveCursorRequest';
 
 // p1_desktop_get_displays
 export const DesktopGetDisplaysRequest = memo(({ args }: ToolRequestProps) => {
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -259,7 +259,7 @@ DesktopGetDisplaysRequest.displayName = 'DesktopGetDisplaysRequest';
 
 // p1_desktop_list_open_applications
 export const DesktopListOpenApplicationsRequest = memo(({ args }: ToolRequestProps) => {
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -275,7 +275,7 @@ DesktopListOpenApplicationsRequest.displayName = 'DesktopListOpenApplicationsReq
 // p1_desktop_menu_structure
 export const DesktopMenuStructureRequest = memo(({ args }: ToolRequestProps) => {
   const appId = args.appId as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -294,7 +294,7 @@ DesktopMenuStructureRequest.displayName = 'DesktopMenuStructureRequest';
 export const DesktopSelectMenuRequest = memo(({ args }: ToolRequestProps) => {
   const appId = args.appId as string | undefined;
   const menuPath = args.menuPath as string[] | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
@@ -316,7 +316,7 @@ export const DesktopSetBoundsRequest = memo(({ args }: ToolRequestProps) => {
   const appId = args.appId as string | undefined;
   const width = args.width as number | undefined;
   const height = args.height as number | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
@@ -337,7 +337,7 @@ DesktopSetBoundsRequest.displayName = 'DesktopSetBoundsRequest';
 // p1_desktop_start_recording
 export const DesktopStartRecordingRequest = memo(({ args }: ToolRequestProps) => {
   const display = args.display as number | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-rose-300">
@@ -353,7 +353,7 @@ DesktopStartRecordingRequest.displayName = 'DesktopStartRecordingRequest';
 
 // p1_desktop_stop_recording
 export const DesktopStopRecordingRequest = memo(({ args }: ToolRequestProps) => {
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -366,7 +366,7 @@ export const DesktopStopRecordingRequest = memo(({ args }: ToolRequestProps) => 
 });
 DesktopStopRecordingRequest.displayName = 'DesktopStopRecordingRequest';
 
-// p1_desktop_app
+// p1_desktop (action=open/close/focus/list) - legacy app actions
 export const DesktopAppRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string | undefined;
   if (action === 'open') {
@@ -409,7 +409,7 @@ export const DesktopAppRequest = memo(({ args }: ToolRequestProps) => {
 });
 DesktopAppRequest.displayName = 'DesktopAppRequest';
 
-// p1_desktop_window
+// p1_desktop (action=view/screenshot/update_bounds/close/get_menu/select_menu/etc) - window actions
 export const DesktopWindowRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string | undefined;
   if (action === 'view') {
@@ -493,7 +493,7 @@ export const DesktopWindowRequest = memo(({ args }: ToolRequestProps) => {
 });
 DesktopWindowRequest.displayName = 'DesktopWindowRequest';
 
-// p1_desktop_input
+// p1_desktop (action=click/type/scroll/drag/move_cursor/etc) - input actions
 export const DesktopInputRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string | undefined;
   if (action === 'click') {

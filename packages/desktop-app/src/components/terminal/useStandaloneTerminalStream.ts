@@ -299,11 +299,7 @@ export function useStandaloneTerminalStream({
       }
 
       void typedApi
-        .call({
-          method: 'POST',
-          path: `/system/setup/terminal/${windowId}/input`,
-          body: { data },
-        })
+        .post('/system/setup/terminal/{windowId}/input', { data }, { params: { windowId } })
         .catch((error: unknown) => {
           console.error('[useStandaloneTerminalStream] Failed to send input:', error);
         });
@@ -318,10 +314,8 @@ export function useStandaloneTerminalStream({
       }
 
       void typedApi
-        .call({
-          method: 'POST',
-          path: `/system/setup/terminal/${windowId}/resize`,
-          body: dimensions,
+        .post('/system/setup/terminal/{windowId}/resize', dimensions, {
+          params: { windowId },
         })
         .catch((error: unknown) => {
           console.error('[useStandaloneTerminalStream] Failed to resize:', error);

@@ -12,6 +12,16 @@ import type {
   ApiUpdateAgentRequest,
 } from '../types/api';
 
+const stripNulls = <T extends Record<string, unknown>>(value: T): T => {
+  const cleaned: Record<string, unknown> = {};
+  Object.entries(value).forEach(([key, entry]) => {
+    if (entry !== null) {
+      cleaned[key] = entry;
+    }
+  });
+  return cleaned as T;
+};
+
 // Query keys for caching
 export const agentKeys = {
   all: ['agents'] as const,
@@ -25,7 +35,7 @@ export type AgentMemoriesResponse = ApiAgentMemoriesResponse;
 
 export async function fetchAgentMemories(agentId: string): Promise<ApiAgentMemoriesResponse> {
   const result = await executeTool({
-    toolName: 'p1_system_agent',
+    toolName: 'p1_agent',
     args: { action: 'get_memories', agentId },
     reason: `UI: Get agent memories for ${agentId}`,
   });
@@ -40,7 +50,7 @@ export async function updateAgentMemories(
   text: string
 ): Promise<ApiAgentMemoriesResponse> {
   const result = await executeTool({
-    toolName: 'p1_system_agent',
+    toolName: 'p1_agent',
     args: { action: 'update_memories', agentId, memoryText: text },
     reason: `UI: Update agent memories for ${agentId}`,
   });
@@ -52,7 +62,7 @@ export async function updateAgentMemories(
 
 export async function deleteAgentMemories(agentId: string): Promise<ApiAgentMemoriesResponse> {
   const result = await executeTool({
-    toolName: 'p1_system_agent',
+    toolName: 'p1_agent',
     args: { action: 'clear_memories', agentId },
     reason: `UI: Clear agent memories for ${agentId}`,
   });
@@ -68,7 +78,7 @@ export function useAgents() {
     queryKey: agentKeys.lists(),
     queryFn: async (): Promise<ApiAgent[]> => {
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'list' },
         reason: 'UI: List agents',
       });
@@ -96,13 +106,23 @@ export function useCreateAgent() {
 
   return useMutation<ApiAgent, Error, ApiCreateAgentRequest>({
     mutationFn: async (agentData): Promise<ApiAgent> => {
-      const payload: ApiCreateAgentRequest = {
+      const payload: ApiCreateAgentRequest = stripNulls({
         ...agentData,
         name: ensureAgentName(agentData.name),
-      };
+      });
       const result = await executeTool({
-        toolName: 'p1_system_agent',
-        args: { action: 'create', ...payload },
+        toolName: 'p1_agent',
+        args: {
+          action: 'create' as const,
+          name: payload.name,
+          systemPrompt: payload.systemPrompt ?? '',
+          description: payload.description,
+          shortDescription: payload.shortDescription,
+          toolIds: payload.toolIds,
+          categories: payload.categories,
+          examplePhrases: payload.examplePhrases,
+          toolTimeoutSeconds: payload.toolTimeoutSeconds ?? undefined,
+        },
         reason: 'UI: Create agent',
       });
       if (result.isError || !result.data?.config) {
@@ -135,9 +155,16 @@ export function useUpdateAgent() {
 
   return useMutation<ApiAgent, Error, { agentId: string; updates: ApiUpdateAgentRequest }>({
     mutationFn: async ({ agentId, updates }): Promise<ApiAgent> => {
+      const cleanedUpdates = stripNulls({ ...updates });
       const result = await executeTool({
-        toolName: 'p1_system_agent',
-        args: { action: 'update', agentId, ...updates },
+        toolName: 'p1_agent',
+        args: {
+          action: 'update',
+          agentId,
+          ...cleanedUpdates,
+          // Convert null to undefined for tool input compatibility
+          toolTimeoutSeconds: cleanedUpdates.toolTimeoutSeconds ?? undefined,
+        },
         reason: 'UI: Update agent',
       });
       if (result.isError || !result.data?.config) {
@@ -162,7 +189,7 @@ export function useDeleteAgent() {
   return useMutation<void, Error, string>({
     mutationFn: async (agentId: string): Promise<void> => {
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'delete', agentId },
         agentId,
         reason: 'UI: Delete agent',
@@ -188,7 +215,7 @@ export function useGetAgent(agentId: string) {
     queryKey: agentKeys.detail(agentId),
     queryFn: async (): Promise<ApiAgent> => {
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'get', agentId },
         reason: `UI: Get agent ${agentId}`,
       });
@@ -238,8 +265,14 @@ export function useUpdateAgentTools() {
         };
 
         const result = await executeTool({
-          toolName: 'p1_system_agent',
-          args: { action: 'update', agentId, ...payload },
+          toolName: 'p1_agent',
+          args: {
+            action: 'update',
+            agentId,
+            ...payload,
+            // Convert null to undefined for tool input compatibility
+            toolTimeoutSeconds: payload.toolTimeoutSeconds ?? undefined,
+          },
           reason: 'UI: Update agent tools',
         });
         if (result.isError || !result.data?.config) {

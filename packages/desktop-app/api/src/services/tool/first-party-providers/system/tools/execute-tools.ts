@@ -6,7 +6,7 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 interface ToolCall {
   toolName: string;
   parameters: Record<string, any>;
-  x_aglit_ai_tool_reason?: string;
+  reason?: string;
 }
 
 /**
@@ -66,7 +66,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           name: toolName,
           arguments: {
             ...toolArgs,
-            ...(toolReason ? { x_aglit_ai_tool_reason: toolReason } : {}),
+            ...(toolReason ? { reason: toolReason } : {}),
           },
         },
         context: {
@@ -143,7 +143,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
 
       // Execute all tools in parallel
       const promises = tools.map(async (toolCall: ToolCall) => {
-        const { parameters = {}, x_aglit_ai_tool_reason } = toolCall;
+        const { parameters = {}, reason } = toolCall;
 
         // Support toolName at top level OR inside parameters
         // Some models incorrectly nest all args inside parameters
@@ -158,14 +158,14 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           };
         }
 
-        // Support x_aglit_ai_tool_reason at top level OR inside parameters
+        // Support reason at top level OR inside parameters
         // Some models incorrectly put the reason inside parameters
         const effectiveReason =
-          x_aglit_ai_tool_reason || parameters.x_aglit_ai_tool_reason || parameters.reason;
+          reason || parameters.reason || parameters.reason;
 
         // Clean up meta fields from parameters before passing to the inner tool
         const cleanedParameters = { ...parameters };
-        delete cleanedParameters.x_aglit_ai_tool_reason;
+        delete cleanedParameters.reason;
         delete cleanedParameters.reason;
         delete cleanedParameters.toolName;
 

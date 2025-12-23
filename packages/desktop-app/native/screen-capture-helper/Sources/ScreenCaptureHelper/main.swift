@@ -28,6 +28,12 @@ struct ReleaseCommand: Decodable {
     let sessionKey: String?
 }
 
+struct ListWindowsCommand: Decodable {
+    let type: String
+    let requestId: String
+    let includeOffScreen: Bool?
+}
+
 struct RawCommand: Decodable {
     let type: String
     let requestId: String?
@@ -56,6 +62,30 @@ struct ErrorResponse: Encodable {
     struct ErrorPayload: Encodable {
         let message: String
     }
+}
+
+struct WindowInfoPayload: Encodable {
+    let windowNumber: UInt32
+    let title: String?
+    let appName: String?
+    let appBundleId: String?
+    let appPid: Int32?
+    let isOnScreen: Bool
+    let bounds: WindowBounds?
+
+    struct WindowBounds: Encodable {
+        let x: Int
+        let y: Int
+        let width: Int
+        let height: Int
+    }
+}
+
+struct ListWindowsResult: Encodable {
+    let type: String = "windows"
+    let requestId: String
+    let windows: [WindowInfoPayload]
+    let appIcons: [String: String] // bundleId -> base64 PNG icon
 }
 
 enum HelperError: Error {
@@ -418,6 +448,7 @@ final class ScreenCaptureHelper {
     private let contentCacheTTL: TimeInterval = 120.0 // Cache valid for 2 minutes
     private let backgroundRefreshInterval: TimeInterval = 30.0 // Refresh every 30 seconds
     private var backgroundRefreshTask: Task<Void, Never>?
+    private var appIconCache: [String: String] = [:] // bundleId -> base64 PNG icon
 
     /// Get shareable content with caching to avoid repeated slow enumeration
     private func getShareableContent() async throws -> SCShareableContent {
@@ -437,6 +468,44 @@ final class ScreenCaptureHelper {
     private func invalidateContentCache() {
         cachedContent = nil
         contentCacheTime = nil
+    }
+
+    /// Get app icon as base64 PNG for a bundle ID, using cache
+    private func getAppIcon(bundleId: String) -> String? {
+        // Check cache first
+        if let cached = appIconCache[bundleId] {
+            return cached.isEmpty ? nil : cached
+        }
+
+        // Find the app and get its icon
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else {
+            appIconCache[bundleId] = "" // Cache negative result
+            return nil
+        }
+
+        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+
+        // Resize to 64x64 for reasonable size
+        let targetSize = NSSize(width: 64, height: 64)
+        let resizedImage = NSImage(size: targetSize)
+        resizedImage.lockFocus()
+        icon.draw(in: NSRect(origin: .zero, size: targetSize),
+                  from: NSRect(origin: .zero, size: icon.size),
+                  operation: .copy,
+                  fraction: 1.0)
+        resizedImage.unlockFocus()
+
+        // Convert to PNG
+        guard let tiffData = resizedImage.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiffData),
+              let pngData = bitmap.representation(using: .png, properties: [:]) else {
+            appIconCache[bundleId] = "" // Cache negative result
+            return nil
+        }
+
+        let base64 = "data:image/png;base64," + pngData.base64EncodedString()
+        appIconCache[bundleId] = base64
+        return base64
     }
 
     /// Pre-warm the content cache at startup and start background refresh
@@ -525,6 +594,11 @@ final class ScreenCaptureHelper {
                 let releaseCommand = try decoder.decode(ReleaseCommand.self, from: data)
                 try await releaseStream(command: releaseCommand)
                 try writeAck(requestId: requestId)
+            case "list_windows":
+                let listCommand = try decoder.decode(ListWindowsCommand.self, from: data)
+                let result = try await listWindows(command: listCommand)
+                let response = ListWindowsResult(requestId: requestId, windows: result.windows, appIcons: result.appIcons)
+                try write(response)
             default:
                 throw HelperError.invalidCommand("Unsupported command type: \(raw.type)")
             }
@@ -744,6 +818,59 @@ final class ScreenCaptureHelper {
             return
         }
         await session.stop()
+    }
+
+    private func listWindows(command: ListWindowsCommand) async throws -> (windows: [WindowInfoPayload], appIcons: [String: String]) {
+        let content = try await getShareableContent()
+        let includeOffScreen = command.includeOffScreen ?? false
+
+        var uniqueBundleIds = Set<String>()
+        let windows = content.windows.compactMap { window -> WindowInfoPayload? in
+            // Filter off-screen windows unless requested
+            if !includeOffScreen && !window.isOnScreen {
+                return nil
+            }
+
+            // Skip windows with no title and no owning application (system windows)
+            let hasTitle = window.title != nil && !window.title!.isEmpty
+            let hasApp = window.owningApplication != nil
+            if !hasTitle && !hasApp {
+                return nil
+            }
+
+            // Collect unique bundle IDs for icon fetching
+            if let bundleId = window.owningApplication?.bundleIdentifier {
+                uniqueBundleIds.insert(bundleId)
+            }
+
+            let frame = window.frame
+            let bounds = WindowInfoPayload.WindowBounds(
+                x: Int(frame.origin.x),
+                y: Int(frame.origin.y),
+                width: Int(frame.size.width),
+                height: Int(frame.size.height)
+            )
+
+            return WindowInfoPayload(
+                windowNumber: window.windowID,
+                title: window.title,
+                appName: window.owningApplication?.applicationName,
+                appBundleId: window.owningApplication?.bundleIdentifier,
+                appPid: window.owningApplication?.processID,
+                isOnScreen: window.isOnScreen,
+                bounds: bounds
+            )
+        }
+
+        // Fetch icons for all unique bundle IDs
+        var appIcons: [String: String] = [:]
+        for bundleId in uniqueBundleIds {
+            if let icon = getAppIcon(bundleId: bundleId) {
+                appIcons[bundleId] = icon
+            }
+        }
+
+        return (windows, appIcons)
     }
 
     private func write<T: Encodable>(_ value: T) throws {

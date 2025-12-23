@@ -22,7 +22,6 @@ import {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
-import { typedApi } from '../api/typed-api';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
@@ -451,36 +450,10 @@ export function RemoteChatPage() {
       // server only exposes /chats/* endpoints and proxies them to the main server.
       buildInitSessionPath: (targetAgentId: string | null | undefined, _provider: Provider) =>
         targetAgentId ? `/chats/init?agentId=${encodeURIComponent(targetAgentId)}` : null,
-      buildGetSessionPath: (
-        sessionIdParam: string | null | undefined,
-        targetAgentId: string | null
-      ) => {
-        const normalizedSessionId =
-          typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
-            ? sessionIdParam.trim()
-            : null;
-        if (!normalizedSessionId) {
-          return null;
-        }
-
-        const resolvedAgentId = targetAgentId ?? agentId ?? null;
-
-        // Build the path for all remote modes (public and user)
-        // The api.call() method will handle URL prefixing via getApiUrl()
-        const basePath = `/chats/${encodeURIComponent(normalizedSessionId)}`;
-        if (resolvedAgentId) {
-          return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
-        }
-        return basePath;
-      },
-      buildApproveToolPath: (toolExecutionId: string) =>
-        `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
-      buildRejectToolPath: (toolExecutionId: string) =>
-        `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
       buildCancelSessionPath: (sessionIdParam: string) =>
         `/chats/${encodeURIComponent(sessionIdParam)}/stop`,
     };
-  }, [agentId, forkSessionId]);
+  }, [agentId]);
 
   const handleMobileBack = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -1402,8 +1375,8 @@ export function RemoteChatPage() {
     const fetchChatConfig = async () => {
       try {
         const result = await executeTool({
-          toolName: 'p1_system_get_chat_config',
-          args: { agentId },
+          toolName: 'p1_chat',
+          args: { action: 'get_config', agentId },
           reason: `UI: Get chat config for ${agentId}`,
         });
 
@@ -1617,7 +1590,7 @@ export function RemoteChatPage() {
         setAgentId(effectiveId);
 
         const response = await executeTool({
-          toolName: 'p1_system_agent',
+          toolName: 'p1_agent',
           args: { action: 'get', agentId: effectiveId },
           reason: `UI: Get agent ${effectiveId}`,
         });

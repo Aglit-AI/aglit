@@ -1,19 +1,19 @@
 /**
- * E2E tests for system todo tool (p1_system_todo)
+ * E2E tests for system todo tool (p1_todo)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-todo.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-todo.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-system-todo';
 
-describe('System todo tool (p1_system_todo) E2E', () => {
+describe('System todo tool (p1_todo) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -33,7 +33,7 @@ describe('System todo tool (p1_system_todo) E2E', () => {
         name: 'System Todo Test Agent',
         shortDescription: 'Test agent for system todo tool',
         provider: 'claude',
-        toolIds: ['p1_system_todo'],
+        toolIds: ['p1_todo'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -54,7 +54,7 @@ describe('System todo tool (p1_system_todo) E2E', () => {
     const sessionId = `system-todo-${Date.now().toString(36)}`;
 
     const addResult = await harness.executeTool(
-      'p1_system_todo',
+      'p1_todo',
       { action: 'add', items: ['Review todo flow'] },
       agentId,
       { sessionId }
@@ -67,7 +67,7 @@ describe('System todo tool (p1_system_todo) E2E', () => {
     expect(typeof todoId).toBe('string');
 
     const viewResult = await harness.executeTool(
-      'p1_system_todo',
+      'p1_todo',
       { action: 'view' },
       agentId,
       { sessionId }
@@ -76,7 +76,7 @@ describe('System todo tool (p1_system_todo) E2E', () => {
     expect(viewResult.response).toContain('Review todo flow');
 
     const cancelResult = await harness.executeTool(
-      'p1_system_todo',
+      'p1_todo',
       {
         action: 'mark_done',
         todoId,

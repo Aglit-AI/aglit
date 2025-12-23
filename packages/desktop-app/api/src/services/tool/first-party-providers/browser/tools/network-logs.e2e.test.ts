@@ -1,19 +1,19 @@
 /**
- * E2E tests for Browser navigate_with_network_logs (p1_browser_session)
+ * E2E tests for Browser navigate_with_network_logs (p1_browser)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/network-logs.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/network-logs.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 90000;
 const TEST_AGENT_ID = 'test-browser-network-logs';
 
-describe('Browser Network Logs (p1_browser_session navigate_with_network_logs) E2E', () => {
+describe('Browser Network Logs (p1_browser navigate_with_network_logs) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -33,7 +33,7 @@ describe('Browser Network Logs (p1_browser_session navigate_with_network_logs) E
         name: 'Browser Network Logs Test Agent',
         shortDescription: 'Test agent for browser network log navigation',
         provider: 'claude',
-        toolIds: ['p1_browser_session', 'p1_browser_action'],
+        toolIds: ['p1_browser', 'p1_browser'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -54,8 +54,8 @@ describe('Browser Network Logs (p1_browser_session navigate_with_network_logs) E
     const sessionId = `browser-net-${Date.now().toString(36)}`;
 
     const navResult = await harness.executeTool(
-      'p1_browser_session',
-      { operation: 'navigate_with_network_logs', url: 'https://example.com' },
+      'p1_browser',
+      { action: 'navigate_with_network_logs', url: 'https://example.com' },
       agentId,
       { sessionId, timeout: TEST_TIMEOUT_MS }
     );
@@ -69,8 +69,8 @@ describe('Browser Network Logs (p1_browser_session navigate_with_network_logs) E
     expect(windowId).toBeTruthy();
 
     const listResult = await harness.executeTool(
-      'p1_browser_action',
-      { operation: 'list_tabs', windowId },
+      'p1_browser',
+      { action: 'list_tabs', windowId },
       agentId,
       { sessionId }
     );

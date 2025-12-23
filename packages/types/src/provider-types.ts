@@ -1,11 +1,8 @@
-export type Provider = 'claude' | 'codex' | 'gemini' | 'qwen' | 'mock';
+// Import from generated schemas (SSOT) - exported via tool-schemas in index.ts
+import type { Provider, ProviderModelSettings } from './generated/tool-schemas';
 
-export interface ProviderModelSettings {
-  chatProvider?: Provider;
-  chatModel?: string;
-  visionProvider?: Provider;
-  visionModel?: string;
-}
+// Re-export for backwards compatibility with direct imports from provider-types
+export type { Provider, ProviderModelSettings };
 
 export interface ProviderModelInfo {
   id: string;

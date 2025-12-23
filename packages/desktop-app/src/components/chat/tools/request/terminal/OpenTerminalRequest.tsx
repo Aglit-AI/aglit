@@ -5,9 +5,9 @@ import { Terminal } from 'lucide-react';
 import { ToolRequestProps } from '../../shared';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 
-/** Request preview for p1_terminal_session (open) */
+/** Request preview for p1_terminal (action=open) */
 export const OpenTerminalRequest = memo(({ args }: ToolRequestProps) => {
-  const reason = args.reason || args.x_aglit_ai_tool_reason;
+  const reason = args.reason;
   const workingDirectory = args.cwd || args.working_directory || args.workingDirectory;
   const shell = args.shell;
   const action = args.action as string | undefined;

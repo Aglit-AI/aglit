@@ -13,7 +13,7 @@
  *   - For Safari: Enable "Develop" menu in Preferences > Advanced
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js \
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js \
  *     packages/desktop-app/api/src/services/tool/first-party-providers/browser/__tests__/devtools-javascript-execution.test.ts \
  *     --runInBand
  *
@@ -135,10 +135,10 @@ async function ensureTestAgent(agentId: string): Promise<boolean> {
 
   const toolContext = BROWSER_TOOLS.reduce(
     (acc, toolId) => {
-      acc[toolId] = { x_aglit_ai_requires_approval: false };
+      acc[toolId] = { requires_approval: false };
       return acc;
     },
-    {} as Record<string, { x_aglit_ai_requires_approval: boolean }>
+    {} as Record<string, { requires_approval: boolean }>
   );
 
   const agentConfig = {
@@ -374,7 +374,7 @@ describe('DevTools JavaScript Execution', () => {
         operation: 'navigate',
         url: 'https://example.com',
         browserType: browser,
-        x_aglit_ai_tool_reason: `Test navigation for ${browser}`,
+        reason: `Test navigation for ${browser}`,
       });
 
       if (navResult.success) {
@@ -417,7 +417,7 @@ describe('DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId,
           code: 'return 1 + 1',
-          x_aglit_ai_tool_reason: `Test simple math in ${browser}`,
+          reason: `Test simple math in ${browser}`,
         },
         sessionId
       );
@@ -452,7 +452,7 @@ describe('DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId,
           code: 'return document.querySelector("h1")?.textContent',
-          x_aglit_ai_tool_reason: `Test DOM query in ${browser}`,
+          reason: `Test DOM query in ${browser}`,
         },
         sessionId
       );
@@ -487,7 +487,7 @@ describe('DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId,
           code: 'throw new Error("Test error from ' + browser + '")',
-          x_aglit_ai_tool_reason: `Test error handling in ${browser}`,
+          reason: `Test error handling in ${browser}`,
         },
         sessionId
       );
@@ -528,7 +528,7 @@ describe('DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId,
           code: 'return "first"',
-          x_aglit_ai_tool_reason: `First execution in ${browser}`,
+          reason: `First execution in ${browser}`,
         },
         sessionId
       );
@@ -543,7 +543,7 @@ describe('DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId,
           code: 'return "second"',
-          x_aglit_ai_tool_reason: `Second execution in ${browser}`,
+          reason: `Second execution in ${browser}`,
         },
         sessionId
       );
@@ -585,7 +585,7 @@ describe('DevTools JavaScript Execution', () => {
               hrefs: links.map(a => a.href).slice(0, 3)
             };
           `,
-          x_aglit_ai_tool_reason: `Test complex return in ${browser}`,
+          reason: `Test complex return in ${browser}`,
         },
         sessionId
       );
@@ -620,7 +620,7 @@ describe('DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId,
           code: 'return undefined',
-          x_aglit_ai_tool_reason: `Test undefined in ${browser}`,
+          reason: `Test undefined in ${browser}`,
         },
         sessionId
       );
@@ -635,7 +635,7 @@ describe('DevTools JavaScript Execution', () => {
           operation: 'execute_javascript',
           windowId,
           code: 'return null',
-          x_aglit_ai_tool_reason: `Test null in ${browser}`,
+          reason: `Test null in ${browser}`,
         },
         sessionId
       );

@@ -11,7 +11,13 @@ import {
   TaskRunResponse,
   TaskStatus,
   UpdateTaskRequest,
+  FirstPartyToolId,
 } from '@aglit-ai/types';
+
+// Type-safe tool IDs to catch renames at compile time
+const TOOL_IDS = {
+  chat: 'p1_chat' as const satisfies FirstPartyToolId,
+};
 
 import { FileStorageManager } from '../core/file-storage-manager';
 const TASK_DATABASE = 'tasks';
@@ -86,21 +92,20 @@ export class TaskService {
   private createDefaultSequence(): CreateTaskRequest['sequence'] {
     const nodeId = randomUUID();
     return {
-      nodes: [
-        {
-          id: nodeId,
-          type: 'ask-llm',
-          label: 'Ask AI',
-          description: 'Send a prompt to an agent',
-          config: {
-            agentId: '',
-            promptTemplate: 'Describe the task that should be performed.',
-            inputVariables: [],
-            handoffStrategy: 'append-to-chat',
+      tool: {
+        id: nodeId,
+        type: 'call-tool',
+        label: 'Create chat',
+        description: 'Send a message to an agent',
+        config: {
+          toolId: TOOL_IDS.chat,
+          arguments: {
+            action: 'send_message',
+            agent_id: 'root-agent',
+            message: 'Describe the task that should be performed.',
           },
         },
-      ],
-      edges: [],
+      },
     };
   }
 

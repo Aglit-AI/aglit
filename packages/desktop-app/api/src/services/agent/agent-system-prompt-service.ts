@@ -360,7 +360,7 @@ export function findAssetInAgent(agent: AgentConfig, assetIdentifier: string): A
       asset =>
         asset.label === assetIdentifier ||
         asset.uri === assetIdentifier ||
-        asset.uri.endsWith(assetIdentifier)
+        (asset.uri && asset.uri.endsWith(assetIdentifier))
     ) || null
   );
 }

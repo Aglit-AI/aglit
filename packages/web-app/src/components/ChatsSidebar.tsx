@@ -4,10 +4,10 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { API_BASE_URL } from '../config';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
+import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
 import {
   AlertCircle,
   AlertTriangle,
@@ -130,39 +130,11 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
       }
 
       try {
-        const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`, {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          credentials: 'include',
-        });
-
-        if (!response.ok) {
-          await response.json().catch(() => ({}));
-          if (response.status === 401) {
-            if (!incremental) {
-              setConversations([]);
-              setError('You need to sign in to view conversations.');
-            }
-            return;
-          }
-          if (response.status === 404) {
-            if (!incremental) {
-              setConversations([]);
-              setError(null);
-              setTotalCount(0);
-            }
-            return;
-          }
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-
-        const data: {
+        const data = await fetchRemoteSessionJson<{
           success?: boolean;
           conversations?: ConversationSummary[];
           totalCount?: number;
-        } = await response.json();
+        }>(`/users/me/chats?limit=${effectiveLimit}`, { method: 'GET' });
 
         if (data.success === false) {
           if (!incremental) {
@@ -178,13 +150,20 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         setTotalCount(typeof data.totalCount === 'number' ? data.totalCount : list.length);
       } catch (error) {
         console.error('Failed to load conversations:', error);
+        const status = (error as any)?.status;
         const message = error instanceof Error ? error.message : 'Failed to load conversations';
+        const resolvedMessage =
+          status === 401
+            ? 'Verify this device in Root Agent to continue.'
+            : status === 404
+              ? ''
+              : message;
         if (!incremental) {
-          setError(message);
+          setError(resolvedMessage || null);
           setConversations([]);
           setTotalCount(0);
         } else {
-          setError(prev => prev ?? message);
+          setError(prev => prev ?? resolvedMessage);
         }
       } finally {
         if (incremental) {
@@ -217,20 +196,10 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
 
     setIsSearching(true);
     try {
-      const response = await fetch(
-        `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
-        {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-        }
+      const data = await fetchRemoteSessionJson<{ success?: boolean; results?: SearchResult[] }>(
+        `/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
+        { method: 'GET' }
       );
-
-      if (!response.ok) {
-        throw new Error(`Search failed: ${response.status}`);
-      }
-
-      const data: { success?: boolean; results?: SearchResult[] } = await response.json();
       if (data.success && Array.isArray(data.results)) {
         setSearchResults(data.results);
         setShowSearchResults(true);

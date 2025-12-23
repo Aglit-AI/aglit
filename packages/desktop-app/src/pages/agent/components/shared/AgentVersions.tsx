@@ -40,7 +40,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
       try {
         setVersionsLoading(true);
         const result = await executeTool({
-          toolName: 'p1_system_agent',
+          toolName: 'p1_agent',
           args: { action: 'list_versions', agentId: agent.id },
           agentId: ROOT_AGENT_ID, // System tools must use root-agent
           reason: 'UI: Fetch agent version history',
@@ -97,7 +97,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
       try {
         setDeltaLoading(true);
         const result = await executeTool({
-          toolName: 'p1_system_agent',
+          toolName: 'p1_agent',
           args: { action: 'compare_versions', agentId: agent.id, fromVersion, toVersion },
           agentId: ROOT_AGENT_ID, // System tools must use root-agent
           reason: 'UI: Compare agent versions',

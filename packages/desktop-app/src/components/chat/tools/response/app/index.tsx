@@ -490,7 +490,7 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
 });
 PhotosResponse.displayName = 'PhotosResponse';
 
-// p1_app_maps
+// p1_app_maps (LEGACY - no schema exists, kept for reference)
 export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const action = args.action as string;
   const result = extractTypedOutput<{

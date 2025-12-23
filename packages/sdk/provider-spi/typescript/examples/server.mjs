@@ -1,9 +1,9 @@
-import http from 'node:http';
-import OpenAI from 'openai';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import http from 'node:http';
+import OpenAI from 'openai';
 
 const PORT = Number(process.env.PROVIDER_SPI_PORT ?? 8080);
 const openai = process.env.OPENAI_API_KEY ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
@@ -44,7 +44,7 @@ async function callMcp(request) {
   try {
     return await client.callTool({
       name: 'p1_system_todo',
-      arguments: { action: 'view', x_aglit_ai_tool_reason: 'SPI example: MCP call' },
+      arguments: { action: 'view', reason: 'SPI example: MCP call' },
     });
   } finally {
     await client.close().catch(() => {});

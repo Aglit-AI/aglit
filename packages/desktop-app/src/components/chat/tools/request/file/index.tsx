@@ -25,7 +25,7 @@ export const FileViewRequest = memo(({ args }: ToolRequestProps) => {
     typeof args.line_range_start === 'number' ? args.line_range_start : undefined;
   const lineRangeEnd = typeof args.line_range_end === 'number' ? args.line_range_end : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex flex-wrap items-center gap-2 text-slate-200">
@@ -59,7 +59,7 @@ export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
   const content = typeof args.content === 'string' ? args.content : undefined;
   const overwrite = typeof args.overwrite === 'boolean' ? args.overwrite : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
       <div className="flex flex-wrap items-center gap-2 text-emerald-200">
@@ -103,7 +103,7 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
   const endLine = typeof args.end_line === 'number' ? args.end_line : undefined;
   const lineNumbers = Array.isArray(args.line_numbers) ? args.line_numbers : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const lineNumbersDisplay =
     lineNumbers && lineNumbers.length > 0
       ? lineNumbers.slice(0, 8).map(item => String(item)).join(', ')
@@ -149,7 +149,7 @@ FileUpdateRequest.displayName = 'FileUpdateRequest';
 export const FileDeleteRequest = memo(({ args }: ToolRequestProps) => {
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
       <div className="flex flex-wrap items-center gap-2 text-rose-200">
@@ -180,7 +180,7 @@ export const FileImageAnalyzeRequest = memo(({ args }: ToolRequestProps) => {
   const provider = typeof args.provider === 'string' ? args.provider : undefined;
   const model = typeof args.model === 'string' ? args.model : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-purple-900/60 bg-purple-950/20 p-3">
       <div className="flex flex-wrap items-center gap-2 text-purple-200">
@@ -222,7 +222,7 @@ export const FileAnnotateRequest = memo(({ args }: ToolRequestProps) => {
   const imageAnnotations = Array.isArray(args.imageAnnotations) ? args.imageAnnotations : undefined;
   const textSpans = Array.isArray(args.textSpans) ? args.textSpans : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-blue-900/60 bg-blue-950/20 p-3">
       <div className="flex flex-wrap items-center gap-2 text-blue-200">
@@ -269,7 +269,7 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
   const contextLines = typeof args.context_lines === 'number' ? args.context_lines : undefined;
   const hidden = typeof args.hidden === 'boolean' ? args.hidden : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex flex-wrap items-center gap-2 text-slate-200">

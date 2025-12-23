@@ -1,4 +1,7 @@
-import type { CallToolResult, P1SystemPreviewAgentInput } from '@aglit-ai/types';
+import type { CallToolResult, P1AgentInput } from '@aglit-ai/types';
+
+// Extract preview variant from unified agent input
+type PreviewInput = Extract<P1AgentInput, { action: 'preview' }>;
 import { AgentSyncService } from '../../../../default/agent-sync-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -20,7 +23,7 @@ export class PreviewAgentTool extends BaseTool {
   }
 
   async execute(
-    args: P1SystemPreviewAgentInput,
+    args: PreviewInput,
     _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const { url, ownerId, agentId } = args;

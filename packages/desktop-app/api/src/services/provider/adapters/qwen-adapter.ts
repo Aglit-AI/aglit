@@ -286,9 +286,13 @@ export class QwenAdapter implements ProviderAdapter {
       timeout: mcpTimeoutMs,
     };
 
-    // Force MCP-only tool usage and stream-json output by default
+    // Disable built-in tools that conflict with MCP tools.
+    // Important: Do NOT set core: ['mcp'] because if MCP fails to load tools,
+    // Qwen would send an empty tools array to the API, which fails validation
+    // with "[] is too short - 'tools'". By omitting 'core', Qwen uses default
+    // tool resolution (which includes MCP) while our exclude list disables
+    // unwanted built-in tools.
     const toolsConfig = {
-      core: ['mcp'],
       exclude: [
         'shell',
         'run_shell_command',

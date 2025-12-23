@@ -1,7 +1,59 @@
 import { CallToolResult } from '@aglit-ai/types';
 
+import type { RemoteAccessChatConfig } from '../../../../remote/remote-access-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseChatBuilderTool } from '../base-chat-builder-tool';
+
+type NormalizedChatConfig = {
+  action: 'get_config';
+  preferences: {
+    showBrowserStream: boolean;
+    showTerminalStream: boolean;
+    hideToolUse: boolean;
+  };
+  requireApiKey: boolean;
+  updatedAt: string;
+  initialMessage?: string;
+  customThemeCss?: string;
+  remotePublicChatEnabled?: boolean;
+  remotePublicChatUrl?: string;
+};
+
+const normalizeChatConfig = (config: RemoteAccessChatConfig): NormalizedChatConfig => {
+  const preferences = config.preferences || {
+    showBrowserStream: true,
+    showTerminalStream: true,
+    hideToolUse: false,
+  };
+  const normalized: NormalizedChatConfig = {
+    action: 'get_config',
+    preferences: {
+      showBrowserStream: preferences.showBrowserStream !== false,
+      showTerminalStream: preferences.showTerminalStream !== false,
+      hideToolUse: preferences.hideToolUse === true,
+    },
+    requireApiKey: config.requireApiKey !== false,
+    updatedAt: config.updatedAt,
+  };
+
+  if (typeof config.initialMessage === 'string') {
+    normalized.initialMessage = config.initialMessage;
+  }
+
+  if (typeof config.customThemeCss === 'string') {
+    normalized.customThemeCss = config.customThemeCss;
+  }
+
+  if (typeof config.remotePublicChatEnabled === 'boolean') {
+    normalized.remotePublicChatEnabled = config.remotePublicChatEnabled;
+  }
+
+  if (typeof config.remotePublicChatUrl === 'string') {
+    normalized.remotePublicChatUrl = config.remotePublicChatUrl;
+  }
+
+  return normalized;
+};
 
 export class GetChatConfigTool extends BaseChatBuilderTool {
   get id(): string {
@@ -36,9 +88,10 @@ export class GetChatConfigTool extends BaseChatBuilderTool {
     try {
       const remoteAccess = this.requireRemoteAccessService();
       const config = await remoteAccess.getChatConfig(agentId);
+      const normalized = normalizeChatConfig(config);
       return this.createSuccessResult(
-        config,
-        `Chat configuration for agent ${agentId}:\n\n${JSON.stringify(config, null, 2)}`
+        normalized,
+        `Chat configuration for agent ${agentId}:\n\n${JSON.stringify(normalized, null, 2)}`
       );
     } catch (error) {
       return this.createErrorResult(

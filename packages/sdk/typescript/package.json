@@ -1,16 +1,39 @@
 {
   "name": "@aglit-ai/sdk-typescript",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Generated TypeScript client for the Aglit AI APIs",
   "license": "MIT",
-  "type": "module",
-  "main": "generated/desktop/index.ts",
-  "types": "generated/desktop/index.ts",
+  "main": "dist/desktop/index.js",
+  "types": "dist/desktop/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/desktop/index.d.ts",
+      "require": "./dist/desktop/index.js",
+      "import": "./dist/desktop/index.js"
+    },
+    "./desktop": {
+      "types": "./dist/desktop/index.d.ts",
+      "require": "./dist/desktop/index.js",
+      "import": "./dist/desktop/index.js"
+    },
+    "./tools": {
+      "types": "./dist/tools/index.d.ts",
+      "require": "./dist/tools/index.js",
+      "import": "./dist/tools/index.js"
+    }
+  },
   "files": [
-    "generated",
+    "dist",
     "README.md",
     "LICENSE"
   ],
+  "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/Aglit-AI/monorepo"

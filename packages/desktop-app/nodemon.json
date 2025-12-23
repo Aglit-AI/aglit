@@ -31,7 +31,7 @@
   },
   "restartable": "rs",
   "verbose": true,
-  "exec": "tsc -p ./api/tsconfig.json --incremental && tsc -p ../types/tsconfig.json --incremental && node scripts/build-electron-main.js && node scripts/sync-runtime-scripts.js && electron dist-electron/desktop-app/electron/main.js",
+  "exec": "tsc -p ./api/tsconfig.json --incremental --preserveWatchOutput && tsc -p ../types/tsconfig.json --incremental --preserveWatchOutput && node scripts/build-electron-main.js && node scripts/build-mcp-stdio-server.js && node scripts/sync-runtime-scripts.js && electron dist-electron/desktop-app/electron/main.js",
   "events": {
     "restart": "echo '🔄 Electron process restarted due to API/CLI/Electron changes'"
   }

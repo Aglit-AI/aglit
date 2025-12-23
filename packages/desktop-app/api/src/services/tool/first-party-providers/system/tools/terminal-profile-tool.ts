@@ -3,6 +3,25 @@ import { container } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
+// All valid actions for p1_system_terminal_profile
+type TerminalProfileAction =
+  | 'list'
+  | 'get'
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'launch'
+  | 'list_sessions'
+  | 'get_sessions'
+  | 'get_resources'
+  | 'close_resources'
+  | 'close_session';
+
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
+
 // Service interface (resolved at runtime)
 interface TerminalProfileService {
   listProfiles(): Promise<any[]>;
@@ -25,11 +44,11 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
   private profileService?: TerminalProfileService;
 
   get id(): string {
-    return 'p1_system_terminal_profile';
+    return 'p1_terminal_profile';
   }
 
   get name(): string {
-    return 'p1_system_terminal_profile';
+    return 'p1_terminal_profile';
   }
 
   get displayName(): string {
@@ -41,12 +60,12 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
   }
 
   get inputSchema(): ExtendedJSONSchema {
-    const schema = getToolSchema('p1_system_terminal_profile')?.inputSchema;
+    const schema = getToolSchema('p1_terminal_profile')?.inputSchema;
     return schema ?? { type: 'object', properties: {}, required: [] };
   }
 
   get outputSchema(): ExtendedJSONSchema | undefined {
-    return getToolSchema('p1_system_terminal_profile')?.outputSchema ?? undefined;
+    return getToolSchema('p1_terminal_profile')?.outputSchema ?? undefined;
   }
 
   get autoExecute(): string[] {
@@ -75,7 +94,10 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
     }
 
     try {
-      switch (action) {
+      const typedAction = action as TerminalProfileAction;
+
+      // Exhaustive switch ensures all actions are handled
+      switch (typedAction) {
         case 'list':
           return await this.listProfiles();
 
@@ -148,9 +170,8 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
           return await this.closeSession(sessionId);
 
         default:
-          return this.createErrorResult(
-            `Invalid action: ${action}. Use list, get, create, update, delete, launch, list_sessions, get_sessions, get_resources, close_resources, or close_session.`
-          );
+          // TypeScript will error here if any TerminalProfileAction is not handled
+          return assertNever(typedAction);
       }
     } catch (error) {
       return this.createErrorResult(`Terminal profile operation failed: ${error}`);
@@ -163,7 +184,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
     const serializedProfiles = profiles.map(profile => this.serializeProfile(profile));
     return this.createSuccessResult({
       success: true,
-      operation: 'listed',
+      action: 'list',
       profiles: serializedProfiles,
       total: serializedProfiles.length,
     });
@@ -177,7 +198,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
     }
     return this.createSuccessResult({
       success: true,
-      operation: 'retrieved',
+      action: 'get',
       profile: this.serializeProfile(profile),
     });
   }
@@ -213,7 +234,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'created',
+      action: 'create',
       profile: this.serializeProfile(profile),
     });
   }
@@ -245,7 +266,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'updated',
+      action: 'update',
       profile: this.serializeProfile(profile),
     });
   }
@@ -255,7 +276,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
     await service.deleteProfile(profileId);
     return this.createSuccessResult({
       success: true,
-      operation: 'deleted',
+      action: 'delete',
       message: `Profile ${profileId} deleted`,
     });
   }
@@ -279,7 +300,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
     // This tool just prepares the profile for use.
     return this.createSuccessResult({
       success: true,
-      operation: 'launched',
+      action: 'launch',
       profile: { id: profile.id, name: profile.name, description: profile.description },
       message: 'Profile marked as ready. Use terminal session tools to create a terminal.',
     });
@@ -301,7 +322,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
       return this.createSuccessResult({
         success: true,
-        operation: 'sessions_listed',
+        action: 'list_sessions',
         sessions,
         total: sessions.length,
       });
@@ -309,7 +330,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'sessions_listed',
+      action: 'list_sessions',
       sessions: [],
       total: 0,
       message: 'Provide profileId to list sessions for a specific profile',
@@ -336,7 +357,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'sessions_listed',
+      action: 'get_sessions',
       sessions,
       total: sessions.length,
     });
@@ -354,7 +375,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'resources_listed',
+      action: 'get_resources',
       resources,
       total: resources.length,
     });
@@ -387,7 +408,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: failedResources.length === 0,
-      operation: 'resources_closed',
+      action: 'close_resources',
       closedCount: closedResources.length,
       closedResources,
       failedResources: failedResources.length > 0 ? failedResources : undefined,
@@ -419,7 +440,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'session_closed',
+      action: 'close_session',
       sessionId,
     });
   }

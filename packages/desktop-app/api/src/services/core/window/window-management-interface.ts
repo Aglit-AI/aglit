@@ -100,6 +100,8 @@ export interface WindowFilter {
   appId?: string;
   /** Filter by application name (partial match) */
   appName?: string;
+  /** Include off-screen windows (minimized, other spaces). Default: false (on-screen only) */
+  includeOffScreen?: boolean;
 }
 
 /**
@@ -161,13 +163,21 @@ export interface IWindowManagementService {
 
   /**
    * Get a specific window by ID
+   * @param options.includeOffScreen - Include off-screen/minimized windows in lookup
    */
-  getWindowById(windowId: string | number): Promise<EnumeratedWindow | null>;
+  getWindowById(
+    windowId: string | number,
+    options?: { includeOffScreen?: boolean }
+  ): Promise<EnumeratedWindow | null>;
 
   /**
    * Get detailed identity information for a window
+   * @param options.includeOffScreen - Include off-screen/minimized windows in lookup
    */
-  getWindowIdentity(windowId: string | number): Promise<WindowIdentity | null>;
+  getWindowIdentity(
+    windowId: string | number,
+    options?: { includeOffScreen?: boolean }
+  ): Promise<WindowIdentity | null>;
 
   /**
    * List all running applications with their windows

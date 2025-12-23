@@ -45,7 +45,7 @@ export function GeminiAutoSetupDialog({
 
     setErrorMessage(null);
     const config = {
-      terminalSessionId: response.data.windowId ?? response.data.sessionId,
+      terminalSessionId: response.data.windowId ?? response.data.sessionId ?? '',
     };
     setTerminalConfig(config);
     return config;

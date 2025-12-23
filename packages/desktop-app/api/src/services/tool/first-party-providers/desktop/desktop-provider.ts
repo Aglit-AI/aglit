@@ -754,7 +754,7 @@ export class DesktopProvider {
     const candidates: Array<string | null> = [
       this.normalizeToolReason((meta as any).toolReason),
       this.normalizeToolReason((meta as any).reason),
-      this.normalizeToolReason((meta as any).x_aglit_ai_tool_reason),
+      this.normalizeToolReason((meta as any).reason),
     ];
     for (const candidate of candidates) {
       if (candidate) {

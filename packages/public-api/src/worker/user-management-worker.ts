@@ -125,9 +125,12 @@ const TUNNEL_PROXY_RETRY_DELAY_MS = 1000;
 const AGENT_ARCHIVE_PREFIX = 'agent-archive:';
 const AGENT_INFO_PREFIX = 'agent-info:';
 const AGENT_INDEX_PREFIX = 'agent-index:'; // Maps agentId -> userId for store lookups
+const AGENT_PICTURE_PREFIX = 'agent-picture:';
 const AGENT_ARCHIVE_MAX_BYTES = 25 * 1024 * 1024; // 25 MB limit for KV
 const AGENT_INFO_MAX_BYTES = 100 * 1024; // 100 KB limit for JSON info
 const DEFAULT_AGENT_ARCHIVE_CONTENT_TYPE = 'application/zip';
+const MAX_AGENT_PICTURE_BYTES = 1024 * 1024;
+const EXPECTED_AGENT_PICTURE_SIZE = 100;
 const AGENT_FILENAME_HEADER = 'x-aglit-agent-filename';
 // Apple mobile bundle ID - must match app.json and Info.plist
 // Loaded from env (APPLE_BUNDLE_ID in worker env), falls back to production value
@@ -485,6 +488,12 @@ type AgentArchiveMetadata = {
   filename?: string;
   /** The local agent ID from the desktop app (may contain user-defined names) */
   localAgentId?: string;
+};
+
+type AgentPictureMetadata = {
+  contentType: string;
+  uploadedAt: string;
+  size: number;
 };
 
 const proxyDesktopWithRetries = async (
@@ -865,6 +874,83 @@ const buildAgentInfoKey = (userId: string, agentId: string): string =>
 
 const buildAgentIndexKey = (agentId: string): string => `${AGENT_INDEX_PREFIX}${agentId}`;
 
+const buildAgentPictureKey = (userId: string, agentId: string): string =>
+  `${AGENT_PICTURE_PREFIX}${userId}:${agentId}`;
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG_SIGNATURE = [0xff, 0xd8];
+
+const hasSignature = (buffer: Uint8Array, signature: number[]): boolean => {
+  if (buffer.length < signature.length) return false;
+  for (let i = 0; i < signature.length; i += 1) {
+    if (buffer[i] !== signature[i]) return false;
+  }
+  return true;
+};
+
+const readUInt32BE = (buffer: Uint8Array, offset: number): number =>
+  (buffer[offset] << 24) |
+  (buffer[offset + 1] << 16) |
+  (buffer[offset + 2] << 8) |
+  buffer[offset + 3];
+
+const readUInt16BE = (buffer: Uint8Array, offset: number): number =>
+  (buffer[offset] << 8) | buffer[offset + 1];
+
+const getPngDimensions = (buffer: Uint8Array): { width: number; height: number } | null => {
+  if (!hasSignature(buffer, PNG_SIGNATURE) || buffer.length < 24) return null;
+  const width = readUInt32BE(buffer, 16);
+  const height = readUInt32BE(buffer, 20);
+  if (!width || !height) return null;
+  return { width, height };
+};
+
+const getJpegDimensions = (buffer: Uint8Array): { width: number; height: number } | null => {
+  if (!hasSignature(buffer, JPEG_SIGNATURE) || buffer.length < 4) return null;
+  let offset = 2;
+  while (offset + 3 < buffer.length) {
+    if (buffer[offset] !== 0xff) {
+      offset += 1;
+      continue;
+    }
+    let marker = buffer[offset + 1];
+    while (marker === 0xff && offset + 2 < buffer.length) {
+      offset += 1;
+      marker = buffer[offset + 1];
+    }
+    const markerType = marker & 0xff;
+    if (markerType === 0xd9 || markerType === 0xda) {
+      break;
+    }
+    if (offset + 3 >= buffer.length) break;
+    const segmentLength = readUInt16BE(buffer, offset + 2);
+    if (segmentLength < 2 || offset + 1 + segmentLength >= buffer.length) break;
+    if (markerType === 0xc0 || markerType === 0xc2) {
+      if (offset + 7 >= buffer.length) break;
+      const height = readUInt16BE(buffer, offset + 5);
+      const width = readUInt16BE(buffer, offset + 7);
+      if (!width || !height) return null;
+      return { width, height };
+    }
+    offset += 2 + segmentLength;
+  }
+  return null;
+};
+
+const detectImageMetadata = (
+  buffer: Uint8Array
+): { mimeType: string; width: number; height: number } | null => {
+  const png = getPngDimensions(buffer);
+  if (png) {
+    return { mimeType: 'image/png', width: png.width, height: png.height };
+  }
+  const jpeg = getJpegDimensions(buffer);
+  if (jpeg) {
+    return { mimeType: 'image/jpeg', width: jpeg.width, height: jpeg.height };
+  }
+  return null;
+};
+
 const sanitizeFilename = (filename: string | undefined | null, fallback: string): string => {
   const trimmed = typeof filename === 'string' ? filename.trim() : '';
   if (!trimmed) {
@@ -922,6 +1008,24 @@ const deleteAllAgentArchivesForUser = async (c: WorkerContext, userId: string): 
     }
 
     infoCursor = list.cursor;
+  }
+
+  // Delete agent picture entries
+  const picturePrefix = `${AGENT_PICTURE_PREFIX}${userId}:`;
+  let pictureCursor: string | undefined;
+
+  while (true) {
+    const list = await c.env.AGENT_STORE.list({ prefix: picturePrefix, cursor: pictureCursor });
+
+    if (list.keys.length > 0) {
+      await Promise.all(list.keys.map(key => c.env.AGENT_STORE.delete(key.name)));
+    }
+
+    if (list.list_complete || !list.cursor) {
+      break;
+    }
+
+    pictureCursor = list.cursor;
   }
 
   // Delete agent index entries (agentId -> userId mappings for store lookups)
@@ -2145,10 +2249,11 @@ app.delete('/:userId/agents/:agentId', requireAuth, async c => {
       );
     }
 
-    // Delete agent archive, info, and index entry
+    // Delete agent archive, info, picture, and index entry
     await Promise.all([
       c.env.AGENT_STORE.delete(buildAgentArchiveKey(resolvedUser.userId, publicAgentId)),
       c.env.AGENT_STORE.delete(buildAgentInfoKey(resolvedUser.userId, publicAgentId)),
+      c.env.AGENT_STORE.delete(buildAgentPictureKey(resolvedUser.userId, publicAgentId)),
       c.env.AGENT_STORE.delete(buildAgentIndexKey(publicAgentId)),
     ]);
 
@@ -2283,6 +2388,130 @@ app.put('/:userId/agents/:agentId/info', requireAuth, async c => {
     });
   } catch (error) {
     console.error('Upload agent info error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * PUT /:userId/agents/:agentId/picture
+ * Upload a 100x100 agent picture (PNG or JPEG, max 1MB).
+ */
+app.put('/:userId/agents/:agentId/picture', requireAuth, async c => {
+  try {
+    const routeUserId = c.req.param('userId');
+    const routeAgentId = c.req.param('agentId');
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+
+    const resolvedUser = resolveRequestedUserId(routeUserId, authenticatedUser);
+    if (!resolvedUser) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'You are not authorized to modify resources for this user.',
+        },
+        403
+      );
+    }
+
+    const publicAgentId = routeAgentId?.trim();
+    if (!publicAgentId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Agent identifier is required.',
+        },
+        400
+      );
+    }
+
+    const formData = await c.req.formData();
+    const image = formData.get('image');
+    if (!image || typeof (image as Blob).arrayBuffer !== 'function') {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Image file is required.',
+        },
+        400
+      );
+    }
+
+    const imageBlob = image as Blob;
+    if (imageBlob.size <= 0 || imageBlob.size > MAX_AGENT_PICTURE_BYTES) {
+      return c.json(
+        {
+          error: 'Payload Too Large',
+          message: `Agent picture exceeds the ${MAX_AGENT_PICTURE_BYTES / (1024 * 1024)}MB limit.`,
+        },
+        413
+      );
+    }
+
+    const buffer = new Uint8Array(await imageBlob.arrayBuffer());
+    if (!buffer.length || buffer.length > MAX_AGENT_PICTURE_BYTES) {
+      return c.json(
+        {
+          error: 'Payload Too Large',
+          message: `Agent picture exceeds the ${MAX_AGENT_PICTURE_BYTES / (1024 * 1024)}MB limit.`,
+        },
+        413
+      );
+    }
+
+    const metadata = detectImageMetadata(buffer);
+    if (!metadata) {
+      return c.json(
+        {
+          error: 'Unsupported Media Type',
+          message: 'Agent picture must be a valid PNG or JPEG image.',
+        },
+        415
+      );
+    }
+
+    if (
+      metadata.width !== EXPECTED_AGENT_PICTURE_SIZE ||
+      metadata.height !== EXPECTED_AGENT_PICTURE_SIZE
+    ) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: `Agent picture must be ${EXPECTED_AGENT_PICTURE_SIZE}x${EXPECTED_AGENT_PICTURE_SIZE}.`,
+        },
+        400
+      );
+    }
+
+    const pictureMetadata: AgentPictureMetadata = {
+      contentType: metadata.mimeType,
+      uploadedAt: new Date().toISOString(),
+      size: buffer.byteLength,
+    };
+
+    await c.env.AGENT_STORE.put(
+      buildAgentPictureKey(resolvedUser.userId, publicAgentId),
+      buffer,
+      { metadata: pictureMetadata }
+    );
+
+    const domainRoot = c.env.DOMAIN_NAME || 'aglit.ai';
+    const pictureUrl = `https://store.${domainRoot}/agents/${publicAgentId}/picture`;
+
+    return c.json({
+      success: true,
+      message: 'Agent picture uploaded successfully.',
+      publicAgentId,
+      pictureUrl,
+      uploadedAt: pictureMetadata.uploadedAt,
+    });
+  } catch (error) {
+    console.error('Upload agent picture error:', error);
     return c.json(
       {
         error: 'Internal Server Error',

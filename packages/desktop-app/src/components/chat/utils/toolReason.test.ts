@@ -20,7 +20,7 @@ describe('toolReason utilities', () => {
   it('walks common reason keys in records', () => {
     // Known keys should produce a reason string.
     expect(extractReasonFromRecord({ reason: 'because' })).toBe('because');
-    expect(extractReasonFromRecord({ x_aglit_ai_tool_reason: 'UI: demo' })).toBe('UI: demo');
+    expect(extractReasonFromRecord({ reason: 'UI: demo' })).toBe('UI: demo');
   });
 
   it('resolves tool reason across execution sources', () => {

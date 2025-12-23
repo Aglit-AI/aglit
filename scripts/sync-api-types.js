@@ -14,14 +14,14 @@
  *     paths/
  *       agents.yaml      - Agent endpoints
  *       user-tools.yaml  - User tools endpoints
- *       browser-profiles.yaml - Browser profile endpoints
- *       terminal-profiles.yaml - Terminal profile endpoints
+ *       system.yaml      - System endpoints
+ *       chats.yaml       - Chat session endpoints
  *     components/
  *       schemas.yaml     - Shared schema definitions
  *
  * Output:
  *   packages/types/schema/api.openapi.yaml (merged)
- *   packages/types/src/generated/api-types.ts
+ *   packages/types/src/generated/desktop-api-types.ts
  *
  * Usage:
  *   node scripts/sync-api-types.js
@@ -36,7 +36,7 @@ const yaml = require('yaml');
 const rootDir = path.resolve(__dirname, '..');
 const apiDir = path.join(rootDir, 'packages/types/schema/api');
 const mergedSpecPath = path.join(rootDir, 'packages/types/schema/api.openapi.yaml');
-const outputPath = path.join(rootDir, 'packages/types/src/generated/api-types.ts');
+const outputPath = path.join(rootDir, 'packages/types/src/generated/desktop-api-types.ts');
 const toolsSpecPath = path.join(rootDir, 'packages/types/schema/tools-api.openapi.yaml');
 const docsExamplesOutputPath = path.join(rootDir, 'packages/types/src/generated/docs-examples.ts');
 
@@ -78,14 +78,15 @@ function mergeSpecFiles() {
   merged += 'paths:\n';
 
   // 3. Add each path file (order matters for readability)
+  // Note: Profile and task endpoints removed - now handled via consolidated tools:
+  //   - browser-profiles.yaml → p1_system_browser_profile
+  //   - terminal-profiles.yaml → p1_system_terminal_profile
+  //   - desktop-app-profiles.yaml → p1_system_desktop_app_profile
+  //   - tasks.yaml → p1_system_task
   const pathOrder = [
     'agents.yaml',
     'chats.yaml',
     'user-tools.yaml',
-    'browser-profiles.yaml',
-    'terminal-profiles.yaml',
-    'desktop-app-profiles.yaml',
-    'tasks.yaml',
     'system.yaml',
     'oauth.yaml',
     'subscriptions.yaml',
@@ -147,7 +148,7 @@ export interface $defs {}
 export type operations = {};
 `;
     fs.writeFileSync(outputPath, stubContent);
-    console.log('[sync-api-types] Created stub api-types.ts');
+    console.log('[sync-api-types] Created stub desktop-api-types.ts');
     return;
   }
 

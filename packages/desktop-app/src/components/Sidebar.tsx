@@ -100,17 +100,28 @@ export const Sidebar = memo(function Sidebar({
   const [apiHint, setApiHint] = React.useState<string | null>(null);
 
   // Use store for centralized agent status management
-  const hasPublishedAgents = useAgentStatusStore(state => state.hasAnyPublishedAgents());
+  // Use a proper selector that returns a primitive boolean based on statuses
+  const hasPublishedAgents = useAgentStatusStore(state => {
+    const statusList = Object.values(state.statuses);
+    return statusList.some(
+      status => status.remoteMcpEnabled === true || status.remotePublicChatEnabled === true
+    );
+  });
 
-  // Memoize agent IDs to prevent useEffect loops
-  const agentIds = React.useMemo(() => agents.map(a => a.id), [agents]);
+  // Memoize agent IDs as a stable string to prevent useEffect loops
+  const agentIdsKey = React.useMemo(() => agents.map(a => a.id).sort().join(','), [agents]);
+  const agentIds = React.useMemo(() => agentIdsKey.split(',').filter(Boolean), [agentIdsKey]);
+
+  // Track if we've already refreshed for this set of agents
+  const lastRefreshedAgentsRef = React.useRef<string>('');
 
   // Refresh agent statuses when agent IDs change (not when entire agents array changes)
   React.useEffect(() => {
-    if (agentIds.length > 0) {
+    if (agentIds.length > 0 && agentIdsKey !== lastRefreshedAgentsRef.current) {
+      lastRefreshedAgentsRef.current = agentIdsKey;
       useAgentStatusStore.getState().refreshAllAgents(agentIds);
     }
-  }, [agentIds]);
+  }, [agentIds, agentIdsKey]);
   const { isOpen: showUserModal, openSettings, closeSettings, defaultTab } = useSettingsStore();
   const [settingsTab, setSettingsTab] = React.useState<'account' | 'system'>(defaultTab);
 
@@ -124,13 +135,11 @@ export const Sidebar = memo(function Sidebar({
     setSystemBugLoading(true);
     setSystemBugError(null);
     try {
-      const response = await typedApi.get('/chats/bug-reports');
-
-      if (response?.success && Array.isArray(response.bugs)) {
-        setSystemBugReports(response.bugs);
-      } else {
-        throw new Error('Unexpected response while loading bug reports');
-      }
+      // TODO: Bug reports listing not yet available via p1_chat tool.
+      // The /chats/bug-reports endpoint has been removed from the OpenAPI spec.
+      // Bug reports are stored per-session in the 'bugs' field of conversations.
+      // For now, show empty list until a proper bug aggregation tool action is added.
+      setSystemBugReports([]);
     } catch (error: any) {
       const message =
         typeof error?.message === 'string' ? error.message : 'Failed to load bug reports';
@@ -973,13 +982,13 @@ export const Sidebar = memo(function Sidebar({
                   }
 
                   try {
-                    const result = await typedApi.get('/chats/{sessionId}', {
-                      params: { sessionId },
-                      query: { agentId },
-                    });
+                    const result = await systemTools.chat(
+                      { action: 'get', sessionId, agentId },
+                      'UI: Load conversation from history'
+                    );
 
-                    if (result.success && result.conversation) {
-                      const conversation = result.conversation as unknown as SessionConversation;
+                    if (result.success && result.data && 'conversation' in result.data) {
+                      const conversation = result.data.conversation as unknown as SessionConversation;
                       const normalizedProvider = normalizeSessionProvider(
                         conversation.sessionContext?.providerSettings?.chatProvider
                       );
@@ -1363,9 +1372,12 @@ export const Sidebar = memo(function Sidebar({
                           )
                         ) {
                           try {
-                            const result = await typedApi.delete('/chats/all');
+                            const result = await systemTools.chat(
+                              { action: 'delete_all' },
+                              'UI: Delete all chat sessions'
+                            );
 
-                            if (result.success) {
+                            if (result.success && result.data && 'deletedCount' in result.data) {
                               try {
                                 localStorage.clear();
                                 sessionStorage.clear();
@@ -1373,7 +1385,7 @@ export const Sidebar = memo(function Sidebar({
                                 console.warn('⚠️ Failed to clear browser storage:', storageError);
                               }
 
-                              alert(`Successfully deleted ${result.deletedCount} session(s)`);
+                              alert(`Successfully deleted ${result.data.deletedCount} session(s)`);
                               window.location.reload();
                             }
                           } catch (error) {
@@ -1534,8 +1546,8 @@ export const Sidebar = memo(function Sidebar({
                               ? async () => {
                                   // Use the tool flow for downloading updates
                                   // Progress tracking still works via electron events in useAutoUpdater
-                                  await systemTools.updateSystem(
-                                    { action: 'download' },
+                                  await systemTools.system(
+                                    { action: 'update', updateAction: 'download' },
                                     'User clicked download update button'
                                   );
                                 }

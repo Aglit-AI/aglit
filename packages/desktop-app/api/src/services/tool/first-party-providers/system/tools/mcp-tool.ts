@@ -1,6 +1,22 @@
-import { CallToolResult, P1SystemMcpInput } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  OauthInput,
+  P1McpInput,
+  P1Mcp_SearchInput,
+  P1Mcp_IntegrateInput,
+  P1Mcp_GetInput,
+  P1Mcp_CreateInput,
+  P1Mcp_DeleteInput,
+  P1Mcp_StatusInput,
+  P1Mcp_ReconnectInput,
+} from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
+
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
 
 /**
  * Unified tool for MCP (Model Context Protocol) server management
@@ -8,11 +24,11 @@ import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
  */
 export class McpTool extends BaseAgentBuilderTool {
   get id(): string {
-    return 'p1_system_mcp';
+    return 'p1_mcp';
   }
 
   get name(): string {
-    return 'p1_system_mcp';
+    return 'p1_mcp';
   }
 
   get displayName(): string {
@@ -36,9 +52,10 @@ export class McpTool extends BaseAgentBuilderTool {
   }
 
   async execute(
-    args: P1SystemMcpInput,
+    args: P1McpInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    // Exhaustive switch ensures all actions are handled
     switch (args.action) {
       case 'search':
         return this.searchServers(args);
@@ -60,15 +77,18 @@ export class McpTool extends BaseAgentBuilderTool {
         return this.initiateProviderOAuth(args);
       case 'reconnect':
         return this.reconnectProvider(args);
-      default:
-        return this.createErrorResult(`Unknown action: ${(args as any).action}`);
+      default: {
+        // TypeScript will error here if any action is not handled
+        const _exhaustiveCheck: never = args;
+        return assertNever(_exhaustiveCheck);
+      }
     }
   }
 
   /**
    * Search MCP server registries
    */
-  private async searchServers(args: P1SystemMcpInput): Promise<CallToolResult> {
+  private async searchServers(args: P1Mcp_SearchInput): Promise<CallToolResult> {
     try {
       const query = (args.query || '').toLowerCase().trim();
       const registry = args.registry || 'all';
@@ -133,7 +153,7 @@ export class McpTool extends BaseAgentBuilderTool {
    * Integrate with an MCP server
    */
   private async integrateWithMcp(
-    args: P1SystemMcpInput,
+    args: P1Mcp_IntegrateInput,
     _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
@@ -366,14 +386,12 @@ export class McpTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async getProvider(args: P1SystemMcpInput): Promise<CallToolResult> {
+  private async getProvider(args: P1Mcp_GetInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
 
-    if (!args.providerId) {
-      return this.createErrorResult('providerId is required for get action.');
-    }
+    const { providerId } = args;
 
     try {
       const provider = await this.toolsProviderService.getProvider(args.providerId);
@@ -438,16 +456,12 @@ export class McpTool extends BaseAgentBuilderTool {
     return undefined;
   }
 
-  private async createProvider(args: P1SystemMcpInput): Promise<CallToolResult> {
+  private async createProvider(args: P1Mcp_CreateInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
 
-    const name = args.name?.trim();
-    if (!name) {
-      return this.createErrorResult('name is required for create action.');
-    }
-
+    const name = args.name.trim();
     const normalizedType: 'http' | 'stdio' = args.connectionType === 'stdio' ? 'stdio' : 'http';
     const url = args.url?.trim();
 
@@ -494,21 +508,19 @@ export class McpTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async removeProvider(args: P1SystemMcpInput): Promise<CallToolResult> {
+  private async removeProvider(args: P1Mcp_DeleteInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
 
-    if (!args.providerId) {
-      return this.createErrorResult('providerId is required for delete action.');
-    }
+    const { providerId } = args;
 
     try {
-      await this.toolsProviderService.removeProvider(args.providerId);
+      await this.toolsProviderService.removeProvider(providerId);
       return this.createSuccessResult(
-        { providerId: args.providerId },
+        { providerId },
         'system',
-        `Provider ${args.providerId} removed.`
+        `Provider ${providerId} removed.`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -516,19 +528,17 @@ export class McpTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async getProviderStatus(args: P1SystemMcpInput): Promise<CallToolResult> {
+  private async getProviderStatus(args: P1Mcp_StatusInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
 
-    if (!args.providerId) {
-      return this.createErrorResult('providerId is required for status action.');
-    }
+    const { providerId } = args;
 
     try {
-      const connectionStatus = await this.toolsProviderService.testConnection(args.providerId);
+      const connectionStatus = await this.toolsProviderService.testConnection(providerId);
       return this.createSuccessResult(
-        { providerId: args.providerId, connectionStatus },
+        { providerId, connectionStatus },
         'system'
       );
     } catch (error) {
@@ -551,19 +561,17 @@ export class McpTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async initiateProviderOAuth(args: P1SystemMcpInput): Promise<CallToolResult> {
+  private async initiateProviderOAuth(args: OauthInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
 
-    if (!args.providerId) {
-      return this.createErrorResult('providerId is required for oauth action.');
-    }
+    const { providerId } = args;
 
     try {
-      const oauthResult = await this.toolsProviderService.initiateOAuth(args.providerId);
+      const oauthResult = await this.toolsProviderService.initiateOAuth(providerId);
       return this.createSuccessResult(
-        { authUrl: oauthResult.authUrl, providerId: args.providerId },
+        { authUrl: oauthResult.authUrl, providerId },
         'system'
       );
     } catch (error) {
@@ -572,17 +580,15 @@ export class McpTool extends BaseAgentBuilderTool {
     }
   }
 
-  private async reconnectProvider(args: P1SystemMcpInput): Promise<CallToolResult> {
+  private async reconnectProvider(args: P1Mcp_ReconnectInput): Promise<CallToolResult> {
     if (!this.toolsProviderService) {
       return this.createErrorResult('Tools provider service is not available.');
     }
 
-    if (!args.providerId) {
-      return this.createErrorResult('providerId is required for reconnect action.');
-    }
+    const { providerId } = args;
 
     try {
-      const provider = await this.toolsProviderService.reconnectProvider(args.providerId);
+      const provider = await this.toolsProviderService.reconnectProvider(providerId);
       return this.createSuccessResult({ provider }, 'system');
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

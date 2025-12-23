@@ -34,7 +34,7 @@ export type TaskTrigger = TimeBasedTrigger | WebhookTrigger;
 
 export const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';
 
-export type TaskActionType = 'ask-llm' | 'call-tool' | 'condition' | 'map';
+export type TaskActionType = 'call-tool';
 
 export interface TaskActionNodeBase {
   /** Stable identifier for the node inside the sequence graph. */
@@ -45,35 +45,6 @@ export interface TaskActionNodeBase {
   label?: string;
   /** Optional long-form description of what the node does. */
   description?: string;
-}
-
-export type TaskHandoffStrategy = 'create-chat' | 'append-to-chat';
-
-export interface TaskScriptConfig {
-  /** Language runtime the automation runner should execute. */
-  language: 'javascript' | 'typescript' | 'python' | 'bash';
-  /** Source code to execute. Must evaluate to the expected result for the node. */
-  source: string;
-  /** Environment variable name containing the serialized workflow context. */
-  environmentVariable?: string;
-  /** Optional timeout in milliseconds for the script. */
-  timeoutMs?: number;
-}
-
-export interface AskLLMActionConfig {
-  /** Agent that will receive the prompt when the task executes. */
-  agentId: string;
-  /** Prompt template sent to the agent with any variable substitution. */
-  promptTemplate: string;
-  /** Optional ordered list of template variables that must be provided. */
-  inputVariables?: string[];
-  /** Controls whether to append to an existing chat or create a new one. */
-  handoffStrategy?: TaskHandoffStrategy;
-}
-
-export interface AskLLMActionNode extends TaskActionNodeBase {
-  type: 'ask-llm';
-  config: AskLLMActionConfig;
 }
 
 export interface ToolActionConfig {
@@ -100,60 +71,11 @@ export interface ToolActionNode extends TaskActionNodeBase {
   config: ToolActionConfig;
 }
 
-export interface ConditionActionConfig {
-  /** Script definition evaluated to determine branch selection. Must return a boolean. */
-  script: TaskScriptConfig;
-  /** Expected return type (currently always boolean). */
-  expectedResult?: 'boolean';
-  /** Environment variable name containing the workflow context JSON. */
-  contextEnvironmentVariable?: string;
-  /** Extensible metadata blob for runner-specific hints. */
-  metadata?: Record<string, unknown>;
-}
-
-export interface ConditionActionNode extends TaskActionNodeBase {
-  type: 'condition';
-  config: ConditionActionConfig;
-}
-
-export interface MapActionConfig {
-  /** Key within the workflow context results to read array-like data from. */
-  sourceKey: string;
-  /** Optional JSON path (dot separated) that points to the iterable inside the source result. */
-  sourcePath?: string;
-  /** Workflow context key that receives the current item for downstream nodes. */
-  itemContextKey?: string;
-  /** Optional cap on the number of items to iterate through. */
-  maxItems?: number;
-  /** Additional metadata for scheduler/runtime specific hints. */
-  metadata?: Record<string, unknown>;
-}
-
-export interface MapActionNode extends TaskActionNodeBase {
-  type: 'map';
-  config: MapActionConfig;
-}
-
-export type TaskActionNode =
-  | AskLLMActionNode
-  | ToolActionNode
-  | ConditionActionNode
-  | MapActionNode;
-
-export interface TaskSequenceEdge {
-  /** Source node id. */
-  from: string;
-  /** Destination node id. */
-  to: string;
-  /** Optional outcome hint for condition branches. */
-  conditionOutcome?: 'true' | 'false' | 'default';
-}
+export type TaskActionNode = ToolActionNode;
 
 export interface TaskSequenceGraph {
-  /** Ordered set of action nodes executed by the task. */
-  nodes: TaskActionNode[];
-  /** Directed edges linking nodes for execution order. */
-  edges: TaskSequenceEdge[];
+  /** Tool executed by the task when it triggers. */
+  tool: ToolActionNode;
 }
 
 export interface Task {

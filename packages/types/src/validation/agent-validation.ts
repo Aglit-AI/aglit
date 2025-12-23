@@ -6,10 +6,10 @@
  */
 
 import type {
-  AgentAsset,
-  AgentExamplePhrase,
-  AgentConfigReference,
-} from '../generated/agent-interface';
+  AgentAssetDef as AgentAsset,
+  P1AgentExamplePhrase as AgentExamplePhrase,
+  AgentConfigDef as AgentConfigReference,
+} from '../generated/tool-schemas';
 import {
   validateToolId as validateToolIdFormat,
   MAX_TOOL_ID_LENGTH as TOOL_ID_MAX_LENGTH,
@@ -51,13 +51,12 @@ export interface PublishableAgentInfo
   extends Pick<
     AgentConfigReference,
     | 'name'
+    | 'picture'
     | 'shortDescription'
     | 'systemPrompt'
     | 'categories'
     | 'provider'
-    | 'model'
     | 'startDirectory'
-    | 'version'
   > {
   /** Agent identifier (maps to AgentConfigReference.id) */
   agentId: string;
@@ -67,10 +66,13 @@ export interface PublishableAgentInfo
   assets?: PublishableAsset[];
   /** Example phrases for using the agent */
   examplePhrases?: AgentExamplePhrase[];
-  /** Vision provider for image analysis tasks */
-  visionProvider?: string;
-  /** Vision model for image analysis tasks */
-  visionModel?: string;
+  /** Provider and model settings */
+  providerSettings?: {
+    chatProvider?: string;
+    chatModel?: string;
+    visionProvider?: string;
+    visionModel?: string;
+  };
   /** Cross-session memories for the agent (up to 5KB) */
   memories?: string;
   /** Security profile IDs */
@@ -108,6 +110,7 @@ const MAX_PROFILE_NAME_LENGTH = 128;
 const MAX_PROFILE_DESCRIPTION_LENGTH = 500;
 const MAX_ORIGIN_LENGTH = 256;
 const MAX_ORIGINS_COUNT = 100;
+const MAX_PICTURE_URL_LENGTH = 2048;
 
 // Patterns for validation
 // Allow alphanumeric, hyphens, underscores, and dots for identifiers (dots needed for profile IDs like "imported.xxx")
@@ -152,6 +155,14 @@ export function sanitizeString(value: string, maxLength: number): string {
     .replace(/'/g, '&#x27;');
 
   return sanitized;
+}
+
+/**
+ * Sanitize a URL without HTML escaping.
+ */
+export function sanitizeUrl(value: string, maxLength: number): string {
+  if (!value) return '';
+  return value.trim().slice(0, maxLength);
 }
 
 /**
@@ -301,6 +312,45 @@ export function validateOrigin(value: string, index: number): AgentValidationErr
 }
 
 /**
+ * Validate a picture URL (must be http/https).
+ */
+export function validatePictureUrl(value: string | undefined): AgentValidationError | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (trimmed.length > MAX_PICTURE_URL_LENGTH) {
+    return {
+      field: 'picture',
+      message: `picture exceeds maximum length of ${MAX_PICTURE_URL_LENGTH} characters`,
+      code: 'TOO_LONG',
+    };
+  }
+  if (containsXSS(trimmed)) {
+    return {
+      field: 'picture',
+      message: 'picture contains potentially unsafe content',
+      code: 'XSS_DETECTED',
+    };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return {
+        field: 'picture',
+        message: 'picture must be an http or https URL',
+        code: 'INVALID_FORMAT',
+      };
+    }
+  } catch {
+    return {
+      field: 'picture',
+      message: 'picture must be a valid URL',
+      code: 'INVALID_FORMAT',
+    };
+  }
+  return null;
+}
+
+/**
  * Validate publishable agent info
  */
 export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentValidationResult {
@@ -330,6 +380,9 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
     MAX_SYSTEM_PROMPT_LENGTH
   );
   if (systemPromptError) errors.push(systemPromptError);
+
+  const pictureError = validatePictureUrl(info.picture);
+  if (pictureError) errors.push(pictureError);
 
   // Tool IDs - validate format (p1_, custom_, mcp_ prefixes with Go-like naming)
   if (info.toolIds) {
@@ -503,6 +556,9 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
   if (info.systemPrompt) {
     sanitized.systemPrompt = sanitizeString(info.systemPrompt, MAX_SYSTEM_PROMPT_LENGTH);
   }
+  if (info.picture) {
+    sanitized.picture = sanitizeUrl(info.picture, MAX_PICTURE_URL_LENGTH);
+  }
   if (info.toolIds) {
     sanitized.toolIds = info.toolIds.map(t => t.trim()).filter(t => t);
   }
@@ -558,10 +614,6 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
       allowedAppIds: info.desktopAppProfile.allowedAppIds?.slice(0, MAX_ORIGINS_COUNT),
     };
   }
-  if (info.version !== undefined) {
-    sanitized.version = info.version;
-  }
-
   return { valid: true, errors: [], sanitized };
 }
 
@@ -573,6 +625,7 @@ export function extractPublishableInfo(
     id: string;
     name?: string;
     shortDescription?: string;
+    picture?: string;
     systemPrompt?: string;
     toolIds?: string[];
     examplePhrases?: Array<{ phrase: string } | string>;
@@ -630,6 +683,9 @@ export function extractPublishableInfo(
   if (agentConfig.shortDescription) {
     info.shortDescription = agentConfig.shortDescription;
   }
+  if (agentConfig.picture) {
+    info.picture = agentConfig.picture;
+  }
   if (agentConfig.systemPrompt) {
     info.systemPrompt = agentConfig.systemPrompt;
   }
@@ -647,26 +703,20 @@ export function extractPublishableInfo(
   if (agentConfig.securityConfig) {
     info.securityConfig = agentConfig.securityConfig;
   }
-  if (agentConfig.version !== undefined) {
-    info.version = agentConfig.version;
-  }
-  // Extract provider/model - prefer providerSettings, fall back to legacy fields
+  // Extract provider from providerSettings
   if (agentConfig.providerSettings?.chatProvider) {
     info.provider = agentConfig.providerSettings.chatProvider;
   } else if (agentConfig.provider) {
     info.provider = agentConfig.provider;
   }
-  if (agentConfig.providerSettings?.chatModel) {
-    info.model = agentConfig.providerSettings.chatModel;
-  } else if (agentConfig.model) {
-    info.model = agentConfig.model;
-  }
-  // Extract vision settings
-  if (agentConfig.providerSettings?.visionProvider) {
-    info.visionProvider = agentConfig.providerSettings.visionProvider;
-  }
-  if (agentConfig.providerSettings?.visionModel) {
-    info.visionModel = agentConfig.providerSettings.visionModel;
+  // Extract provider settings (chat and vision)
+  if (agentConfig.providerSettings) {
+    info.providerSettings = {
+      chatProvider: agentConfig.providerSettings.chatProvider,
+      chatModel: agentConfig.providerSettings.chatModel,
+      visionProvider: agentConfig.providerSettings.visionProvider,
+      visionModel: agentConfig.providerSettings.visionModel,
+    };
   }
   if (agentConfig.startDirectory) {
     info.startDirectory = agentConfig.startDirectory;

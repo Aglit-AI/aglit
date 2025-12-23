@@ -10,7 +10,7 @@
 # To regenerate after editing: node scripts/sync-tool-interface.js
 # =============================================================================
 
-p1_terminal_session:
+p1_terminal:
   displayName: Terminal
   description: |
     Unified terminal session management. Actions:
@@ -49,9 +49,6 @@ p1_terminal_session:
       terminalProfileId:
         type: string
         description: Terminal profile ID override (open/list actions)
-      reason:
-        type: string
-        description: Brief explanation for this action
     required: [action]
   outputSchema:
     type: object

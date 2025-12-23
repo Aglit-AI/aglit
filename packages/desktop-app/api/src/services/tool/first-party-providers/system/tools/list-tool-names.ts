@@ -131,7 +131,7 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
 
       // Create full tool info including schemas
       const toolsWithSchemas = filteredTools.map(tool => {
-        // Enforce x_aglit_ai_tool_reason on the input schema
+        // Enforce reason on the input schema
         const enhancedInputSchema = enforceReasonRequirementOnSchema(tool.inputSchema);
         return {
           name: tool.id,

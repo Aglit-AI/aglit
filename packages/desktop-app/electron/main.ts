@@ -545,7 +545,6 @@ import {
   createSetupRouter,
   createSubscriptionRouter,
   createSystemRouter,
-  createTaskRouter,
   createTerminalSessionsRouter,
   createToolProvidersRouter,
   createUserOAuthRouter,
@@ -2303,8 +2302,6 @@ async function initializeServices() {
       const agentRouter = createAgentRouter(
         {
           agentManagementService,
-          remoteAccessService,
-          apiKeyService,
         },
         {
           prefix: 'agents',
@@ -2494,12 +2491,8 @@ async function initializeServices() {
           );
         }
       });
-      const taskRouter = createTaskRouter({
-        taskService,
-      });
-      console.log('✅ Tasks router created');
 
-      // Domain router removed - functionality consolidated into RemoteAccessService
+      // Task router removed - functionality consolidated into p1_system_task tool
 
       console.log('🔧 Creating Gemini router...');
       const geminiRouter = createGeminiRouter();
@@ -2801,7 +2794,6 @@ async function initializeServices() {
       // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
       validateAndMountRouter('/agents', agentRouter, 'Agents');
       validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
-      validateAndMountRouter('/tasks', taskRouter, 'Tasks');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');

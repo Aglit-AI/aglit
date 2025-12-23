@@ -1,0 +1,854 @@
+# =============================================================================
+# Chat API OpenAPI Schema
+# =============================================================================
+# Defines the unified Chat API for session management, messaging, and streaming.
+#
+# Contexts:
+# - Desktop: Direct IPC/REST (no auth required)
+# - User Remote: OAuth + 2FA + Request Signing + E2E Encryption
+# - Public: API Key (subset of endpoints)
+#
+# To regenerate types:
+#   node scripts/sync-chat-api.js
+# =============================================================================
+
+openapi: 3.1.0
+info:
+  title: Aglit Chat API
+  version: 1.0.0
+  description: |
+    Unified API for chat operations across desktop and remote contexts.
+
+    ## Contexts
+
+    | Context | Auth | Encryption | Endpoints |
+    |---------|------|------------|-----------|
+    | Desktop | None (local) | None | Full |
+    | User Remote | OAuth + 2FA | E2E + Signing | Full |
+    | Public | API Key | None | Subset |
+
+    ## Security
+
+    User Remote requests require:
+    - OAuth token (Authorization header)
+    - 2FA session token (X-Aglit-Remote-Session header)
+    - Request signing (X-Aglit-Request-Nonce, X-Aglit-Request-Signature)
+    - Optional E2E encryption (X-Aglit-Encrypted header)
+
+servers:
+  - url: http://127.0.0.1:{port}
+    description: Desktop (local)
+    variables:
+      port:
+        default: '49117'
+  - url: http://127.0.0.1:{port}/remote-access/user/api
+    description: User Remote Access
+    variables:
+      port:
+        default: '49218'
+  - url: http://127.0.0.1:{port}/remote-access/public/api
+    description: Public Chat (API Key)
+    variables:
+      port:
+        default: '49218'
+
+tags:
+  - name: Session
+    description: Chat session lifecycle (init, stop, get)
+  - name: Messaging
+    description: Sending and receiving messages
+  - name: Streaming
+    description: SSE streams for real-time updates
+  - name: Management
+    description: List, search, delete chats (User Remote only)
+  - name: Agents
+    description: Agent listing and metadata (User Remote only)
+  - name: Auth
+    description: Authentication and 2FA
+
+# =============================================================================
+# Security Schemes
+# =============================================================================
+
+components:
+  securitySchemes:
+    oauth:
+      type: http
+      scheme: bearer
+      description: OAuth token from Cloudflare Access
+
+    apiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: API key for public chat access
+
+    twoFactor:
+      type: apiKey
+      in: header
+      name: X-Aglit-Remote-Session
+      description: 2FA session token (required for user remote)
+
+    requestSigning:
+      type: apiKey
+      in: header
+      name: X-Aglit-Request-Signature
+      description: |
+        HMAC signature of request body. Requires:
+        - X-Aglit-Request-Nonce: Unique nonce
+        - X-Aglit-Request-Signature: HMAC-SHA256(sessionKey, nonce + body)
+
+  # ===========================================================================
+  # Schemas
+  # ===========================================================================
+  schemas:
+    # -------------------------------------------------------------------------
+    # Common
+    # -------------------------------------------------------------------------
+    AgentId:
+      type: string
+      description: Agent identifier
+      example: "root-agent"
+
+    SessionId:
+      type: string
+      format: uuid
+      description: Chat session identifier
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+      required: [error]
+
+    # -------------------------------------------------------------------------
+    # Session
+    # -------------------------------------------------------------------------
+    InitSessionRequest:
+      type: object
+      properties:
+        provider:
+          type: string
+          description: LLM provider (claude, openai, etc.)
+        model:
+          type: string
+          description: Model ID
+        forkSessionId:
+          type: string
+          description: Session ID to fork from
+        context:
+          type: string
+          description: Initial context/instructions
+
+    InitSessionResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        sessionId:
+          $ref: '#/components/schemas/SessionId'
+        provider:
+          type: string
+        model:
+          type: string
+        agentVersion:
+          type: integer
+        error:
+          type: string
+      required: [success, sessionId]
+
+    Chat:
+      type: object
+      properties:
+        sessionId:
+          $ref: '#/components/schemas/SessionId'
+        agentId:
+          $ref: '#/components/schemas/AgentId'
+        title:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        messageCount:
+          type: integer
+        status:
+          type: string
+          enum: [active, stopped, completed, error]
+      required: [sessionId, agentId]
+
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+        role:
+          type: string
+          enum: [user, assistant, system, tool]
+        content:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        toolCalls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolCall'
+      required: [id, role, content]
+
+    ToolCall:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        arguments:
+          type: object
+        result:
+          type: object
+        status:
+          type: string
+          enum: [pending, running, completed, error]
+      required: [id, name]
+
+    GetChatResponse:
+      type: object
+      properties:
+        chat:
+          $ref: '#/components/schemas/Chat'
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        sessionId:
+          $ref: '#/components/schemas/SessionId'
+      required: [sessionId]
+
+    # -------------------------------------------------------------------------
+    # Agents (User Remote only)
+    # -------------------------------------------------------------------------
+    Agent:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/AgentId'
+        name:
+          type: string
+        shortDescription:
+          type: string
+        version:
+          type: integer
+        categories:
+          type: array
+          items:
+            type: string
+        isDefault:
+          type: boolean
+        hidden:
+          type: boolean
+      required: [id, name]
+
+    ListAgentsResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/Agent'
+      required: [success, agents]
+
+    GetAgentResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        agent:
+          $ref: '#/components/schemas/Agent'
+      required: [success]
+
+    AgentChatConfig:
+      type: object
+      properties:
+        activeSessionId:
+          $ref: '#/components/schemas/SessionId'
+        welcomeMessage:
+          type: string
+        suggestedPrompts:
+          type: array
+          items:
+            type: string
+
+    # -------------------------------------------------------------------------
+    # Management (User Remote only)
+    # -------------------------------------------------------------------------
+    ListChatsResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Chat'
+        total:
+          type: integer
+      required: [success, sessions]
+
+    SearchChatsRequest:
+      type: object
+      properties:
+        query:
+          type: string
+        limit:
+          type: integer
+          default: 20
+        offset:
+          type: integer
+          default: 0
+      required: [query]
+
+    # -------------------------------------------------------------------------
+    # Streaming Events
+    # -------------------------------------------------------------------------
+    SessionEvent:
+      type: object
+      description: SSE event from session events stream
+      properties:
+        type:
+          type: string
+          enum:
+            - message_added
+            - message_stream_end
+            - tool_start
+            - tool_complete
+            - tool_error
+            - live_stream_event
+            - session_stop
+            - session_finalized
+            - provider_error
+            - paused_action_created
+            - queued_messages_updated
+            - todos_updated
+        sessionId:
+          $ref: '#/components/schemas/SessionId'
+        data:
+          type: object
+      required: [type, sessionId]
+
+    LiveStreamEvent:
+      type: object
+      properties:
+        streamId:
+          type: string
+        type:
+          type: string
+          enum: [browser, terminal, desktop, annotation]
+        frame:
+          type: object
+          description: Visual, terminal, or file frame data
+        metadata:
+          type: object
+
+# =============================================================================
+# Paths
+# =============================================================================
+
+paths:
+  # ---------------------------------------------------------------------------
+  # Session Lifecycle
+  # ---------------------------------------------------------------------------
+  /chats/init:
+    post:
+      operationId: initSession
+      summary: Initialize a new chat session
+      tags: [Session]
+      parameters:
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InitSessionRequest'
+      responses:
+        '200':
+          description: Session initialized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InitSessionResponse'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /chats/{sessionId}:
+    get:
+      operationId: getChat
+      summary: Get chat history and details
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      responses:
+        '200':
+          description: Chat details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetChatResponse'
+        '404':
+          description: Session not found
+
+    delete:
+      operationId: deleteChat
+      summary: Delete a chat session
+      tags: [Management]
+      x-user-remote-only: true
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      responses:
+        '200':
+          description: Chat deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /chats/{sessionId}/stop:
+    post:
+      operationId: stopChat
+      summary: Stop a running chat session
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      responses:
+        '200':
+          description: Session stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /chats/{sessionId}/title:
+    put:
+      operationId: updateChatTitle
+      summary: Update chat title
+      tags: [Management]
+      x-user-remote-only: true
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+              required: [title]
+      responses:
+        '200':
+          description: Title updated
+
+  # ---------------------------------------------------------------------------
+  # Messaging
+  # ---------------------------------------------------------------------------
+  /agents/{agentId}/send:
+    post:
+      operationId: sendMessage
+      summary: Send a message to the chat
+      tags: [Messaging]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                sessionId:
+                  $ref: '#/components/schemas/SessionId'
+              required: [message]
+      responses:
+        '200':
+          description: Message sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  sessionId:
+                    $ref: '#/components/schemas/SessionId'
+
+  /chats/send:
+    post:
+      operationId: sendMessagePublic
+      summary: Send message (public chat - agentId from subdomain)
+      tags: [Messaging]
+      x-public-only: true
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                sessionId:
+                  $ref: '#/components/schemas/SessionId'
+              required: [message]
+      responses:
+        '200':
+          description: Message sent
+
+  # ---------------------------------------------------------------------------
+  # Streaming (SSE)
+  # ---------------------------------------------------------------------------
+  /chats/{sessionId}/events/stream:
+    get:
+      operationId: sessionEventsStream
+      summary: SSE stream for session events
+      description: |
+        Server-Sent Events stream for real-time session updates.
+        Events include messages, tool executions, live streams, and status changes.
+      tags: [Streaming]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/SessionEvent'
+
+  /chats/{agentId}/stream:
+    get:
+      operationId: providerStream
+      summary: SSE stream for LLM provider responses
+      tags: [Streaming]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: object
+
+  /chats/current/stream:
+    get:
+      operationId: providerStreamPublic
+      summary: Provider stream (public - agentId from subdomain)
+      tags: [Streaming]
+      x-public-only: true
+      responses:
+        '200':
+          description: SSE stream
+
+  /chats/active/stream:
+    get:
+      operationId: activeChatsStream
+      summary: SSE stream for active session updates
+      tags: [Streaming]
+      x-user-remote-only: true
+      responses:
+        '200':
+          description: SSE stream
+
+  # ---------------------------------------------------------------------------
+  # Management (User Remote only)
+  # ---------------------------------------------------------------------------
+  /chats:
+    get:
+      operationId: listChats
+      summary: List all chats
+      tags: [Management]
+      x-user-remote-only: true
+      parameters:
+        - name: agentId
+          in: query
+          schema:
+            $ref: '#/components/schemas/AgentId'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: List of chats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListChatsResponse'
+
+  /chats/search:
+    get:
+      operationId: searchChats
+      summary: Search chats
+      tags: [Management]
+      x-user-remote-only: true
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListChatsResponse'
+
+  # ---------------------------------------------------------------------------
+  # Agents (User Remote only)
+  # ---------------------------------------------------------------------------
+  /agents:
+    get:
+      operationId: listAgents
+      summary: List available agents
+      tags: [Agents]
+      x-user-remote-only: true
+      responses:
+        '200':
+          description: List of agents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAgentsResponse'
+
+  /agents/{agentId}:
+    get:
+      operationId: getAgent
+      summary: Get agent metadata
+      tags: [Agents]
+      x-user-remote-only: true
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      responses:
+        '200':
+          description: Agent details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetAgentResponse'
+        '404':
+          description: Agent not found
+
+  /agents/{agentId}/chat-config:
+    get:
+      operationId: getAgentChatConfig
+      summary: Get agent chat configuration
+      tags: [Agents]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      responses:
+        '200':
+          description: Chat configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  agentId:
+                    $ref: '#/components/schemas/AgentId'
+                  chatConfig:
+                    $ref: '#/components/schemas/AgentChatConfig'
+
+  # ---------------------------------------------------------------------------
+  # Auth
+  # ---------------------------------------------------------------------------
+  /chats/auth:
+    get:
+      operationId: checkAuth
+      summary: Check authentication status
+      tags: [Auth]
+      responses:
+        '200':
+          description: Auth status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated:
+                    type: boolean
+                  requiresTwoFactor:
+                    type: boolean
+                  requiresApiKey:
+                    type: boolean
+
+    post:
+      operationId: authenticate
+      summary: Authenticate with 2FA code or API key
+      tags: [Auth]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                challengeId:
+                  type: string
+                code:
+                  type: string
+                apiKey:
+                  type: string
+                signingPublicKey:
+                  type: string
+                  description: Base64-encoded Ed25519 public key for request signing
+                encryptionPublicKey:
+                  type: string
+                  description: Base64-encoded ECDH P-256 public key for E2E encryption
+      responses:
+        '200':
+          description: Authentication result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated:
+                    type: boolean
+                  sessionId:
+                    type: string
+                  sessionToken:
+                    type: string
+                  challenge:
+                    type: object
+
+  # ---------------------------------------------------------------------------
+  # Session Assets
+  # ---------------------------------------------------------------------------
+  /session-assets/{agentId}/{sessionId}/live-streams/state.json:
+    get:
+      operationId: getLiveStreamState
+      summary: Get live stream state for a session
+      tags: [Session]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      responses:
+        '200':
+          description: Live stream state
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /session-assets/{agentId}/{sessionId}/{assetPath}:
+    get:
+      operationId: getSessionAsset
+      summary: Get a session asset (screenshot, trace, etc.)
+      tags: [Session]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+        - name: assetPath
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Asset file

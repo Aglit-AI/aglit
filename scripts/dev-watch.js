@@ -237,51 +237,57 @@ async function main() {
     // Clean up any stale dev processes first
     await cleanupDevPorts();
 
-    await runCommand('node', ['scripts/sync-agent-interface.js'], ROOT_DIR, 'AGENT-INTERFACE-SYNC');
-    await runCommand('node', ['scripts/sync-tool-interface.js'], ROOT_DIR, 'TOOL-INTERFACE-SYNC');
-    await runCommand('node', ['scripts/sync-task-interface.js'], ROOT_DIR, 'TASK-INTERFACE-SYNC');
+    // Run interface syncs in parallel (no dependencies between them)
+    log('📦 Syncing interfaces...', colors.yellow);
+    await Promise.all([
+      runCommand('node', ['scripts/sync-agent-interface.js'], ROOT_DIR, 'AGENT-INTERFACE-SYNC'),
+      runCommand('node', ['scripts/sync-tool-interface.js'], ROOT_DIR, 'TOOL-INTERFACE-SYNC'),
+      runCommand('node', ['scripts/sync-task-interface.js'], ROOT_DIR, 'TASK-INTERFACE-SYNC'),
+    ]);
 
-    // Build packages (reduced verbosity)
+    // Build types first (crypto and API depend on it), then crypto + native rebuild in parallel
     log('📦 Building packages...', colors.yellow);
     await runCommand('pnpm', ['--filter', '@aglit-ai/types', 'run', 'build'], ROOT_DIR, 'TYPES-BUILD');
-    await runCommand('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'build'], ROOT_DIR, 'CRYPTO-BUILD');
 
-    log('🔧 Verifying native dependencies...', colors.yellow);
-    await runCommand('node', ['scripts/rebuild-native.js'], ROOT_DIR, 'ELECTRON-REBUILD');
+    // Crypto and native rebuild can run in parallel (both only depend on types)
+    await Promise.all([
+      runCommand('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'build'], ROOT_DIR, 'CRYPTO-BUILD'),
+      runCommand('node', ['scripts/rebuild-native.js'], ROOT_DIR, 'ELECTRON-REBUILD'),
+    ]);
 
-    // Start watchers with dependency order
+    // Build API (depends on types)
+    ensureApiEmitReadiness();
+    await runCommand('pnpm', ['exec', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
+
+    // Start all watchers together (they handle their own dependencies)
     log('🎯 Starting development watchers...', colors.yellow);
     const watchers = [];
 
+    // Interface watchers (no dependencies)
     watchers.push(runCommandBackground('node', ['scripts/sync-agent-interface.js', '--watch'], ROOT_DIR, 'AGENT-INTERFACE-WATCH'));
     watchers.push(runCommandBackground('node', ['scripts/sync-tool-interface.js', '--watch'], ROOT_DIR, 'TOOL-INTERFACE-WATCH'));
     watchers.push(runCommandBackground('node', ['scripts/sync-task-interface.js', '--watch'], ROOT_DIR, 'TASK-INTERFACE-WATCH'));
 
-    // Start watchers with reduced startup logging
+    // Package watchers (incremental, fast startup since already built)
     watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/types', 'run', 'watch'], ROOT_DIR, 'TYPES-WATCH'));
-    await new Promise(resolve => setTimeout(resolve, 2000));
-
     watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'watch'], ROOT_DIR, 'CRYPTO-WATCH'));
-    await new Promise(resolve => setTimeout(resolve, 2000));
 
-    ensureApiEmitReadiness();
-    await runCommand('pnpm', ['exec', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
-
+    // API watcher (incremental, already built above)
     watchers.push(
       runCommandBackground(
         'pnpm',
-        ['exec', 'tsc', '-p', './api/tsconfig.json', '--watch'],
+        ['exec', 'tsc', '-p', './api/tsconfig.json', '--watch', '--preserveWatchOutput'],
         DESKTOP_APP_DIR,
         'API-WATCH',
         { failOnExit: true }
       )
     );
-    await new Promise(resolve => setTimeout(resolve, 2000));
 
+    // Start Electron immediately (it will wait for API internally)
     watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:electron'], ROOT_DIR, 'DESKTOP-ELECTRON'));
 
-    // Wait for backend API (port 49117) before starting UI server
-    await new Promise(resolve => setTimeout(resolve, 3000));
+    // Brief delay for Electron to start binding port, then start UI
+    await new Promise(resolve => setTimeout(resolve, 1000));
 
     watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:web'], ROOT_DIR, 'DESKTOP-UI'));
     watchers.push(
@@ -295,7 +301,7 @@ async function main() {
     watchers.push(
       runCommandBackground(
         'pnpm',
-        ['exec', 'tsc', '-p', './tsconfig.json', '--watch'],
+        ['exec', 'tsc', '-p', './tsconfig.json', '--watch', '--preserveWatchOutput'],
         DESKTOP_APP_DIR,
         'DESKTOP-TSC',
         { failOnExit: true }

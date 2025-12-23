@@ -22,7 +22,7 @@ async function runTerminalExample() {
         arguments: {
           action: 'open',
           reason: 'SDK example: open terminal',
-          x_aglit_ai_tool_reason: 'SDK examples: open terminal',
+          reason: 'SDK examples: open terminal',
         },
       },
       context: { sessionId, agentId },
@@ -49,7 +49,7 @@ async function runTerminalExample() {
           text: 'echo hello-from-sdk',
           submit_command: true,
           reason: 'SDK example: run echo',
-          x_aglit_ai_tool_reason: 'SDK examples: run echo in terminal',
+          reason run echo in terminal',
         },
       },
       context: { sessionId, agentId },

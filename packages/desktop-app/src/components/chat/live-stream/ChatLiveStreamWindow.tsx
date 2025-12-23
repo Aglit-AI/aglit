@@ -2,7 +2,7 @@ import { type CSSProperties, memo, useCallback, useEffect, useMemo, useState } f
 
 import { type SessionConversation } from '@aglit-ai/types';
 
-import { typedApi } from '@/api/typed-api';
+import { executeTool } from '@/hooks/useToolsAPI';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamWindowBaseProps } from './live-stream-props';
 import {
@@ -75,13 +75,21 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
     try {
       setLoading(true);
       setErrorMessage(null);
-      const response = await typedApi.get('/chats/{sessionId}', {
-        params: { sessionId: resolvedSessionId },
-        query: { agentId },
+      const result = await executeTool({
+        toolName: 'p1_chat',
+        args: {
+          action: 'get',
+          sessionId: resolvedSessionId,
+          agentId,
+        },
+        reason: 'UI: Fetch chat conversation for live stream window',
       });
-      const nextConversation = response.conversation ?? null;
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to load chat transcript.');
+      }
+      const nextConversation = (result.data as any)?.conversation ?? null;
       if (nextConversation) {
-        // API returns OpenAPI Conversation type; cast to SessionConversation for compatibility
+        // Tool returns conversation type; cast to SessionConversation for compatibility
         setConversation(nextConversation as unknown as SessionConversation);
       }
     } catch (error) {

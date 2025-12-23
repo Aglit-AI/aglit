@@ -12,6 +12,12 @@ import { FileUpdateTool } from './file-update-tool';
 import { FileWriteTool } from './file-write-tool';
 import { ViewFileTool } from './view-file';
 
+type FileAction = 'view' | 'write' | 'update' | 'delete' | 'image_analyze' | 'annotate' | 'search';
+
+function assertNever(x: never): never {
+  throw new Error(`Unexpected file action: ${x}`);
+}
+
 /**
  * Consolidated file tool that routes actions to existing implementations.
  * Actions: view, write, update, delete, image_analyze, annotate, search
@@ -27,11 +33,11 @@ export class FileTool implements FileToolInterface {
   private searchTool = new FileSearchTool();
 
   get id(): string {
-    return 'p1_file_session';
+    return 'p1_file';
   }
 
   get name(): string {
-    return 'p1_file_session';
+    return 'p1_file';
   }
 
   get displayName(): string {
@@ -43,12 +49,12 @@ export class FileTool implements FileToolInterface {
   }
 
   get inputSchema(): ExtendedJSONSchema {
-    const schema = getToolSchema('p1_file_session')?.inputSchema;
+    const schema = getToolSchema('p1_file')?.inputSchema;
     return schema ?? { type: 'object', properties: {}, required: [] };
   }
 
   get outputSchema(): ExtendedJSONSchema | undefined {
-    return getToolSchema('p1_file_session')?.outputSchema ?? undefined;
+    return getToolSchema('p1_file')?.outputSchema ?? undefined;
   }
 
   get autoExecute(): string[] {
@@ -60,7 +66,7 @@ export class FileTool implements FileToolInterface {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const { action } = args;
+    const action = args.action as FileAction | undefined;
 
     if (!action) {
       return this.createErrorResult('action is required');
@@ -90,9 +96,7 @@ export class FileTool implements FileToolInterface {
           return await this.searchTool.execute(terminalService, args, context);
 
         default:
-          return this.createErrorResult(
-            `Invalid action: ${action}. Use view, write, update, delete, image_analyze, annotate, or search.`
-          );
+          return assertNever(action);
       }
     } catch (error) {
       return this.createErrorResult(`File operation failed: ${error}`);
@@ -104,13 +108,17 @@ export class FileTool implements FileToolInterface {
     args: Record<string, any>,
     sessionId?: string
   ): Record<string, any> | null {
-    const { action } = args;
+    const action = args.action as FileAction | undefined;
 
     // Helper to get preview from a tool that may or may not implement getToolPreview
     const getPreview = (tool: any) =>
       typeof tool.getToolPreview === 'function'
         ? tool.getToolPreview(terminalService, args, sessionId)
         : null;
+
+    if (!action) {
+      return null;
+    }
 
     // Delegate to the appropriate tool's preview if available
     switch (action) {
@@ -129,7 +137,7 @@ export class FileTool implements FileToolInterface {
       case 'search':
         return getPreview(this.searchTool);
       default:
-        return null;
+        return assertNever(action);
     }
   }
 

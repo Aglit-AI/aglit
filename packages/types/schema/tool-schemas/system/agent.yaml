@@ -1,0 +1,1410 @@
+# =============================================================================
+# p1_system_agent - Agent Management Tool
+# =============================================================================
+# Unified agent management with discriminated union types.
+# Input is discriminated by 'action'.
+# =============================================================================
+
+p1_agent:
+  displayName: Agent
+  description: |
+    Tools for building agents.
+    Actions:
+    - create: Create a new agent
+    - update: Update an existing agent
+    - delete: Delete an agent
+    - clone: Clone an agent
+    - import: Import from agent store
+    - preview: Preview an agent from store before importing
+    - get: Get agent details
+    - list: List all agents
+    - test: Test an agent configuration
+    - publish: Publish agent to store
+    - unpublish: Remove agent from store
+    - list_versions: Get version history
+    - get_version: Get a specific version
+    - compare_versions: Compare two versions
+    - create_api_key: Create an API key
+    - list_api_keys: List API keys
+    - delete_api_key: Delete an API key
+    - get_memories: Get agent memory text
+    - update_memories: Update agent memory text
+    - clear_memories: Clear agent memory text
+    - get_evaluation: Get evaluation entries for an agent
+    - clear_evaluation: Mark evaluation entries as addressed
+    - status: Get agent status
+    - statuses: Get all agent statuses
+    - configure_claude: Configure Claude Desktop
+    - configure_chatgpt: Configure ChatGPT Desktop
+
+  inputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Shared Field Groups
+      # -------------------------------------------------------------------------
+      P1AgentExamplePhrase:
+        type: object
+        properties:
+          phrase:
+            type: string
+          tags:
+            type: array
+            items:
+              type: string
+            description: Optional tags used to categorize the example phrase
+        required: [phrase]
+
+      AgentPictureUri:
+        type: string
+        description: Agent picture URL or session asset URI
+        pattern: '^(https?://|aglit-ai://session/|aglit-ai-dev://session/)'
+
+      AgentMutableFieldsDef:
+        type: object
+        properties:
+          name:
+            type: string
+            description: Agent name
+          description:
+            type: string
+            description: Agent description
+          shortDescription:
+            type: string
+            description: Short agent summary
+          picture:
+            $ref: '#/$defs/AgentPictureUri'
+          systemPrompt:
+            type: string
+            description: System prompt for the agent
+          toolIds:
+            type: array
+            items:
+              type: string
+            description: Tool IDs enabled for the agent
+          categories:
+            type: array
+            items:
+              type: string
+            description: Agent categories
+          examplePhrases:
+            type: array
+            items:
+              $ref: '#/$defs/P1AgentExamplePhrase'
+            description: Example phrases
+          toolTimeoutSeconds:
+            type: [number, 'null']
+            description: Tool timeout in seconds
+          remoteMcpEnabled:
+            type: boolean
+            description: Enable/disable remote MCP
+          remotePublicChatEnabled:
+            type: boolean
+            description: Enable/disable remote public chat
+          remotePublicChatDomain:
+            type: string
+            description: Remote public chat domain
+
+      # -------------------------------------------------------------------------
+      # Input Variants (discriminated by 'action')
+      # -------------------------------------------------------------------------
+      CreateInput:
+        type: object
+        required: [action, name, systemPrompt]
+        properties:
+          action:
+            type: string
+            const: create
+          name:
+            type: string
+            description: Agent name
+          systemPrompt:
+            type: string
+            description: System prompt for the agent
+          description:
+            type: string
+          shortDescription:
+            type: string
+          picture:
+            $ref: '#/$defs/AgentPictureUri'
+          toolIds:
+            type: array
+            items:
+              type: string
+          categories:
+            type: array
+            items:
+              type: string
+          examplePhrases:
+            type: array
+            items:
+              $ref: '#/$defs/P1AgentExamplePhrase'
+          toolTimeoutSeconds:
+            type: [number, 'null']
+
+      UpdateInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: update
+          agentId:
+            type: string
+            description: Agent ID to update
+          name:
+            type: string
+          description:
+            type: string
+          shortDescription:
+            type: string
+          picture:
+            $ref: '#/$defs/AgentPictureUri'
+          systemPrompt:
+            type: string
+          toolIds:
+            type: array
+            items:
+              type: string
+          categories:
+            type: array
+            items:
+              type: string
+          examplePhrases:
+            type: array
+            items:
+              $ref: '#/$defs/P1AgentExamplePhrase'
+          toolTimeoutSeconds:
+            type: [number, 'null']
+          remoteMcpEnabled:
+            type: boolean
+          remotePublicChatEnabled:
+            type: boolean
+          remotePublicChatDomain:
+            type: string
+
+      DeleteInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: delete
+          agentId:
+            type: string
+            description: Agent ID to delete
+
+      CloneInput:
+        type: object
+        required: [action, cloneFrom]
+        properties:
+          action:
+            type: string
+            const: clone
+          cloneFrom:
+            type: string
+            description: Agent ID to clone from
+          name:
+            type: string
+            description: Optional name for the cloned agent
+
+      ImportInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: import
+          importUrl:
+            type: string
+            description: URL to import agent from (agent store share URL)
+          importOwnerId:
+            type: string
+            description: Owner ID for importing from agent store
+          importAgentId:
+            type: string
+            description: Agent ID for importing from agent store
+
+      GetInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: get
+          agentId:
+            type: string
+            description: Agent ID to retrieve
+
+      ListInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list
+          includeUserCreated:
+            type: boolean
+            description: Include user-created agents
+
+      TestInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: test
+          agentId:
+            type: string
+            description: Agent ID to test
+          agentConfig:
+            type: object
+            description: Full agent config to test without persisting
+          updates:
+            type: object
+            description: Partial updates to apply before testing
+          prompts:
+            type: array
+            items:
+              type: string
+            description: Prompts to test
+          sessionId:
+            type: string
+            description: Optional session ID to reuse
+          maxPrompts:
+            type: number
+            minimum: 1
+            maximum: 5
+            description: Max prompts to execute
+          waitSeconds:
+            type: number
+            minimum: 10
+            description: Seconds to wait before checking results
+
+      PublishInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: publish
+          agentId:
+            type: string
+            description: Agent ID to publish
+
+      UnpublishInput:
+        type: object
+        required: [action, agentId, publicAgentId]
+        properties:
+          action:
+            type: string
+            const: unpublish
+          agentId:
+            type: string
+            description: Agent ID
+          publicAgentId:
+            type: string
+            description: Public agent ID returned from publish
+
+      ListVersionsInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: list_versions
+          agentId:
+            type: string
+            description: Agent ID
+
+      GetVersionInput:
+        type: object
+        required: [action, agentId, versionId]
+        properties:
+          action:
+            type: string
+            const: get_version
+          agentId:
+            type: string
+            description: Agent ID
+          versionId:
+            type: number
+            description: Version number
+
+      CompareVersionsInput:
+        type: object
+        required: [action, agentId, fromVersion, toVersion]
+        properties:
+          action:
+            type: string
+            const: compare_versions
+          agentId:
+            type: string
+            description: Agent ID
+          fromVersion:
+            type: number
+            description: Source version number
+          toVersion:
+            type: number
+            description: Target version number
+
+      CreateApiKeyInput:
+        type: object
+        required: [action, agentId, apiKeyName]
+        properties:
+          action:
+            type: string
+            const: create_api_key
+          agentId:
+            type: string
+            description: Agent ID
+          apiKeyName:
+            type: string
+            description: Name for the API key
+
+      ListApiKeysInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: list_api_keys
+          agentId:
+            type: string
+            description: Agent ID
+
+      DeleteApiKeyInput:
+        type: object
+        required: [action, agentId, apiKeyId]
+        properties:
+          action:
+            type: string
+            const: delete_api_key
+          agentId:
+            type: string
+            description: Agent ID
+          apiKeyId:
+            type: string
+            description: API key ID to delete
+
+      GetMemoriesInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: get_memories
+          agentId:
+            type: string
+            description: Agent ID
+
+      UpdateMemoriesInput:
+        type: object
+        required: [action, agentId, memoryText]
+        properties:
+          action:
+            type: string
+            const: update_memories
+          agentId:
+            type: string
+            description: Agent ID
+          memoryText:
+            type: string
+            description: Memory text to set
+
+      ClearMemoriesInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: clear_memories
+          agentId:
+            type: string
+            description: Agent ID
+
+      StatusInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: status
+          agentId:
+            type: string
+            description: Agent ID
+
+      StatusesInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: statuses
+
+      ConfigureClaudeInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: configure_claude
+          agentId:
+            type: string
+            description: Agent ID
+          autoRestart:
+            type: boolean
+            description: Restart Claude Desktop automatically
+          version:
+            type: string
+            description: Optional agent version label
+
+      ConfigureChatGPTInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: configure_chatgpt
+          agentId:
+            type: string
+            description: Agent ID
+
+      PreviewInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: preview
+          url:
+            type: string
+            description: Share URL of the agent to preview
+          ownerId:
+            type: string
+            description: Owner ID of the published agent (alternative to url)
+          agentId:
+            type: string
+            description: Public agent ID (alternative to url)
+
+      GetEvaluationInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: get_evaluation
+          agentId:
+            type: string
+            description: Agent ID to get evaluations for
+          includeAddressed:
+            type: boolean
+            description: Whether to include addressed evaluations
+            default: true
+          limit:
+            type: number
+            description: Maximum entries to return
+
+      ClearEvaluationInput:
+        type: object
+        required: [action, evaluationIds]
+        properties:
+          action:
+            type: string
+            const: clear_evaluation
+          evaluationIds:
+            type: array
+            items:
+              type: string
+            description: Evaluation IDs to mark as addressed
+
+    # ---------------------------------------------------------------------------
+    # Input Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/CreateInput'
+      - $ref: '#/$defs/UpdateInput'
+      - $ref: '#/$defs/DeleteInput'
+      - $ref: '#/$defs/CloneInput'
+      - $ref: '#/$defs/ImportInput'
+      - $ref: '#/$defs/PreviewInput'
+      - $ref: '#/$defs/GetInput'
+      - $ref: '#/$defs/ListInput'
+      - $ref: '#/$defs/TestInput'
+      - $ref: '#/$defs/PublishInput'
+      - $ref: '#/$defs/UnpublishInput'
+      - $ref: '#/$defs/ListVersionsInput'
+      - $ref: '#/$defs/GetVersionInput'
+      - $ref: '#/$defs/CompareVersionsInput'
+      - $ref: '#/$defs/CreateApiKeyInput'
+      - $ref: '#/$defs/ListApiKeysInput'
+      - $ref: '#/$defs/DeleteApiKeyInput'
+      - $ref: '#/$defs/GetMemoriesInput'
+      - $ref: '#/$defs/UpdateMemoriesInput'
+      - $ref: '#/$defs/ClearMemoriesInput'
+      - $ref: '#/$defs/GetEvaluationInput'
+      - $ref: '#/$defs/ClearEvaluationInput'
+      - $ref: '#/$defs/StatusInput'
+      - $ref: '#/$defs/StatusesInput'
+      - $ref: '#/$defs/ConfigureClaudeInput'
+      - $ref: '#/$defs/ConfigureChatGPTInput'
+    discriminator:
+      propertyName: action
+      mapping:
+        create: '#/$defs/CreateInput'
+        update: '#/$defs/UpdateInput'
+        delete: '#/$defs/DeleteInput'
+        clone: '#/$defs/CloneInput'
+        import: '#/$defs/ImportInput'
+        preview: '#/$defs/PreviewInput'
+        get: '#/$defs/GetInput'
+        list: '#/$defs/ListInput'
+        test: '#/$defs/TestInput'
+        publish: '#/$defs/PublishInput'
+        unpublish: '#/$defs/UnpublishInput'
+        list_versions: '#/$defs/ListVersionsInput'
+        get_version: '#/$defs/GetVersionInput'
+        compare_versions: '#/$defs/CompareVersionsInput'
+        create_api_key: '#/$defs/CreateApiKeyInput'
+        list_api_keys: '#/$defs/ListApiKeysInput'
+        delete_api_key: '#/$defs/DeleteApiKeyInput'
+        get_memories: '#/$defs/GetMemoriesInput'
+        update_memories: '#/$defs/UpdateMemoriesInput'
+        clear_memories: '#/$defs/ClearMemoriesInput'
+        get_evaluation: '#/$defs/GetEvaluationInput'
+        clear_evaluation: '#/$defs/ClearEvaluationInput'
+        status: '#/$defs/StatusInput'
+        statuses: '#/$defs/StatusesInput'
+        configure_claude: '#/$defs/ConfigureClaudeInput'
+        configure_chatgpt: '#/$defs/ConfigureChatGPTInput'
+
+  outputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Shared Output Types
+      # -------------------------------------------------------------------------
+      P1AgentExamplePhrase:
+        type: object
+        properties:
+          phrase:
+            type: string
+          tags:
+            type: array
+            items:
+              type: string
+
+      AgentAssetDef:
+        type: object
+        required: [id, type, label]
+        properties:
+          id:
+            type: string
+          type:
+            type: string
+          label:
+            type: string
+          uri:
+            type: string
+          description:
+            type: string
+          mimeType:
+            type: string
+          size:
+            type: number
+
+      P1AgentSecurityConfig:
+        type: object
+        properties:
+          mode:
+            type: string
+          browserProfileId:
+            type: string
+          terminalProfileId:
+            type: string
+          desktopAppProfileId:
+            type: string
+
+      AgentTool:
+        type: object
+        description: Tool definition with metadata and schemas
+        required: [id, name, description]
+        properties:
+          id:
+            type: string
+            description: Unique tool identifier
+          name:
+            type: string
+            description: Display name for the tool
+          description:
+            type: string
+            description: Human-readable description of what the tool does
+          providerId:
+            type: string
+            description: Provider that implements this tool
+          category:
+            type: string
+            description: Category for grouping tools
+          inputSchema:
+            type: object
+            additionalProperties: true
+            description: JSON Schema for tool input parameters
+          outputSchema:
+            type: object
+            additionalProperties: true
+            description: JSON Schema for tool output
+          security:
+            description: Security configuration for the tool
+
+      AgentToolContext:
+        type: object
+        description: Per-tool configuration overrides scoped to an agent
+        properties:
+          customDescription:
+            type: string
+            description: Optional helper text shown to the model when this tool is available
+          fixedInputs:
+            type: object
+            additionalProperties: true
+            description: Pre-filled arguments appended when the tool runs
+          autoExecute:
+            description: Allow the tool to run without explicit user confirmation
+          securitySettings:
+            type: object
+            additionalProperties: true
+            description: Extra flags or security controls specific to the tool
+          timeoutSeconds:
+            type: number
+            description: Override timeout for this tool in seconds
+          tags:
+            type: array
+            items:
+              type: string
+            description: Tags for organizing and filtering tools
+          category:
+            type: string
+            description: Category for the tool
+          toolMetadata:
+            $ref: '#/$defs/AgentTool'
+            description: Tool metadata with schemas (from tools array, indexed by ID)
+          delegateTargets:
+            type: array
+            description: Delegate-specific configuration - allowed target agents for delegation flows
+            items:
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+              required: [id, name]
+          requires_approval:
+            type: boolean
+            description: Whether this tool requires manual approval before execution
+          remote_mcp_only:
+            type: boolean
+            description: Tool is only available via remote MCP (excluded from local sessions)
+          reason:
+            description: Require or configure the tool reason parameter
+
+      AgentImportSource:
+        type: object
+        properties:
+          agentId:
+            type: string
+          externalAgentId:
+            type: string
+          externalVersion:
+            type: integer
+          importedAt:
+            type: string
+          sourceUrl:
+            type: string
+
+      Provider:
+        type: string
+        enum: [claude, codex, gemini, qwen, mock]
+        description: Supported AI providers
+
+      ProviderModelSettings:
+        type: object
+        description: Provider and model configuration for chat and vision tasks
+        properties:
+          chatProvider:
+            $ref: '#/$defs/Provider'
+            description: Provider for chat/text completions
+          chatModel:
+            type: string
+            description: Model ID for chat completions
+          visionProvider:
+            $ref: '#/$defs/Provider'
+            description: Provider for vision/multimodal tasks
+          visionModel:
+            type: string
+            description: Model ID for vision tasks
+
+      AgentConfigDef:
+        type: object
+        properties:
+          id:
+            type: string
+          name:
+            type: string
+          description:
+            type: string
+          systemPrompt:
+            type: string
+          shortDescription:
+            type: string
+          picture:
+            type: string
+          toolIds:
+            type: array
+            items:
+              type: string
+          capabilities:
+            type: array
+            items:
+              type: string
+          categories:
+            type: array
+            items:
+              type: string
+          agentFramework:
+            type: string
+          code:
+            type: string
+          codeFilePath:
+            type: string
+          securityConfig:
+            $ref: '#/$defs/P1AgentSecurityConfig'
+          toolIdToAgentSpecificToolContext:
+            type: object
+            additionalProperties:
+              $ref: '#/$defs/AgentToolContext'
+          providerSettings:
+            $ref: '#/$defs/ProviderModelSettings'
+          providerModelSettings:
+            $ref: '#/$defs/ProviderModelSettings'
+          examplePhrases:
+            type: array
+            items:
+              $ref: '#/$defs/P1AgentExamplePhrase'
+          assets:
+            type: array
+            items:
+              $ref: '#/$defs/AgentAssetDef'
+          toolTimeoutSeconds:
+            type: [number, 'null']
+          maxToolResponseSize:
+            type: [number, 'null']
+          maxThinkingChain:
+            type: [number, 'null']
+          memoryEnabled:
+            type: boolean
+          tags:
+            type: array
+            items:
+              type: string
+          hidden:
+            type: boolean
+          disabled:
+            type: boolean
+          isDefault:
+            type: boolean
+          deletedAt:
+            type: string
+          startDirectory:
+            type: string
+          remoteMcpEnabled:
+            type: boolean
+          remotePublicChatEnabled:
+            type: boolean
+          remotePublicChatDomain:
+            type: string
+          remotePublicChatUrl:
+            type: [string, 'null']
+          remoteAccessPublicKey:
+            type: string
+          enablePublicChatByDefault:
+            type: boolean
+          provider:
+            type: string
+          createdAt:
+            type: string
+          updatedAt:
+            type: string
+          importSource:
+            $ref: '#/$defs/AgentImportSource'
+
+      AgentStatusDef:
+        type: object
+        properties:
+          isOnline:
+            type: boolean
+          lastHeartbeat:
+            type: string
+          remoteAccessEnabled:
+            type: boolean
+          remoteMcpEnabled:
+            type: boolean
+          remotePublicChatEnabled:
+            type: boolean
+          remotePublicChatDomain:
+            type: string
+          remotePublicChatUrl:
+            type: string
+          tunnelStatus:
+            type: string
+          tunnelUrl:
+            type: string
+          isActive:
+            type: boolean
+
+      AgentVersionDef:
+        type: object
+        properties:
+          version:
+            type: number
+          createdAt:
+            type: string
+          description:
+            type: string
+
+      AgentApiKey:
+        type: object
+        required: [id, name, createdAt]
+        properties:
+          id:
+            type: string
+          name:
+            type: string
+          createdAt:
+            type: string
+          lastUsed:
+            type: string
+          key:
+            type: string
+
+      AgentMemories:
+        type: object
+        properties:
+          text:
+            type: string
+          updatedAt:
+            type: string
+          sizeBytes:
+            type: number
+          byteLimit:
+            type: number
+          memoryEnabled:
+            type: boolean
+
+      P1AgentVersionDelta:
+        type: object
+        properties:
+          added:
+            type: object
+          removed:
+            type: object
+          changed:
+            type: object
+
+      # -------------------------------------------------------------------------
+      # Output Variants
+      # Operation values match action values for automatic type inference
+      # -------------------------------------------------------------------------
+      CreateOutput:
+        type: object
+        required: [success, agentId, action]
+        properties:
+          action:
+            type: string
+            const: create
+          success:
+            type: boolean
+            const: true
+          agentId:
+            type: string
+          agent:
+            $ref: '#/$defs/AgentConfigDef'
+          config:
+            $ref: '#/$defs/AgentConfigDef'
+
+      UpdateOutput:
+        type: object
+        required: [success, agentId, action]
+        properties:
+          action:
+            type: string
+            const: update
+          success:
+            type: boolean
+            const: true
+          agentId:
+            type: string
+          agent:
+            $ref: '#/$defs/AgentConfigDef'
+          config:
+            $ref: '#/$defs/AgentConfigDef'
+
+      CloneOutput:
+        type: object
+        required: [success, agentId, action]
+        properties:
+          action:
+            type: string
+            const: clone
+          success:
+            type: boolean
+            const: true
+          agentId:
+            type: string
+          clonedFrom:
+            type: string
+          agent:
+            $ref: '#/$defs/AgentConfigDef'
+
+      DeleteOutput:
+        type: object
+        required: [success, agentId, action]
+        properties:
+          action:
+            type: string
+            const: delete
+          success:
+            type: boolean
+            const: true
+          agentId:
+            type: string
+          cleanedUpRemoteAccess:
+            type: boolean
+
+      ImportOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: import
+          success:
+            type: boolean
+            const: true
+          agents:
+            type: array
+            items:
+              $ref: '#/$defs/AgentConfigDef'
+
+      GetOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get
+          success:
+            type: boolean
+            const: true
+          agent:
+            $ref: '#/$defs/AgentConfigDef'
+          found:
+            type: boolean
+
+      ListOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: list
+          success:
+            type: boolean
+            const: true
+          agents:
+            type: array
+            items:
+              $ref: '#/$defs/AgentConfigDef'
+          total:
+            type: number
+
+      TestOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: test
+          success:
+            type: boolean
+            const: true
+          sessionId:
+            type: string
+          provider:
+            type: string
+          promptsTested:
+            type: array
+            items:
+              type: string
+
+      PublishOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: publish
+          success:
+            type: boolean
+            const: true
+          publicAgentId:
+            type: string
+          shareUrl:
+            type: string
+          pageUrl:
+            type: string
+
+      UnpublishOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: unpublish
+          success:
+            type: boolean
+            const: true
+          publicAgentId:
+            type: string
+
+      ListVersionsOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: list_versions
+          success:
+            type: boolean
+            const: true
+          versions:
+            type: array
+            items:
+              $ref: '#/$defs/AgentVersionDef'
+          currentVersion:
+            type: number
+
+      GetVersionOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get_version
+          success:
+            type: boolean
+            const: true
+          version:
+            type: number
+          agent:
+            $ref: '#/$defs/AgentConfigDef'
+
+      CompareVersionsOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: compare_versions
+          success:
+            type: boolean
+            const: true
+          delta:
+            $ref: '#/$defs/P1AgentVersionDelta'
+
+      CreateApiKeyOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: create_api_key
+          success:
+            type: boolean
+            const: true
+          apiKey:
+            type: string
+          apiKeyId:
+            type: string
+          keyId:
+            type: string
+          key:
+            type: string
+          name:
+            type: string
+          createdAt:
+            type: string
+
+      DeleteApiKeyOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: delete_api_key
+          success:
+            type: boolean
+            const: true
+
+      ListApiKeysOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: list_api_keys
+          success:
+            type: boolean
+            const: true
+          apiKeys:
+            type: array
+            items:
+              $ref: '#/$defs/AgentApiKey'
+
+      GetMemoriesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get_memories
+          success:
+            type: boolean
+            const: true
+          memories:
+            $ref: '#/$defs/AgentMemories'
+
+      UpdateMemoriesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: update_memories
+          success:
+            type: boolean
+            const: true
+          memories:
+            $ref: '#/$defs/AgentMemories'
+
+      ClearMemoriesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: clear_memories
+          success:
+            type: boolean
+            const: true
+          memories:
+            $ref: '#/$defs/AgentMemories'
+
+      StatusOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: status
+          success:
+            type: boolean
+            const: true
+          agentStatus:
+            $ref: '#/$defs/AgentStatusDef'
+
+      StatusesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: statuses
+          success:
+            type: boolean
+            const: true
+          agentStatuses:
+            type: object
+            additionalProperties:
+              $ref: '#/$defs/AgentStatusDef'
+
+      ConfigureClaudeOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: configure_claude
+          success:
+            type: boolean
+            const: true
+          configuration:
+            type: object
+          instructions:
+            type: string
+
+      ConfigureChatGPTOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: configure_chatgpt
+          success:
+            type: boolean
+            const: true
+          configuration:
+            type: object
+          instructions:
+            type: string
+
+      PreviewOutput:
+        type: object
+        required: [success, agents, action]
+        properties:
+          action:
+            type: string
+            const: preview
+          success:
+            type: boolean
+            const: true
+          agents:
+            type: array
+            items:
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+                description:
+                  type: string
+                toolIds:
+                  type: array
+                  items:
+                    type: string
+            description: Preview of the agents in the package
+          profiles:
+            type: object
+            properties:
+              browser:
+                type: array
+                items:
+                  type: object
+              terminal:
+                type: array
+                items:
+                  type: object
+              desktopApp:
+                type: array
+                items:
+                  type: object
+            description: Profiles included in the agent package
+
+      GetEvaluationOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get_evaluation
+          success:
+            type: boolean
+            const: true
+          entries:
+            type: array
+            items:
+              type: object
+              properties:
+                id:
+                  type: string
+                targetType:
+                  type: string
+                targetId:
+                  type: string
+                evaluation:
+                  type: string
+                createdAt:
+                  type: string
+                addressed:
+                  type: boolean
+                addressedAt:
+                  type: string
+                metadata:
+                  type: object
+            description: Array of evaluation entries
+          count:
+            type: number
+            description: Number of evaluation entries returned
+
+      ClearEvaluationOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: clear_evaluation
+          success:
+            type: boolean
+            const: true
+          clearedCount:
+            type: number
+            description: Number of entries marked as addressed
+          evaluationIds:
+            type: array
+            items:
+              type: string
+            description: Evaluation IDs marked as addressed
+
+      ErrorOutput:
+        type: object
+        required: [success]
+        properties:
+          success:
+            type: boolean
+            const: false
+          error:
+            type: string
+          message:
+            type: string
+
+    # ---------------------------------------------------------------------------
+    # Output Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/CreateOutput'
+      - $ref: '#/$defs/UpdateOutput'
+      - $ref: '#/$defs/CloneOutput'
+      - $ref: '#/$defs/DeleteOutput'
+      - $ref: '#/$defs/ImportOutput'
+      - $ref: '#/$defs/PreviewOutput'
+      - $ref: '#/$defs/GetOutput'
+      - $ref: '#/$defs/ListOutput'
+      - $ref: '#/$defs/TestOutput'
+      - $ref: '#/$defs/PublishOutput'
+      - $ref: '#/$defs/UnpublishOutput'
+      - $ref: '#/$defs/ListVersionsOutput'
+      - $ref: '#/$defs/GetVersionOutput'
+      - $ref: '#/$defs/CompareVersionsOutput'
+      - $ref: '#/$defs/CreateApiKeyOutput'
+      - $ref: '#/$defs/DeleteApiKeyOutput'
+      - $ref: '#/$defs/ListApiKeysOutput'
+      - $ref: '#/$defs/GetMemoriesOutput'
+      - $ref: '#/$defs/UpdateMemoriesOutput'
+      - $ref: '#/$defs/ClearMemoriesOutput'
+      - $ref: '#/$defs/GetEvaluationOutput'
+      - $ref: '#/$defs/ClearEvaluationOutput'
+      - $ref: '#/$defs/StatusOutput'
+      - $ref: '#/$defs/StatusesOutput'
+      - $ref: '#/$defs/ConfigureClaudeOutput'
+      - $ref: '#/$defs/ConfigureChatGPTOutput'
+      - $ref: '#/$defs/ErrorOutput'
+    discriminator:
+      propertyName: action

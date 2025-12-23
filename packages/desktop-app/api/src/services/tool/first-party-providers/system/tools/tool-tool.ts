@@ -1,6 +1,5 @@
 /**
  * Unified Tool Tool - Consolidated custom tool management operations
- * Combines: create_or_update_tool, test_tool
  *
  * Actions:
  * - create: Create a new custom tool
@@ -8,6 +7,13 @@
  * - delete: Delete a custom tool
  * - clone: Clone a custom tool
  * - test: Test a custom tool execution
+ * - list: List all tools
+ * - get: Get a specific tool
+ * - list_versions: List tool versions
+ * - get_metadata: Get tool metadata
+ * - rollback: Rollback to a previous version
+ * - metrics: Get tool metrics
+ * - open_directory: Open tool directory in Finder
  */
 
 import { CallToolResult, ToolBuilderRequest } from '@aglit-ai/types';
@@ -45,7 +51,13 @@ type ToolAction =
   | 'list_versions'
   | 'get_metadata'
   | 'rollback'
-  | 'metrics';
+  | 'metrics'
+  | 'open_directory';
+
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
 
 const DEFAULT_CUSTOM_CATEGORY = 'Desktop';
 const HIDDEN_TEST_TOOL_ID = 'system-test-tool';
@@ -101,11 +113,11 @@ type ProposedToolUpdate = ToolBuilderRequest & {
 
 export class ToolTool extends BaseAgentBuilderTool {
   get id(): string {
-    return 'p1_system_tool';
+    return 'p1_tool';
   }
 
   get name(): string {
-    return 'p1_system_tool';
+    return 'p1_tool';
   }
 
   get displayName(): string {
@@ -113,11 +125,11 @@ export class ToolTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Unified custom tool management. Actions: create, update, delete, clone, test.';
+    return 'Unified custom tool management. Actions: create, update, delete, clone, test, list, get, list_versions, get_metadata, rollback, metrics, open_directory.';
   }
 
   get shortDescription(): string {
-    return 'Manage custom tools (CRUD, test)';
+    return 'Manage custom tools';
   }
 
   get categories(): string[] {
@@ -140,12 +152,15 @@ export class ToolTool extends BaseAgentBuilderTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: create, update, delete, clone, test'
+        'action is required. Valid actions: create, update, delete, clone, test, list, get, list_versions, get_metadata, rollback, metrics, open_directory'
       );
     }
 
     try {
-      switch (action as ToolAction) {
+      const typedAction = action as ToolAction;
+
+      // Exhaustive switch ensures all actions are handled
+      switch (typedAction) {
         case 'create':
           return await this.createTool(args, context);
         case 'update':
@@ -168,10 +183,11 @@ export class ToolTool extends BaseAgentBuilderTool {
           return await this.rollbackTool(args);
         case 'metrics':
           return await this.getToolMetrics();
+        case 'open_directory':
+          return await this.openToolDirectory(args, context);
         default:
-          return this.createErrorResult(
-            `Invalid action: ${action}. Valid actions: create, update, delete, clone, test, list, get, list_versions, get_metadata, rollback, metrics`
-          );
+          // TypeScript will error here if any ToolAction is not handled
+          return assertNever(typedAction);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -254,7 +270,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     return this.createSuccessResult(
       {
         success: true,
-        operation: 'created',
+        action: 'create',
         toolId: creation.toolId,
         toolPath: creation.toolPath,
         entryPoint: creation.entryPoint,
@@ -359,7 +375,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     return this.createSuccessResult(
       {
         success: true,
-        operation: 'updated',
+        action: 'update',
         toolId,
         toolPath,
         updatedFiles,
@@ -377,7 +393,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const { toolId } = args;
+    const { toolId, version } = args;
 
     if (!toolId) {
       return this.createErrorResult('toolId is required for delete action');
@@ -399,25 +415,37 @@ export class ToolTool extends BaseAgentBuilderTool {
 
     if (this.userToolsService?.deleteCustomTool) {
       try {
-        await this.userToolsService.deleteCustomTool('default-user', toolId);
+        const deleted = await this.userToolsService.deleteCustomTool(toolId, version);
+        if (!deleted) {
+          return this.createErrorResult(
+            version !== undefined
+              ? `Tool version not found: ${toolId} v${version}`
+              : `Tool not found: ${toolId}`
+          );
+        }
       } catch (error) {
         console.warn('[ToolTool] Failed to delete from database:', error);
       }
     }
 
-    try {
-      fs.rmSync(toolPath, { recursive: true, force: true });
-    } catch (error) {
-      console.warn('[ToolTool] Failed to delete tool directory:', error);
+    if (version === undefined) {
+      try {
+        fs.rmSync(toolPath, { recursive: true, force: true });
+      } catch (error) {
+        console.warn('[ToolTool] Failed to delete tool directory:', error);
+      }
     }
 
     return this.createSuccessResult(
       {
         success: true,
-        operation: 'deleted',
+        operation: version === undefined ? 'deleted' : 'version_deleted',
         toolId,
+        ...(version !== undefined ? { version } : {}),
       },
-      `Tool "${toolName}" deleted successfully`
+      version === undefined
+        ? `Tool "${toolName}" deleted successfully`
+        : `Tool "${toolName}" version ${version} deleted successfully`
     );
   }
 
@@ -494,7 +522,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     return this.createSuccessResult(
       {
         success: true,
-        operation: 'cloned',
+        action: 'clone',
         toolId: creation.toolId,
         toolPath: creation.toolPath,
         entryPoint: creation.entryPoint,
@@ -503,6 +531,47 @@ export class ToolTool extends BaseAgentBuilderTool {
         scriptIncluded: true,
       },
       `Tool cloned successfully\n\nNew ID: ${creation.toolId}\nCloned from: ${cloneFrom}\nLocation: ${creation.toolPath}`
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // OPEN DIRECTORY
+  // ─────────────────────────────────────────────────────────────
+
+  private async openToolDirectory(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const { toolId } = args;
+
+    if (!toolId || typeof toolId !== 'string') {
+      return this.createErrorResult('toolId is required for open_directory action');
+    }
+
+    const toolDir = resolveToolDirectory(toolId, context?.sessionId);
+    if (!toolDir) {
+      return this.createErrorResult(`Tool directory not found for ${toolId}`);
+    }
+
+    try {
+      const { shell } = require('electron');
+      const result = await shell.openPath(toolDir);
+      if (result) {
+        return this.createErrorResult(`Failed to open directory: ${result}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to open tool directory: ${message}`);
+    }
+
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'open_directory',
+        toolId,
+        path: toolDir,
+      },
+      `Opened tool directory for ${toolId}`
     );
   }
 
@@ -729,7 +798,7 @@ export class ToolTool extends BaseAgentBuilderTool {
 
       return this.createSuccessResult({
         success: true,
-        operation: 'listed',
+        action: 'list',
         tools: availableTools,
         unavailableTools,
         customTools,
@@ -758,7 +827,7 @@ export class ToolTool extends BaseAgentBuilderTool {
       return this.createErrorResult(`Tool not found: ${toolId}`);
     }
 
-    return this.createSuccessResult({ success: true, operation: 'retrieved', tool });
+    return this.createSuccessResult({ success: true, action: 'get', tool });
   }
 
   private async listToolVersions(args: Record<string, any>): Promise<CallToolResult> {
@@ -774,7 +843,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     const versions = await this.userToolsService.getCustomToolVersions(toolId);
     return this.createSuccessResult({
       success: true,
-      operation: 'versions_listed',
+      action: 'list_versions',
       toolId,
       versions,
     });
@@ -796,7 +865,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     }
     return this.createSuccessResult({
       success: true,
-      operation: 'metadata_retrieved',
+      action: 'get_metadata',
       toolId,
       metadata,
     });
@@ -816,14 +885,14 @@ export class ToolTool extends BaseAgentBuilderTool {
     }
 
     const tool = await this.userToolsService.rollbackToVersion(toolId, version);
-    return this.createSuccessResult({ success: true, operation: 'rolled_back', tool });
+    return this.createSuccessResult({ success: true, action: 'rollback', tool });
   }
 
   private async getToolMetrics(): Promise<CallToolResult> {
     try {
       const metricsService = container.resolve(ToolMetricsService);
       const metrics = await metricsService.getAllMetrics();
-      return this.createSuccessResult({ success: true, operation: 'metrics_loaded', metrics });
+      return this.createSuccessResult({ success: true, action: 'metrics', metrics });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to load tool metrics: ${message}`);
@@ -1112,7 +1181,7 @@ async function invokeTool<T = unknown>(
         id: \`tool-\${Date.now()}\`,
         params: {
           name: toolName,
-          arguments: { ...args, x_aglit_ai_tool_reason: reason },
+          arguments: { ...args, reason: reason },
         },
         context: { sessionId: config.sessionId, agentId: config.agentId },
         Meta: { sessionId: config.sessionId, stream: false },
@@ -1265,7 +1334,7 @@ async function invokeTool(toolName, args, reason) {
   const request = {
     jsonrpc: '2.0',
     id: \`tool-\${Date.now()}\`,
-    params: { name: toolName, arguments: { ...args, x_aglit_ai_tool_reason: reason } },
+    params: { name: toolName, arguments: { ...args, reason: reason } },
     context: { sessionId, agentId },
     _meta: { sessionId, stream: false },
   };

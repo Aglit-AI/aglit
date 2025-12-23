@@ -262,11 +262,11 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                 return;
               }
               const browserResult = await systemTools.browserProfile(
-                { action: 'get_sessions', profileId },
+                { action: 'get_sessions' as const, profileId },
                 'UI: Get browser profile sessions for history tab'
               );
               if (browserResult.success && browserResult.data) {
-                response = { sessions: browserResult.data.sessions };
+                response = { sessions: (browserResult.data as { sessions: any[] }).sessions };
               }
               break;
             }
@@ -276,11 +276,11 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                 return;
               }
               const terminalResult = await systemTools.terminalProfile(
-                { action: 'get_sessions', profileId },
+                { action: 'get_sessions' as const, profileId },
                 'UI: Get terminal profile sessions for history tab'
               );
               if (terminalResult.success && terminalResult.data) {
-                response = { sessions: terminalResult.data.sessions };
+                response = { sessions: (terminalResult.data as { sessions: any[] }).sessions };
               }
               break;
             }

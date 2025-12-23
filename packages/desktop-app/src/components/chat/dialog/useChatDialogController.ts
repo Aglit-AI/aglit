@@ -24,7 +24,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { isValidToolId } from '@aglit-ai/types';
-import { REMOTE_ACCESS_ROUTES, sanitizeBugReports } from '@aglit-ai/types';
+import { sanitizeBugReports } from '@aglit-ai/types';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
 import {
@@ -36,7 +36,7 @@ import {
 } from '@aglit-ai/types';
 import { chatAPI } from '../../../api/chat-api';
 import { systemTools } from '../../../generated/tool-client';
-import { typedApi, rawApiCall } from '../../../api/typed-api';
+import { typedApi } from '../../../api/typed-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
@@ -973,6 +973,7 @@ const snapshotToLiveStreamEvent = (
   };
 };
 
+
 /* eslint-disable no-control-regex */
 const sanitizeOutputText = (value: string): string =>
   value
@@ -1312,6 +1313,9 @@ export function useChatDialogController({
   const [forkedFromSessionId, setForkedFromSessionId] = useState<string | null>(forkSessionId);
   const [streamingOutput, setStreamingOutput] = useState('');
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
+  // Track local abort state to immediately suppress active UI when stop is pressed
+  // This avoids the flash where store hasn't updated yet but local state has
+  const [locallyAborted, setLocallyAborted] = useState(false);
   useEffect(() => {
     if (!pendingToolApproval) {
       return;
@@ -1434,85 +1438,28 @@ export function useChatDialogController({
         setQueuedPendingCount(pendingCount);
       };
 
-      const loadViaTool = async () => {
-        try {
-          const result = await systemTools.todo({ action: 'view' }, 'UI: Load session todos', {
-            agentId,
-            sessionId: activeSessionId,
-            source: 'user',
-            userInitiated: true,
-          });
-          if (result.success && result.data) {
-            const rawTodos = (result.data as any).todos ?? (result.data as any).items ?? [];
-            const summaryPending = (result.data as any).summary?.pending;
-            const pendingCount =
-              typeof (result.data as any).pending === 'number'
-                ? (result.data as any).pending
-                : typeof summaryPending === 'number'
-                  ? summaryPending
-                  : undefined;
-            const todos = normalizeTodos(Array.isArray(rawTodos) ? rawTodos : []);
-            updateFromResult(todos, pendingCount);
-            return true;
-          }
-        } catch (toolError) {
-          console.warn('⚠️ [ChatDialog] Tool fallback failed to load todos:', toolError);
-        }
-        return false;
-      };
-
+      // Use p1_todo tool to load todos (HTTP route was removed)
       try {
-        // Use context-aware path: IPC routes don't have remote-access prefix
-        const context = chatAPI.getContext();
-        const isElectron = context === 'desktop';
-        // Fetch from the queue endpoint (same as where we POST to)
-        // Add cache-busting parameter to prevent HTTP 304 cached responses
-        const cacheBuster = `_t=${Date.now()}`;
-        const basePath = `/chats/${encodeURIComponent(activeSessionId)}/queue`;
-
-        // Select the correct route based on context (public vs user)
-        const remoteRoute =
-          context === 'public-remote'
-            ? REMOTE_ACCESS_ROUTES.public.chatQueue
-            : REMOTE_ACCESS_ROUTES.user.chatQueue;
-
-        const path = isElectron
-          ? `${basePath}?agentId=${encodeURIComponent(agentId)}&${cacheBuster}`
-          : `${
-              remoteRoute?.replace(':sessionId', encodeURIComponent(activeSessionId)) ?? basePath
-            }?agentId=${encodeURIComponent(agentId)}&${cacheBuster}`;
-        const response = await rawApiCall<{
-          queued?: SessionTodoItem[];
-          pendingCount?: number;
-        } | null>({
-          method: 'GET',
-          path,
+        const result = await systemTools.todo({ action: 'view' }, 'UI: Load session todos', {
+          agentId,
+          sessionId: activeSessionId,
+          source: 'user',
+          userInitiated: true,
         });
-
-        const items =
-          response && Array.isArray((response as any).queued)
-            ? normalizeTodos((response as any).queued as SessionTodoItem[])
-            : [];
-
-        // If the HTTP path is unavailable (e.g., remote contexts), fall back to tool execution
-        if (!items.length) {
-          const loaded = await loadViaTool();
-          if (loaded) {
-            return;
-          }
+        if (result.success && result.data) {
+          const rawTodos = (result.data as any).todos ?? (result.data as any).items ?? [];
+          const summaryPending = (result.data as any).summary?.pending;
+          const pendingCount =
+            typeof (result.data as any).pending === 'number'
+              ? (result.data as any).pending
+              : typeof summaryPending === 'number'
+                ? summaryPending
+                : undefined;
+          const todos = normalizeTodos(Array.isArray(rawTodos) ? rawTodos : []);
+          updateFromResult(todos, pendingCount);
         }
-
-        const pendingCount =
-          typeof response?.pendingCount === 'number'
-            ? response.pendingCount
-            : items.filter(item => item.status === 'pending' || item.status === 'in_progress')
-                .length;
-
-        updateFromResult(items, pendingCount);
       } catch (error) {
         console.warn('⚠️ [ChatDialog] Failed to refresh todos:', error);
-        // Last-resort fallback via tool execution to populate dialog
-        void loadViaTool();
       }
     },
     [agentId]
@@ -1568,6 +1515,10 @@ export function useChatDialogController({
   }, [liveStreamMap]);
 
   const isStoreStreaming = useMemo(() => {
+    // Immediately return false if locally aborted (before store updates)
+    if (locallyAborted) {
+      return false;
+    }
     if (isStoppedSession) {
       return false;
     }
@@ -1597,6 +1548,7 @@ export function useChatDialogController({
 
     return hasStreamingOutput || liveStreamsRunning;
   }, [
+    locallyAborted,
     isStoppedSession,
     wasManuallyStoppedSession,
     storeSessionEnded,
@@ -2054,56 +2006,6 @@ export function useChatDialogController({
     [appendPendingMessages, rebuildConversationFromEvents, applySnapshotsToLiveStreamStore]
   );
 
-  const resolveInitSessionPath = useCallback(
-    (targetAgentId: string | null | undefined, providerParam: Provider) => {
-      const buildOverride = sessionApiConfig?.buildInitSessionPath;
-      if (buildOverride) {
-        try {
-          const overridePath = buildOverride(targetAgentId ?? null, providerParam);
-          if (typeof overridePath === 'string' && overridePath.trim().length > 0) {
-            return overridePath.trim();
-          }
-        } catch (error) {
-          console.warn('⚠️ Failed to resolve custom init session path:', error);
-        }
-      }
-      if (!targetAgentId) {
-        return null;
-      }
-      return `/agents/${encodeURIComponent(targetAgentId)}/sessions/init`;
-    },
-    [sessionApiConfig]
-  );
-
-  const resolveGetSessionPath = useCallback(
-    (targetSessionId: string, targetAgentId: string | null | undefined) => {
-      if (!targetSessionId) {
-        return null;
-      }
-      const builder = sessionApiConfig?.buildGetSessionPath;
-      if (builder) {
-        try {
-          const overridePath = builder(targetSessionId, targetAgentId ?? null);
-          if (overridePath === null) {
-            return null;
-          }
-          if (typeof overridePath === 'string' && overridePath.trim().length > 0) {
-            return overridePath.trim();
-          }
-        } catch (error) {
-          console.warn('⚠️ Failed to resolve custom get session path:', error);
-        }
-      }
-      const encodedSessionId = encodeURIComponent(targetSessionId);
-      const basePath = `/chats/${encodedSessionId}`;
-      if (!targetAgentId) {
-        return basePath;
-      }
-      const separator = basePath.includes('?') ? '&' : '?';
-      return `${basePath}${separator}agentId=${encodeURIComponent(targetAgentId)}`;
-    },
-    [sessionApiConfig]
-  );
 
   const hydrateSessionLiveStreams = useCallback(
     async (
@@ -2165,10 +2067,12 @@ export function useChatDialogController({
           params: { agentId: targetAgentId, sessionId: targetSessionId },
         });
 
-        const events = Array.isArray(response?.events) ? [...response.events] : [];
-        let snapshotValues =
+        const events: LiveStream[] = Array.isArray(response?.events)
+          ? response.events.map(event => event as unknown as LiveStream)
+          : [];
+        let snapshotValues: LiveStream[] =
           response?.snapshots && typeof response.snapshots === 'object'
-            ? Object.values(response.snapshots as Record<string, LiveStream>)
+            ? Object.values(response.snapshots).map(snapshot => snapshot as unknown as LiveStream)
             : [];
 
         let snapshotEntries = snapshotValues
@@ -2356,7 +2260,7 @@ export function useChatDialogController({
 
   const hydrateSession = useCallback(
     async (targetSessionId: string, { force }: { force?: boolean } = {}) => {
-      if (!targetSessionId) {
+      if (!targetSessionId || !agentId) {
         return;
       }
 
@@ -2367,11 +2271,6 @@ export function useChatDialogController({
 
       // Skip if request is already inflight to prevent duplicate concurrent requests
       if (hydrationInflightRef.current[targetSessionId]) {
-        return;
-      }
-
-      const sessionPath = resolveGetSessionPath(targetSessionId, agentId);
-      if (!sessionPath) {
         return;
       }
 
@@ -2390,26 +2289,26 @@ export function useChatDialogController({
       // reopening any session (including historical ones).
 
       try {
-        const result = await rawApiCall<{
-          success: boolean;
-          conversation: SessionConversation;
-        }>({
-          method: 'GET',
-          path: sessionPath,
-        });
-        if (result.success && result.conversation) {
-          hydratedSessionsRef.current.add(targetSessionId);
-          hydrationRetryAttemptsRef.current[targetSessionId] = 0;
-          initializeSessionFromConversation(result.conversation, { fromServer: true });
-          const streamsAgentId = result.conversation.agentId ?? agentId;
-          if (streamsAgentId) {
-            void hydrateSessionLiveStreams(streamsAgentId, targetSessionId);
+        // Use p1_system_chat tool with 'get' action (HTTP route was removed)
+        const result = await systemTools.chat(
+          { action: 'get', sessionId: targetSessionId, agentId },
+          'UI: Hydrate session history'
+        );
+        if (result.success && result.data) {
+          const conversation = (result.data as any).conversation as SessionConversation | undefined;
+          if (conversation) {
+            hydratedSessionsRef.current.add(targetSessionId);
+            hydrationRetryAttemptsRef.current[targetSessionId] = 0;
+            initializeSessionFromConversation(conversation, { fromServer: true });
+            const streamsAgentId = conversation.agentId ?? agentId;
+            if (streamsAgentId) {
+              void hydrateSessionLiveStreams(streamsAgentId, targetSessionId);
+            }
           }
-          // Recent conversations are now managed via SSE streams
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (message.includes('404')) {
+        if (message.includes('404') || message.includes('not found')) {
           // Session not yet persisted; allow future attempts
           hydratedSessionsRef.current.delete(targetSessionId);
           const currentAttempts = hydrationRetryAttemptsRef.current[targetSessionId] ?? 0;
@@ -2440,7 +2339,7 @@ export function useChatDialogController({
         setHydratingSession(anyHydrating);
       }
     },
-    [agentId, resolveGetSessionPath, hydrateSessionLiveStreams, initializeSessionFromConversation]
+    [agentId, hydrateSessionLiveStreams, initializeSessionFromConversation]
   );
 
   useEffect(() => {
@@ -2487,52 +2386,6 @@ export function useChatDialogController({
     }
     forkHydratedRef.current = true;
   }, [currentSession, forkedFromSessionId]);
-
-  const resolveApproveToolPath = useCallback(
-    (toolExecutionId: string, targetAgentId: string | null | undefined) => {
-      if (!toolExecutionId || !targetAgentId) {
-        return null;
-      }
-      const builder = sessionApiConfig?.buildApproveToolPath;
-      if (builder) {
-        try {
-          const overridePath = builder(toolExecutionId, targetAgentId);
-          if (overridePath && overridePath.trim().length > 0) {
-            return overridePath;
-          }
-        } catch (error) {
-          console.warn('⚠️ Failed to resolve custom approve tool path:', error);
-        }
-      }
-      return `/agents/${encodeURIComponent(targetAgentId)}/tools/approval/${encodeURIComponent(
-        toolExecutionId
-      )}/approve`;
-    },
-    [sessionApiConfig]
-  );
-
-  const resolveRejectToolPath = useCallback(
-    (toolExecutionId: string, targetAgentId: string | null | undefined) => {
-      if (!toolExecutionId || !targetAgentId) {
-        return null;
-      }
-      const builder = sessionApiConfig?.buildRejectToolPath;
-      if (builder) {
-        try {
-          const overridePath = builder(toolExecutionId, targetAgentId);
-          if (overridePath && overridePath.trim().length > 0) {
-            return overridePath;
-          }
-        } catch (error) {
-          console.warn('⚠️ Failed to resolve custom reject tool path:', error);
-        }
-      }
-      return `/agents/${encodeURIComponent(targetAgentId)}/tools/approval/${encodeURIComponent(
-        toolExecutionId
-      )}/reject`;
-    },
-    [sessionApiConfig]
-  );
 
   const resolveStopChatPath = useCallback(
     (targetSessionId: string, targetAgentId: string | null): string | null => {
@@ -2790,7 +2643,7 @@ export function useChatDialogController({
         // Include tool info in body as fallback for cases where pending approval
         // entry is not found (e.g., after app restart or race condition)
         await executeTool({
-          toolName: 'p1_system_tool_approval',
+          toolName: 'p1_system',
           args: {
             action: 'approve',
             toolExecutionId,
@@ -2834,15 +2687,7 @@ export function useChatDialogController({
         }
       }
     },
-    [
-      agentId,
-      currentSession?.id,
-      info,
-      pendingToolApproval,
-      resolveApproveToolPath,
-      showError,
-      storeSessionKey,
-    ]
+    [agentId, currentSession?.id, info, pendingToolApproval, showError, storeSessionKey]
   );
 
   const handleRejectTool = useCallback(
@@ -2857,7 +2702,7 @@ export function useChatDialogController({
       setRejectingToolId(toolExecutionId);
       try {
         await executeTool({
-          toolName: 'p1_system_tool_approval',
+          toolName: 'p1_system',
           args: {
             action: 'reject',
             toolExecutionId,
@@ -2881,16 +2726,7 @@ export function useChatDialogController({
         return false;
       }
     },
-    [
-      agentId,
-      currentSession?.id,
-      info,
-      pendingToolApproval,
-      pruneToolStreams,
-      resolveRejectToolPath,
-      showError,
-      storeSessionKey,
-    ]
+    [agentId, currentSession?.id, info, pendingToolApproval, pruneToolStreams, showError, storeSessionKey]
   );
 
   const processStreamEvent = useCallback(
@@ -3842,6 +3678,7 @@ export function useChatDialogController({
       activateStopLatch();
       setLoading(true);
       setErrorBanner(null);
+      setLocallyAborted(false); // Reset abort flag when starting new message
 
       let existingSessionId = sessionId || currentSession?.id || null;
       if (forkedFromSessionId && existingSessionId === forkedFromSessionId) {
@@ -3852,25 +3689,33 @@ export function useChatDialogController({
 
       if (!resolvedSessionId) {
         try {
-          const initPath = resolveInitSessionPath(agentId, invocationProvider);
-          if (!initPath) {
-            throw new Error('Unable to resolve session initialisation endpoint');
-          }
-          const init = await typedApi.call<{
-            success: boolean;
-            sessionId?: string;
-            provider?: string;
-            model?: string | null;
-          }>({
-            method: 'POST',
-            path: initPath,
-            body: {
+          // Check for custom session init path (used by remote chat)
+          const customInitPath = sessionApiConfig?.buildInitSessionPath?.(agentId, invocationProvider);
+
+          let init: { success?: boolean; sessionId?: string; provider?: string; model?: string | null };
+
+          if (customInitPath) {
+            // Remote chat uses custom paths - make raw fetch
+            const response = await fetch(customInitPath, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(
+                normalizedSessionContext ? { context: normalizedSessionContext } : {}
+              ),
+            });
+            init = await response.json();
+          } else {
+            // Standard desktop path - use typed API
+            init = await typedApi.post(
+              '/agents/{agentId}/sessions/init',
               // Don't pass provider or model - let backend derive from agent/system settings
-              ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
-            },
-          });
+              normalizedSessionContext ? { context: normalizedSessionContext } : {},
+              { params: { agentId } }
+            );
+          }
 
           if (!(init?.success && typeof init.sessionId === 'string' && init.sessionId.trim())) {
+            console.error('❌ [ChatDialog] Session init failed:', init);
             throw new Error('Unable to create session');
           }
 
@@ -3958,6 +3803,12 @@ export function useChatDialogController({
               sessionAssetUri: attachment.sessionAssetUri,
               relativePath: attachment.relativePath,
               localUri: attachment.localUri,
+              // Window identity metadata
+              ...(attachment.appId ? { appId: attachment.appId } : {}),
+              ...(attachment.appName ? { appName: attachment.appName } : {}),
+              ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
+              ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
+              ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
             }))
           : null;
 
@@ -4042,6 +3893,11 @@ export function useChatDialogController({
       };
 
       const processEventWrapper = (event: StreamEvent) => {
+        // Skip processing events after stream was aborted (user pressed stop)
+        if (controller.signal.aborted) {
+          return;
+        }
+
         try {
           const signature = serializeEvent(event);
           if (signature) {
@@ -4080,6 +3936,11 @@ export function useChatDialogController({
                     mimeType: attachment.mimeType,
                     size: attachment.size,
                     base64: attachment.base64,
+                    // Window identity metadata
+                    ...(attachment.appId ? { appId: attachment.appId } : {}),
+                    ...(attachment.appName ? { appName: attachment.appName } : {}),
+                    ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
+                    ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
                   })),
                 }
               : {}),
@@ -4160,7 +4021,7 @@ export function useChatDialogController({
       streamPreferences.desktop,
       streamPreferences.terminal,
       onAutoLaunchComplete,
-      resolveInitSessionPath,
+      sessionApiConfig,
       clearLiveStream,
       agentSystemPrompt,
       initializeSessionFromConversation,
@@ -4525,6 +4386,10 @@ export function useChatDialogController({
     // This ensures UI shows stopped state immediately, ignoring any stale SSE events
     markSessionStoppedLocally(targetSessionId);
 
+    // Set local abort flag IMMEDIATELY to suppress thinking banner flash
+    // This takes effect before store updates propagate through React
+    setLocallyAborted(true);
+
     const controller = activeStreamControllerRef.current;
     if (controller) {
       try {
@@ -4535,6 +4400,16 @@ export function useChatDialogController({
       activeStreamControllerRef.current = null;
     }
 
+    // Reset local UI state IMMEDIATELY - don't wait for backend
+    // This ensures the UI responds instantly to the stop action
+    setLoading(false);
+    setStreamingOutput('');
+    setStopLatchActive(false);
+    if (stopLatchTimerRef.current) {
+      clearTimeout(stopLatchTimerRef.current);
+      stopLatchTimerRef.current = null;
+    }
+
     // Then notify backend (UI already updated)
     try {
       if (ENABLE_SESSION_DEBUG_LOGS) {
@@ -4542,8 +4417,8 @@ export function useChatDialogController({
       }
       const agentIdentifier = resolvedAgent?.id ?? agentId ?? null;
       await executeTool({
-        toolName: 'p1_system_stop_session',
-        args: { sessionId: targetSessionId },
+        toolName: 'p1_system',
+        args: { action: 'stop_session', sessionId: targetSessionId },
         agentId: agentIdentifier ?? 'root-agent',
         reason: 'UI: Stop session',
       });
@@ -4552,18 +4427,6 @@ export function useChatDialogController({
       }
     } catch (error) {
       console.error('❌ [abortStreaming] Failed to stop session:', error);
-    }
-
-    // Keep queued messages intact - they will be processed when the session is resumed
-    // (Previously this dequeued messages into the chat input, but user wants to preserve queue)
-
-    // Reset local UI state only - session active state comes from SSE stream
-    setLoading(false);
-    setStreamingOutput('');
-    setStopLatchActive(false);
-    if (stopLatchTimerRef.current) {
-      clearTimeout(stopLatchTimerRef.current);
-      stopLatchTimerRef.current = null;
     }
   }, [
     resolveStopChatPath,
@@ -4657,14 +4520,16 @@ export function useChatDialogController({
     resetAndClose,
     clearErrorBanner,
     abortStreaming,
-    isChatActive: storeSessionActiveStatus,
+    // Suppress active state immediately when locally aborted (before store updates)
+    isChatActive: storeSessionActiveStatus && !locallyAborted,
     streamPreferences,
     reconnectSession,
     handleQueueMessage,
     queuedMessages,
     queuedPendingCount,
     queueing: queueSubmitting,
-    wasManuallyStoppedSession,
+    // Report as manually stopped immediately when locally aborted
+    wasManuallyStoppedSession: wasManuallyStoppedSession || locallyAborted,
     hydratingSession,
     stopLatchActive,
   };

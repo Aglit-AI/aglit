@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 
 import { typedApi } from '../api/typed-api';
+import { executeTool } from '../hooks/useToolsAPI';
 
 type SetupStatus = 'idle' | 'running' | 'success' | 'error';
 
@@ -80,6 +81,52 @@ export function useDomainSetup(agentId?: string) {
           statusMessage: `Configuring agent for remote ${normalizedType === 'public-chat' ? 'chat' : 'MCP'}...`,
         }));
 
+        if (normalizedType === 'public-chat') {
+          const result = await executeTool({
+            toolName: 'p1_chat',
+            args: { action: 'publish', agentId },
+            reason: 'UI: Publish public chat',
+            agentId,
+          });
+
+          if (!result.success || !result.data) {
+            throw new Error(result.error || 'Failed to publish public chat');
+          }
+
+          const tunnelUrl =
+            typeof result.data.tunnelUrl === 'string' ? result.data.tunnelUrl : undefined;
+          const subdomain =
+            typeof result.data.subdomain === 'string' ? result.data.subdomain : undefined;
+          const domain =
+            typeof result.data.domain === 'string' ? result.data.domain : undefined;
+          const publicKey =
+            typeof result.data.publicKey === 'string' ? result.data.publicKey : undefined;
+
+          if (!subdomain || !publicKey) {
+            throw new Error('Public chat configuration is missing required fields.');
+          }
+
+          setState({
+            status: 'success',
+            progress: 100,
+            statusMessage: 'Remote chat enabled successfully.',
+            error: null,
+          });
+
+          return {
+            publicKey,
+            subdomain,
+            domain: domain || `${subdomain}.aglit.ai`,
+            tunnel: tunnelUrl
+              ? {
+                  id: 'public-chat',
+                  url: tunnelUrl,
+                  status: 'running',
+                }
+              : undefined,
+          };
+        }
+
         const data = await typedApi.post('/remote-access/configure', {
           agentId,
           type: normalizedType,
@@ -100,7 +147,7 @@ export function useDomainSetup(agentId?: string) {
         setState({
           status: 'success',
           progress: 100,
-          statusMessage: `Remote ${normalizedType === 'public-chat' ? 'chat' : 'MCP'} enabled successfully.`,
+          statusMessage: 'Remote MCP enabled successfully.',
           error: null,
         });
 
@@ -124,26 +171,51 @@ export function useDomainSetup(agentId?: string) {
     [agentId]
   );
 
-  const unpublishRemoteAccess = useCallback(async (): Promise<boolean> => {
-    if (!agentId) {
-      const message = 'Agent ID is required to unpublish remote access.';
+  const unpublishRemoteAccess = useCallback(
+    async (type: 'mcp' | 'public-chat' | 'chat' = 'public-chat'): Promise<boolean> => {
+      if (!agentId) {
+        const message = 'Agent ID is required to unpublish remote access.';
+        setState({
+          status: 'error',
+          progress: 0,
+          statusMessage: message,
+          error: message,
+        });
+        return false;
+      }
+
+      const normalizedType = type === 'chat' ? 'public-chat' : type;
+
       setState({
-        status: 'error',
+        status: 'running',
         progress: 0,
-        statusMessage: message,
-        error: message,
+        statusMessage: 'Unpublishing agent...',
+        error: null,
       });
-      return false;
-    }
 
-    setState({
-      status: 'running',
-      progress: 0,
-      statusMessage: 'Unpublishing agent...',
-      error: null,
-    });
+      try {
+        if (normalizedType === 'public-chat') {
+        const result = await executeTool({
+          toolName: 'p1_chat',
+          args: { action: 'unpublish', agentId },
+          reason: 'UI: Unpublish public chat',
+          agentId,
+        });
 
-    try {
+        if (!result.success) {
+          throw new Error(result.error || 'Unpublish operation failed');
+        }
+
+        setState({
+          status: 'success',
+          progress: 100,
+          statusMessage: 'Agent unpublished successfully',
+          error: null,
+        });
+
+        return true;
+      }
+
       setState(prev => ({
         ...prev,
         progress: 50,

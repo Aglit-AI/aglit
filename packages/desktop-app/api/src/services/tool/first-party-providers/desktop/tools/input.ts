@@ -19,6 +19,10 @@ type DesktopInputAction =
   | 'move_cursor'
   | 'get_cursor_position';
 
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
+
 const normalizeAppId = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
     return undefined;
@@ -178,7 +182,7 @@ export class DesktopInputTool extends BaseDesktopTool {
       }
 
       default:
-        return this.createErrorResult(`Invalid action: ${action}`);
+        return assertNever(action);
     }
   }
 }

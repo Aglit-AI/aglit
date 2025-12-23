@@ -2,7 +2,11 @@ import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { CameraCaptureService } from '../../../../core/camera/camera-capture-service';
 
-type CameraOperation = 'list' | 'get' | 'create' | 'update' | 'delete';
+type CameraAction = 'list' | 'get' | 'create' | 'update' | 'delete';
+
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
 
 export class CameraTool extends BaseTool {
   constructor(private readonly cameraService: CameraCaptureService) {
@@ -10,7 +14,7 @@ export class CameraTool extends BaseTool {
   }
 
   get id(): string {
-    return 'p1_system_camera';
+    return 'p1_camera';
   }
 
   get shortDescription(): string {
@@ -36,17 +40,17 @@ export class CameraTool extends BaseTool {
       });
     }
 
-    const operation = args.operation as CameraOperation | undefined;
-    if (!operation) {
-      return this.createErrorResult('operation is required', { windowId: 'system' });
+    const action = (args.action ?? args.operation) as CameraAction | undefined;
+    if (!action) {
+      return this.createErrorResult('action is required', { windowId: 'system' });
     }
 
-    switch (operation) {
+    switch (action) {
       case 'list': {
         const includeDevices = args.includeDevices !== false;
         const cameras = includeDevices ? await this.cameraService.listDevices() : [];
         const streams = this.cameraService.listStreams();
-        const payload = { success: true, operation: 'list', cameras, streams };
+        const payload = { success: true, cameras, streams };
         return this.createSuccessResult(
           payload,
           'system',
@@ -63,7 +67,6 @@ export class CameraTool extends BaseTool {
         const success = Boolean(stream);
         const payload = {
           success,
-          operation: 'get',
           stream: stream ?? null,
           message: stream ? undefined : 'Stream not found',
         };
@@ -91,7 +94,7 @@ export class CameraTool extends BaseTool {
           label: args.label,
         });
 
-        const payload = { success: true, operation: 'created', stream };
+        const payload = { success: true, stream };
         return this.createSuccessResult(
           payload,
           stream.streamId,
@@ -117,7 +120,6 @@ export class CameraTool extends BaseTool {
         const success = Boolean(stream);
         const payload = {
           success,
-          operation: 'updated',
           stream: stream ?? null,
           message: stream ? undefined : 'Stream not found',
         };
@@ -137,7 +139,6 @@ export class CameraTool extends BaseTool {
         const stopped = await this.cameraService.stopStream(streamId, { remove: true });
         const payload = {
           success: stopped,
-          operation: 'deleted',
           stream: this.cameraService.getStream(streamId),
           message: stopped ? undefined : 'Stream not found',
         };
@@ -149,9 +150,7 @@ export class CameraTool extends BaseTool {
       }
 
       default:
-        return this.createErrorResult(`Unsupported operation: ${operation}`, {
-          windowId: 'system',
-        });
+        return assertNever(action);
     }
   }
 }

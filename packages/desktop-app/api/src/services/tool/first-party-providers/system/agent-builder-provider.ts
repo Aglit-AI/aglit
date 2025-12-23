@@ -17,9 +17,9 @@ import { BaseAgentBuilderTool } from './base-agent-builder-tool';
 
 // Import individual tool classes - BUILDER tools only (CRUD operations)
 // System runtime tools (list_tools, execute_tool, execute_tools) are in SystemToolsProvider
+// NOTE: EvaluationTool merged into AgentTool (get_evaluation, clear_evaluation)
 import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { AgentTool } from './tools/agent-tool';
-import { EvaluationTool } from './tools/evaluation-tool';
 import { McpTool } from './tools/mcp-tool';
 import { ToolTool } from './tools/tool-tool';
 
@@ -64,11 +64,11 @@ export class AgentBuilderProvider {
 
     // Register BUILDER tools only (CRUD operations for agents, tools, profiles, etc.)
     // System runtime tools (list_tools, execute_tool, execute_tools) are in SystemToolsProvider
+    // NOTE: Evaluation actions merged into AgentTool (get_evaluation, clear_evaluation)
     this.registerTools([
-      AgentTool,          // Unified: create, update, delete, clone, import, get, list, test
-      ToolTool,           // Unified: create, update, delete, clone, test
-      McpTool,
-      EvaluationTool,
+      AgentTool,          // Unified: create, update, delete, clone, import, get, list, test, get_evaluation, clear_evaluation
+      McpTool,            // Unified: search, integrate, list, get, create, delete, status, status_summary, oauth, reconnect
+      ToolTool,           // Unified: create, update, delete, clone, test, list, get, list_versions, get_metadata, rollback, metrics, open_directory
     ]);
 
     logger.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);

@@ -205,22 +205,22 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setIsLoadingChatConfig(true);
     setChatConfigError(null);
 
-    typedApi
-      .get('/remote-access/agent/{agentId}/chat-config', {
-        params: { agentId },
-      })
-      .then(response => {
+    executeTool({
+      toolName: 'p1_chat',
+      args: { action: 'get_config', agentId },
+      reason: 'UI: Load chat config',
+      agentId,
+    })
+      .then(result => {
         if (!isSubscribed) return;
 
-        if (response?.success && response.config) {
-          const preferences = response.config.preferences;
+        if (result.success && result.data) {
+          const preferences = result.data.preferences;
           setChatPreferences({
             showBrowserStream:
               typeof preferences?.showBrowserStream === 'boolean'
                 ? preferences.showBrowserStream
-                : typeof preferences?.showDesktopStream === 'boolean'
-                  ? preferences.showDesktopStream
-                  : defaultChatPreferences.showBrowserStream,
+                : defaultChatPreferences.showBrowserStream,
             showTerminalStream:
               typeof preferences?.showTerminalStream === 'boolean'
                 ? preferences.showTerminalStream
@@ -230,11 +230,9 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
                 ? !preferences.hideToolUse
                 : defaultChatPreferences.showToolActivity,
           });
-          setRequireApiKey(response.config.requireApiKey !== false);
+          setRequireApiKey(result.data.requireApiKey !== false);
           const themeCss =
-            typeof response.config.customThemeCss === 'string'
-              ? response.config.customThemeCss
-              : null;
+            typeof result.data.customThemeCss === 'string' ? result.data.customThemeCss : null;
           setCustomThemeCss(themeCss);
         } else {
           setChatPreferences({
@@ -336,28 +334,32 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       }
 
       try {
-        const payload: Record<string, unknown> = {};
+        const preferences: Record<string, boolean> = {};
         if (typeof changes.showBrowserStream === 'boolean') {
-          payload.showBrowserStream = changes.showBrowserStream;
+          preferences.showBrowserStream = changes.showBrowserStream;
         }
         if (typeof changes.showTerminalStream === 'boolean') {
-          payload.showTerminalStream = changes.showTerminalStream;
+          preferences.showTerminalStream = changes.showTerminalStream;
         }
         if (typeof changes.showToolActivity === 'boolean') {
-          payload.hideToolUse = !changes.showToolActivity;
+          preferences.hideToolUse = !changes.showToolActivity;
         }
-        if (typeof changes.requireApiKey === 'boolean') {
-          payload.requireApiKey = changes.requireApiKey;
-        }
+        const result = await executeTool({
+          toolName: 'p1_chat',
+          args: {
+            action: 'update_config',
+            agentId,
+            ...(Object.keys(preferences).length > 0 ? { preferences } : {}),
+            ...(typeof changes.requireApiKey === 'boolean'
+              ? { requireApiKey: changes.requireApiKey }
+              : {}),
+          },
+          reason: 'UI: Update chat config',
+          agentId,
+        });
 
-        const response = await typedApi.put(
-          '/remote-access/agent/{agentId}/chat-config',
-          payload,
-          { params: { agentId } }
-        );
-
-        if (response?.success && response.config) {
-          const preferences = response.config.preferences;
+        if (result.success && result.data) {
+          const preferences = result.data.preferences;
           setChatPreferences({
             showBrowserStream:
               typeof preferences?.showBrowserStream === 'boolean'
@@ -372,11 +374,11 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
                 ? !preferences.hideToolUse
                 : defaultChatPreferences.showToolActivity,
           });
-          setRequireApiKey(response.config.requireApiKey !== false);
-          if (Object.prototype.hasOwnProperty.call(response.config, 'customThemeCss')) {
+          setRequireApiKey(result.data.requireApiKey !== false);
+          if (Object.prototype.hasOwnProperty.call(result.data, 'customThemeCss')) {
             setCustomThemeCss(
-              typeof response.config.customThemeCss === 'string'
-                ? response.config.customThemeCss
+              typeof result.data.customThemeCss === 'string'
+                ? result.data.customThemeCss
                 : null
             );
           }
@@ -461,11 +463,11 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       const name = `Remote Chat ${formatted}`;
 
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: {
-          action: 'create_api_key',
+          action: 'create_api_key' as const,
           agentId,
-          name,
+          apiKeyName: name,
         },
         reason: 'UI: Generate agent API key for remote chat',
         agentId,
@@ -475,11 +477,12 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
         throw new Error(result.error || 'Failed to generate API key');
       }
 
+      const data = result.data as { keyId: string; key: string; name: string; createdAt: string };
       setGeneratedApiKey({
-        id: result.data.keyId,
-        key: result.data.key,
-        name: result.data.name,
-        createdAt: result.data.createdAt,
+        id: data.keyId ?? '',
+        key: data.key ?? '',
+        name: data.name ?? '',
+        createdAt: data.createdAt ?? '',
       });
     } catch (caughtError) {
       setGenerateError(

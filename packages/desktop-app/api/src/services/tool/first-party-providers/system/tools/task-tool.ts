@@ -38,6 +38,11 @@ type TaskAction =
   | 'get_run'
   | 'record_run';
 
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
+
 /**
  * Deep merge utility that:
  * - Merges objects recursively
@@ -78,7 +83,7 @@ export class TaskTool extends BaseTool {
   }
 
   get id(): string {
-    return 'p1_system_task';
+    return 'p1_task';
   }
 
   get displayName(): string {
@@ -114,7 +119,10 @@ export class TaskTool extends BaseTool {
     }
 
     try {
-      switch (action as TaskAction) {
+      const typedAction = action as TaskAction;
+
+      // Exhaustive switch ensures all actions are handled
+      switch (typedAction) {
         case 'create':
           return await this.createTask(args);
         case 'update':
@@ -136,9 +144,8 @@ export class TaskTool extends BaseTool {
         case 'record_run':
           return await this.recordTaskRun(args);
         default:
-          return this.createErrorResult(
-            `Invalid action: ${action}. Valid actions: create, update, delete, clone, list, get, cancel, list_runs, get_run, record_run`
-          );
+          // TypeScript will error here if any TaskAction is not handled
+          return assertNever(typedAction);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -168,7 +175,7 @@ export class TaskTool extends BaseTool {
 
     const task = await this.taskService.createTask(payload);
     return this.createSuccessResult(
-      { success: true, operation: 'created', task },
+      { success: true, action: 'create', task },
       `Task created (${task.status}): ${task.name} [${task.id}]`
     );
   }
@@ -213,7 +220,7 @@ export class TaskTool extends BaseTool {
 
     const task = await this.taskService.updateTask(taskId, updateRequest);
     return this.createSuccessResult(
-      { success: true, operation: 'updated', task },
+      { success: true, action: 'update', task },
       `Task updated (${task.status}): ${task.name} [${task.id}]`
     );
   }
@@ -236,7 +243,7 @@ export class TaskTool extends BaseTool {
 
     await this.taskService.deleteTask(taskId);
     return this.createSuccessResult(
-      { success: true, operation: 'deleted', taskId },
+      { success: true, action: 'delete', taskId },
       `Task deleted: ${task.name || taskId}`
     );
   }
@@ -288,7 +295,7 @@ export class TaskTool extends BaseTool {
 
     const task = await this.taskService.createTask(payload);
     return this.createSuccessResult(
-      { success: true, operation: 'cloned', task, clonedFrom: cloneFrom },
+      { success: true, action: 'clone', task, clonedFrom: cloneFrom },
       `Task cloned (${task.status}): ${task.name} [${task.id}]\nCloned from: ${sourceTask.name} [${cloneFrom}]`
     );
   }
@@ -313,7 +320,7 @@ export class TaskTool extends BaseTool {
     });
 
     return this.createSuccessResult(
-      { success: true, operation: 'listed', tasks: filtered },
+      { success: true, action: 'list', tasks: filtered },
       this.formatListSummary(filtered)
     );
   }
@@ -335,7 +342,7 @@ export class TaskTool extends BaseTool {
     }
 
     return this.createSuccessResult(
-      { success: true, operation: 'retrieved', task },
+      { success: true, action: 'get', task },
       this.formatTaskSummary(task)
     );
   }
@@ -356,7 +363,7 @@ export class TaskTool extends BaseTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'cancelled',
+      action: 'cancel',
       taskId,
       cancelled,
     });
@@ -376,7 +383,7 @@ export class TaskTool extends BaseTool {
     const runs = await this.taskService.getTaskRunList(taskId);
     return this.createSuccessResult({
       success: true,
-      operation: 'runs_listed',
+      action: 'list_runs',
       taskId,
       runs: runs.runs ?? runs,
     });
@@ -399,7 +406,7 @@ export class TaskTool extends BaseTool {
 
     return this.createSuccessResult({
       success: true,
-      operation: 'run_retrieved',
+      action: 'get_run',
       taskId,
       run,
     });
@@ -423,7 +430,7 @@ export class TaskTool extends BaseTool {
     const recorded = await this.taskService.recordTaskRun(taskId, payload);
     return this.createSuccessResult({
       success: true,
-      operation: 'run_recorded',
+      action: 'record_run',
       taskId,
       run: recorded,
     });

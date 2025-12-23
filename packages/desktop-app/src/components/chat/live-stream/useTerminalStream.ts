@@ -7,7 +7,6 @@ import {
   getRemoteUserAuthHeaders,
 } from '../../../config/api';
 import { terminalTools } from '../../../generated/tool-client';
-import { typedApi } from '../../../api/typed-api';
 import {
   decryptPayloadForSession,
   isEncryptedEnvelope,
@@ -41,15 +40,8 @@ interface UseTerminalStreamResult {
   resize: (dimensions: { cols: number; rows: number }) => void;
 }
 
-const USER_MESSAGE_FLUSH_DELAY = 1300;
-const USER_MESSAGE_MAX_CHARS = 2000;
 const INITIAL_RECONNECT_DELAY_MS = 500;
 const MAX_RECONNECT_DELAY_MS = 5000;
-
-type PendingUserInputBuffer = {
-  buffer: string;
-  timerId: number | null;
-};
 
 const getGlobalAgentId = (): string | null => {
   if (typeof window === 'undefined') {
@@ -130,35 +122,6 @@ const extractAgentId = (metadata: Record<string, unknown> | null | undefined): s
   return candidate ?? null;
 };
 
-const buildUserInputMessage = (
-  rawInput: string
-): {
-  content: string;
-  truncated: boolean;
-} => {
-  if (typeof rawInput !== 'string' || !rawInput.trim()) {
-    return {
-      content: '⌨️ User sent control input to the terminal.',
-      truncated: false,
-    };
-  }
-
-  const isTruncated = rawInput.length > USER_MESSAGE_MAX_CHARS;
-  const slice = isTruncated ? rawInput.slice(-USER_MESSAGE_MAX_CHARS) : rawInput;
-  const safeSlice = slice.replace(/```/g, '``\u200B`');
-
-  const lines: string[] = ['```terminal', safeSlice, '```'];
-  if (isTruncated) {
-    lines.push('_(previous output truncated to last 2,000 characters)_');
-  }
-
-  const block = lines.join('\n');
-  return {
-    content: `⌨️ Typed in terminal:\n\n${block}`,
-    truncated: isTruncated,
-  };
-};
-
 /**
  * Simplified terminal stream hook that connects directly to PTY via SSE.
  *
@@ -202,18 +165,6 @@ export function useTerminalStream({
     () => extractAgentId(metadataRecord) ?? agentId ?? globalAgentId ?? null,
     [metadataRecord, agentId, globalAgentId]
   );
-
-  const privacyMode: 'standard' | 'private' = useMemo(() => {
-    if (metadataRecord && typeof metadataRecord === 'object') {
-      const candidate =
-        (metadataRecord['privacyMode'] as string | undefined) ??
-        (metadataRecord['privacy'] as string | undefined);
-      if (candidate === 'private') {
-        return 'private';
-      }
-    }
-    return 'standard';
-  }, [metadataRecord]);
 
   // State - initialized empty, SSE stream is the only source of truth
   const [content, setContent] = useState<string>('');
@@ -496,95 +447,9 @@ export function useTerminalStream({
     contentRef.current = content;
   }, [content]);
 
-  // User input handling
-  const pendingUserInputRef = useRef<PendingUserInputBuffer>({ buffer: '', timerId: null });
-
-  useEffect(
-    () => () => {
-      const pending = pendingUserInputRef.current;
-      if (pending.timerId !== null) {
-        window.clearTimeout(pending.timerId);
-        pending.timerId = null;
-      }
-      pending.buffer = '';
-    },
-    []
-  );
-
-  const postUserInputMessage = useCallback(
-    (rawInput: string) => {
-      if (!sessionId || !resolvedTerminalSessionId) {
-        return;
-      }
-      const { content: messageContent, truncated } = buildUserInputMessage(rawInput);
-
-      const body: Record<string, unknown> = {
-        sessionId,
-        agentId: resolvedAgentId,
-        content: messageContent,
-        metadata: {
-          source: 'user',
-          action: 'type',
-          toolName: 'p1_terminal_session',
-          streamId,
-          terminalSessionId: resolvedTerminalSessionId,
-          rawInput,
-          truncated,
-          hiddenFromConversation: hideUserActionsFromAgent,
-        },
-      };
-
-      void typedApi
-        .call({
-          method: 'POST',
-          path: `/chats/${sessionId}/user-message`,
-          body,
-        })
-        .catch(error => {
-          console.warn('[TerminalStream] Failed to log terminal user message:', error);
-        });
-    },
-    [
-      sessionId,
-      streamId,
-      resolvedTerminalSessionId,
-      resolvedAgentId,
-      hideUserActionsFromAgent,
-    ]
-  );
-
-  const queueUserInputMessage = useCallback(
-    (chunk: string) => {
-      if (!chunk || privacyMode === 'private') {
-        return;
-      }
-      const pending = pendingUserInputRef.current;
-      pending.buffer += chunk;
-
-      const flushBuffer = () => {
-        if (pending.timerId !== null) {
-          window.clearTimeout(pending.timerId);
-          pending.timerId = null;
-        }
-        const buffered = pending.buffer;
-        pending.buffer = '';
-        if (!buffered) {
-          return;
-        }
-        postUserInputMessage(buffered);
-      };
-
-      if (/\r|\n/.test(chunk)) {
-        flushBuffer();
-      } else {
-        if (pending.timerId !== null) {
-          window.clearTimeout(pending.timerId);
-        }
-        pending.timerId = window.setTimeout(flushBuffer, USER_MESSAGE_FLUSH_DELAY);
-      }
-    },
-    [postUserInputMessage, privacyMode]
-  );
+  // Note: User input logging to chat history was previously done via /chats/{sessionId}/user-message
+  // but this endpoint has been removed. Terminal user input is now tracked via the terminal session
+  // tool execution metadata only.
 
   const sendInput = useCallback(
     (data: string) => {
@@ -594,19 +459,14 @@ export function useTerminalStream({
 
       const trimmedAgentId = resolvedAgentId?.trim() ?? '';
       const conversationSessionId = sessionId?.trim();
-      const isPrivateTerminal = privacyMode === 'private';
 
       if (!trimmedAgentId || !conversationSessionId) {
         console.warn('[TerminalStream] Missing agent/session context for terminal input');
         return;
       }
 
-      if (!isPrivateTerminal) {
-        queueUserInputMessage(data);
-      }
-
       void terminalTools
-        .session(
+        .terminal(
           {
             action: 'type',
             text: data,
@@ -631,8 +491,6 @@ export function useTerminalStream({
       resolvedAgentId,
       resolvedTerminalSessionId,
       sessionId,
-      queueUserInputMessage,
-      privacyMode,
       hideUserActionsFromAgent,
     ]
   );

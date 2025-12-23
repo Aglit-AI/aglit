@@ -1,0 +1,403 @@
+# =============================================================================
+# System Tools - Core (Consolidated)
+# =============================================================================
+# p1_system_finalize_message - REMOVED (use p1_system with action: finalize)
+# p1_system_speak - REMOVED (use p1_system with action: speak)
+# p1_system_wait - REMOVED (use p1_system with action: wait)
+# p1_system_view_live_streams - REMOVED (use p1_system_desktop_session with action: windows)
+# p1_system_copy_message - REMOVED (use p1_remote_mcp with action: copy_message)
+# p1_system_tool_approval - REMOVED (use p1_system with action: approve or reject)
+# p1_system_remote - REMOVED (moved to p1_remote_mcp)
+
+p1_system:
+  displayName: System
+  description: |
+    Core session and system utilities. Actions:
+    - speak: Text to speech
+    - wait: Pause execution for a specified duration
+    - finalize: Finalize the session with summary and feedback
+    - approve: Approve a pending tool execution
+    - reject: Reject a pending tool execution
+    - stop_session: Stop a running chat session
+    - update: Check for, download, or install desktop app updates
+  inputSchema:
+    type: object
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [action, text]
+        properties:
+          action:
+            type: string
+            const: speak
+          text:
+            type: string
+            description: Text to convert to speech
+          language:
+            type: string
+            enum: [en, es, fr, de]
+            description: Language code
+          gender:
+            type: string
+            enum: [male, female]
+            description: Voice gender
+          accent:
+            type: string
+            enum: [US, GB, ES, FR, DE]
+            description: Regional accent
+          voice:
+            type: string
+            description: Direct voice selection
+          speed:
+            type: number
+            description: Speech speed multiplier (0.25-4)
+          save_to_file:
+            type: boolean
+            description: Save audio to file instead of playing
+          output_path:
+            type: string
+            description: Path to save audio file
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: wait
+          seconds:
+            type: number
+            description: Number of seconds to wait (1-30)
+            minimum: 1
+            maximum: 30
+      - type: object
+        additionalProperties: false
+        required: [action, finalMessage, summary, feedback, overallScore, followUpSuggestions, bugs]
+        properties:
+          action:
+            type: string
+            const: finalize
+          finalMessage:
+            type: string
+            description: Final message to display
+          summary:
+            type: string
+            description: Brief summary of what was accomplished
+          feedback:
+            type: string
+            description: Detailed notes about what worked
+          overallScore:
+            type: number
+            description: Score between 0-100
+          followUpSuggestions:
+            type: array
+            items:
+              type: string
+            description: List of follow-up questions
+          bugs:
+            type: array
+            description: Bug reports array
+            items:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                date:
+                  type: string
+                stacktrace:
+                  type: string
+              required: [name, description, date, stacktrace]
+          memories:
+            type: string
+            description: Global memory for cross-app knowledge
+          appSpecificMemories:
+            type: array
+            items:
+              type: object
+          websiteSpecificMemories:
+            type: array
+            items:
+              type: object
+          subscores:
+            type: object
+      - type: object
+        additionalProperties: false
+        required: [action, toolExecutionId]
+        properties:
+          action:
+            type: string
+            const: approve
+          toolExecutionId:
+            type: string
+            description: The ID of the tool execution to approve
+          tool:
+            type: object
+            description: Tool info as fallback (for cases where pending approval is not found)
+          targetSessionId:
+            type: string
+            description: Session ID where the tool is pending
+      - type: object
+        additionalProperties: false
+        required: [action, toolExecutionId]
+        properties:
+          action:
+            type: string
+            const: reject
+          toolExecutionId:
+            type: string
+            description: The ID of the tool execution to reject
+          reason:
+            type: string
+            description: Reason for rejection
+          tool:
+            type: object
+            description: Tool info as fallback (for cases where pending approval is not found)
+          targetSessionId:
+            type: string
+            description: Session ID where the tool is pending
+      # Stop session action
+      - type: object
+        additionalProperties: false
+        required: [action, sessionId]
+        properties:
+          action:
+            type: string
+            const: stop_session
+          sessionId:
+            type: string
+            description: Session ID to stop
+      # Update action (merged from p1_system_update_system)
+      - type: object
+        additionalProperties: false
+        required: [action, updateAction]
+        properties:
+          action:
+            type: string
+            const: update
+          updateAction:
+            type: string
+            enum: [check, download, install]
+            description: 'The update operation: "check" to check for updates, "download" to download available update, "install" to install and restart'
+    discriminator:
+      propertyName: action
+  outputSchema:
+    type: object
+    oneOf:
+      - type: object
+        properties:
+          action:
+            type: string
+            const: speak
+          success:
+            type: boolean
+          duration:
+            type: number
+          audioPath:
+            type: string
+        required: [action, success]
+      - type: object
+        properties:
+          action:
+            type: string
+            const: wait
+          success:
+            type: boolean
+          waited:
+            type: number
+        required: [action, success, waited]
+      - type: object
+        properties:
+          action:
+            type: string
+            const: finalize
+          success:
+            type: boolean
+          sessionId:
+            type: string
+        required: [action, success]
+      - type: object
+        properties:
+          action:
+            type: string
+            const: approve
+          success:
+            type: boolean
+          toolExecutionId:
+            type: string
+          message:
+            type: string
+        required: [action, success]
+      - type: object
+        properties:
+          action:
+            type: string
+            const: reject
+          success:
+            type: boolean
+          toolExecutionId:
+            type: string
+          message:
+            type: string
+        required: [action, success]
+      # Stop session action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: stop_session
+          success:
+            type: boolean
+          sessionId:
+            type: string
+          message:
+            type: string
+        required: [action, success]
+      # Update action output (merged from p1_system_update_system)
+      - type: object
+        properties:
+          action:
+            type: string
+            const: update
+          success:
+            type: boolean
+          updateAction:
+            type: string
+            description: The update operation that was performed
+          updateAvailable:
+            type: boolean
+            description: Whether an update is available
+          currentVersion:
+            type: string
+            description: Current app version
+          availableVersion:
+            type: string
+            description: Available update version
+          updateDownloaded:
+            type: boolean
+            description: Whether an update has been downloaded
+          message:
+            type: string
+            description: Human-readable status message
+        required: [action, success, message]
+    discriminator:
+      propertyName: action
+p1_camera:
+  displayName: Camera
+  description: Create, update, delete, or list camera streams and devices.
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [list, get, create, update, delete]
+        description: CRUD action to perform
+      streamId:
+        type: string
+        description: Stream ID for get/update/delete
+      deviceId:
+        type: string
+        description: Camera device identifier (create/update)
+      fps:
+        type: integer
+        description: Frames per second (default 5, max 30)
+        minimum: 1
+        maximum: 30
+      width:
+        type: integer
+        description: Requested capture width in pixels
+        minimum: 1
+      height:
+        type: integer
+        description: Requested capture height in pixels
+        minimum: 1
+      label:
+        type: string
+        description: Display label for the camera stream
+      includeDevices:
+        type: boolean
+        description: Whether list action should include available devices
+    required: [action]
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the operation succeeded
+      cameras:
+        type: array
+        description: Available camera devices (list operation)
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+              description: Device identifier
+            name:
+              type: string
+              description: Human-readable camera name
+            position:
+              type: string
+              description: Camera position (front, back, external, or unknown)
+            isConnected:
+              type: boolean
+              description: Whether the device is connected
+            isSuspended:
+              type: boolean
+              description: Whether the device is suspended/unavailable
+      streams:
+        type: array
+        description: Active camera streams (list operation)
+        items:
+          type: object
+          properties:
+            streamId:
+              type: string
+            deviceId:
+              type: string
+            label:
+              type: string
+            fps:
+              type: integer
+            width:
+              type: integer
+            height:
+              type: integer
+            outputDir:
+              type: string
+            status:
+              type: string
+              enum: [running, stopped, error]
+            startedAt:
+              type: string
+            updatedAt:
+              type: string
+      stream:
+        type: object
+        description: Stream details for get/create/update/delete
+        properties:
+          streamId:
+            type: string
+          deviceId:
+            type: string
+          label:
+            type: string
+          fps:
+            type: integer
+          width:
+            type: integer
+          height:
+            type: integer
+          outputDir:
+            type: string
+          status:
+            type: string
+            enum: [running, stopped, error]
+          startedAt:
+            type: string
+          updatedAt:
+            type: string
+      message:
+        type: string
+        description: Result message
+    required: [success]

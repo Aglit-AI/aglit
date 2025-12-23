@@ -13,7 +13,7 @@ info:
     url: https://aglit.ai/terms
 
 servers:
-  - url: http://127.0.0.1:{port}
+  - url: http://localhost:{port}
     description: Local desktop app server
     variables:
       port:
@@ -27,12 +27,6 @@ tags:
     description: Chat sessions and messaging
   - name: User Tools
     description: Custom tool management
-  - name: Browser Profiles
-    description: Browser automation profiles
-  - name: Terminal Profiles
-    description: Terminal security profiles
-  - name: Desktop App Profiles
-    description: Desktop automation profiles
   - name: System
     description: System configuration and utilities
   - name: Remote Access - Public Chat
@@ -56,140 +50,14 @@ tags:
 # ============================================================================
 
 paths:
-  /agents:
-    get:
-      operationId: listAgents
-      summary: List all agents
-      tags: [Agents]
-      responses:
-        '200':
-          description: List of agents
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [agents]
-                properties:
-                  agents:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Agent'
-
-    post:
-      operationId: createAgent
-      summary: Create a new agent
-      tags: [Agents]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateAgentRequest'
-            example:
-              name: "Incident Response Helper"
-              description: "Triages incident tickets and summarizes next steps."
-              shortDescription: "Incident triage assistant."
-              systemPrompt: "You are an incident response assistant."
-              toolIds:
-                - p1_system_list_agents
-                - p1_system_get_agent
-              categories:
-                - Operations
-              examplePhrases:
-                - phrase: "Summarize today's incidents"
-      responses:
-        '200':
-          description: Created agent
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Agent'
-
-  /agents/statuses:
-    get:
-      operationId: getAllAgentStatuses
-      summary: Get statuses for all agents
-      tags: [Agents]
-      responses:
-        '200':
-          description: Agent statuses
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties:
-                  $ref: '#/components/schemas/AgentStatus'
-
-  /agents/{agentId}:
-    get:
-      operationId: getAgent
-      summary: Get a specific agent
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      responses:
-        '200':
-          description: Agent details
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Agent'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-    put:
-      operationId: updateAgent
-      summary: Update an agent
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateAgentRequest'
-      responses:
-        '200':
-          description: Updated agent
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Agent'
-
-    delete:
-      operationId: deleteAgent
-      summary: Delete an agent
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      responses:
-        '200':
-          description: Deletion result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessResponse'
-
-  /agents/{agentId}/status:
-    get:
-      operationId: getAgentStatus
-      summary: Get agent status
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      responses:
-        '200':
-          description: Agent status
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AgentStatus'
+  # Agent CRUD, memories, API keys, status, evaluations, and provider config
+  # are now via p1_system_agent tool. Tool approval is via p1_system_core tool.
+  # Only tool execution, session init, and chat-config routes remain here.
 
   /agents/{agentId}/sessions/init:
     post:
       operationId: initializeSession
-      summary: Initialize a new session for an agent
+      summary: Initialize a new session for an agent (SSE)
       tags: [Agents]
       parameters:
         - $ref: '#/components/parameters/AgentId'
@@ -205,153 +73,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/InitSessionResponse'
-
-  /agents/{agentId}/memories:
-    get:
-      operationId: getAgentMemories
-      summary: Get agent memories
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      responses:
-        '200':
-          description: Agent memories
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AgentMemoriesResponse'
-
-    put:
-      operationId: updateAgentMemories
-      summary: Update agent memories
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [text]
-              properties:
-                text:
-                  type: string
-      responses:
-        '200':
-          description: Updated memories
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AgentMemoriesResponse'
-
-    delete:
-      operationId: deleteAgentMemories
-      summary: Clear agent memories
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      responses:
-        '200':
-          description: Memories cleared
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AgentMemoriesResponse'
-
-  /agents/{agentId}/api-keys:
-    get:
-      operationId: listAgentApiKeys
-      summary: List API keys for an agent
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      responses:
-        '200':
-          description: List of API keys
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [keys]
-                properties:
-                  keys:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/TruncatedApiKey'
-
-    post:
-      operationId: createAgentApiKey
-      summary: Create a new API key for an agent
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name]
-              properties:
-                name:
-                  type: string
-      responses:
-        '201':
-          description: Created API key (full key shown only once)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiKey'
-
-  /agents/{agentId}/api-keys/{keyId}:
-    put:
-      operationId: updateAgentApiKey
-      summary: Update an API key
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-        - name: keyId
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name]
-              properties:
-                name:
-                  type: string
-      responses:
-        '200':
-          description: Updated API key
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TruncatedApiKey'
-
-    delete:
-      operationId: deleteAgentApiKey
-      summary: Delete an API key
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-        - name: keyId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Deletion result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessResponse'
+      x-aglit-streaming: true
 
   /agents/{agentId}/chat-config:
     get:
@@ -376,7 +98,10 @@ paths:
   /agents/{agentId}/tools/execute:
     post:
       operationId: executeAgentTool
-      summary: Execute a tool for an agent
+      summary: Execute a tool for an agent (MCP-compliant)
+      description: |
+        Execute a tool using MCP (Model Context Protocol) format.
+        The request body follows the MCP CallToolRequest structure.
       tags: [Agents]
       parameters:
         - $ref: '#/components/parameters/AgentId'
@@ -385,243 +110,17 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [toolName]
-              properties:
-                toolName:
-                  type: string
-                args:
-                  type: object
-                reason:
-                  type: string
+              $ref: '#/components/schemas/CallToolRequest'
       responses:
         '200':
           description: Tool execution result
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  result:
-                    type: object
+                $ref: '#/components/schemas/CallToolResponse'
 
-  /agents/{agentId}/configure-chatgpt:
-    post:
-      operationId: configureAgentChatGpt
-      summary: Configure ChatGPT integration for agent
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-      responses:
-        '200':
-          description: Configuration result
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-
-  /agents/{agentId}/configure-claude:
-    post:
-      operationId: configureAgentClaude
-      summary: Configure Claude integration for agent
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
-      responses:
-        '200':
-          description: Configuration result
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-
-  /agents/{agentId}/evaluations:
-    get:
-      operationId: getAgentEvaluations
-      summary: Get agent evaluations
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-        - name: includeAddressed
-          in: query
-          schema:
-            type: boolean
-      responses:
-        '200':
-          description: Agent evaluations
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  evaluations:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/AgentEvaluationItem'
-                  summary:
-                    type: object
-                    required: [total, addressed, unaddressed]
-                    properties:
-                      total:
-                        type: integer
-                      addressed:
-                        type: integer
-                      unaddressed:
-                        type: integer
-
-  /agents/{agentId}/tools/approval/{toolExecutionId}/approve:
-    post:
-      operationId: approveToolExecution
-      summary: Approve a pending tool execution
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-        - name: toolExecutionId
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-      responses:
-        '200':
-          description: Approval result
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-
-  /agents/{agentId}/tools/approval/{toolExecutionId}/reject:
-    post:
-      operationId: rejectToolExecution
-      summary: Reject a pending tool execution
-      tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
-        - name: toolExecutionId
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                reason:
-                  type: string
-      responses:
-        '200':
-          description: Rejection result
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-
-  /chats:
-    get:
-      operationId: listChats
-      summary: List chat sessions
-      tags: [Chats]
-      parameters:
-        - name: agentId
-          in: query
-          schema:
-            type: string
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 50
-      responses:
-        '200':
-          description: List of chat summaries
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, summaries, totalCount]
-                properties:
-                  success:
-                    type: boolean
-                  summaries:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/ConversationSummary'
-                  totalCount:
-                    type: integer
-                  lastScanTime:
-                    type: string
-                    format: date-time
-
-  /chats/search:
-    get:
-      operationId: searchChats
-      summary: Search chat sessions
-      tags: [Chats]
-      parameters:
-        - name: q
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-      responses:
-        '200':
-          description: Search results
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, results, query, count]
-                properties:
-                  success:
-                    type: boolean
-                  results:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/SearchResult'
-                  query:
-                    type: string
-                  count:
-                    type: integer
+  # Chat operations are now via p1_system_chat tool.
+  # Only streaming (SSE), stop, and speech-to-text routes remain here.
 
   /chats/active/stream:
     get:
@@ -636,321 +135,6 @@ paths:
               schema:
                 type: string
       x-aglit-streaming: true
-
-  /chats/all:
-    delete:
-      operationId: deleteAllChats
-      summary: Delete all chat sessions
-      tags: [Chats]
-      responses:
-        '200':
-          description: Deletion result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, deletedCount]
-                properties:
-                  success:
-                    type: boolean
-                  deletedCount:
-                    type: integer
-                  message:
-                    type: string
-
-  /chats/bug-reports:
-    get:
-      operationId: getChatBugReports
-      summary: Get bug reports from chat sessions
-      tags: [Chats]
-      responses:
-        '200':
-          description: Bug reports list
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, bugs]
-                properties:
-                  success:
-                    type: boolean
-                  bugs:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/SystemBugReport'
-
-  /chats/{sessionId}:
-    get:
-      operationId: getChat
-      summary: Get a specific chat session
-      tags: [Chats]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-        - name: agentId
-          in: query
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Chat conversation
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, conversation]
-                properties:
-                  success:
-                    type: boolean
-                  conversation:
-                    $ref: '#/components/schemas/Conversation'
-
-    delete:
-      operationId: deleteChat
-      summary: Delete a chat session
-      tags: [Chats]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-        - name: agentId
-          in: query
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Deletion result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, deleted]
-                properties:
-                  success:
-                    type: boolean
-                  deleted:
-                    type: boolean
-
-  /chats/{sessionId}/stop:
-    post:
-      operationId: stopChat
-      summary: Stop a running chat session
-      tags: [Chats]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-        - name: agentId
-          in: query
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Stop result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, wasRunning]
-                properties:
-                  success:
-                    type: boolean
-                  wasRunning:
-                    type: boolean
-                  agentId:
-                    type: string
-
-  /chats/{sessionId}/title:
-    patch:
-      operationId: updateChatTitle
-      summary: Update chat title
-      tags: [Chats]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-        - name: agentId
-          in: query
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [title]
-              properties:
-                agentId:
-                  type: string
-                title:
-                  type: string
-      responses:
-        '200':
-          description: Updated title
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, title]
-                properties:
-                  success:
-                    type: boolean
-                  title:
-                    type: string
-
-  /chats/{sessionId}/events/stream:
-    get:
-      operationId: streamSessionEvents
-      summary: Subscribe to session events (SSE)
-      tags: [Chats]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      responses:
-        '200':
-          description: SSE event stream
-          content:
-            text/event-stream:
-              schema:
-                type: string
-      x-aglit-streaming: true
-
-  /chats/{sessionId}/todos:
-    get:
-      operationId: getSessionTodos
-      summary: Get todos for a session
-      tags: [Chats]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-        - name: agentId
-          in: query
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Session todos
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, todos]
-                properties:
-                  success:
-                    type: boolean
-                  todos:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Todo'
-                  summary:
-                    type: object
-
-  /chats/{sessionId}/agent-mode:
-    put:
-      operationId: updateChatAgentMode
-      summary: Update chat agent mode
-      tags: [Chats]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-        - name: agentId
-          in: query
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                agentMode:
-                  type: string
-      responses:
-        '200':
-          description: Updated agent mode
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-    patch:
-      operationId: patchChatAgentMode
-      summary: Update chat auto-approve mode
-      tags: [Chats]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-        - name: agentId
-          in: query
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                autoApproveTools:
-                  type: boolean
-      responses:
-        '200':
-          description: Updated auto-approve mode
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  autoApproveTools:
-                    type: boolean
-
-  /chats/{sessionId}/errors:
-    get:
-      operationId: getChatErrors
-      summary: Get errors for a chat session
-      tags: [Chats]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-        - name: agentId
-          in: query
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Chat errors
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  errors:
-                    type: array
-                    items:
-                      type: object
-
-  /chats/refresh:
-    post:
-      operationId: refreshChats
-      summary: Refresh chat list
-      tags: [Chats]
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-      responses:
-        '200':
-          description: Refresh result
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
 
   /chats/speech-to-text:
     post:
@@ -985,32 +169,48 @@ paths:
                   error:
                     type: string
 
-  /chats/{sessionId}/queued-todos:
+  /chats/{sessionId}/events/stream:
     get:
-      operationId: getSessionQueuedTodos
-      summary: Get queued todos for a session
+      operationId: streamSessionEvents
+      summary: Subscribe to session events (SSE)
+      tags: [Chats]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: SSE event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+      x-aglit-streaming: true
+
+  /chats/{sessionId}/stop:
+    post:
+      operationId: stopChat
+      summary: Stop a running chat session
       tags: [Chats]
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - name: agentId
           in: query
-          required: true
           schema:
             type: string
       responses:
         '200':
-          description: Queued todos
+          description: Stop result
           content:
             application/json:
               schema:
                 type: object
+                required: [success, wasRunning]
                 properties:
-                  queued:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Todo'
-                  pendingCount:
-                    type: integer
+                  success:
+                    type: boolean
+                  wasRunning:
+                    type: boolean
+                  agentId:
+                    type: string
 
   /session-live-streams/{agentId}/{sessionId}:
     get:
@@ -1041,11 +241,11 @@ paths:
                   events:
                     type: array
                     items:
-                      type: object
+                      $ref: '#/components/schemas/LiveStream'
                   snapshots:
                     type: object
                     additionalProperties:
-                      type: object
+                      $ref: '#/components/schemas/LiveStream'
 
   /user/tools:
     get:
@@ -1222,1089 +422,6 @@ paths:
   # --------------------------------------------------------------------------
   # BROWSER PROFILES
   # --------------------------------------------------------------------------
-
-  /browser-profiles:
-    get:
-      operationId: listBrowserProfiles
-      summary: List all browser profiles
-      tags: [Browser Profiles]
-      responses:
-        '200':
-          description: List of profiles
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profiles]
-                properties:
-                  profiles:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/BrowserProfile'
-
-    post:
-      operationId: createBrowserProfile
-      summary: Create a new browser profile
-      tags: [Browser Profiles]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateBrowserProfileRequest'
-            example:
-              name: "Docs Browser Profile"
-              description: "Profile for documentation examples."
-              settings:
-                securitySettings:
-                  allowedOrigins:
-                    - "https://example.com"
-                headless: false
-      responses:
-        '201':
-          description: Created profile
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profile]
-                properties:
-                  profile:
-                    $ref: '#/components/schemas/BrowserProfile'
-
-  /browser-profiles/stream:
-    get:
-      operationId: streamBrowserProfiles
-      summary: Subscribe to profile updates (SSE)
-      tags: [Browser Profiles]
-      responses:
-        '200':
-          description: SSE event stream
-          content:
-            text/event-stream:
-              schema:
-                type: string
-      x-aglit-streaming: true
-
-  /browser-profiles/{profileId}:
-    get:
-      operationId: getBrowserProfile
-      summary: Get a specific browser profile
-      tags: [Browser Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Profile details
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profile]
-                properties:
-                  profile:
-                    $ref: '#/components/schemas/BrowserProfile'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-    put:
-      operationId: updateBrowserProfile
-      summary: Update a browser profile
-      tags: [Browser Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateBrowserProfileRequest'
-            example:
-              name: "Docs Browser Profile (Updated)"
-              description: "Updated profile for documentation examples."
-              settings:
-                securitySettings:
-                  allowedOrigins:
-                    - "https://example.com"
-                    - "https://aglit.ai"
-                headless: true
-      responses:
-        '200':
-          description: Updated profile
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profile]
-                properties:
-                  profile:
-                    $ref: '#/components/schemas/BrowserProfile'
-
-    delete:
-      operationId: deleteBrowserProfile
-      summary: Delete a browser profile
-      tags: [Browser Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Deletion result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessResponse'
-
-  /browser-profiles/{profileId}/launch:
-    post:
-      operationId: launchBrowserProfile
-      summary: Launch browser with a specific profile
-      tags: [Browser Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                headless:
-                  type: boolean
-                  default: false
-                url:
-                  type: string
-                forkProfile:
-                  type: boolean
-      responses:
-        '200':
-          description: Launch result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BrowserLaunchResponse'
-
-  /browser-profiles/{profileId}/sessions:
-    get:
-      operationId: getBrowserProfileSessions
-      summary: Get active sessions for a browser profile
-      tags: [Browser Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Active sessions
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [sessions]
-                properties:
-                  sessions:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/BrowserSession'
-
-  /browser-profiles/{profileId}/resources:
-    get:
-      operationId: getBrowserProfileResources
-      summary: Get active resources for a browser profile
-      tags: [Browser Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Active resources
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [resources]
-                properties:
-                  resources:
-                    type: array
-                    items:
-                      type: object
-
-    delete:
-      operationId: closeBrowserProfileResources
-      summary: Close all resources for a browser profile
-      tags: [Browser Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Close result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, closedCount]
-                properties:
-                  success:
-                    type: boolean
-                  closedCount:
-                    type: integer
-                  closedResources:
-                    type: array
-                    items:
-                      type: string
-                  failedResources:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        resourceId:
-                          type: string
-                        error:
-                          type: string
-
-  /browser-profiles/sessions/{sessionId}/resources:
-    get:
-      operationId: getBrowserSessionResources
-      summary: Get resources for a specific session
-      tags: [Browser Profiles]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      responses:
-        '200':
-          description: Session resources
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [resources]
-                properties:
-                  resources:
-                    type: array
-                    items:
-                      type: object
-
-    delete:
-      operationId: closeBrowserSessionResources
-      summary: Close resources for a specific session
-      tags: [Browser Profiles]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      responses:
-        '200':
-          description: Close result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, closedCount]
-                properties:
-                  success:
-                    type: boolean
-                  closedCount:
-                    type: integer
-                  closedResources:
-                    type: array
-                    items:
-                      type: string
-                  failedResources:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        resourceId:
-                          type: string
-                        error:
-                          type: string
-
-  /terminals/profiles:
-    get:
-      operationId: listTerminalProfiles
-      summary: List all terminal profiles
-      tags: [Terminal Profiles]
-      responses:
-        '200':
-          description: List of terminal profiles
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profiles]
-                properties:
-                  profiles:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/TerminalProfile'
-
-    post:
-      operationId: createTerminalProfile
-      summary: Create a new terminal profile
-      tags: [Terminal Profiles]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name]
-              properties:
-                name:
-                  type: string
-                description:
-                  type: string
-                settings:
-                  type: object
-                  additionalProperties: true
-                defaultWorkingDirectory:
-                  type: string
-            example:
-              name: "Docs Terminal Profile"
-              description: "Profile used for docs examples."
-              defaultWorkingDirectory: "/Users/allen"
-              settings:
-                allowlist:
-                  - "ls"
-                  - "pwd"
-      responses:
-        '201':
-          description: Created terminal profile
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profile]
-                properties:
-                  profile:
-                    $ref: '#/components/schemas/TerminalProfile'
-
-  /terminals/profiles/stream:
-    get:
-      operationId: streamTerminalProfiles
-      summary: Stream terminal profile updates via SSE
-      tags: [Terminal Profiles]
-      responses:
-        '200':
-          description: SSE stream of profile updates
-          content:
-            text/event-stream:
-              schema:
-                type: object
-
-  /terminals/profiles/{profileId}:
-    get:
-      operationId: getTerminalProfile
-      summary: Get a specific terminal profile
-      tags: [Terminal Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Terminal profile details
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profile]
-                properties:
-                  profile:
-                    $ref: '#/components/schemas/TerminalProfile'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-    put:
-      operationId: updateTerminalProfile
-      summary: Update an existing terminal profile
-      tags: [Terminal Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                name:
-                  type: string
-                description:
-                  type: string
-                settings:
-                  type: object
-                  additionalProperties: true
-                defaultWorkingDirectory:
-                  type: string
-            example:
-              name: "Docs Terminal Profile (Updated)"
-              description: "Updated profile used for docs examples."
-              defaultWorkingDirectory: "/Users/allen/Projects"
-              settings:
-                allowlist:
-                  - "ls"
-                  - "pwd"
-                  - "cat"
-      responses:
-        '200':
-          description: Updated terminal profile
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profile]
-                properties:
-                  profile:
-                    $ref: '#/components/schemas/TerminalProfile'
-
-    delete:
-      operationId: deleteTerminalProfile
-      summary: Delete a terminal profile
-      tags: [Terminal Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Profile deleted
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessResponse'
-
-  /terminals/profiles/{profileId}/sessions:
-    get:
-      operationId: getTerminalProfileSessions
-      summary: Get sessions for a terminal profile
-      tags: [Terminal Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Profile sessions
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [sessions]
-                properties:
-                  sessions:
-                    type: array
-                    items:
-                      type: object
-                      additionalProperties: true
-
-  /terminals/profiles/{profileId}/launch:
-    post:
-      operationId: launchTerminalProfile
-      summary: Launch terminal with specific profile
-      tags: [Terminal Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [agentId]
-              properties:
-                workingDirectory:
-                  type: string
-                executionMode:
-                  type: string
-                  enum: [container, unrestricted]
-                autoRunCommand:
-                  type: string
-                agentId:
-                  type: string
-                containerRuntime:
-                  type: string
-                  enum: [docker, podman]
-                command:
-                  type: string
-                  deprecated: true
-                  description: Use autoRunCommand instead
-      responses:
-        '200':
-          description: Launch result
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
-
-  /terminals/profiles/{profileId}/resources:
-    get:
-      operationId: getTerminalProfileResources
-      summary: Get active resources for a terminal profile
-      tags: [Terminal Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Active resources
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [resources]
-                properties:
-                  resources:
-                    type: array
-                    items:
-                      type: object
-
-    delete:
-      operationId: closeTerminalProfileResources
-      summary: Close all resources for a terminal profile
-      tags: [Terminal Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Close result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, closedCount]
-                properties:
-                  success:
-                    type: boolean
-                  closedCount:
-                    type: integer
-                  closedResources:
-                    type: array
-                    items:
-                      type: string
-                  failedResources:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        resourceId:
-                          type: string
-                        error:
-                          type: string
-
-  /terminals/profiles/sessions/{sessionId}/resources:
-    get:
-      operationId: getTerminalSessionResources
-      summary: Get resources for a specific session
-      tags: [Terminal Profiles]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      responses:
-        '200':
-          description: Session resources
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [resources]
-                properties:
-                  resources:
-                    type: array
-                    items:
-                      type: object
-
-    delete:
-      operationId: closeTerminalSessionResources
-      summary: Close resources for a specific session
-      tags: [Terminal Profiles]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      responses:
-        '200':
-          description: Close result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, closedCount]
-                properties:
-                  success:
-                    type: boolean
-                  closedCount:
-                    type: integer
-                  closedResources:
-                    type: array
-                    items:
-                      type: string
-                  failedResources:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        resourceId:
-                          type: string
-                        error:
-                          type: string
-
-  # --------------------------------------------------------------------------
-  # DESKTOP APP PROFILES
-  # --------------------------------------------------------------------------
-  /desktop-app-profiles:
-    get:
-      operationId: listDesktopAppProfiles
-      summary: List all desktop app profiles
-      tags: [Desktop App Profiles]
-      responses:
-        '200':
-          description: List of desktop app profiles
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profiles]
-                properties:
-                  profiles:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/DesktopAppProfile'
-
-    post:
-      operationId: createDesktopAppProfile
-      summary: Create a new desktop app profile
-      tags: [Desktop App Profiles]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name, allowedAppIds]
-              properties:
-                name:
-                  type: string
-                description:
-                  type: string
-                allowedAppIds:
-                  type: array
-                  items:
-                    type: string
-                  description: List of bundle IDs or "*" wildcard
-      responses:
-        '201':
-          description: Created desktop app profile
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profile]
-                properties:
-                  profile:
-                    $ref: '#/components/schemas/DesktopAppProfile'
-
-  /desktop-app-profiles/{profileId}:
-    get:
-      operationId: getDesktopAppProfile
-      summary: Get a specific desktop app profile
-      tags: [Desktop App Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Desktop app profile details
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profile]
-                properties:
-                  profile:
-                    $ref: '#/components/schemas/DesktopAppProfile'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-    put:
-      operationId: updateDesktopAppProfile
-      summary: Update an existing desktop app profile
-      tags: [Desktop App Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                name:
-                  type: string
-                description:
-                  type: string
-                allowedAppIds:
-                  type: array
-                  items:
-                    type: string
-      responses:
-        '200':
-          description: Updated desktop app profile
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profile]
-                properties:
-                  profile:
-                    $ref: '#/components/schemas/DesktopAppProfile'
-
-    delete:
-      operationId: deleteDesktopAppProfile
-      summary: Delete a desktop app profile
-      tags: [Desktop App Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Profile deleted
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessResponse'
-
-  /desktop-app-profiles/{profileId}/resources:
-    get:
-      operationId: getDesktopAppProfileResources
-      summary: Get active resources for a desktop app profile
-      tags: [Desktop App Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Active resources
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [resources]
-                properties:
-                  resources:
-                    type: array
-                    items:
-                      type: object
-
-    delete:
-      operationId: closeDesktopAppProfileResources
-      summary: Close all resources for a desktop app profile
-      tags: [Desktop App Profiles]
-      parameters:
-        - $ref: '#/components/parameters/ProfileId'
-      responses:
-        '200':
-          description: Close result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, closedCount]
-                properties:
-                  success:
-                    type: boolean
-                  closedCount:
-                    type: integer
-                  closedResources:
-                    type: array
-                    items:
-                      type: string
-                  failedResources:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        resourceId:
-                          type: string
-                        error:
-                          type: string
-
-  /desktop-app-profiles/sessions/{sessionId}/resources:
-    get:
-      operationId: getDesktopAppSessionResources
-      summary: Get resources for a specific session
-      tags: [Desktop App Profiles]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      responses:
-        '200':
-          description: Session resources
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [resources]
-                properties:
-                  resources:
-                    type: array
-                    items:
-                      type: object
-
-    delete:
-      operationId: closeDesktopAppSessionResources
-      summary: Close resources for a specific session
-      tags: [Desktop App Profiles]
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-      responses:
-        '200':
-          description: Close result
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, closedCount]
-                properties:
-                  success:
-                    type: boolean
-                  closedCount:
-                    type: integer
-                  closedResources:
-                    type: array
-                    items:
-                      type: string
-                  failedResources:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        resourceId:
-                          type: string
-                        error:
-                          type: string
-
-  # --------------------------------------------------------------------------
-  # TASKS
-  # --------------------------------------------------------------------------
-  /tasks:
-    get:
-      operationId: listTasks
-      summary: List all tasks
-      tags: [Tasks]
-      responses:
-        '200':
-          description: List of tasks
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, tasks]
-                properties:
-                  success:
-                    type: boolean
-                  tasks:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Task'
-
-    post:
-      operationId: createTask
-      summary: Create a new task
-      tags: [Tasks]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateTaskRequest'
-      responses:
-        '201':
-          description: Created task
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, task]
-                properties:
-                  success:
-                    type: boolean
-                  task:
-                    $ref: '#/components/schemas/Task'
-
-
-  /tasks/{taskId}:
-    get:
-      operationId: getTask
-      summary: Get a specific task
-      tags: [Tasks]
-      parameters:
-        - name: taskId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Task details
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, task]
-                properties:
-                  success:
-                    type: boolean
-                  task:
-                    $ref: '#/components/schemas/Task'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-    put:
-      operationId: updateTask
-      summary: Update a task
-      tags: [Tasks]
-      parameters:
-        - name: taskId
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateTaskRequest'
-      responses:
-        '200':
-          description: Updated task
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, task]
-                properties:
-                  success:
-                    type: boolean
-                  task:
-                    $ref: '#/components/schemas/Task'
-
-    delete:
-      operationId: deleteTask
-      summary: Delete a task
-      tags: [Tasks]
-      parameters:
-        - name: taskId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Task deleted
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SuccessResponse'
-
-  /tasks/{taskId}/cancel:
-    post:
-      operationId: cancelTask
-      summary: Cancel a running task
-      tags: [Tasks]
-      parameters:
-        - name: taskId
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-      responses:
-        '200':
-          description: Cancellation requested
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CancelTaskResponse'
-
-  /tasks/{taskId}/runs:
-    get:
-      operationId: listTaskRuns
-      summary: List runs for a task
-      tags: [Tasks]
-      parameters:
-        - name: taskId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Task runs
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, taskId, runs]
-                properties:
-                  success:
-                    type: boolean
-                  taskId:
-                    type: string
-                  runs:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/TaskRun'
-
-    post:
-      operationId: recordTaskRun
-      summary: Record a task run
-      tags: [Tasks]
-      parameters:
-        - name: taskId
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RecordTaskRunRequest'
-      responses:
-        '201':
-          description: Recorded task run
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, run]
-                properties:
-                  success:
-                    type: boolean
-                  run:
-                    $ref: '#/components/schemas/TaskRunDetail'
-
-  /tasks/{taskId}/runs/{runId}:
-    get:
-      operationId: getTaskRun
-      summary: Get a specific task run
-      tags: [Tasks]
-      parameters:
-        - name: taskId
-          in: path
-          required: true
-          schema:
-            type: string
-        - name: runId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Task run details
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [success, taskId, run]
-                properties:
-                  success:
-                    type: boolean
-                  taskId:
-                    type: string
-                  run:
-                    $ref: '#/components/schemas/TaskRunDetail'
-        '404':
-          $ref: '#/components/responses/NotFound'
 
   # --------------------------------------------------------------------------
   # SYSTEM - Health & Status
@@ -3126,6 +1243,82 @@ paths:
                         type: string
                   error:
                     type: string
+
+  /system/setup/terminal/{windowId}/input:
+    post:
+      operationId: sendSetupTerminalInput
+      summary: Send input to a setup terminal session
+      tags: [System]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: string
+      responses:
+        '200':
+          description: Input accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /system/setup/terminal/{windowId}/resize:
+    post:
+      operationId: resizeSetupTerminal
+      summary: Resize a setup terminal session
+      tags: [System]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [cols, rows]
+              properties:
+                cols:
+                  type: number
+                rows:
+                  type: number
+      responses:
+        '200':
+          description: Resize applied
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /system/mcp/{provider}/aglit:
     delete:
@@ -5004,6 +3197,113 @@ components:
         details:
           type: string
 
+    # MCP Tool Execution schemas
+    CallToolRequest:
+      type: object
+      required: [params]
+      description: MCP-compliant tool execution request
+      properties:
+        params:
+          type: object
+          required: [name]
+          properties:
+            name:
+              type: string
+              description: The name of the tool to execute
+            arguments:
+              type: object
+              additionalProperties: true
+              description: Tool arguments including reason
+        _meta:
+          type: object
+          description: Optional metadata for the request
+          properties:
+            sessionId:
+              type: string
+            sessionPath:
+              type: string
+            progressToken:
+              type: string
+            hiddenFromConversation:
+              type: boolean
+              description: When true, tool execution will not be logged to conversation.jsonl
+        profiles:
+          type: object
+          description: Optional profile overrides
+          properties:
+            browser:
+              type: string
+            terminal:
+              type: string
+
+    CallToolResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        result:
+          type: object
+          additionalProperties: true
+        error:
+          type: object
+          properties:
+            code:
+              type: integer
+            message:
+              type: string
+
+    LiveStream:
+      type: object
+      required: [streamId, appId, appName, windowId, windowName, timestamp, sessionId, agentId]
+      properties:
+        streamId:
+          type: string
+        appId:
+          type: string
+        appName:
+          type: string
+        appIcon:
+          type: string
+          nullable: true
+        windowId:
+          type: string
+        windowName:
+          type: string
+        timestamp:
+          type: number
+        createdAt:
+          type: number
+        updatedAt:
+          type: number
+        frame:
+          type: string
+        media:
+          type: object
+          nullable: true
+          additionalProperties: true
+        frames:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        status:
+          type: string
+          enum: [running, ended, error]
+        annotations:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        latestAnnotationTimestamp:
+          type: number
+          nullable: true
+        sessionId:
+          type: string
+        agentId:
+          type: string
+        type:
+          type: string
+
     # Remote Session schemas
     RemoteSessionSummary:
       type: object
@@ -5641,7 +3941,8 @@ components:
         model:
           type: string
         context:
-          type: object
+          type: string
+          description: Optional session context string
 
     # LOCAL API ONLY - Do not use for remote access routes
     # For remote access, use PublicChatInitResponse or UserChatInitResponse
@@ -6479,36 +4780,10 @@ components:
     TaskSequenceGraph:
       type: object
       additionalProperties: false
-      required: [nodes, edges]
+      required: [tool]
       properties:
-        nodes:
-          type: array
-          items:
-            $ref: '#/components/schemas/TaskActionNode'
-        edges:
-          type: array
-          items:
-            $ref: '#/components/schemas/TaskSequenceEdge'
-
-    TaskSequenceEdge:
-      type: object
-      additionalProperties: false
-      required: [from, to]
-      properties:
-        from:
-          type: string
-        to:
-          type: string
-        conditionOutcome:
-          type: string
-          enum: [true, false, default]
-
-    TaskActionNode:
-      oneOf:
-        - $ref: '#/components/schemas/AskLLMActionNode'
-        - $ref: '#/components/schemas/ToolActionNode'
-        - $ref: '#/components/schemas/ConditionActionNode'
-        - $ref: '#/components/schemas/MapActionNode'
+        tool:
+          $ref: '#/components/schemas/ToolActionNode'
 
     TaskActionNodeBase:
       type: object
@@ -6523,32 +4798,6 @@ components:
           type: string
         description:
           type: string
-
-    AskLLMActionNode:
-      allOf:
-        - $ref: '#/components/schemas/TaskActionNodeBase'
-        - type: object
-          required: [type, config]
-          properties:
-            type:
-              type: string
-              enum: [ask-llm]
-            config:
-              type: object
-              additionalProperties: false
-              required: [agentId, promptTemplate]
-              properties:
-                agentId:
-                  type: string
-                promptTemplate:
-                  type: string
-                inputVariables:
-                  type: array
-                  items:
-                    type: string
-                handoffStrategy:
-                  type: string
-                  enum: [append-to-chat, create-chat]
 
     ToolActionNode:
       allOf:
@@ -6583,68 +4832,8 @@ components:
                   type: object
                   additionalProperties: true
 
-    ConditionActionNode:
-      allOf:
-        - $ref: '#/components/schemas/TaskActionNodeBase'
-        - type: object
-          required: [type, config]
-          properties:
-            type:
-              type: string
-              enum: [condition]
-            config:
-              type: object
-              additionalProperties: false
-              required: [script]
-              properties:
-                script:
-                  type: object
-                  additionalProperties: false
-                  required: [language, source]
-                  properties:
-                    language:
-                      type: string
-                      enum: [javascript, typescript, python, bash]
-                    source:
-                      type: string
-                    environmentVariable:
-                      type: string
-                    timeoutMs:
-                      type: number
-                expectedResult:
-                  type: string
-                  enum: [boolean]
-                contextEnvironmentVariable:
-                  type: string
-                metadata:
-                  type: object
-                  additionalProperties: true
-
-    MapActionNode:
-      allOf:
-        - $ref: '#/components/schemas/TaskActionNodeBase'
-        - type: object
-          required: [type, config]
-          properties:
-            type:
-              type: string
-              enum: [map]
-            config:
-              type: object
-              additionalProperties: false
-              required: [sourceKey]
-              properties:
-                sourceKey:
-                  type: string
-                sourcePath:
-                  type: string
-                itemContextKey:
-                  type: string
-                maxItems:
-                  type: number
-                metadata:
-                  type: object
-                  additionalProperties: true
+    TaskActionNode:
+      $ref: '#/components/schemas/ToolActionNode'
 
     RecordTaskRunRequest:
       type: object

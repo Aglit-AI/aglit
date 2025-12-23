@@ -779,10 +779,11 @@ async function requestBrowserProfiles(): Promise<BrowserProfile[]> {
 
   if (!browserProfilesPromise) {
     browserProfilesPromise = systemTools
-      .browserProfile({ action: 'list' }, 'UI: List browser profiles for tool test modal')
+      .browserProfile({ action: 'list' as const }, 'UI: List browser profiles for tool test modal')
       .then(result => {
-        const profiles: BrowserProfile[] = result.success && result.data?.profiles
-          ? result.data.profiles.map(p => ({
+        const data = result.data as { profiles?: Array<{ id: string; name: string; description?: string; isActive?: boolean }> } | undefined;
+        const profiles: BrowserProfile[] = result.success && data?.profiles
+          ? data.profiles.map(p => ({
               id: p.id,
               name: p.name,
               description: p.description ?? '',
@@ -807,10 +808,11 @@ async function requestContainerProfiles(): Promise<ContainerProfile[]> {
 
   if (!containerProfilesPromise) {
     containerProfilesPromise = systemTools
-      .terminalProfile({ action: 'list' }, 'UI: List terminal profiles for tool test modal')
+      .terminalProfile({ action: 'list' as const }, 'UI: List terminal profiles for tool test modal')
       .then(result => {
-        const profiles: ContainerProfile[] = result.success && result.data?.profiles
-          ? result.data.profiles.map(p => ({
+        const data = result.data as { profiles?: Array<{ id: string; name: string; description?: string; isActive?: boolean }> } | undefined;
+        const profiles: ContainerProfile[] = result.success && data?.profiles
+          ? data.profiles.map(p => ({
               id: p.id,
               name: p.name,
               description: p.description ?? '',

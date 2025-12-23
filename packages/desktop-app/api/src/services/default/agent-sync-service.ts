@@ -4,6 +4,7 @@ import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { delay, inject, singleton } from 'tsyringe';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { getManagementApiBaseUrl, getAgentStoreBaseUrl } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import {
@@ -34,6 +35,7 @@ import { DesktopAppProfileService } from '../profile/desktop-app-profile-service
 import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { inferMimeTypeFromPath } from '../tool/first-party-providers/file/file-tool-service';
 
 export type DefaultAssetType = 'agents' | 'browsers' | 'containers' | 'tools';
 
@@ -42,6 +44,8 @@ export interface RemoteAgentDownloadOptions {
   ownerId?: string;
   agentId?: string;
 }
+
+const MAX_AGENT_PICTURE_BYTES = 1024 * 1024;
 
 /**
  * Normalize agent store URLs to the canonical API endpoint.
@@ -181,6 +185,85 @@ export class AgentSyncService {
     return `${this.buildAgentArchiveUrl(ownerId, agentId)}/info`;
   }
 
+  private buildAgentPictureUrl(ownerId: string, agentId: string): string {
+    return `${this.buildAgentArchiveUrl(ownerId, agentId)}/picture`;
+  }
+
+  private resolveAgentPicturePath(agentId: string, picture: string): string | null {
+    const trimmed = picture.trim();
+    if (!trimmed) return null;
+
+    if (isAnySessionAssetUri(trimmed)) {
+      const stripped = stripAnySessionAssetScheme(trimmed);
+      if (!stripped) return null;
+      const segments = stripped.split('/').filter(Boolean);
+      if (segments.length < 5) return null;
+      const [root, uriAgentId, rootLabel, sessionId, ...rest] = segments;
+      if (root !== 'agents' || rootLabel !== 'sessions' || uriAgentId !== agentId) {
+        return null;
+      }
+      if (rest.length === 0) return null;
+      return this.storageManager.getFullFilePath(
+        ['agents', uriAgentId, 'sessions', sessionId, ...rest],
+        { ensureParent: false }
+      );
+    }
+
+    if (trimmed.startsWith('/session-assets/')) {
+      const withoutPrefix = trimmed.replace(/^\/+/, '').slice('session-assets/'.length);
+      const segments = withoutPrefix.split('/').map(seg => decodeURIComponent(seg)).filter(Boolean);
+      if (segments.length < 3) return null;
+      const [uriAgentId, sessionId, ...rest] = segments;
+      if (uriAgentId !== agentId || rest.length === 0) return null;
+      return this.storageManager.getFullFilePath(
+        ['agents', uriAgentId, 'sessions', sessionId, ...rest],
+        { ensureParent: false }
+      );
+    }
+
+    return null;
+  }
+
+  private async loadAgentPicturePayload(
+    agentId: string,
+    picture: string
+  ): Promise<FormData | null> {
+    const resolvedPath = this.resolveAgentPicturePath(agentId, picture);
+    if (!resolvedPath) return null;
+
+    const stats = await fsPromises.stat(resolvedPath).catch(() => null);
+    if (!stats || !stats.isFile()) return null;
+    if (stats.size <= 0 || stats.size > MAX_AGENT_PICTURE_BYTES) return null;
+
+    const mimeType = inferMimeTypeFromPath(resolvedPath);
+    if (!mimeType.startsWith('image/')) return null;
+
+    const fileBuffer = await fsPromises.readFile(resolvedPath);
+    let resizedBuffer: Buffer;
+    try {
+      const sharp = require('sharp');
+      resizedBuffer = await sharp(fileBuffer)
+        .resize(100, 100, { fit: 'cover' })
+        .png({ compressionLevel: 9 })
+        .toBuffer();
+    } catch (error) {
+      console.warn('⚠️ [AgentSync] Failed to resize agent picture:', error);
+      return null;
+    }
+
+    if (resizedBuffer.byteLength <= 0 || resizedBuffer.byteLength > MAX_AGENT_PICTURE_BYTES) {
+      return null;
+    }
+
+    const formData = new FormData();
+    formData.append(
+      'image',
+      new Blob([new Uint8Array(resizedBuffer)], { type: 'image/png' }),
+      'agent-picture.png'
+    );
+    return formData;
+  }
+
   private async extractPublishableInfo(
     agent: AgentConfig,
     ownerId: string
@@ -217,6 +300,18 @@ export class AgentSyncService {
       }
     }
 
+    if (agent.securityConfig?.desktopAppProfileId) {
+      const profile = await this.desktopAppProfileService.getProfile(
+        agent.securityConfig.desktopAppProfileId
+      );
+      if (profile) {
+        desktopAppProfile = {
+          name: profile.name ?? 'Desktop App Profile',
+          description: profile.description,
+        };
+      }
+    }
+
     // Read agent memories
     const memories = await readAgentMemories(agent.id);
 
@@ -230,11 +325,18 @@ export class AgentSyncService {
       agentId: agent.id,
       name: agent.name ?? agent.id,
       shortDescription: agent.shortDescription,
+      picture:
+        typeof agent.picture === 'string' && agent.picture.trim().match(/^https?:\/\//)
+          ? agent.picture.trim()
+          : undefined,
       systemPrompt: agent.systemPrompt,
       provider,
-      model,
-      visionProvider,
-      visionModel,
+      providerSettings: {
+        chatProvider: provider,
+        chatModel: model,
+        visionProvider,
+        visionModel,
+      },
       toolIds: agent.toolIds ?? [],
       examplePhrases:
         agent.examplePhrases?.map(phrase =>
@@ -254,7 +356,6 @@ export class AgentSyncService {
       desktopAppProfile,
       uploadedAt: now,
       ownerId,
-      version: agent.version ?? 1,
       platform: process.platform,
     };
   }
@@ -796,6 +897,47 @@ export class AgentSyncService {
       };
     }
 
+    let pictureUrl: string | null = null;
+    if (agent.picture && publicAgentId) {
+      try {
+        const picturePayload = await this.loadAgentPicturePayload(agentId, agent.picture);
+        if (picturePayload) {
+          const pictureResponse = await fetch(
+            this.buildAgentPictureUrl(userId, publicAgentId),
+            {
+              method: 'PUT',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+              },
+              body: picturePayload,
+            }
+          );
+
+          if (pictureResponse.ok) {
+            const pictureJson = await pictureResponse.json().catch(() => null);
+            if (pictureJson && typeof pictureJson.pictureUrl === 'string') {
+              pictureUrl = pictureJson.pictureUrl;
+            }
+          } else {
+            const errorText = await pictureResponse.text().catch(() => '');
+            console.warn(
+              `⚠️ [AgentSync] Failed to upload agent picture for ${agentId}:`,
+              errorText || pictureResponse.statusText
+            );
+          }
+        }
+      } catch (error) {
+        console.warn(`⚠️ [AgentSync] Agent picture upload failed for ${agentId}:`, error);
+      }
+    }
+
+    const sanitizedInfo = validationResult.sanitized
+      ? {
+          ...validationResult.sanitized,
+          ...(pictureUrl ? { picture: pictureUrl } : {}),
+        }
+      : validationResult.sanitized;
+
     // Upload the agent info JSON - use publicAgentId in the URL
     const infoResponse = await fetch(this.buildAgentInfoUrl(userId, publicAgentId), {
       method: 'PUT',
@@ -803,7 +945,7 @@ export class AgentSyncService {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken}`,
       },
-      body: JSON.stringify(validationResult.sanitized),
+      body: JSON.stringify(sanitizedInfo),
     });
 
     let infoPayload: any = null;

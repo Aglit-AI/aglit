@@ -195,16 +195,17 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
 
   try {
     const result = await executeTool({
-      toolName: 'p1_system_agent',
+      toolName: 'p1_agent',
       args: { action: 'list' },
       reason: 'UI: Load agents',
     });
-    if (!result.success || !result.data?.agents) {
+    if (!result.success || !result.data) {
       throw new Error(result.error || 'Failed to load agents');
     }
-    const agents: Agent[] = (result.data.agents ?? []).map(agent =>
-      mapAgentConfigToAgent(agent)
-    );
+    const rawAgents = result.data.agents ?? [];
+    const agents: Agent[] = (rawAgents as Array<{ id?: string; [key: string]: unknown }>)
+      .filter((agent): agent is { id: string; [key: string]: unknown } => typeof agent.id === 'string' && agent.id.length > 0)
+      .map(agent => mapAgentConfigToAgent(agent as unknown as ApiAgent & { id: string }));
     // Deduplicate by id to avoid duplicates after migrations
     const seen = new Set<string>();
     const unique = agents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
@@ -364,7 +365,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   deleteAgent: async (id: string) => {
     // Persist deletion to backend (IPC or REST depending on environment)
     const result = await executeTool({
-      toolName: 'p1_system_agent',
+      toolName: 'p1_agent',
       args: { action: 'delete', agentId: id },
       reason: 'UI: Delete agent',
     });

@@ -55,7 +55,7 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     label: 'Task Builder',
     sessionContext: join([
       '# Task Builder Context',
-      "Model the user's automation as a workflow made up of `call-tool`, `condition`, and `ask-llm` nodes. Ask about cadence, triggers, and safety expectations before drafting the graph.",
+      "Model the user's automation as a single `call-tool` action. Ask about cadence, triggers, and safety expectations before drafting the task.",
       'When authoring conditions remember scripts run inside the sandbox and receive workflow state via the `AGLIT_WORKFLOW_CONTEXT` env var—guard JSON parsing and treat missing data as falsey. Explain every branch, identify failure paths, and recommend validation runs or human review gates where helpful.',
     ]),
     defaultInitialMessage:

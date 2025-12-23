@@ -124,16 +124,7 @@ const sanitizeExamplePhrases = (
   phrases: Array<string | AgentExamplePhrase | ApiAgentExamplePhrase>
 ): AgentExamplePhrase[] => normalizeExamplePhraseList(phrases as Array<string | AgentExamplePhrase>);
 
-const getTaskAgentIds = (task: Task): string[] => {
-  if (!task?.sequence?.nodes) {
-    return [];
-  }
-  const agentIds = task.sequence.nodes
-    .filter(node => node.type === 'ask-llm')
-    .map(node => (node as { config?: { agentId?: string } })?.config?.agentId)
-    .filter((agentId): agentId is string => typeof agentId === 'string' && agentId.length > 0);
-  return Array.from(new Set(agentIds));
-};
+const getTaskAgentIds = (_task: Task): string[] => [];
 
 const sanitizeAgentAssets = (
   assets: Array<AgentAsset | ApiAgentAsset> | undefined | null
@@ -1406,8 +1397,8 @@ export function AgentsPage() {
   // Preview handler - fetches and parses agent without importing
   const handleFetchPreview = useCallback(async (url: string) => {
     const result = await executeTool({
-      toolName: 'p1_system_preview_agent',
-      args: { url },
+      toolName: 'p1_agent',
+      args: { action: 'preview', url },
       agentId: ROOT_AGENT_ID, // System tools must use root-agent
       reason: 'UI: Preview agent before import',
     });
@@ -1442,7 +1433,7 @@ export function AgentsPage() {
   // Import handler - actually imports the agent
   const handleImportAgent = useCallback(async (url: string): Promise<ApiAgent[]> => {
     const result = await executeTool({
-      toolName: 'p1_system_agent',
+      toolName: 'p1_agent',
       args: { action: 'import', importUrl: url },
       agentId: ROOT_AGENT_ID, // System tools must use root-agent
       reason: 'UI: Import agent from URL',
@@ -1551,7 +1542,7 @@ export function AgentsPage() {
     setIsLocalPublishLoading(true);
     try {
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'publish', agentId },
         reason: 'UI: Publish local agent',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
@@ -1603,7 +1594,7 @@ export function AgentsPage() {
     setIsLocalUnpublishLoading(true);
     try {
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'unpublish', agentId, publicAgentId },
         reason: 'UI: Unpublish local agent',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
@@ -1996,15 +1987,15 @@ export function AgentsPage() {
     const toolIds = agentConfig.toolIds || [];
 
     const hasAnyApprovalOverride = toolIds.some(
-      toolId => contexts[toolId]?.x_aglit_ai_requires_approval !== undefined
+      toolId => contexts[toolId]?.requires_approval !== undefined
     );
 
     const approvalPersisted = hasAnyApprovalOverride
-      ? toolIds.every(toolId => contexts[toolId]?.x_aglit_ai_requires_approval !== false)
+      ? toolIds.every(toolId => contexts[toolId]?.requires_approval !== false)
       : true;
 
     const toolReasonEnabled = toolIds.some(toolId => {
-      const value = contexts[toolId]?.x_aglit_ai_tool_reason;
+      const value = contexts[toolId]?.reason;
       if (typeof value === 'string') {
         return value.trim().length > 0;
       }
@@ -2012,7 +2003,7 @@ export function AgentsPage() {
     });
 
     const defaultReasonValue = (contexts.__default__ as AgentToolContext | undefined)
-      ?.x_aglit_ai_tool_reason;
+      ?.reason;
     const defaultReasonState = (() => {
       if (defaultReasonValue === undefined) {
         return { required: false, explicit: false };
@@ -2057,17 +2048,17 @@ export function AgentsPage() {
         targetIds.forEach(toolId => {
           const existing = next[toolId] || {};
           if (enabled) {
-            if (existing.x_aglit_ai_requires_approval !== true) {
+            if (existing.requires_approval !== true) {
               next[toolId] = {
                 ...existing,
-                x_aglit_ai_requires_approval: true,
+                requires_approval: true,
               };
               mutated = true;
             }
           } else if (
-            Object.prototype.hasOwnProperty.call(existing, 'x_aglit_ai_requires_approval')
+            Object.prototype.hasOwnProperty.call(existing, 'requires_approval')
           ) {
-            const { x_aglit_ai_requires_approval: _removed, ...rest } = existing;
+            const { requires_approval: _removed, ...rest } = existing;
             if (Object.keys(rest).length > 0) {
               next[toolId] = rest as AgentToolContext;
             } else {
@@ -2093,20 +2084,20 @@ export function AgentsPage() {
         if (targetIds.length > 0) {
           targetIds.forEach(toolId => {
             const existing = next[toolId] || {};
-            const reasonValue = existing.x_aglit_ai_tool_reason;
+            const reasonValue = existing.reason;
             if (enabled) {
               if (reasonValue === undefined || reasonValue === false || reasonValue === null) {
                 next[toolId] = {
                   ...existing,
-                  x_aglit_ai_tool_reason: true,
+                  reason: true,
                 };
                 mutated = true;
               }
             } else if (
-              Object.prototype.hasOwnProperty.call(existing, 'x_aglit_ai_tool_reason') &&
+              Object.prototype.hasOwnProperty.call(existing, 'reason') &&
               typeof reasonValue !== 'string'
             ) {
-              const { x_aglit_ai_tool_reason: _removed, ...rest } = existing;
+              const { reason: _removed, ...rest } = existing;
               if (Object.keys(rest).length > 0) {
                 next[toolId] = rest as AgentToolContext;
               } else {
@@ -2121,18 +2112,18 @@ export function AgentsPage() {
           (next.__default__ as AgentToolContext | undefined) ??
           (prev.__default__ as AgentToolContext | undefined);
         if (enabled) {
-          if (existingDefault?.x_aglit_ai_tool_reason !== true) {
+          if (existingDefault?.reason !== true) {
             next.__default__ = {
               ...(existingDefault || {}),
-              x_aglit_ai_tool_reason: true,
+              reason: true,
             };
             mutated = true;
           }
         } else {
-          if (existingDefault?.x_aglit_ai_tool_reason !== false || !existingDefault) {
+          if (existingDefault?.reason !== false || !existingDefault) {
             next.__default__ = {
               ...(existingDefault || {}),
-              x_aglit_ai_tool_reason: false,
+              reason: false,
             };
             mutated = true;
           }
@@ -3579,7 +3570,7 @@ export function AgentsPage() {
                 <p className="text-xs text-slate-400">
                   When automating chat creation, pass a{' '}
                   <code className="font-mono text-[11px] text-sky-200">context</code> string to
-                  <code className="mx-1 font-mono text-[11px] text-sky-200">p1_system_chat</code> so
+                  <code className="mx-1 font-mono text-[11px] text-sky-200">p1_chat</code> so
                   the provider receives hidden guidance (the session docs in the chat header show a
                   verbatim payload).
                 </p>

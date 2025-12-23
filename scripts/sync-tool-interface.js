@@ -264,6 +264,34 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
     fs.writeFileSync(target, referencePayload, 'utf-8');
   });
 
+  // Generate agent interface reference from agent.yaml
+  const agentSchemaPath = path.join(toolSchemasDir, 'system/agent.yaml');
+  if (fs.existsSync(agentSchemaPath)) {
+    try {
+      const agentYaml = fs.readFileSync(agentSchemaPath, 'utf-8');
+      const agentSchema = yaml.parse(agentYaml);
+      const outputDefs = agentSchema?.p1_agent?.outputSchema?.$defs || {};
+
+      // Build agent reference blocks from shared types in outputSchema.$defs
+      const agentSchemaNames = ['AgentToolContext', 'P1AgentExamplePhrase', 'AgentAssetDef', 'AgentConfigDef'];
+      const agentReferenceBlocks = agentSchemaNames
+        .filter(name => outputDefs[name])
+        .map(name => buildReferenceBlock(name, outputDefs[name], outputDefs));
+
+      const agentReferencePayload = `// Auto-generated from packages/types/schema/tool-schemas/system/agent.yaml. Do not edit manually.\nexport const AGENT_INTERFACE_REFERENCE = ${JSON.stringify(agentReferenceBlocks.join('\n\n'))};\n`;
+      const agentReferenceTargets = [
+        path.join(rootDir, 'packages/desktop-app/src/generated/agent-interface-reference.ts'),
+        path.join(rootDir, 'packages/desktop-app/api/src/generated/agent-interface-reference.ts')
+      ];
+      agentReferenceTargets.forEach(target => {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, agentReferencePayload, 'utf-8');
+      });
+    } catch (err) {
+      console.warn('[tool-interface-sync] Failed to generate agent interface reference:', err.message);
+    }
+  }
+
   // Generate markdown documentation for output schemas
   const mdOutputPath = path.join(rootDir, 'packages/desktop-app/src/generated/output-schema-reference.ts');
   const outputSchemaMarkdown = generateOutputSchemaMarkdown(outputPatterns);
@@ -286,16 +314,42 @@ const toolIdToTypeName = (toolId) => {
     .join('');
 };
 
+// Schema flattening helpers live inside generateToolSchemas to keep runtime-only logic local.
+
 /**
  * Convert JSON Schema to TypeScript type string
- * Handles $ref, arrays, objects, primitives, and enums
+ * Handles $ref, arrays, objects, primitives, enums, and union/intersection types
  */
-const jsonSchemaToTs = (schema, defs = {}, indent = 0) => {
+// Names that are likely to be local/variant types (will be prefixed per-tool)
+const isLocalDefName = (name) => {
+  return /^(List|Get|Create|Update|Delete|Clone|Status|Launch|Close|Cancel|Search|Integrate|Add|Mark|View|Running|Windows|Capture|Record|Rollback|Test|Metrics|OAuth|Reconnect|Enable|Disable|Import|Export|Activate|Deactivate|Start|Stop|Error).*?(Input|Output)$/.test(name);
+};
+
+const jsonSchemaToTs = (schema, defs = {}, indent = 0, toolId = null) => {
   if (!schema) return 'unknown';
+
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    return schema.oneOf.map(variant => jsonSchemaToTs(variant, defs, indent, toolId)).join(' | ');
+  }
+
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    return schema.anyOf.map(variant => jsonSchemaToTs(variant, defs, indent, toolId)).join(' | ');
+  }
+
+  if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
+    return schema.allOf.map(variant => jsonSchemaToTs(variant, defs, indent, toolId)).join(' & ');
+  }
 
   // Handle $ref
   if (schema.$ref) {
     const refName = schema.$ref.split('/').pop();
+    // Try prefixed name first for local types, then unprefixed for shared types
+    if (toolId && isLocalDefName(refName)) {
+      const prefixedName = `${toolIdToTypeName(toolId)}_${refName}`;
+      if (defs[prefixedName]) {
+        return prefixedName;
+      }
+    }
     if (defs[refName]) {
       return refName;
     }
@@ -314,7 +368,7 @@ const jsonSchemaToTs = (schema, defs = {}, indent = 0) => {
 
   // Handle arrays
   if (schema.type === 'array') {
-    const itemType = jsonSchemaToTs(schema.items || {}, defs, indent);
+    const itemType = jsonSchemaToTs(schema.items || {}, defs, indent, toolId);
     return `${itemType}[]`;
   }
 
@@ -326,14 +380,14 @@ const jsonSchemaToTs = (schema, defs = {}, indent = 0) => {
       const closingSpaces = '  '.repeat(indent);
       const props = Object.entries(schema.properties).map(([key, propSchema]) => {
         const isOptional = !required.includes(key);
-        const propType = jsonSchemaToTs(propSchema, defs, indent + 1);
+        const propType = jsonSchemaToTs(propSchema, defs, indent + 1, toolId);
         const desc = propSchema.description ? `/** ${propSchema.description.split('\n')[0]} */\n${spaces}` : '';
         return `${desc}${key}${isOptional ? '?' : ''}: ${propType};`;
       });
       return `{\n${spaces}${props.join(`\n${spaces}`)}\n${closingSpaces}}`;
     }
     if (schema.additionalProperties) {
-      const valueType = jsonSchemaToTs(schema.additionalProperties, defs, indent);
+      const valueType = jsonSchemaToTs(schema.additionalProperties, defs, indent, toolId);
       return `Record<string, ${valueType}>`;
     }
     return 'Record<string, unknown>';
@@ -343,12 +397,11 @@ const jsonSchemaToTs = (schema, defs = {}, indent = 0) => {
   if (schema.type === 'string') return 'string';
   if (schema.type === 'number' || schema.type === 'integer') return 'number';
   if (schema.type === 'boolean') return 'boolean';
-  if (schema.type === 'null') return 'null';
+  if (schema.type === 'null') return 'never';
 
-  // Handle nullable
+  // Ignore nullable in tool schemas (prefer undefined via optional properties)
   if (schema.nullable) {
-    const baseType = jsonSchemaToTs({ ...schema, nullable: undefined }, defs, indent);
-    return `${baseType} | null`;
+    return jsonSchemaToTs({ ...schema, nullable: undefined }, defs, indent, toolId);
   }
 
   return 'unknown';
@@ -356,10 +409,22 @@ const jsonSchemaToTs = (schema, defs = {}, indent = 0) => {
 
 /**
  * Generate TypeScript interface from JSON Schema
+ * Handles unions by generating type aliases
+ * @param {string} name - Interface name
+ * @param {object} schema - JSON Schema
+ * @param {object} defs - All definitions
+ * @param {string|null} toolId - Tool ID for resolving local refs
  */
-const generateInterface = (name, schema, defs = {}) => {
+const generateInterface = (name, schema, defs = {}, toolId = null) => {
+  if (
+    schema &&
+    (Array.isArray(schema.oneOf) || Array.isArray(schema.anyOf) || Array.isArray(schema.allOf))
+  ) {
+    return `export type ${name} = ${jsonSchemaToTs(schema, defs, 0, toolId)};`;
+  }
+
   if (!schema || schema.type !== 'object') {
-    return `export type ${name} = ${jsonSchemaToTs(schema, defs)};`;
+    return `export type ${name} = ${jsonSchemaToTs(schema, defs, 0, toolId)};`;
   }
 
   const required = schema.required || [];
@@ -368,7 +433,7 @@ const generateInterface = (name, schema, defs = {}) => {
 
   for (const [key, propSchema] of Object.entries(props)) {
     const isOptional = !required.includes(key);
-    const propType = jsonSchemaToTs(propSchema, defs, 1);
+    const propType = jsonSchemaToTs(propSchema, defs, 1, toolId);
     if (propSchema.description) {
       lines.push(`  /** ${propSchema.description.split('\n')[0]} */`);
     }
@@ -388,34 +453,64 @@ const generateToolSchemas = () => {
     return;
   }
 
-  const schemaFiles = fs.readdirSync(toolSchemasDir).filter(f => f.endsWith('.yaml'));
+  const collectSchemaFiles = (dir) => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    const files = [];
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        files.push(...collectSchemaFiles(fullPath));
+      } else if (entry.isFile() && entry.name.endsWith('.yaml')) {
+        files.push(fullPath);
+      }
+    }
+    return files;
+  };
+
+  const schemaFiles = collectSchemaFiles(toolSchemasDir);
   if (schemaFiles.length === 0) {
     console.log('[tool-interface-sync] No tool schema YAML files found');
     return;
   }
 
   const allTools = {};
+  const runtimeTools = {};
   const providerSchemas = {};
+  const providerRuntimeSchemas = {};
   const allDefs = {}; // Collect all $defs from all files
 
   /**
    * Recursively resolves $ref references in a schema.
    * Gemini's function calling API doesn't support $ref, so we must inline them.
+   * @param {object} schema - The schema to resolve
+   * @param {object} defs - The definitions map (may contain prefixed names)
+   * @param {Set} visited - Visited refs to detect circular references
+   * @param {string|null} toolId - Optional tool ID for trying prefixed def names
    */
-  const resolveRefs = (schema, defs, visited = new Set()) => {
+  const resolveRefs = (schema, defs, visited = new Set(), toolId = null) => {
     if (!schema || typeof schema !== 'object') return schema;
 
     // Handle $ref
     if (schema.$ref) {
       const refName = schema.$ref.split('/').pop();
-      if (visited.has(refName)) {
-        // Circular reference - return a simple object type to avoid infinite recursion
-        return { type: 'object', description: `(circular reference to ${refName})` };
+
+      // Try prefixed name first for local types, then unprefixed for shared types
+      let actualRefName = refName;
+      if (toolId && isLocalDefName(refName)) {
+        const prefixedName = `${toolIdToTypeName(toolId)}_${refName}`;
+        if (defs[prefixedName]) {
+          actualRefName = prefixedName;
+        }
       }
-      if (defs[refName]) {
-        visited.add(refName);
-        const resolved = resolveRefs(defs[refName], defs, visited);
-        visited.delete(refName);
+
+      if (visited.has(actualRefName)) {
+        // Circular reference - return a simple object type to avoid infinite recursion
+        return { type: 'object', description: `(circular reference to ${actualRefName})` };
+      }
+      if (defs[actualRefName]) {
+        visited.add(actualRefName);
+        const resolved = resolveRefs(defs[actualRefName], defs, visited, toolId);
+        visited.delete(actualRefName);
         // Merge any additional properties from the $ref object (like description)
         const { $ref, ...rest } = schema;
         return { ...resolved, ...rest };
@@ -427,53 +522,301 @@ const generateToolSchemas = () => {
 
     // Handle arrays
     if (Array.isArray(schema)) {
-      return schema.map(item => resolveRefs(item, defs, visited));
+      return schema.map(item => resolveRefs(item, defs, visited, toolId));
     }
 
     // Handle objects recursively
     const result = {};
     for (const [key, value] of Object.entries(schema)) {
       if (key === '$defs') continue; // Skip definitions section
-      result[key] = resolveRefs(value, defs, visited);
+      result[key] = resolveRefs(value, defs, visited, toolId);
     }
     return result;
   };
 
-  // First pass: collect all definitions
-  for (const file of schemaFiles) {
-    const filePath = path.join(toolSchemasDir, file);
+  const mergeDefs = (target, source, toolId = null) => {
+    if (!source || typeof source !== 'object') return;
+    for (const [name, schema] of Object.entries(source)) {
+      // If this is a local/variant type and we have a tool context, prefix it
+      const effectiveName = (toolId && isLocalDefName(name)) ? `${toolIdToTypeName(toolId)}_${name}` : name;
+
+      if (!target[effectiveName]) {
+        target[effectiveName] = schema;
+        continue;
+      }
+      const existing = JSON.stringify(target[effectiveName]);
+      const incoming = JSON.stringify(schema);
+      if (existing !== incoming) {
+        // Keep the first definition to avoid breaking existing references.
+        continue;
+      }
+    }
+  };
+
+  const collectDefsFromSchema = (schema, target, toolId = null, visited = new Set()) => {
+    if (!schema || typeof schema !== 'object') return;
+    if (visited.has(schema)) return;
+    visited.add(schema);
+
+    if (schema.$defs && typeof schema.$defs === 'object') {
+      mergeDefs(target, schema.$defs, toolId);
+    }
+
+    if (Array.isArray(schema)) {
+      schema.forEach(item => collectDefsFromSchema(item, target, toolId, visited));
+      return;
+    }
+
+    for (const value of Object.values(schema)) {
+      collectDefsFromSchema(value, target, toolId, visited);
+    }
+  };
+
+  const isObjectSchema = (schema) => {
+    if (!schema || typeof schema !== 'object') return false;
+    return schema.type === 'object' || !!schema.properties || !!schema.additionalProperties;
+  };
+
+  const mergeRequiredSets = (schemas, mode) => {
+    const requiredSets = schemas.map(schema => new Set(schema.required || []));
+    if (requiredSets.length === 0) return [];
+    if (mode === 'allOf') {
+      const union = new Set();
+      requiredSets.forEach(set => set.forEach(value => union.add(value)));
+      return Array.from(union);
+    }
+    const intersection = new Set(requiredSets[0]);
+    for (const set of requiredSets.slice(1)) {
+      for (const value of Array.from(intersection)) {
+        if (!set.has(value)) {
+          intersection.delete(value);
+        }
+      }
+    }
+    return Array.from(intersection);
+  };
+
+  const mergePropertySchemas = (schemas, mode) => {
+    if (!schemas.length) return {};
+    const serialized = schemas.map(schema => JSON.stringify(schema));
+    const unique = new Set(serialized);
+    if (unique.size === 1) return schemas[0];
+
+    const types = schemas.map(schema => schema.type).filter(Boolean);
+    const uniqueTypes = new Set(types);
+    if (types.length === schemas.length && uniqueTypes.size === 1) {
+      const sharedType = types[0];
+      if (sharedType === 'string') {
+        const mergedEnums = [];
+        const descriptions = [];
+        schemas.forEach(schema => {
+          if (schema.const !== undefined) {
+            mergedEnums.push(schema.const);
+          }
+          if (Array.isArray(schema.enum)) {
+            mergedEnums.push(...schema.enum);
+          }
+          if (schema.description) {
+            descriptions.push(schema.description);
+          }
+        });
+        if (mergedEnums.length > 0) {
+          const mergedSchema = { type: 'string', enum: [...new Set(mergedEnums)] };
+          if (descriptions.length > 0) {
+            mergedSchema.description = descriptions[0];
+          }
+          return mergedSchema;
+        }
+      }
+      return schemas[0];
+    }
+
+    if (schemas.every(schema => schema && schema.type === 'array')) {
+      const items = schemas.map(schema => schema.items).filter(Boolean);
+      const mergedItems = items.length ? mergePropertySchemas(items, mode) : undefined;
+      return {
+        type: 'array',
+        ...(mergedItems ? { items: mergedItems } : {}),
+      };
+    }
+
+    if (schemas.every(schema => isObjectSchema(schema))) {
+      return mergeObjectSchemas(schemas, mode, {});
+    }
+
+    return {};
+  };
+
+  const mergeObjectSchemas = (schemas, mode, base = {}) => {
+    // Remove discriminator and $defs from base - these are JSON Schema constructs that LLMs don't understand
+    const { discriminator: _d, $defs: _defs, ...cleanBase } = base;
+    const merged = {
+      type: 'object',
+      ...cleanBase,
+    };
+
+    const propertiesMap = new Map();
+    let allowAdditional = false;
+    let disallowAdditional = false;
+
+    schemas.forEach(schema => {
+      if (schema.additionalProperties === true) {
+        allowAdditional = true;
+      } else if (schema.additionalProperties === false) {
+        disallowAdditional = true;
+      } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
+        allowAdditional = true;
+      }
+
+      const props = schema.properties || {};
+      for (const [key, value] of Object.entries(props)) {
+        if (!propertiesMap.has(key)) {
+          propertiesMap.set(key, []);
+        }
+        propertiesMap.get(key).push(value);
+      }
+    });
+
+    if (propertiesMap.size > 0) {
+      merged.properties = {};
+      for (const [key, values] of propertiesMap.entries()) {
+        merged.properties[key] = mergePropertySchemas(values, mode);
+      }
+    }
+
+    const required = mergeRequiredSets(schemas, mode);
+    if (required.length > 0) {
+      merged.required = required;
+    }
+
+    if (allowAdditional) {
+      merged.additionalProperties = true;
+    } else if (disallowAdditional) {
+      merged.additionalProperties = false;
+    }
+
+    return merged;
+  };
+
+  const flattenUnions = (schema) => {
+    if (!schema || typeof schema !== 'object') return schema;
+
+    if (Array.isArray(schema)) {
+      return schema.map(item => flattenUnions(item));
+    }
+
+    const { oneOf, anyOf, allOf, ...rest } = schema;
+    const union = oneOf || anyOf || allOf;
+    if (Array.isArray(union) && union.length > 0) {
+      const mode = oneOf ? 'oneOf' : anyOf ? 'anyOf' : 'allOf';
+      const flattenedVariants = union.map(item => flattenUnions(item)).filter(Boolean);
+      if (flattenedVariants.every(item => isObjectSchema(item))) {
+        return mergeObjectSchemas(flattenedVariants, mode, rest);
+      }
+      return { ...rest };
+    }
+
+    const result = {};
+    for (const [key, value] of Object.entries(rest)) {
+      // Skip $defs and discriminator - these are JSON Schema constructs that LLMs don't understand
+      if (key === '$defs' || key === 'discriminator') continue;
+      if (key === 'properties' && value && typeof value === 'object' && !Array.isArray(value)) {
+        const props = {};
+        for (const [propKey, propValue] of Object.entries(value)) {
+          props[propKey] = flattenUnions(propValue);
+        }
+        result[key] = props;
+      } else if (key === 'items') {
+        result[key] = flattenUnions(value);
+      } else if (key === 'additionalProperties' && value && typeof value === 'object') {
+        result[key] = flattenUnions(value);
+      } else {
+        result[key] = flattenUnions(value);
+      }
+    }
+    return result;
+  };
+
+  const flattenSchemaForRuntime = (schema, defs, toolId = null) => {
+    const resolved = resolveRefs(schema, defs, new Set(), toolId);
+    return flattenUnions(resolved);
+  };
+
+  // First pass: collect all definitions (top-level and inline)
+  // Local variant types (like CreateInput, ListOutput) get prefixed with tool name
+  for (const filePath of schemaFiles) {
     const content = fs.readFileSync(filePath, 'utf-8');
     const parsed = yaml.parse(content);
 
-    // Collect $defs if present
+    // Skip empty or comment-only files
+    if (!parsed || typeof parsed !== 'object') continue;
+
+    // Collect top-level $defs (shared types, no tool prefix)
     if (parsed.$defs) {
-      Object.assign(allDefs, parsed.$defs);
+      mergeDefs(allDefs, parsed.$defs, null);
+    }
+
+    for (const [toolId, toolDef] of Object.entries(parsed)) {
+      if (!toolDef || typeof toolDef !== 'object') continue;
+      if (toolId === '$defs') continue;
+      // Collect per-tool $defs with tool prefix for local types
+      if (toolDef.inputSchema) {
+        collectDefsFromSchema(toolDef.inputSchema, allDefs, toolId);
+      }
+      if (toolDef.outputSchema) {
+        collectDefsFromSchema(toolDef.outputSchema, allDefs, toolId);
+      }
     }
   }
 
   // Second pass: collect all tools
-  for (const file of schemaFiles) {
-    const filePath = path.join(toolSchemasDir, file);
+  for (const filePath of schemaFiles) {
     const content = fs.readFileSync(filePath, 'utf-8');
     const parsed = yaml.parse(content);
-    const providerName = file.replace('.yaml', '');
+
+    // Skip empty or comment-only files
+    if (!parsed || typeof parsed !== 'object') continue;
+
+    const relativePath = path.relative(toolSchemasDir, filePath);
+    const pathParts = relativePath.split(path.sep);
+    const providerName =
+      pathParts.length > 1 ? pathParts[0] : path.basename(relativePath, '.yaml');
     providerSchemas[providerName] = {};
+    providerRuntimeSchemas[providerName] = {};
 
     for (const [toolId, toolDef] of Object.entries(parsed)) {
       if (!toolDef || typeof toolDef !== 'object') continue;
       if (toolId === '$defs') continue; // Skip definitions
 
+      const inputSchema = toolDef.inputSchema || null;
+      const outputSchema = toolDef.outputSchema || null;
+      const runtimeInputSchema = inputSchema ? flattenSchemaForRuntime(inputSchema, allDefs, toolId) : null;
+      const runtimeOutputSchema = outputSchema
+        ? flattenSchemaForRuntime(outputSchema, allDefs, toolId)
+        : null;
+
       allTools[toolId] = {
         displayName: toolDef.displayName || toolId,
         description: toolDef.description || undefined,
         categories: toolDef.categories || undefined,
-        // Resolve $ref for Gemini compatibility (Gemini doesn't support $ref in function declarations)
-        inputSchema: toolDef.inputSchema ? resolveRefs(toolDef.inputSchema, allDefs) : null,
-        outputSchema: toolDef.outputSchema ? resolveRefs(toolDef.outputSchema, allDefs) : null,
+        inputSchema,
+        outputSchema,
         provider: providerName,
         isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false
       };
+
+      runtimeTools[toolId] = {
+        displayName: toolDef.displayName || toolId,
+        description: toolDef.description || undefined,
+        categories: toolDef.categories || undefined,
+        inputSchema: runtimeInputSchema,
+        outputSchema: runtimeOutputSchema,
+        provider: providerName,
+        isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false
+      };
+
       providerSchemas[providerName][toolId] = allTools[toolId];
+      providerRuntimeSchemas[providerName][toolId] = runtimeTools[toolId];
     }
   }
 
@@ -492,16 +835,17 @@ const generateToolSchemas = () => {
     const inputName = `${baseName}Input`;
     const outputName = `${baseName}Output`;
 
-    // Generate input interface
+    // Generate input interface (use schema with oneOf for proper TypeScript unions)
+    // Pass toolId to resolve local $refs (like CreateInput) with proper prefix
     if (toolDef.inputSchema) {
-      toolInterfaces.push(generateInterface(inputName, toolDef.inputSchema, allDefs));
+      toolInterfaces.push(generateInterface(inputName, toolDef.inputSchema, allDefs, toolId));
     } else {
       toolInterfaces.push(`export type ${inputName} = Record<string, never>;`);
     }
 
     // Generate output interface
     if (toolDef.outputSchema) {
-      toolInterfaces.push(generateInterface(outputName, toolDef.outputSchema, allDefs));
+      toolInterfaces.push(generateInterface(outputName, toolDef.outputSchema, allDefs, toolId));
     } else {
       toolInterfaces.push(`export type ${outputName} = unknown;`);
     }
@@ -557,6 +901,31 @@ const generateToolSchemas = () => {
     '/** Get the output type for a tool by ID */',
     'export type ToolOutput<T extends TypedToolId> = ToolTypeMap[T]["output"];',
     '',
+    '/**',
+    ' * Infer the output type for a discriminated tool based on the action.',
+    ' * For tools where input `action` matches output `action`:',
+    ' * - If you pass { action: "list" }, the output is narrowed to the variant where action="list"',
+    ' *',
+    ' * @example',
+    ' * ```typescript',
+    ' * // Automatically typed result based on action',
+    ' * const result = await executeTool("p1_agent", { action: "list" });',
+    ' * if (result.success) {',
+    ' *   result.data.agents // ✓ typed, no manual narrowing needed',
+    ' * }',
+    ' * ```',
+    ' */',
+    'export type InferToolOutput<',
+    '  T extends TypedToolId,',
+    '  Args extends ToolInput<T>',
+    '> = Args extends { action: infer A }',
+    '  ? A extends string',
+    '    ? Extract<ToolOutput<T>, { action: A }> extends never',
+    '      ? ToolOutput<T>',
+    '      : Extract<ToolOutput<T>, { action: A }>',
+    '    : ToolOutput<T>',
+    '  : ToolOutput<T>;',
+    '',
     '// =============================================================================',
     '// Runtime Schema Definitions',
     '// =============================================================================',
@@ -565,6 +934,7 @@ const generateToolSchemas = () => {
     '  displayName: string;',
     '  description?: string;',
     '  categories?: string[];',
+    '  /** Input schema for MCP (flattened, no unions) */',
     '  inputSchema: Record<string, any> | null;',
     '  outputSchema: Record<string, any> | null;',
     '  provider: string;',
@@ -576,12 +946,12 @@ const generateToolSchemas = () => {
     ' * Schema map for all first-party tools, organized by tool ID.',
     ' * Use getToolSchema(toolId) to look up schemas at runtime.',
     ' */',
-    `export const TOOL_SCHEMAS: Record<string, ToolSchemaDefinition> = ${JSON.stringify(allTools, null, 2)};`,
+    `export const TOOL_SCHEMAS: Record<string, ToolSchemaDefinition> = ${JSON.stringify(runtimeTools, null, 2)};`,
     '',
     '/**',
     ' * Schema map organized by provider.',
     ' */',
-    `export const TOOL_SCHEMAS_BY_PROVIDER: Record<string, Record<string, ToolSchemaDefinition>> = ${JSON.stringify(providerSchemas, null, 2)};`,
+    `export const TOOL_SCHEMAS_BY_PROVIDER: Record<string, Record<string, ToolSchemaDefinition>> = ${JSON.stringify(providerRuntimeSchemas, null, 2)};`,
     '',
     '/**',
     ' * Get the schema definition for a tool by ID.',
@@ -623,6 +993,7 @@ const generateToolSchemas = () => {
  * e.g., p1_system_list_browser_profiles -> listBrowserProfiles
  * e.g., p1_browser_navigate -> navigate
  * e.g., p1_file -> file (consolidated tools use provider name)
+ * e.g., p1_browser_profile -> browserProfile (keep both parts for disambiguation)
  */
 const toolIdToMethodName = (toolId) => {
   // Match p1_<provider>_<rest> or just p1_<provider>
@@ -633,6 +1004,12 @@ const toolIdToMethodName = (toolId) => {
 
   // If no sub-name (consolidated tool), use provider name as method name
   if (!rest) return provider;
+
+  // For profile tools, keep both provider and 'profile' to avoid collisions
+  // e.g., p1_browser_profile -> browserProfile, p1_terminal_profile -> terminalProfile
+  if (rest === 'profile') {
+    return provider + 'Profile';
+  }
 
   // Convert snake_case to camelCase
   return rest
@@ -666,7 +1043,12 @@ const generateToolClient = (allTools) => {
   // Only import input types for tools that actually have inputs
   const typeImports = Object.entries(allTools).flatMap(([toolId, toolDef]) => {
     const baseName = toolIdToTypeName(toolId);
-    const hasInput = toolDef.inputSchema && Object.keys(toolDef.inputSchema.properties || {}).length > 0;
+    const hasInput =
+      !!toolDef.inputSchema &&
+      (Object.keys(toolDef.inputSchema.properties || {}).length > 0 ||
+        Array.isArray(toolDef.inputSchema.oneOf) ||
+        Array.isArray(toolDef.inputSchema.anyOf) ||
+        Array.isArray(toolDef.inputSchema.allOf));
     const imports = [`${baseName}Output`];
     if (hasInput) {
       imports.unshift(`${baseName}Input`);
@@ -680,7 +1062,12 @@ const generateToolClient = (allTools) => {
     const baseName = toolIdToTypeName(toolId);
     const inputType = `${baseName}Input`;
     const outputType = `${baseName}Output`;
-    const hasInput = toolDef.inputSchema && Object.keys(toolDef.inputSchema.properties || {}).length > 0;
+    const hasInput =
+      !!toolDef.inputSchema &&
+      (Object.keys(toolDef.inputSchema.properties || {}).length > 0 ||
+        Array.isArray(toolDef.inputSchema.oneOf) ||
+        Array.isArray(toolDef.inputSchema.anyOf) ||
+        Array.isArray(toolDef.inputSchema.allOf));
 
     // Function signature: (args?, reason, options?)
     const params = hasInput

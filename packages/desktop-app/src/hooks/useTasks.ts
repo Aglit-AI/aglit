@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { components } from '@aglit-ai/types/generated/api-types';
+import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { executeTool } from './useToolsAPI';
 
 const taskKeys = {
@@ -42,10 +42,11 @@ export type UpdateTaskRequest = ApiUpdateTaskRequest;
 
 const normalizeTask = (task: ApiTask): Task => task;
 
-const normalizeTaskRun = (run: ApiTaskRun): TaskRun => ({
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const normalizeTaskRun = (run: any): TaskRun => ({
   ...run,
   startedAt: run.startedAt,
-  finishedAt: (run as any).finishedAt ?? (run as any).completedAt ?? undefined,
+  finishedAt: run.finishedAt ?? run.completedAt ?? undefined,
 });
 
 const normalizeTaskRunDetail = (run: ApiTaskRunDetail): TaskRunDetail => ({
@@ -58,14 +59,15 @@ export function useTasks() {
     queryKey: taskKeys.list(),
     queryFn: async (): Promise<Task[]> => {
       const result = await executeTool({
-        toolName: 'p1_system_task',
+        toolName: 'p1_task',
         args: { action: 'list' },
         reason: 'UI: List tasks',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to list tasks');
       }
-      return (result.data.tasks ?? []).map(normalizeTask);
+      // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
+      return ((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask);
     },
     staleTime: 60 * 1000,
   });
@@ -77,14 +79,15 @@ export function useCreateTask() {
   return useMutation({
     mutationFn: async (payload: Partial<CreateTaskRequest>): Promise<Task> => {
       const result = await executeTool({
-        toolName: 'p1_system_task',
+        toolName: 'p1_task',
         args: { action: 'create', ...normalizeCreateTaskPayload(payload) },
         reason: 'UI: Create task',
       });
       if (!result.success || !result.data?.task) {
         throw new Error(result.error || 'Failed to create task');
       }
-      return normalizeTask(result.data.task);
+      // Cast to ApiTask since P1SystemTaskOutput.task has compatible but structurally different types
+      return normalizeTask(result.data.task as ApiTask);
     },
     onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
@@ -105,14 +108,21 @@ export function useUpdateTask() {
       updates: UpdateTaskRequest;
     }): Promise<Task> => {
       const result = await executeTool({
-        toolName: 'p1_system_task',
-        args: { action: 'update', taskId, ...(updates as ApiUpdateTaskRequest) },
+        toolName: 'p1_task',
+        args: {
+          action: 'update',
+          taskId,
+          ...updates,
+          // Convert null to undefined for tool input compatibility
+          nextRunAt: updates.nextRunAt ?? undefined,
+        },
         reason: 'UI: Update task',
       });
       if (!result.success || !result.data?.task) {
         throw new Error(result.error || 'Failed to update task');
       }
-      return normalizeTask(result.data.task);
+      // Cast to ApiTask since P1SystemTaskOutput.task has compatible but structurally different types
+      return normalizeTask(result.data.task as ApiTask);
     },
     onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });
@@ -127,7 +137,7 @@ export function useDeleteTask() {
   return useMutation({
     mutationFn: async (taskId: string): Promise<void> => {
       const result = await executeTool({
-        toolName: 'p1_system_task',
+        toolName: 'p1_task',
         args: { action: 'delete', taskId },
         reason: 'UI: Delete task',
       });
@@ -149,17 +159,18 @@ export function useCancelTask() {
   return useMutation({
     mutationFn: async (taskId: string): Promise<CancelTaskResponse> => {
       const result = await executeTool({
-        toolName: 'p1_system_task',
+        toolName: 'p1_task',
         args: { action: 'cancel', taskId },
         reason: 'UI: Cancel task',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to cancel task');
       }
+      const data = result.data as { action: 'cancel'; cancelled?: boolean };
       return {
         success: true,
         taskId,
-        cancelled: result.data.cancelled === true,
+        cancelled: data.cancelled === true,
       };
     },
     onSuccess: (_response, taskId) => {
@@ -176,13 +187,14 @@ export function useTaskRuns(taskId: string | null) {
         return { success: true, taskId: '', runs: [] };
       }
       const result = await executeTool({
-        toolName: 'p1_system_task',
+        toolName: 'p1_task',
         args: { action: 'list_runs', taskId },
         reason: 'UI: List task runs',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load task runs');
       }
+      // result.data is narrowed to list_runs output via InferToolOutput
       return {
         success: true,
         taskId,
@@ -206,14 +218,15 @@ export function useRecordTaskRun() {
       run: Partial<TaskRunDetail> & { status: TaskRun['status'] };
     }): Promise<TaskRunDetail> => {
       const result = await executeTool({
-        toolName: 'p1_system_task',
+        toolName: 'p1_task',
         args: { action: 'record_run', taskId, run },
         reason: 'UI: Record task run',
       });
-      if (!result.success || !result.data?.run) {
+      const data = result.data as { action: 'record_run'; run?: ApiTaskRunDetail } | undefined;
+      if (!result.success || !data?.run) {
         throw new Error(result.error || 'Failed to record task run');
       }
-      return normalizeTaskRunDetail(result.data.run);
+      return normalizeTaskRunDetail(data.run);
     },
     onSuccess: (_run, variables) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(variables.taskId) });

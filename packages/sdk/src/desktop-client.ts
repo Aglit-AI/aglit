@@ -1,4 +1,4 @@
-import type { paths as DesktopPaths } from '@aglit-ai/types/generated/api-types';
+import type { paths as DesktopPaths } from '@aglit-ai/types/generated/desktop-api-types';
 
 import { buildUrl, compilePath, HttpError, parseResponseBody, type FetchLike } from './http';
 

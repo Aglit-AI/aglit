@@ -1091,19 +1091,7 @@ export const GetAgentResponse = memo(({ args, isError, result, _meta }: ToolResp
         </div>
       )}
       {toolIds.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
-          {toolIds.slice(0, 10).map(toolId => (
-            <span
-              key={toolId}
-              className="rounded-full border border-slate-700/60 bg-slate-900/70 px-2 py-0.5 text-slate-200"
-            >
-              {toolId}
-            </span>
-          ))}
-          {toolIds.length > 10 && (
-            <span className="text-[11px] text-slate-500">+{toolIds.length - 10} more</span>
-          )}
-        </div>
+        <KeyValueRow label="Tools" value={`${toolIds.length} tool${toolIds.length !== 1 ? 's' : ''} configured`} />
       )}
       {systemPrompt && (
         <div className="space-y-1">
@@ -2682,7 +2670,7 @@ export const CreateOrUpdateToolResponse = memo(
 );
 CreateOrUpdateToolResponse.displayName = 'CreateOrUpdateToolResponse';
 
-// p1_system_tool (action=test)
+// p1_tool (action=test)
 export const TestToolResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const toolId = args.toolId as string | undefined;
   const output = extractTypedOutput<{

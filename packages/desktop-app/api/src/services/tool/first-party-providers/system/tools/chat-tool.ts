@@ -1,9 +1,25 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { AgentConfig, CallToolResult, P1SystemChatInput, Provider } from '@aglit-ai/types';
+import { AgentConfig, CallToolResult, P1ChatInput, Provider } from '@aglit-ai/types';
+
+// Extract variant types from discriminated union
+type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
+type ViewInput = Extract<P1ChatInput, { action: 'view' }>;
+
+// All valid actions for p1_system_chat
+type ChatAction = 'send_message' | 'view' | 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors' | 'set_agent_mode';
+
+// History actions delegated to ChatHistoryTool
+type HistoryAction = 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors';
+
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
 
 import { container } from 'tsyringe';
+import { ChatHistoryTool } from './chat-history-tool';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SessionManager } from '../../../../core/session-manager';
 import {
@@ -21,23 +37,27 @@ import { loadConversationHistory, formatConversationHistory } from './chat-histo
 
 /**
  * Unified tool for chat management
- * Actions: send_message, view
+ * Actions: send_message, view, list, get, search, rename, delete, delete_all, refresh, errors
  */
 export class ChatTool extends ChatInvocationTool {
+  private chatHistoryTool: ChatHistoryTool;
+
   constructor(
     agentService: AgentManagementService,
     sessionManager: SessionManager,
-    sessionOrchestrator: ChatOrchestratorService
+    sessionOrchestrator: ChatOrchestratorService,
+    chatHistoryTool: ChatHistoryTool
   ) {
     super(agentService, sessionManager, sessionOrchestrator);
+    this.chatHistoryTool = chatHistoryTool;
   }
 
   get id(): string {
-    return 'p1_system_chat';
+    return 'p1_chat';
   }
 
   get name(): string {
-    return 'p1_system_chat';
+    return 'p1_chat';
   }
 
   get displayName(): string {
@@ -45,11 +65,11 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   get description(): string {
-    return 'Manage chat sessions. Send messages (creates new session if no session_id), send multiple messages in parallel, or view chat history.';
+    return 'Unified chat management. Actions: send_message (creates new session or continues existing), view (inspect session), set_agent_mode (toggle auto-approve), list/get/search/rename/delete/delete_all/refresh/errors (history operations).';
   }
 
   get shortDescription(): string {
-    return 'Manage chat sessions';
+    return 'Unified chat management';
   }
 
   get categories(): string[] {
@@ -60,14 +80,37 @@ export class ChatTool extends ChatInvocationTool {
     return ['view'];
   }
 
-  async execute(args: P1SystemChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    switch (args.action) {
+  async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const action = (args as any).action as ChatAction | undefined;
+
+    if (!action) {
+      return this.createErrorResult('action is required. Valid actions: send_message, view, list, get, search, rename, delete, delete_all, refresh, errors.');
+    }
+
+    // Exhaustive switch ensures all actions are handled
+    switch (action) {
+      // Direct actions
       case 'send_message':
-        return this.sendMessage(args, context);
+        return this.sendMessage(args as SendMessageInput, context);
       case 'view':
-        return this.viewChat(args, context);
+        return this.viewChat(args as ViewInput, context);
+      case 'set_agent_mode':
+        return this.setAgentMode(args as { sessionId?: string; autoApproveTools?: boolean }, context);
+
+      // History actions delegated to ChatHistoryTool
+      case 'list':
+      case 'get':
+      case 'search':
+      case 'rename':
+      case 'delete':
+      case 'delete_all':
+      case 'refresh':
+      case 'errors':
+        return this.chatHistoryTool.execute(args as Record<string, any>, context);
+
       default:
-        return this.createErrorResult(`Unknown action: ${(args as any).action}`);
+        // TypeScript will error here if any ChatAction is not handled
+        return assertNever(action);
     }
   }
 
@@ -75,7 +118,7 @@ export class ChatTool extends ChatInvocationTool {
    * Send a message - creates new session if no session_id, or sends follow-up if session exists
    */
   private async sendMessage(
-    args: P1SystemChatInput,
+    args: SendMessageInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const message = args.message?.trim();
@@ -114,13 +157,13 @@ export class ChatTool extends ChatInvocationTool {
    * Create a new chat session
    */
   private async createChat(
-    args: P1SystemChatInput,
+    args: SendMessageInput,
     agentId: string,
     agentConfig: AgentConfig,
     provider: Provider,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const message = args.message!.trim();
+    const message = args.message.trim();
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
     const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
 
@@ -201,14 +244,14 @@ export class ChatTool extends ChatInvocationTool {
    * Send follow-up to existing session
    */
   private async sendFollowUp(
-    args: P1SystemChatInput,
+    args: SendMessageInput,
     agentId: string,
     sessionId: string,
     agentConfig: AgentConfig,
     provider: Provider,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const message = args.message!.trim();
+    const message = args.message.trim();
     const sessionPath = this.assertSessionExists(agentId, sessionId);
     const attachments = await this.processAttachments(
       args.attachments as AttachmentArg[],
@@ -306,9 +349,10 @@ export class ChatTool extends ChatInvocationTool {
 
   /**
    * Send multiple messages in parallel (batch operation)
+   * Note: send_messages action is not yet in schema, using untyped args
    */
   private async sendMessages(
-    args: P1SystemChatInput,
+    args: { chats?: Array<{ agent_id?: string; session_id?: string; provider?: string; initial_text: string; attachments?: AttachmentArg[]; context?: string }> },
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const chats = args.chats;
@@ -406,10 +450,11 @@ export class ChatTool extends ChatInvocationTool {
    * View chat history
    */
   private async viewChat(
-    args: P1SystemChatInput,
+    args: ViewInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = this.resolveAgentId(args.agent_id, context);
+    // View action gets agent_id from context since it's not in the schema
+    const agentId = this.resolveAgentId(undefined, context);
     if (!agentId) {
       return this.createErrorResult('Agent ID is required to view chat history.');
     }
@@ -688,6 +733,58 @@ export class ChatTool extends ChatInvocationTool {
       console.log(`[ChatTool] Agent mode enabled (autoApproveTools=true) for session ${sessionId}`);
     } catch (error) {
       console.warn('[ChatTool] Failed to enable agent mode for session:', error);
+    }
+  }
+
+  /**
+   * Set agent mode (auto-approve tools) for a session
+   */
+  private async setAgentMode(
+    args: { sessionId?: string; autoApproveTools?: boolean },
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId = this.resolveAgentId(undefined, context);
+    if (!agentId) {
+      return this.createErrorResult('Agent ID is required.');
+    }
+
+    const sessionId = this.resolveSessionId(args.sessionId, context);
+    if (!sessionId) {
+      return this.createErrorResult('Session ID is required to set agent mode.');
+    }
+
+    const autoApprove = args.autoApproveTools === true;
+
+    const sessionPath = path.join(
+      PathManager.getUserDataPath(),
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+
+    if (!this.sessionExists(sessionPath)) {
+      return this.createErrorResult(
+        `Session '${sessionId}' does not exist for agent '${agentId}'.`
+      );
+    }
+
+    try {
+      setSessionAutoApproveTools(sessionId, autoApprove);
+      await updateSessionAgentMode(sessionPath, { autoApproveTools: autoApprove });
+
+      const modeLabel = autoApprove ? 'enabled' : 'disabled';
+      console.log(`[ChatTool] Agent mode ${modeLabel} for session ${sessionId}`);
+
+      return {
+        content: [{ type: 'text', text: `Agent mode ${modeLabel} for session ${sessionId}.` }],
+        isError: false,
+        _meta: { sessionId, autoApproveTools: autoApprove },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[ChatTool] Failed to set agent mode:', error);
+      return this.createErrorResult(`Failed to set agent mode: ${message}`);
     }
   }
 

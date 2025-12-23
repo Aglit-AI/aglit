@@ -152,18 +152,19 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
         // Get browser session data using tools API
         try {
           const result = await systemTools.browserProfile(
-            { action: 'get_sessions', profileId: item.id },
+            { action: 'get_sessions' as const, profileId: item.id },
             'UI: Get browser profile sessions for history tab'
           );
 
+          const resultData = result.data as { sessions?: any[] } | undefined;
           console.log(
             `[SessionHistoryTab] API response for ${item.id}:`,
-            result.data?.sessions?.length ?? 0,
+            resultData?.sessions?.length ?? 0,
             'sessions'
           );
 
-          if (result.success && result.data?.sessions) {
-            const sessions = result.data.sessions;
+          if (result.success && resultData?.sessions) {
+            const sessions = resultData.sessions;
             const sessionEntries: SessionHistoryEntry[] = sessions.map((session: any) => {
               const rawStatus =
                 typeof session.status === 'string' ? session.status.toLowerCase() : undefined;
