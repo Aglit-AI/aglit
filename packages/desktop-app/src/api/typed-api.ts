@@ -28,7 +28,7 @@ import type {
   QueryParams,
   RequestBody,
   ResponseBody,
-} from '@aglit-ai/types/generated/api-types';
+} from '@aglit-ai/types/generated/desktop-api-types';
 import api from './api-client';
 
 // Re-export types for convenience
@@ -211,6 +211,20 @@ function buildQueryString(query?: Record<string, unknown>): string {
  * Path parameters are type-checked and required when the endpoint has them.
  */
 export const typedApi = {
+  /**
+   * Make a raw API call (for dynamic paths or special cases)
+   */
+  async call<T = unknown>(request: {
+    method: string;
+    path: string;
+    body?: unknown;
+    headers?: Record<string, string>;
+    rawResponse?: boolean;
+    isFormData?: boolean;
+  }): Promise<T> {
+    return api.call<T>(request);
+  },
+
   /**
    * Make a GET request with automatic type inference
    */

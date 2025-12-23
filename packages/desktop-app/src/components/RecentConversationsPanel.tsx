@@ -2,7 +2,7 @@ import React, { memo } from 'react';
 
 import {
   ConversationSearchResult,
-  ConversationSummary,
+  P1ChatConversationSummary,
   SessionContext,
   SessionPausedAction,
 } from '@aglit-ai/types';
@@ -21,7 +21,8 @@ import {
   X,
 } from 'lucide-react';
 
-import { typedApi } from '../api/typed-api';
+import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
+import { executeTool } from '../hooks/useToolsAPI';
 import { useToast } from '../hooks/useToast';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
@@ -65,7 +66,7 @@ export interface RecentConversationContext {
 }
 
 interface CustomConversationEntry {
-  summary: ConversationSummary;
+  summary: P1ChatConversationSummary;
   context?: Partial<RecentConversationContext>;
 }
 
@@ -200,7 +201,7 @@ const normalizePausedAction = (
 };
 
 interface RecentConversationsPanelProps {
-  onConversationClick?: (summary: ConversationSummary, context: RecentConversationContext) => void;
+  onConversationClick?: (summary: P1ChatConversationSummary, context: RecentConversationContext) => void;
   title?: string;
   emptyStateMessage?: string;
   customEntries?: CustomConversationEntry[];
@@ -218,6 +219,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   includeActiveSessions = true,
   hideHeader = false,
 }: RecentConversationsPanelProps) {
+  const { connectionState } = useActiveSessionsConnectionState();
+  const sseConnected = connectionState === 'connected';
   const summaries = useSessionHistoryStore(state => state.summaries);
   const totalCount = useSessionHistoryStore(state => state.totalCount);
   const loading = useSessionHistoryStore(state => state.loading);
@@ -252,13 +255,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       if (!sessionId) {
         return;
       }
-      const result = await typedApi.post(
-        '/chats/{sessionId}/stop',
-        {},
-        { params: { sessionId }, query: agentId ? { agentId } : undefined }
-      );
-      if (!result?.success) {
-        throw new Error('Session cancellation reported failure');
+      const result = await executeTool({
+        toolName: 'p1_system',
+        args: { action: 'stop_session', sessionId },
+        reason: 'UI: Stop chat session',
+        agentId: agentId ?? undefined,
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Session cancellation reported failure');
       }
     },
     []
@@ -285,9 +289,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE);
   }, [fetchSummaries, includeRecentHistory]);
 
-  // Fallback polling to ensure remote/mobile sessions appear even if SSE misses updates
+  // Fallback polling only when SSE is disconnected
   React.useEffect(() => {
-    if (!includeRecentHistory) {
+    if (!includeRecentHistory || sseConnected) {
       return;
     }
     const interval = window.setInterval(() => {
@@ -296,7 +300,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return () => {
       window.clearInterval(interval);
     };
-  }, [includeRecentHistory, fetchSummaries, requestedLimit]);
+  }, [includeRecentHistory, sseConnected, fetchSummaries, requestedLimit]);
 
   // Track previous active session count to detect when sessions complete
   const prevActiveCountRef = React.useRef<number>(0);
@@ -345,7 +349,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const entries = new Map<
       string,
       {
-        summary: ConversationSummary;
+        summary: P1ChatConversationSummary;
         isActive: boolean;
         isSynthetic: boolean;
         activeEntry?: ActiveSessionEntry;
@@ -358,13 +362,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const sourceSummaries = includeRecentHistory ? summaries : [];
 
     for (const summary of sourceSummaries) {
-      const normalizedSummary: ConversationSummary = {
+      const normalizedSummary: P1ChatConversationSummary = {
         ...summary,
         title: sanitizeTitle(summary.title, 'Session'),
-        lastActivity:
-          summary.lastActivity instanceof Date
-            ? summary.lastActivity
-            : new Date(summary.lastActivity),
       };
       // Backend now provides status in conversation summaries - use it as a fallback
       // when SSE stream hasn't delivered the session yet (timing issue)
@@ -382,8 +382,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       });
     }
 
-    const coerceDate = (input: Date | string | number) =>
-      input instanceof Date ? input : new Date(input);
+    const coerceToISOString = (input: Date | string | number): string =>
+      input instanceof Date ? input.toISOString() : typeof input === 'string' ? input : new Date(input).toISOString();
 
     if (includeActiveSessions) {
       streamingSessionEntries.forEach(([sessionId, activeEntry]) => {
@@ -391,23 +391,24 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
         // pausedAction and hasPendingApproval are managed by backend and reflected in conversation history
         // We'll get these from the existing summary if available
-        const pausedAction = existing?.summary.pausedAction ?? null;
+        const pausedAction = existing?.summary.pausedAction ?? undefined;
         const pendingFlag = Boolean(pausedAction && pausedAction.status === 'pending');
         const status = activeEntry.status ?? 'active';
         const isSessionActive = status === 'active';
 
-        const syntheticSummary: ConversationSummary = existing?.summary ?? {
+        const syntheticSummary: P1ChatConversationSummary = existing?.summary ?? {
           id: sessionId,
           agentId: activeEntry.agentId || 'unknown-agent',
           agentName: activeEntry.agentName || activeEntry.agentId || 'Active session',
           title: sanitizeTitle(activeEntry.title, 'Active session'),
-          lastActivity: new Date(lastActivity),
+          lastActivity: coerceToISOString(lastActivity),
           messageCount: 0,
           toolExecutionCount: 0,
           hasErrors: false,
           hasPendingApproval: pendingFlag,
           pausedAction,
           preview: undefined,
+          status: 'active',
         };
 
         const mergedSummary = existing
@@ -416,7 +417,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               title: sanitizeTitle(activeEntry.title, existing.summary.title),
               agentName: activeEntry.agentName || existing.summary.agentName,
               lastActivity: activeEntry.lastActivity
-                ? coerceDate(activeEntry.lastActivity)
+                ? coerceToISOString(activeEntry.lastActivity)
                 : existing.summary.lastActivity,
               hasPendingApproval: pendingFlag,
               pausedAction,
@@ -447,12 +448,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         return;
       }
 
-      const summary: ConversationSummary = {
+      const summary: P1ChatConversationSummary = {
         ...entry.summary,
-        lastActivity:
-          entry.summary.lastActivity instanceof Date
-            ? entry.summary.lastActivity
-            : new Date(entry.summary.lastActivity),
       };
 
       const context = entry.context ?? {};
@@ -670,13 +667,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     searchDebounceRef.current = setTimeout(async () => {
       try {
-        const result = await typedApi.get('/chats/search', {
-          query: { q: query, limit: 20 },
+        const result = await executeTool({
+          toolName: 'p1_chat',
+          args: { action: 'search', query, limit: 20 },
+          reason: 'UI: Search conversations',
         });
 
-        if (result?.success && result.results) {
-          // API returns lastActivity as string; cast for legacy type compatibility
-          setSearchResults(result.results as unknown as ConversationSearchResult[]);
+        if (result?.success && result.data?.results) {
+          setSearchResults(result.data.results as unknown as ConversationSearchResult[]);
           setShowSearchResults(true);
         } else {
           setSearchResults([]);
@@ -710,18 +708,19 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
   const handleSearchResultClick = React.useCallback(
     (result: ConversationSearchResult) => {
-      // Convert search result to ConversationSummary format
+      // Convert search result to P1ChatConversationSummary format
       const sanitizedTitle = sanitizeTitle(result.title, 'Session');
-      const summary: ConversationSummary = {
+      const summary: P1ChatConversationSummary = {
         id: result.sessionId,
         agentId: result.agentId,
         agentName: result.agentId, // Will be resolved by the click handler
         title: sanitizedTitle,
-        lastActivity: new Date(result.lastActivity),
+        lastActivity: typeof result.lastActivity === 'string' ? result.lastActivity : new Date(result.lastActivity).toISOString(),
         messageCount: 0,
         toolExecutionCount: 0,
         hasErrors: false,
         preview: stripPastedTags(result.snippet.replace(/<\/?mark>/g, '')), // Strip HTML and pasted tags
+        status: 'completed',
       };
 
       const context: RecentConversationContext = {
@@ -741,7 +740,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
 
   const handleConversationClick = (
-    item: ConversationSummary,
+    item: P1ChatConversationSummary,
     context: RecentConversationContext
   ) => {
     if (onConversationClick) {
@@ -911,7 +910,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   metadata,
                   disabled,
                 };
-                const channelType = resolveConversationChannel(summary.sessionContext, activeEntry);
+                const channelType = resolveConversationChannel(summary.sessionContext as SessionContext | undefined, activeEntry);
                 const defaultIcon = renderChannelIcon(
                   channelType,
                   'mt-0.5 flex-shrink-0 text-slate-400'
@@ -1123,17 +1122,19 @@ function ApprovalDialog({
         const toolExecutionId = pausedAction.id;
 
         if (action === 'approve') {
-          await typedApi.post(
-            '/agents/{agentId}/tools/approval/{toolExecutionId}/approve',
-            {},
-            { params: { agentId, toolExecutionId } }
-          );
+          await executeTool({
+            toolName: 'p1_system',
+            args: { action: 'approve', toolExecutionId },
+            agentId,
+            reason: 'UI: Approve pending tool from Recent Conversations',
+          });
         } else {
-          await typedApi.post(
-            '/agents/{agentId}/tools/approval/{toolExecutionId}/reject',
-            { reason },
-            { params: { agentId, toolExecutionId } }
-          );
+          await executeTool({
+            toolName: 'p1_system',
+            args: { action: 'reject', toolExecutionId, reason },
+            agentId,
+            reason: 'UI: Reject pending tool from Recent Conversations',
+          });
         }
       })
     );

@@ -11,6 +11,10 @@ import { ListOpenApplicationsTool } from './list-open-applications';
 
 type DesktopAppAction = 'list' | 'get' | 'open' | 'close' | 'focus';
 
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
+
 type AppSummary = {
   appId?: string;
   appName?: string;
@@ -204,7 +208,7 @@ export class DesktopAppTool extends BaseDesktopTool {
       }
 
       default:
-        return this.createErrorResult(`Invalid action: ${action}`);
+        return assertNever(action);
     }
   }
 }

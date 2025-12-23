@@ -103,8 +103,8 @@ export function ToolCard({
 }: ToolCardProps) {
   const [expandedOperation, setExpandedOperation] = useState<string | null>(null);
 
-  const approvalActive = toolContext?.x_aglit_ai_requires_approval === true;
-  const reasonValue = toolContext?.x_aglit_ai_tool_reason;
+  const approvalActive = toolContext?.requires_approval === true;
+  const reasonValue = toolContext?.reason;
   const reasonHint =
     typeof reasonValue === 'string' && reasonValue.trim().length > 0 ? reasonValue.trim() : null;
 
@@ -124,7 +124,7 @@ export function ToolCard({
 
   if (approvalActive) {
     descriptionSections.push(
-      'Flag calls that could be destructive or write data by setting `x_aglit_ai_requires_approval` to `true`.'
+      'Flag calls that could be destructive or write data by setting `requires_approval` to `true`.'
     );
   }
 

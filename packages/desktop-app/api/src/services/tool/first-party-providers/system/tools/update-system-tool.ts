@@ -6,6 +6,11 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 type UpdateAction = 'check' | 'download' | 'install';
 
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
+
 /**
  * Tool for checking, downloading, and installing system updates.
  * Allows agents to trigger the app update flow programmatically.
@@ -90,6 +95,7 @@ Note: The "install" action will restart the application, so ensure all work is s
     }
 
     try {
+      // Exhaustive switch ensures all actions are handled
       switch (action) {
         case 'check':
           return await this.handleCheckAction(updaterService);
@@ -98,7 +104,8 @@ Note: The "install" action will restart the application, so ensure all work is s
         case 'install':
           return await this.handleInstallAction(updaterService);
         default:
-          return this.createErrorResult(`Unknown action: ${action}`, { windowId: 'system' });
+          // TypeScript will error here if any UpdateAction is not handled
+          return assertNever(action);
       }
     } catch (error: any) {
       this.logExecution(`Error during ${action}`, error);

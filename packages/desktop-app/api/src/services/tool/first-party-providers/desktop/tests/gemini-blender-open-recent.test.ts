@@ -14,7 +14,7 @@
  *   - macOS host with Blender installed in /Applications
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tests/gemini-blender-open-recent.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tests/gemini-blender-open-recent.test.ts --runInBand
  */
 
 import * as fs from 'fs';
@@ -120,10 +120,10 @@ async function ensureTestAgent(): Promise<boolean> {
 
   const toolContext = DESKTOP_TOOLS.reduce(
     (acc, toolId) => {
-      acc[toolId] = { x_aglit_ai_requires_approval: false };
+      acc[toolId] = { requires_approval: false };
       return acc;
     },
-    {} as Record<string, { x_aglit_ai_requires_approval: boolean }>
+    {} as Record<string, { requires_approval: boolean }>
   );
 
   const agentConfig = {

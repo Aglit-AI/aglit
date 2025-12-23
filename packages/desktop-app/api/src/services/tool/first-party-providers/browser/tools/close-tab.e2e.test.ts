@@ -1,5 +1,5 @@
 /**
- * E2E tests for Browser Close Tab Tool (p1_browser_action operation=close_tab)
+ * E2E tests for Browser Close Tab Tool (p1_browser operation=close_tab)
  *
  * Tests closing browser tabs and session resource cleanup.
  *
@@ -7,14 +7,14 @@
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/close-tab.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/close-tab.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-const TEST_TOOL_IDS = ['p1_browser_session', 'p1_browser_action'] as const;
+const TEST_TOOL_IDS = ['p1_browser', 'p1_browser'] as const;
 
 const TEST_AGENT_ID = 'test-browser-close';
 const TEST_TIMEOUT_MS = 60000;
@@ -23,7 +23,7 @@ function generateSessionId(): string {
   return `close-browser-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-describe('Browser Close Tab Tool (p1_browser_action close_tab) E2E', () => {
+describe('Browser Close Tab Tool (p1_browser close_tab) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -67,9 +67,9 @@ describe('Browser Close Tab Tool (p1_browser_action close_tab) E2E', () => {
       // Navigate to create browser session
       console.log('   Navigating to example.com...');
       const navigateResult = await harness.executeTool(
-        'p1_browser_session',
+        'p1_browser',
         {
-          operation: 'navigate',
+          action: 'navigate',
           url: 'https://example.com',
         },
         agentId,
@@ -89,9 +89,9 @@ describe('Browser Close Tab Tool (p1_browser_action close_tab) E2E', () => {
       // Close tab
       console.log('   Closing tab 0...');
       const closeResult = await harness.executeTool(
-        'p1_browser_action',
+        'p1_browser',
         {
-          operation: 'close_tab',
+          action: 'close_tab',
           windowId,
           tabIndex: 0,
         },
@@ -115,8 +115,8 @@ describe('Browser Close Tab Tool (p1_browser_action close_tab) E2E', () => {
       // Navigate first page
       console.log('   Opening first tab...');
       const nav1 = await harness.executeTool(
-        'p1_browser_session',
-        { operation: 'navigate', url: 'https://example.com' },
+        'p1_browser',
+        { action: 'navigate', url: 'https://example.com' },
         agentId,
         { sessionId }
       );
@@ -127,9 +127,9 @@ describe('Browser Close Tab Tool (p1_browser_action close_tab) E2E', () => {
       // Open second tab
       console.log('   Opening second tab...');
       await harness.executeTool(
-        'p1_browser_action',
+        'p1_browser',
         {
-          operation: 'open_tab',
+          action: 'open_tab',
           windowId,
           url: 'https://example.org',
         },
@@ -141,8 +141,8 @@ describe('Browser Close Tab Tool (p1_browser_action close_tab) E2E', () => {
 
       // List tabs
       const listResult = await harness.executeTool(
-        'p1_browser_action',
-        { operation: 'list_tabs', windowId },
+        'p1_browser',
+        { action: 'list_tabs', windowId },
         agentId,
         { sessionId }
       );
@@ -154,9 +154,9 @@ describe('Browser Close Tab Tool (p1_browser_action close_tab) E2E', () => {
       if (tabs.length >= 2) {
         console.log('   Closing second tab...');
         const closeResult = await harness.executeTool(
-          'p1_browser_action',
+          'p1_browser',
           {
-            operation: 'close_tab',
+            action: 'close_tab',
             windowId,
             tabIndex: 1,
           },
@@ -171,9 +171,9 @@ describe('Browser Close Tab Tool (p1_browser_action close_tab) E2E', () => {
       // Close first tab
       console.log('   Closing remaining tab...');
       await harness.executeTool(
-        'p1_browser_action',
+        'p1_browser',
         {
-          operation: 'close_tab',
+          action: 'close_tab',
           windowId,
           tabIndex: 0,
         },
@@ -193,9 +193,9 @@ describe('Browser Close Tab Tool (p1_browser_action close_tab) E2E', () => {
 
       // Create browser session
       const navResult = await harness.executeTool(
-        'p1_browser_session',
+        'p1_browser',
         {
-          operation: 'navigate',
+          action: 'navigate',
           url: 'https://example.com',
         },
         agentId,

@@ -321,22 +321,37 @@ export class PathManager {
 
   /**
    * Resolve the MCP standalone server JS file.
-   * - Dev: dist-electron/desktop-app/standalone/mcp-stdio-server.js in workspace.
+   * - Dev: packages/desktop-app/dist-electron/desktop-app/standalone/mcp-stdio-server.js in workspace.
    * - Prod: dist-electron/... or app.asar.unpacked/dist-electron/... under resources.
    */
   static getMCPStandalonePath(): string {
-    // Dev: look relative to workspace root
+    // Dev: look relative to workspace root (built by scripts/build-mcp-stdio-server.js)
     if (!process.resourcesPath && process.env.NODE_ENV === 'development') {
       const workspaceRoot = this.findWorkspaceRoot() ?? process.cwd();
-      const devCandidate = path.join(
-        workspaceRoot,
-        'dist-electron',
-        'desktop-app',
-        'standalone',
-        'mcp-stdio-server.js'
-      );
-      if (fs.existsSync(devCandidate)) {
-        return path.resolve(devCandidate);
+      const devCandidates = [
+        // Primary location: packages/desktop-app/dist-electron (where build script outputs)
+        path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'dist-electron',
+          'desktop-app',
+          'standalone',
+          'mcp-stdio-server.js'
+        ),
+        // Legacy location (in case someone has a different build setup)
+        path.join(
+          workspaceRoot,
+          'dist-electron',
+          'desktop-app',
+          'standalone',
+          'mcp-stdio-server.js'
+        ),
+      ];
+      for (const devCandidate of devCandidates) {
+        if (fs.existsSync(devCandidate)) {
+          return path.resolve(devCandidate);
+        }
       }
     }
 

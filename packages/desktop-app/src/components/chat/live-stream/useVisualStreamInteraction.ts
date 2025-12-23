@@ -131,7 +131,7 @@ export function useVisualStreamInteraction({
     }
   }, [enabled, sessionId, agentId, streamType, appId, windowId]);
 
-  // Click handler using p1_desktop_input tool
+  // Click handler using p1_desktop tool
   const click = useCallback(
     async ({ x, y, clickType = 'left' }: ClickParams) => {
       if (!isReady) {
@@ -144,12 +144,12 @@ export function useVisualStreamInteraction({
 
       const resolvedAppId = streamType === 'app' ? appId ?? '' : 'desktop';
 
-      // Parse windowId to number if present (p1_desktop_input expects number)
+      // Parse windowId to number if present (p1_desktop expects number)
       const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
 
       try {
         await executeTool({
-          toolName: 'p1_desktop_input',
+          toolName: 'p1_desktop',
           args: {
             action: 'click',
             appId: resolvedAppId,
@@ -171,7 +171,7 @@ export function useVisualStreamInteraction({
     [isReady, streamType, appId, windowId, agentId, sessionId]
   );
 
-  // Scroll handler using p1_desktop_input tool
+  // Scroll handler using p1_desktop tool
   const scroll = useCallback(
     async ({ direction, deltaX, deltaY, amount = 100, x, y }: ScrollParams) => {
       if (!isReady) {
@@ -195,12 +195,12 @@ export function useVisualStreamInteraction({
       const resolvedAppId = streamType === 'app' ? appId ?? '' : 'desktop';
       const scrollAmount = Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000);
 
-      // Parse windowId to number if present (p1_desktop_input expects number)
+      // Parse windowId to number if present (p1_desktop expects number)
       const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
 
       try {
         await executeTool({
-          toolName: 'p1_desktop_input',
+          toolName: 'p1_desktop',
           args: {
             action: 'scroll',
             appId: resolvedAppId,
@@ -223,7 +223,7 @@ export function useVisualStreamInteraction({
     [isReady, streamType, appId, windowId, agentId, sessionId]
   );
 
-  // Type handler using p1_desktop_input tool
+  // Type handler using p1_desktop tool
   const type = useCallback(
     async ({ text, reason }: TypeParams) => {
       if (!isReady) {
@@ -236,12 +236,12 @@ export function useVisualStreamInteraction({
         return;
       }
 
-      // Parse windowId to number if present (p1_desktop_input expects number)
+      // Parse windowId to number if present (p1_desktop expects number)
       const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
 
       try {
         await executeTool({
-          toolName: 'p1_desktop_input',
+          toolName: 'p1_desktop',
           args: {
             action: 'type',
             appId: appId ?? '',

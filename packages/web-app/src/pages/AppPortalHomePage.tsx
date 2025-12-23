@@ -44,6 +44,7 @@ import {
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
 import { buildUserChatPath } from '../utils/chatPaths';
+import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
 import {
   BUILDER_AGENT_IDS,
   ROOT_AGENT_CONTEXT_IDS,
@@ -52,6 +53,12 @@ import {
 } from '../utils/rootAgentContext';
 
 const ROOT_AGENT_ID = 'root-agent';
+const ROOT_AGENT_FALLBACK: AgentSummary = {
+  id: ROOT_AGENT_ID,
+  name: 'Root Agent',
+  shortDescription: 'Finish device verification and encryption setup.',
+  description: '',
+};
 
 type AgentSummary = {
   id: string;
@@ -347,37 +354,10 @@ export function AppPortalHomePage() {
       }
 
       try {
-        const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`, {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          credentials: 'include',
-        });
-
-        if (!response.ok) {
-          if (response.status === 404) {
-            if (!incremental) {
-              setChats([]);
-              setTotalChatCount(0);
-            }
-            return;
-          }
-
-          if (response.status === 401) {
-            if (!incremental) {
-              setChats([]);
-              setTotalChatCount(0);
-              setChatsError('Your session expired. Redirecting to login...');
-              redirectToLogin();
-            }
-            return;
-          }
-
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-
-        const data = await response.json();
+        const data = await fetchRemoteSessionJson<{ conversations?: ConversationSummary[] }>(
+          `/users/me/chats?limit=${effectiveLimit}`,
+          { method: 'GET' }
+        );
 
         const summaries: ConversationSummary[] = Array.isArray(data?.conversations)
           ? data.conversations.map((conversation: any) => ({
@@ -411,16 +391,23 @@ export function AppPortalHomePage() {
         setTotalChatCount(totalCount);
       } catch (error) {
         console.error('Failed to load chats', error);
+        const status = (error as any)?.status;
         const message =
           error instanceof Error
             ? error.message
             : 'Unable to load recent chats. Please try again later.';
+        const resolvedMessage =
+          status === 401
+            ? 'Verify this device in Root Agent to continue.'
+            : status >= 500
+              ? formatDesktopUnreachableError()
+              : message;
         if (!incremental) {
-          setChatsError(message);
+          setChatsError(resolvedMessage);
           setChats([]);
           setTotalChatCount(0);
         } else {
-          setChatsError(prev => prev ?? message);
+          setChatsError(prev => prev ?? resolvedMessage);
         }
       } finally {
         if (incremental) {
@@ -525,42 +512,11 @@ export function AppPortalHomePage() {
     try {
       setAgentsLoading(true);
       setAgentsError(null);
-      const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-      });
-
-      if (!response.ok) {
-        if (response.status === 404) {
-          setAgents([]);
-          setHasRemoteAccess(false);
-          return;
-        }
-
-        if (response.status === 401) {
-          setAgents([]);
-          setHasRemoteAccess(false);
-          setAgentsError('Your session expired. Redirecting to login...');
-          redirectToLogin();
-          return;
-        }
-
-        if (response.status >= 500) {
-          setAgents([]);
-          setHasRemoteAccess(false);
-          setAgentsError(formatDesktopUnreachableError());
-          return;
-        }
-
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-
+      const data = await fetchRemoteSessionJson<{ agents?: AgentSummary[] }>(
+        '/users/me/agents',
+        { method: 'GET' }
+      );
       setHasRemoteAccess(true);
-
-      const data = await response.json();
       const listCandidates =
         (Array.isArray(data?.agents) && data.agents) ||
         (Array.isArray(data?.publishedAgents) && data.publishedAgents) ||
@@ -571,15 +527,24 @@ export function AppPortalHomePage() {
         (agent: AgentSummary) =>
           agent && typeof agent.id === 'string' && !builderAgentIds.has(agent.id)
       );
-
-      setAgents(filtered);
+      const hasRoot = filtered.some(agent => agent.id === ROOT_AGENT_ID);
+      setAgents(hasRoot ? filtered : [ROOT_AGENT_FALLBACK, ...filtered]);
     } catch (error) {
       console.error('Failed to load agents', error);
-      setAgentsError(
-        error instanceof Error ? error.message : 'Unable to load agents. Please try again later.'
-      );
-      setAgents([]);
-      setHasRemoteAccess(false);
+      const status = (error as any)?.status;
+      const message =
+        error instanceof Error ? error.message : 'Unable to load agents. Please try again later.';
+      if (status === 401) {
+        setAgentsError('Verify this device in Root Agent to continue.');
+      } else if (status === 404) {
+        setAgentsError(null);
+      } else if (status >= 500) {
+        setAgentsError(formatDesktopUnreachableError());
+      } else {
+        setAgentsError(message);
+      }
+      setAgents([ROOT_AGENT_FALLBACK]);
+      setHasRemoteAccess(Boolean(user));
     } finally {
       setAgentsLoading(false);
     }
@@ -855,18 +820,11 @@ export function AppPortalHomePage() {
 
     const verifyRemoteAccess = async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          credentials: 'include',
-        });
-
-        setHasRemoteAccess(response.ok);
+        await fetchRemoteSessionJson('/users/me/agents', { method: 'GET' });
+        setHasRemoteAccess(true);
       } catch (error) {
         console.warn('Remote access check failed:', error);
-        setHasRemoteAccess(false);
+        setHasRemoteAccess(Boolean(user));
       }
     };
 

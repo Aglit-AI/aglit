@@ -1,14 +1,14 @@
 /**
- * E2E tests for legacy system tools (p1_system_list_tool_names, p1_system_get_system_prompt)
+ * E2E tests for legacy system tools (p1_tool list, p1_system get_system_prompt)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-legacy.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-legacy.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-system-legacy';
@@ -33,7 +33,7 @@ describe('System legacy tools E2E', () => {
         name: 'System Legacy Test Agent',
         shortDescription: 'Test agent for legacy system tools',
         provider: 'claude',
-        toolIds: ['p1_system_list_tool_names', 'p1_system_get_system_prompt'],
+        toolIds: ['p1_tool', 'p1_system', 'p1_remote'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -48,13 +48,13 @@ describe('System legacy tools E2E', () => {
     }
   });
 
-  it('lists tool names via legacy alias', async () => {
+  it('lists tool names via p1_tool', async () => {
     if (!serverAvailable || !agentId) return;
 
     const sessionId = `system-legacy-list-${Date.now().toString(36)}`;
     const listResult = await harness.executeTool(
-      'p1_system_list_tool_names',
-      {},
+      'p1_tool',
+      { action: 'list' },
       agentId,
       { sessionId }
     );
@@ -70,8 +70,8 @@ describe('System legacy tools E2E', () => {
 
     const sessionId = `system-legacy-prompt-${Date.now().toString(36)}`;
     const promptResult = await harness.executeTool(
-      'p1_system_get_system_prompt',
-      {},
+      'p1_remote',
+      { action: 'get_system_prompt' },
       agentId,
       { sessionId }
     );

@@ -79,7 +79,7 @@ const isDebuggerTool = (tool: ToolListItem) => {
   return toolId.includes('debugger') || toolName.includes('debugger');
 };
 
-// Extract first-party provider key from tool ID (e.g., p1_browser_session -> browser)
+// Extract first-party provider key from tool ID (e.g., p1_browser -> browser)
 function getFirstPartyProviderKey(tool: ToolListItem): string | null {
   // Check metadata first
   const metadataProvider = (
@@ -94,7 +94,7 @@ function getFirstPartyProviderKey(tool: ToolListItem): string | null {
   }
 
   // Parse from tool ID: p1_<provider>_<action>
-  // All tools now follow this pattern (e.g., p1_system_list_agents, p1_browser_session)
+  // All tools now follow this pattern (e.g., p1_agent, p1_browser, p1_desktop)
   const idSegments = (tool.id || '').toLowerCase().split('_');
   if (idSegments.length >= 3 && idSegments[0] === 'p1') {
     return idSegments[1];
@@ -357,11 +357,15 @@ export function ToolDocumentationDialog({
       setLoading(true);
       try {
         const response = await executeTool({
-          toolName: 'p1_system_tool',
+          toolName: 'p1_tool',
           args: { action: 'list' },
           reason: 'UI: Load tool catalog for docs',
         });
-        const builtinTools: ToolListItem[] = (response.data?.tools as ToolListItem[]) || [];
+        const rawTools = response.data?.tools ?? [];
+        const builtinTools: ToolListItem[] = (rawTools as any[]).map(tool => ({
+          ...tool,
+          type: tool.type === 'code' ? ('code' as const) : undefined,
+        }));
         setTools(builtinTools);
       } catch (err) {
         console.error('Failed to fetch tools:', err);

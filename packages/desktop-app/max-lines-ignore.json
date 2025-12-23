@@ -41,5 +41,9 @@
   "api/src/services/remote/remote-session-service.ts",
   "src/components/chat/FormattedToolRequestAndResponse.tsx",
   "src/components/chat/tools/request/system/index.tsx",
-  "src/components/chat/tools/response/system/index.tsx"
+  "src/components/chat/tools/response/system/index.tsx",
+  "api/src/services/provider/provider-request-handler.ts",
+  "api/src/services/tool/first-party-providers/system/tools/agent-tool.ts",
+  "api/src/services/tool/first-party-providers/system/tools/tool-tool.ts",
+  "src/pages/task/TasksPage.tsx"
 ]

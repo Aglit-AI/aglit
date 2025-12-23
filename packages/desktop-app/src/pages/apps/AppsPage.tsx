@@ -67,8 +67,8 @@ export function AppsPage() {
     try {
       setLoading(true);
 
-      const result = await systemTools.desktopAppProfile(
-        { action: 'list' },
+      const result = await systemTools.desktopProfile(
+        { action: 'list' as const },
         'Loading desktop app profiles'
       );
 
@@ -76,7 +76,8 @@ export function AppsPage() {
         throw new Error(result.error || 'Failed to load profiles');
       }
 
-      const profileList = (result.data?.profiles ?? []) as DesktopAppProfile[];
+      const data = result.data as { profiles?: DesktopAppProfile[] } | undefined;
+      const profileList = data?.profiles ?? [];
 
       // Add tags for display
       const profileItems: DesktopAppProfile[] = profileList.map(profile => {
@@ -184,7 +185,7 @@ export function AppsPage() {
 
     try {
       setIsDeleting(true);
-      const result = await systemTools.desktopAppProfile(
+      const result = await systemTools.desktopProfile(
         { action: 'delete', profileId: selectedProfile.id },
         'Deleting desktop app profile'
       );
@@ -222,7 +223,7 @@ export function AppsPage() {
 
     try {
       setIsCreating(true);
-      const result = await systemTools.desktopAppProfile(
+      const result = await systemTools.desktopProfile(
         {
           action: 'create',
           name: newProfileName.trim(),
@@ -255,7 +256,7 @@ export function AppsPage() {
       profileId: string,
       details: { name: string; description: string; categories: string[] }
     ) => {
-      const result = await systemTools.desktopAppProfile(
+      const result = await systemTools.desktopProfile(
         {
           action: 'update',
           profileId,
@@ -287,7 +288,7 @@ export function AppsPage() {
 
       if (selectedProfileId) {
         // Close app resources for the selected profile
-        const result = await systemTools.desktopAppProfile(
+        const result = await systemTools.desktopProfile(
           { action: 'close_resources', profileId: selectedProfileId },
           'Closing desktop app profile resources'
         );
@@ -297,7 +298,7 @@ export function AppsPage() {
       } else {
         // Close resources for all profiles
         for (const profile of profiles) {
-          await systemTools.desktopAppProfile(
+          await systemTools.desktopProfile(
             { action: 'close_resources', profileId: profile.id },
             'Closing desktop app profile resources'
           ).catch((error: unknown) => {

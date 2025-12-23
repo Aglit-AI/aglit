@@ -5,9 +5,11 @@ import { ChevronDown, ChevronUp, RefreshCw, X } from 'lucide-react';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
 
-import type { components } from '@aglit-ai/types/generated/api-types';
+import type { ToolOutput } from '../../../hooks/useToolsAPI';
 
-type ToolMetricRow = components['schemas']['ToolMetricsSummary'];
+// Extract the 'metrics' variant from the discriminated union
+type P1SystemToolMetricsOutput = Extract<ToolOutput<'p1_tool'>, { action: 'metrics' }>;
+type ToolMetricRow = NonNullable<P1SystemToolMetricsOutput['metrics']>[number];
 
 type SortKey = 'volume' | 'errorCount' | 'p99LatencyMs';
 
@@ -49,11 +51,12 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
     setError(null);
     try {
       const response = await executeTool({
-        toolName: 'p1_system_tool',
-        args: { action: 'metrics' },
+        toolName: 'p1_tool',
+        args: { action: 'metrics' as const },
         reason: 'UI: Load tool metrics',
       });
-      setMetrics((response.data?.metrics as ToolMetricRow[]) ?? []);
+      const data = response.data as { metrics?: ToolMetricRow[] } | undefined;
+      setMetrics(data?.metrics ?? []);
     } catch (loadError) {
       console.error('Failed to load tool metrics:', loadError);
       setError('Unable to load tool metrics right now.');
@@ -191,12 +194,13 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
                   </tr>
                 ) : (
                   sortedMetrics.map(metric => {
+                    const volume = metric.volume ?? 0;
+                    const errorCount = metric.errorCount ?? 0;
                     const providerLabel =
                       metric.providerName ||
                       metric.providerId ||
                       (metric.providerType ? metric.providerType.toUpperCase() : '');
-                    const errorRate =
-                      metric.volume > 0 ? (metric.errorCount / metric.volume) * 100 : 0;
+                    const errorRate = volume > 0 ? (errorCount / volume) * 100 : 0;
                     return (
                       <tr key={metric.toolId} className="hover:bg-slate-900/40">
                         <td className="px-6 py-3">
@@ -212,22 +216,22 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
                           </div>
                         </td>
                         <td className="px-4 py-3 text-right font-semibold text-slate-100">
-                          {metric.volume.toLocaleString()}
+                          {volume.toLocaleString()}
                         </td>
                         <td className="px-4 py-3 text-right text-slate-200">
-                          <div>{metric.errorCount.toLocaleString()}</div>
+                          <div>{errorCount.toLocaleString()}</div>
                           <div className="text-xs text-slate-500">
-                            {metric.volume > 0 ? `${errorRate.toFixed(1)}%` : '—'}
+                            {volume > 0 ? `${errorRate.toFixed(1)}%` : '—'}
                           </div>
                         </td>
                         <td className="px-4 py-3 text-right font-medium text-slate-100">
-                          {formatLatency(metric.p99LatencyMs)}
+                          {formatLatency(metric.p99LatencyMs ?? 0)}
                         </td>
                         <td className="px-4 py-3 text-right text-slate-300">
-                          {formatLatency(metric.avgLatencyMs)}
+                          {formatLatency(metric.avgLatencyMs ?? 0)}
                         </td>
                         <td className="px-4 py-3 text-slate-300">
-                          {formatTimestamp(metric.lastInvocation)}
+                          {formatTimestamp(metric.lastInvocation ?? null)}
                         </td>
                       </tr>
                     );

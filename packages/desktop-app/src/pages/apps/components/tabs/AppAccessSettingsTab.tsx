@@ -54,7 +54,7 @@ export function AppAccessSettingsTab({
         .map(appId => appId.trim())
         .filter(appId => appId.length > 0);
 
-      const result = await systemTools.desktopAppProfile(
+      const result = await systemTools.desktopProfile(
         {
           action: 'update',
           profileId: item.id,

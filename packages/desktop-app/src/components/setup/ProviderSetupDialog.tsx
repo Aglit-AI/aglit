@@ -187,9 +187,9 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
 
     setProviderStepError(null);
     return {
-      sessionId: response.data.sessionId,
-      streamId: response.data.streamId,
-      terminalSessionId: response.data.windowId ?? response.data.sessionId,
+      sessionId: response.data.sessionId ?? '',
+      streamId: response.data.streamId ?? '',
+      terminalSessionId: response.data.windowId ?? response.data.sessionId ?? '',
       agentId: null,
     };
   }, [providerSelection]);
@@ -479,9 +479,9 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
 
           setProviderStepError(null);
           return {
-            sessionId: response.data.sessionId,
-            streamId: response.data.streamId,
-            terminalSessionId: response.data.windowId ?? response.data.sessionId,
+            sessionId: response.data.sessionId ?? '',
+            streamId: response.data.streamId ?? '',
+            terminalSessionId: response.data.windowId ?? response.data.sessionId ?? '',
             agentId: null,
           };
         }}

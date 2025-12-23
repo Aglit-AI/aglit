@@ -126,9 +126,7 @@ describe('MCP Stdio Server Flag Verification', () => {
 });
 
 describe('Test Harness Verification', () => {
-  // Go up from packages/desktop-app to repo root, then to tests/
-  const repoRoot = path.resolve(projectRoot, '../..');
-  const harnessPath = path.join(repoRoot, 'tests/integration/helpers/tool-test-harness.ts');
+  const harnessPath = path.join(projectRoot, 'api/src/testing/tool-test-harness.ts');
 
   it('should exist', () => {
     expect(fs.existsSync(harnessPath)).toBe(true);

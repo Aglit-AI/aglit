@@ -7,6 +7,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { API_BASE_URL } from '../config';
+import { getSigningHeaders } from '../utils/requestSigning';
+import {
+  decryptPayloadForSession,
+  isEncryptedEnvelope,
+  setServerEncryptionPublicKey,
+} from '../utils/requestEncryption';
+import { getRemoteSessionId, getRemoteSessionToken } from '../utils/remoteSessionApi';
 
 export interface ActiveSession {
   streamId: string;
@@ -93,22 +100,49 @@ export function useActiveSessionsStream(
 
     try {
       const url = `${API_BASE_URL}/chats/active/stream?agentId=${encodeURIComponent(agentId)}`;
+      const remoteSessionId = getRemoteSessionId();
+      const remoteSessionToken = getRemoteSessionToken();
+      const headers: Record<string, string> = {
+        Accept: 'text/event-stream',
+      };
+      if (remoteSessionToken) {
+        headers['X-Aglit-Remote-Session'] = remoteSessionToken;
+      }
+      if (remoteSessionId) {
+        const signingHeaders = await getSigningHeaders(remoteSessionId, {});
+        if (signingHeaders) {
+          headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+          headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+        }
+      }
+
       const response = await fetch(url, {
         signal: controller.signal,
         credentials: 'include',
-        headers: {
-          Accept: 'text/event-stream',
-        },
+        headers,
       });
 
       if (!response.ok || !response.body) {
         throw new Error(`Failed to connect to active sessions stream: ${response.status}`);
       }
 
+      if (remoteSessionId) {
+        const serverEncryptionKey = response.headers.get('x-aglit-server-encryption-key');
+        if (serverEncryptionKey) {
+          void setServerEncryptionPublicKey(remoteSessionId, serverEncryptionKey).catch(error => {
+            console.warn(
+              `[ActiveSessionsStream] Failed to persist server encryption key for session ${remoteSessionId}:`,
+              error
+            );
+          });
+        }
+      }
+
       isConnectingRef.current = false;
       setConnectionState('connected');
       resetRetryState();
 
+      const isEncryptedResponse = response.headers.get('x-aglit-encrypted') === '1';
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -136,7 +170,18 @@ export function useActiveSessionsStream(
           }
 
           try {
-            const event = JSON.parse(payload);
+            let event = JSON.parse(payload);
+            if (isEncryptedResponse) {
+              const sessionId = getRemoteSessionId();
+              if (!sessionId) {
+                continue;
+              }
+              if (isEncryptedEnvelope(event)) {
+                event = await decryptPayloadForSession(sessionId, event);
+              } else {
+                continue;
+              }
+            }
             if (event.type === 'sessions' && Array.isArray(event.sessions)) {
               const newSessions = new Map<string, ActiveSession>();
               for (const snapshot of event.sessions) {

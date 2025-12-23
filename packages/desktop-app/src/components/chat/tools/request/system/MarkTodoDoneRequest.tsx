@@ -11,7 +11,7 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
   const cancelledType = args.cancelledType;
   const cancelledReason = args.cancelledReason;
   const notes = args.notes;
-  const reason = args.x_aglit_ai_tool_reason;
+  const reason = args.reason;
 
   const isCancelling = Boolean(cancelledType);
 

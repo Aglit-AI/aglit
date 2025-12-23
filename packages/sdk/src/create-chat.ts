@@ -51,7 +51,7 @@ export async function createChat(params: CreateChatInput): Promise<{
           context: params.context,
           enable_agent_mode: params.enableAgentMode ?? false,
           attachments: params.attachments,
-          x_aglit_ai_tool_reason: params.reason ?? 'SDK: createChat',
+          reason: params.reason ?? 'SDK: createChat',
         },
       },
       context: { sessionId: sessionIdForLogs, agentId: params.executorAgentId },

@@ -1,14 +1,14 @@
 /**
- * E2E tests for system metadata tools (p1_system_list_tools, p1_system_view_live_streams)
+ * E2E tests for system metadata tools (p1_tool list, p1_desktop list)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-metadata.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-metadata.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-system-metadata';
@@ -33,7 +33,7 @@ describe('System metadata tools E2E', () => {
         name: 'System Metadata Test Agent',
         shortDescription: 'Test agent for system metadata tools',
         provider: 'claude',
-        toolIds: ['p1_system_list_tools', 'p1_system_view_live_streams', 'p1_system_get_chat_config'],
+        toolIds: ['p1_tool', 'p1_desktop', 'p1_chat'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -54,8 +54,8 @@ describe('System metadata tools E2E', () => {
     const sessionId = `system-list-tools-${Date.now().toString(36)}`;
 
     const listResult = await harness.executeTool(
-      'p1_system_list_tools',
-      {},
+      'p1_tool',
+      { action: 'list' },
       agentId,
       { sessionId }
     );
@@ -63,33 +63,33 @@ describe('System metadata tools E2E', () => {
 
     const allTools = listResult.rawResult?._meta?.result?.tools ?? [];
     expect(allTools.length).toBeGreaterThan(0);
-    expect(allTools.some((tool: any) => tool?.name === 'p1_system_list_tools')).toBe(true);
+    expect(allTools.some((tool: any) => tool?.name === 'p1_tool')).toBe(true);
 
     const filtered = await harness.executeTool(
-      'p1_system_list_tools',
-      { provider: 'p1_browser' },
+      'p1_tool',
+      { action: 'list', provider: 'p1_browser' },
       agentId,
       { sessionId }
     );
     expect(filtered.success).toBe(true);
     const filteredTools = filtered.rawResult?._meta?.result?.tools ?? [];
-    expect(filteredTools.some((tool: any) => tool?.name === 'p1_browser_session')).toBe(true);
+    expect(filteredTools.some((tool: any) => tool?.name === 'p1_browser')).toBe(true);
   }, TEST_TIMEOUT_MS);
 
-  it('returns live stream snapshot metadata', async () => {
+  it('returns desktop window metadata', async () => {
     if (!serverAvailable || !agentId) return;
 
     const sessionId = `system-live-streams-${Date.now().toString(36)}`;
     const streamsResult = await harness.executeTool(
-      'p1_system_view_live_streams',
-      {},
+      'p1_desktop',
+      { action: 'list', appId: 'all' },
       agentId,
       { sessionId }
     );
 
     expect(streamsResult.success).toBe(true);
-    const streams = streamsResult.rawResult?._meta?.result?.streams;
-    expect(Array.isArray(streams)).toBe(true);
+    const windows = streamsResult.rawResult?._meta?.result?.windows;
+    expect(Array.isArray(windows)).toBe(true);
   }, TEST_TIMEOUT_MS);
 
   it('returns chat configuration for a specific agent', async () => {
@@ -97,8 +97,8 @@ describe('System metadata tools E2E', () => {
 
     const sessionId = `system-chat-config-${Date.now().toString(36)}`;
     const result = await harness.executeTool(
-      'p1_system_get_chat_config',
-      { agentId },
+      'p1_chat',
+      { action: 'get_config', agentId },
       agentId,
       { sessionId }
     );

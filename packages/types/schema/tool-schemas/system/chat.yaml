@@ -1,0 +1,784 @@
+# =============================================================================
+# SOURCE FILE - Edit this file directly
+# =============================================================================
+# System Chat Tools - Input/Output Schemas
+# Provider: p1_system
+# =============================================================================
+
+p1_chat:
+  displayName: Chat
+  description: |
+    Unified chat and history management. Actions:
+    - send_message: Send a message (creates new session if no session_id, or sends follow-up)
+    - view: View chat history for a session
+    - list: List all chat sessions/history
+    - get: Get a specific chat session with messages
+    - search: Search chat history
+    - rename: Rename a chat session
+    - delete: Delete a chat session
+    - delete_all: Delete all chat sessions
+    - refresh: Refresh chat history
+    - errors: Get tool execution errors for a session
+    - set_agent_mode: Enable or disable agent mode (auto-approve tools) for a session
+    - get_config: Get remote chat configuration for an agent
+    - update_config: Update remote chat configuration for an agent
+    - publish: Publish agent to public chat
+    - unpublish: Unpublish agent from public chat
+  inputSchema:
+    type: object
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [action, message, agent_id]
+        properties:
+          action:
+            type: string
+            const: send_message
+          message:
+            type: string
+            description: The message to send
+          attachments:
+            type: array
+            description: Optional attachments
+            items:
+              type: object
+              properties:
+                path:
+                  type: string
+                  description: Local file path
+                label:
+                  type: string
+                  description: Attachment label
+              required: [path]
+          image_attachment:
+            type: object
+            description: Optional image attachment
+            properties:
+              path:
+                type: string
+                description: Local image path
+              mime_type:
+                type: string
+                description: MIME type
+          agent_id:
+            type: string
+            description: Agent ID
+          session_id:
+            type: string
+            description: Session ID (omit to create new, provide to send follow-up)
+          provider:
+            type: string
+            description: Provider override
+          context:
+            type: string
+            description: Hidden context for new sessions
+          enable_agent_mode:
+            type: boolean
+            description: Enable agent mode for new sessions
+          history_limit:
+            type: number
+            description: History entries to include (for send_message follow-up)
+      - type: object
+        additionalProperties: false
+        required: [action, session_id]
+        properties:
+          action:
+            type: string
+            const: view
+          session_id:
+            type: string
+            description: Session ID to view
+          limit:
+            type: number
+            description: Max history entries to return
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list
+          agentId:
+            type: string
+            description: Optional agent ID filter
+          limit:
+            type: number
+            description: Max results
+      - type: object
+        additionalProperties: false
+        required: [action, sessionId, agentId]
+        properties:
+          action:
+            type: string
+            const: get
+          sessionId:
+            type: string
+          agentId:
+            type: string
+      - type: object
+        additionalProperties: false
+        required: [action, query]
+        properties:
+          action:
+            type: string
+            const: search
+          query:
+            type: string
+          limit:
+            type: number
+      - type: object
+        additionalProperties: false
+        required: [action, sessionId, agentId, title]
+        properties:
+          action:
+            type: string
+            const: rename
+          sessionId:
+            type: string
+          agentId:
+            type: string
+          title:
+            type: string
+      - type: object
+        additionalProperties: false
+        required: [action, sessionId, agentId]
+        properties:
+          action:
+            type: string
+            const: delete
+          sessionId:
+            type: string
+          agentId:
+            type: string
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: delete_all
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: refresh
+          agentId:
+            type: string
+          sessionId:
+            type: string
+      - type: object
+        additionalProperties: false
+        required: [action, sessionId, agentId]
+        properties:
+          action:
+            type: string
+            const: errors
+          sessionId:
+            type: string
+          agentId:
+            type: string
+      - type: object
+        additionalProperties: false
+        required: [action, sessionId, agentId, autoApproveTools]
+        properties:
+          action:
+            type: string
+            const: set_agent_mode
+          sessionId:
+            type: string
+            description: Session ID to update
+          agentId:
+            type: string
+            description: Agent ID
+          autoApproveTools:
+            type: boolean
+            description: Whether to auto-approve tools (agent mode)
+      - type: object
+        additionalProperties: false
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: get_config
+          agentId:
+            type: string
+            description: Agent ID to get configuration for
+      - type: object
+        additionalProperties: false
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: update_config
+          agentId:
+            type: string
+            description: Agent ID to update configuration for
+          preferences:
+            type: object
+            additionalProperties: true
+            description: Chat preferences to update
+          requireApiKey:
+            type: boolean
+            description: Whether to require API key for remote chat
+          customThemeCss:
+            type: string
+            description: Custom theme CSS
+      - type: object
+        additionalProperties: false
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: publish
+          agentId:
+            type: string
+            description: Agent ID to publish
+      - type: object
+        additionalProperties: false
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: unpublish
+          agentId:
+            type: string
+            description: Agent ID to unpublish
+    discriminator:
+      propertyName: action
+  outputSchema:
+    type: object
+    oneOf:
+      # send_message output (MCP-style)
+      - type: object
+        properties:
+          action:
+            type: string
+            const: send_message
+          content:
+            type: array
+            description: Result content
+            items:
+              type: object
+          isError:
+            type: boolean
+            description: Whether the call failed
+          _meta:
+            type: object
+            description: Session metadata
+        required: [action, content, isError]
+      # view output (MCP-style)
+      - type: object
+        properties:
+          action:
+            type: string
+            const: view
+          content:
+            type: array
+            description: Result content
+            items:
+              type: object
+          isError:
+            type: boolean
+            description: Whether the call failed
+          _meta:
+            type: object
+            description: Session metadata
+        required: [action, content, isError]
+      # list output
+      - type: object
+        additionalProperties: false
+        required: [action, success, summaries, totalCount, lastScanTime]
+        properties:
+          action:
+            type: string
+            const: list
+          success:
+            type: boolean
+          summaries:
+            type: array
+            items:
+              $ref: '#/$defs/P1ChatConversationSummary'
+          totalCount:
+            type: number
+          lastScanTime:
+            type: string
+      # get output
+      - type: object
+        additionalProperties: false
+        required: [action, success, conversation]
+        properties:
+          action:
+            type: string
+            const: get
+          success:
+            type: boolean
+          conversation:
+            $ref: '#/$defs/P1ChatConversation'
+      # search output
+      - type: object
+        additionalProperties: false
+        required: [action, success, results, query, count]
+        properties:
+          action:
+            type: string
+            const: search
+          success:
+            type: boolean
+          results:
+            type: array
+            items:
+              $ref: '#/$defs/SearchResult'
+          query:
+            type: string
+          count:
+            type: number
+      # rename output
+      - type: object
+        additionalProperties: false
+        required: [action, success, title]
+        properties:
+          action:
+            type: string
+            const: rename
+          success:
+            type: boolean
+          title:
+            type: string
+      # delete output
+      - type: object
+        additionalProperties: false
+        required: [action, success, deleted]
+        properties:
+          action:
+            type: string
+            const: delete
+          success:
+            type: boolean
+          deleted:
+            type: boolean
+      # delete_all output
+      - type: object
+        additionalProperties: false
+        required: [action, success, deletedCount, message]
+        properties:
+          action:
+            type: string
+            const: delete_all
+          success:
+            type: boolean
+          deletedCount:
+            type: number
+          message:
+            type: string
+      # refresh output
+      - type: object
+        additionalProperties: false
+        required: [action, success, message]
+        properties:
+          action:
+            type: string
+            const: refresh
+          success:
+            type: boolean
+          message:
+            type: string
+      # errors output
+      - type: object
+        additionalProperties: false
+        required: [action, success, sessionId, agentId, errorCount, errors]
+        properties:
+          action:
+            type: string
+            const: errors
+          success:
+            type: boolean
+          sessionId:
+            type: string
+          agentId:
+            type: string
+          errorCount:
+            type: number
+          errors:
+            type: array
+            items:
+              $ref: '#/$defs/ToolExecutionError'
+      # set_agent_mode output
+      - type: object
+        additionalProperties: false
+        required: [action, success, autoApproveTools]
+        properties:
+          action:
+            type: string
+            const: set_agent_mode
+          success:
+            type: boolean
+          autoApproveTools:
+            type: boolean
+      # get_config output
+      - type: object
+        additionalProperties: false
+        required: [action, success, agentId]
+        properties:
+          action:
+            type: string
+            const: get_config
+          success:
+            type: boolean
+          agentId:
+            type: string
+          preferences:
+            type: object
+            additionalProperties: true
+            properties:
+              showBrowserStream:
+                type: boolean
+              showTerminalStream:
+                type: boolean
+              hideToolUse:
+                type: boolean
+          requireApiKey:
+            type: boolean
+          customThemeCss:
+            type: string
+      # update_config output
+      - type: object
+        additionalProperties: false
+        required: [action, success, agentId]
+        properties:
+          action:
+            type: string
+            const: update_config
+          success:
+            type: boolean
+          agentId:
+            type: string
+          preferences:
+            type: object
+            additionalProperties: true
+            properties:
+              showBrowserStream:
+                type: boolean
+              showTerminalStream:
+                type: boolean
+              hideToolUse:
+                type: boolean
+          requireApiKey:
+            type: boolean
+          customThemeCss:
+            type: string
+      # publish output
+      - type: object
+        additionalProperties: false
+        required: [action, success, agentId]
+        properties:
+          action:
+            type: string
+            const: publish
+          success:
+            type: boolean
+          agentId:
+            type: string
+          tunnelUrl:
+            type: string
+          subdomain:
+            type: string
+          domain:
+            type: string
+          publicKey:
+            type: string
+          message:
+            type: string
+      # unpublish output
+      - type: object
+        additionalProperties: false
+        required: [action, success, agentId]
+        properties:
+          action:
+            type: string
+            const: unpublish
+          success:
+            type: boolean
+          agentId:
+            type: string
+          message:
+            type: string
+    discriminator:
+      propertyName: action
+# p1_system_chat_history - REMOVED (consolidated into p1_system_chat)
+# Use p1_system_chat with actions: list, get, search, rename, delete, delete_all, refresh, errors
+
+# =============================================================================
+# Shared Type Definitions
+# =============================================================================
+$defs:
+      ProviderSettings:
+        type: object
+        additionalProperties: true
+        properties:
+          chatProvider:
+            type: string
+          chatModel:
+            type: string
+          visionProvider:
+            type: string
+          visionModel:
+            type: string
+      P1ChatSessionContext:
+        type: object
+        additionalProperties: true
+        properties:
+          providerSettings:
+            $ref: '#/$defs/ProviderSettings'
+          channel:
+            type: string
+            enum: [local, public-chat, user-chat, remote-mcp, task]
+          autoApproveTools:
+            type: boolean
+            description: Whether tools should be auto-approved in agent mode
+      ToolInfo:
+        type: object
+        additionalProperties: false
+        required: [name, arguments]
+        properties:
+          name:
+            type: string
+          resolvedId:
+            type: string
+          arguments:
+            type: object
+            additionalProperties: true
+      PausedAction:
+        type: object
+        additionalProperties: false
+        required: [id, type, status, createdAt, agentId]
+        properties:
+          id:
+            type: string
+          type:
+            type: string
+          status:
+            type: string
+            enum: [pending, approved, rejected]
+          createdAt:
+            type: string
+          updatedAt:
+            type: string
+          agentId:
+            type: string
+          sessionId:
+            type: string
+          tool:
+            $ref: '#/$defs/ToolInfo'
+          message:
+            type: string
+      P1ChatConversationSummary:
+        type: object
+        additionalProperties: false
+        required: [id, agentId, agentName, title, lastActivity, messageCount, toolExecutionCount, hasErrors, status]
+        properties:
+          id:
+            type: string
+          agentId:
+            type: string
+          agentName:
+            type: string
+          title:
+            type: string
+          lastActivity:
+            type: string
+          messageCount:
+            type: number
+          toolExecutionCount:
+            type: number
+          hasErrors:
+            type: boolean
+          hasPendingApproval:
+            type: boolean
+          pausedAction:
+            $ref: '#/$defs/PausedAction'
+          preview:
+            type: string
+          status:
+            type: string
+            enum: [active, paused, completed]
+          sessionContext:
+            $ref: '#/$defs/P1ChatSessionContext'
+      P1ChatMessageAttachment:
+        type: object
+        additionalProperties: false
+        required: [name]
+        properties:
+          name:
+            type: string
+          mimeType:
+            type: string
+          size:
+            type: number
+          sessionAssetUri:
+            type: string
+          relativePath:
+            type: string
+          localUri:
+            type: string
+      P1ChatMessage:
+        type: object
+        additionalProperties: false
+        required: [role, content, timestamp]
+        properties:
+          role:
+            type: string
+            enum: [user, assistant, system]
+          content:
+            type: string
+          timestamp:
+            type: string
+          toolUseId:
+            type: string
+          hidden:
+            type: boolean
+          attachments:
+            type: array
+            items:
+              $ref: '#/$defs/P1ChatMessageAttachment'
+          metadata:
+            type: object
+            additionalProperties: true
+          messageType:
+            type: string
+            enum: [thought, message]
+          finalized:
+            type: boolean
+          id:
+            type: string
+      P1ChatToolExecution:
+        type: object
+        additionalProperties: false
+        required: [id, toolName, arguments, result, isError, timestamp, filePath]
+        properties:
+          id:
+            type: string
+          toolName:
+            type: string
+          arguments:
+            type: object
+            additionalProperties: true
+          result:
+            type: object
+            additionalProperties: true
+          isError:
+            type: boolean
+          timestamp:
+            type: string
+          filePath:
+            type: string
+          duration:
+            type: number
+          displayName:
+            type: string
+          metadata:
+            type: object
+            additionalProperties: true
+          fullToolData:
+            type: object
+            additionalProperties: true
+          requiresApproval:
+            type: boolean
+          approvalStatus:
+            type: string
+            enum: [pending, approved, rejected]
+          provider:
+            type: string
+          hiddenFromConversation:
+            type: boolean
+          source:
+            type: string
+            enum: [user, automation]
+      P1ChatConversation:
+        type: object
+        additionalProperties: false
+        required:
+          [id, agentId, agentName, sessionPath, startTime, lastActivity, title, messages, toolExecutions, sessionContext]
+        properties:
+          id:
+            type: string
+          agentId:
+            type: string
+          agentName:
+            type: string
+          sessionPath:
+            type: string
+          startTime:
+            type: string
+          lastActivity:
+            type: string
+          title:
+            type: string
+          messages:
+            type: array
+            items:
+              $ref: '#/$defs/P1ChatMessage'
+          toolExecutions:
+            type: array
+            items:
+              $ref: '#/$defs/P1ChatToolExecution'
+          pausedAction:
+            $ref: '#/$defs/PausedAction'
+          recordings:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+          sessionContext:
+            $ref: '#/$defs/P1ChatSessionContext'
+          metadata:
+            $ref: '#/$defs/P1ChatSessionContext'
+          liveStreamSnapshots:
+            type: object
+            additionalProperties: true
+          followUpSuggestions:
+            type: array
+            items:
+              type: string
+          bugs:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+      SearchResult:
+        type: object
+        additionalProperties: false
+        required: [id, agentId, title, snippet, lastActivity, score]
+        properties:
+          id:
+            type: string
+          agentId:
+            type: string
+          title:
+            type: string
+          snippet:
+            type: string
+          lastActivity:
+            type: string
+          score:
+            type: number
+      ToolExecutionError:
+        type: object
+        additionalProperties: false
+        required: [toolName, timestamp, arguments, result]
+        properties:
+          toolName:
+            type: string
+          timestamp:
+            type: string
+          arguments:
+            type: object
+            additionalProperties: true
+          result:
+            type: object
+            additionalProperties: true
+          metadata:
+            type: object
+            additionalProperties: true
+

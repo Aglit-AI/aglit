@@ -1,5 +1,5 @@
 /**
- * Fallback for tool reason - return toolReason or x_aglit_ai_tool_reason if provided.
+ * Fallback for tool reason - return toolReason or reason if provided.
  * Each tool is responsible for its own annotation.
  */
 export function buildDefaultToolReason(
@@ -21,7 +21,7 @@ export function buildDefaultToolReason(
   // Prefer explicit tool reason fields first
   const explicitReason = pickString(
     meta?.toolReason,
-    meta?.x_aglit_ai_tool_reason,
+    meta?.reason,
     meta?.reason,
     meta?.justification,
     meta?.description,

@@ -48,7 +48,7 @@ const TagList = ({ items }: { items: string[] }) => {
 // p1_app_execute_applescript
 export const ExecuteApplescriptRequest = memo(({ args }: ToolRequestProps) => {
   const script = args.script as string;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-3">
       <BaseRequestPreview
@@ -65,7 +65,7 @@ ExecuteApplescriptRequest.displayName = 'ExecuteApplescriptRequest';
 // p1_app_calendar
 export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const eventTitle = (args.eventTitle || args.title) as string | undefined;
   const dateRange = formatDateRange(args.startDate as string, args.endDate as string);
   const location = args.location as string | undefined;
@@ -120,7 +120,7 @@ CalendarRequest.displayName = 'CalendarRequest';
 // p1_app_reminders
 export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const title = args.title as string | undefined;
   const query = args.query as string | undefined;
   const dueDate = args.dueDate as string | undefined;
@@ -194,7 +194,7 @@ RemindersRequest.displayName = 'RemindersRequest';
 // p1_app_notes
 export const NotesRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const folder = args.folder as string | undefined;
   const title = args.title as string | undefined;
   const content = args.content as string | undefined;
@@ -251,7 +251,7 @@ NotesRequest.displayName = 'NotesRequest';
 // p1_app_mail
 export const MailRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const to = formatList(args.to as string[] | string | undefined);
   const cc = formatList(args.cc as string[] | string | undefined);
   const bcc = formatList(args.bcc as string[] | string | undefined);
@@ -311,7 +311,7 @@ MailRequest.displayName = 'MailRequest';
 // p1_app_messages
 export const MessagesRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const message = args.message as string | undefined;
   const limit =
     typeof args.limit === 'number' && Number.isFinite(args.limit)
@@ -352,7 +352,7 @@ MessagesRequest.displayName = 'MessagesRequest';
 // p1_app_contacts
 export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const searchQuery = args.searchQuery as string | undefined;
   const firstName = args.firstName as string | undefined;
   const lastName = args.lastName as string | undefined;
@@ -408,7 +408,7 @@ ContactsRequest.displayName = 'ContactsRequest';
 // p1_app_photos
 export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const limit =
     typeof args.limit === 'number' && Number.isFinite(args.limit)
       ? `${args.limit}`
@@ -458,10 +458,10 @@ export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
 });
 PhotosRequest.displayName = 'PhotosRequest';
 
-// p1_app_maps
+// p1_app_maps (LEGACY - no schema exists, kept for reference)
 export const MapsRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const startAddress = args.startAddress as string | undefined;
   const endAddress = args.endAddress as string | undefined;
   const transportType = args.transportType as string | undefined;
@@ -516,7 +516,7 @@ MapsRequest.displayName = 'MapsRequest';
 
 // p1_app_make_call
 export const MakeCallRequest = memo(({ args }: ToolRequestProps) => {
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <BaseRequestPreview
       icon={<Phone size={14} className="text-green-400" />}

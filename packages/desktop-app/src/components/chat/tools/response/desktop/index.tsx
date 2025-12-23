@@ -418,7 +418,7 @@ export const DesktopStopRecordingResponse = memo(({ isError, _meta }: ToolRespon
 });
 DesktopStopRecordingResponse.displayName = 'DesktopStopRecordingResponse';
 
-// p1_desktop_app
+// p1_desktop (action=open/close/focus/list) - legacy app actions
 export const DesktopAppResponse = memo((props: ToolResponseProps) => {
   const action = props.args.action as string | undefined;
   if (action === 'open') {
@@ -462,7 +462,7 @@ export const DesktopAppResponse = memo((props: ToolResponseProps) => {
 });
 DesktopAppResponse.displayName = 'DesktopAppResponse';
 
-// p1_desktop_window
+// p1_desktop (action=view/screenshot/update_bounds/close/get_menu/select_menu/etc) - window actions
 export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
   const action = props.args.action as string | undefined;
   if (action === 'view') {
@@ -533,7 +533,7 @@ export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
 });
 DesktopWindowResponse.displayName = 'DesktopWindowResponse';
 
-// p1_desktop_input
+// p1_desktop (action=click/type/scroll/drag/move_cursor/etc) - input actions
 export const DesktopInputResponse = memo((props: ToolResponseProps) => {
   const action = props.args.action as string | undefined;
   if (action === 'click') {

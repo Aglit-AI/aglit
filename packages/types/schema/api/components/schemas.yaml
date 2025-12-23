@@ -131,6 +131,113 @@ components:
         details:
           type: string
 
+    # MCP Tool Execution schemas
+    CallToolRequest:
+      type: object
+      required: [params]
+      description: MCP-compliant tool execution request
+      properties:
+        params:
+          type: object
+          required: [name]
+          properties:
+            name:
+              type: string
+              description: The name of the tool to execute
+            arguments:
+              type: object
+              additionalProperties: true
+              description: Tool arguments including reason
+        _meta:
+          type: object
+          description: Optional metadata for the request
+          properties:
+            sessionId:
+              type: string
+            sessionPath:
+              type: string
+            progressToken:
+              type: string
+            hiddenFromConversation:
+              type: boolean
+              description: When true, tool execution will not be logged to conversation.jsonl
+        profiles:
+          type: object
+          description: Optional profile overrides
+          properties:
+            browser:
+              type: string
+            terminal:
+              type: string
+
+    CallToolResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        result:
+          type: object
+          additionalProperties: true
+        error:
+          type: object
+          properties:
+            code:
+              type: integer
+            message:
+              type: string
+
+    LiveStream:
+      type: object
+      required: [streamId, appId, appName, windowId, windowName, timestamp, sessionId, agentId]
+      properties:
+        streamId:
+          type: string
+        appId:
+          type: string
+        appName:
+          type: string
+        appIcon:
+          type: string
+          nullable: true
+        windowId:
+          type: string
+        windowName:
+          type: string
+        timestamp:
+          type: number
+        createdAt:
+          type: number
+        updatedAt:
+          type: number
+        frame:
+          type: string
+        media:
+          type: object
+          nullable: true
+          additionalProperties: true
+        frames:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        status:
+          type: string
+          enum: [running, ended, error]
+        annotations:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        latestAnnotationTimestamp:
+          type: number
+          nullable: true
+        sessionId:
+          type: string
+        agentId:
+          type: string
+        type:
+          type: string
+
     # Remote Session schemas
     RemoteSessionSummary:
       type: object
@@ -768,7 +875,8 @@ components:
         model:
           type: string
         context:
-          type: object
+          type: string
+          description: Optional session context string
 
     # LOCAL API ONLY - Do not use for remote access routes
     # For remote access, use PublicChatInitResponse or UserChatInitResponse
@@ -1606,36 +1714,10 @@ components:
     TaskSequenceGraph:
       type: object
       additionalProperties: false
-      required: [nodes, edges]
+      required: [tool]
       properties:
-        nodes:
-          type: array
-          items:
-            $ref: '#/components/schemas/TaskActionNode'
-        edges:
-          type: array
-          items:
-            $ref: '#/components/schemas/TaskSequenceEdge'
-
-    TaskSequenceEdge:
-      type: object
-      additionalProperties: false
-      required: [from, to]
-      properties:
-        from:
-          type: string
-        to:
-          type: string
-        conditionOutcome:
-          type: string
-          enum: [true, false, default]
-
-    TaskActionNode:
-      oneOf:
-        - $ref: '#/components/schemas/AskLLMActionNode'
-        - $ref: '#/components/schemas/ToolActionNode'
-        - $ref: '#/components/schemas/ConditionActionNode'
-        - $ref: '#/components/schemas/MapActionNode'
+        tool:
+          $ref: '#/components/schemas/ToolActionNode'
 
     TaskActionNodeBase:
       type: object
@@ -1650,32 +1732,6 @@ components:
           type: string
         description:
           type: string
-
-    AskLLMActionNode:
-      allOf:
-        - $ref: '#/components/schemas/TaskActionNodeBase'
-        - type: object
-          required: [type, config]
-          properties:
-            type:
-              type: string
-              enum: [ask-llm]
-            config:
-              type: object
-              additionalProperties: false
-              required: [agentId, promptTemplate]
-              properties:
-                agentId:
-                  type: string
-                promptTemplate:
-                  type: string
-                inputVariables:
-                  type: array
-                  items:
-                    type: string
-                handoffStrategy:
-                  type: string
-                  enum: [append-to-chat, create-chat]
 
     ToolActionNode:
       allOf:
@@ -1710,68 +1766,8 @@ components:
                   type: object
                   additionalProperties: true
 
-    ConditionActionNode:
-      allOf:
-        - $ref: '#/components/schemas/TaskActionNodeBase'
-        - type: object
-          required: [type, config]
-          properties:
-            type:
-              type: string
-              enum: [condition]
-            config:
-              type: object
-              additionalProperties: false
-              required: [script]
-              properties:
-                script:
-                  type: object
-                  additionalProperties: false
-                  required: [language, source]
-                  properties:
-                    language:
-                      type: string
-                      enum: [javascript, typescript, python, bash]
-                    source:
-                      type: string
-                    environmentVariable:
-                      type: string
-                    timeoutMs:
-                      type: number
-                expectedResult:
-                  type: string
-                  enum: [boolean]
-                contextEnvironmentVariable:
-                  type: string
-                metadata:
-                  type: object
-                  additionalProperties: true
-
-    MapActionNode:
-      allOf:
-        - $ref: '#/components/schemas/TaskActionNodeBase'
-        - type: object
-          required: [type, config]
-          properties:
-            type:
-              type: string
-              enum: [map]
-            config:
-              type: object
-              additionalProperties: false
-              required: [sourceKey]
-              properties:
-                sourceKey:
-                  type: string
-                sourcePath:
-                  type: string
-                itemContextKey:
-                  type: string
-                maxItems:
-                  type: number
-                metadata:
-                  type: object
-                  additionalProperties: true
+    TaskActionNode:
+      $ref: '#/components/schemas/ToolActionNode'
 
     RecordTaskRunRequest:
       type: object

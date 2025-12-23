@@ -34,7 +34,7 @@ import {
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import { systemTools } from '../../../generated/tool-client';
-import { typedApi, rawApiCall } from '../../../api/typed-api';
+import { rawApiCall } from '../../../api/typed-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
@@ -143,7 +143,7 @@ const isUserInitiatedTool = (execution: ToolExecutionRecord | undefined | null):
     return true;
   }
   // Check for "User typed in terminal" reason
-  if (args?.x_aglit_ai_tool_reason === 'User typed in terminal') {
+  if (args?.reason === 'User typed in terminal') {
     return true;
   }
   return false;
@@ -224,8 +224,8 @@ type StoredStreamLayoutState = {
 
 const TOOL_PREVIEW_BLACKLIST = new Set<string>([
   'p1_desktop_list_terminals',
-  'p1_desktop_app',
-  'p1_browser_session',
+  'p1_desktop',
+  'p1_browser',
 ]);
 
 const shouldSuppressToolPreview = (normalizedToolId?: string | null): boolean => {
@@ -1200,7 +1200,7 @@ function buildTimelineItems(
 }
 
 const TOOL_REASON_KEYS_FOR_LATEST_MESSAGE = [
-  'x_aglit_ai_tool_reason',
+  'reason',
   'toolReason',
   'reason',
   'description',
@@ -1538,9 +1538,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
-    const canFetchBrowserProfile = availableToolsById.has('p1_system_browser_profile');
-    const canFetchTerminalProfile = availableToolsById.has('p1_system_terminal_profile');
-    const canFetchDesktopProfile = availableToolsById.has('p1_system_desktop_app_profile');
+    const canFetchBrowserProfile = availableToolsById.has('p1_browser_profile');
+    const canFetchTerminalProfile = availableToolsById.has('p1_terminal_profile');
+    const canFetchDesktopProfile = availableToolsById.has('p1_desktop_profile');
 
     if (!canFetchBrowserProfile && !canFetchTerminalProfile && !canFetchDesktopProfile) {
       return;
@@ -1553,10 +1553,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (canFetchBrowserProfile && sessionProfileIds.browserProfileId) {
         try {
           const result = await systemTools.browserProfile(
-            { action: 'get', profileId: sessionProfileIds.browserProfileId },
+            { action: 'get' as const, profileId: sessionProfileIds.browserProfileId },
             'Fetching browser profile for session'
           );
-          const profile = result.data?.profile as any;
+          const profile = (result.data as { profile?: unknown } | undefined)?.profile as any;
           if (result.success && profile) {
             newProfiles.browserProfile = {
               id: profile.id,
@@ -1574,10 +1574,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (canFetchTerminalProfile && sessionProfileIds.terminalProfileId) {
         try {
           const result = await systemTools.terminalProfile(
-            { action: 'get', profileId: sessionProfileIds.terminalProfileId },
+            { action: 'get' as const, profileId: sessionProfileIds.terminalProfileId },
             'Fetching terminal profile for session'
           );
-          const profile = result.data?.profile as any;
+          const profile = (result.data as { profile?: unknown } | undefined)?.profile as any;
           if (result.success && profile) {
             newProfiles.terminalProfile = {
               id: profile.id,
@@ -1596,11 +1596,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Fetch desktop app profile
       if (canFetchDesktopProfile && sessionProfileIds.desktopAppProfileId) {
         try {
-          const result = await systemTools.desktopAppProfile(
-            { action: 'get', profileId: sessionProfileIds.desktopAppProfileId },
+          const result = await systemTools.desktopProfile(
+            { action: 'get' as const, profileId: sessionProfileIds.desktopAppProfileId },
             'Fetching desktop app profile for session'
           );
-          const profile = result.data?.profile as any;
+          const profile = (result.data as { profile?: unknown } | undefined)?.profile as any;
           if (result.success && profile) {
             newProfiles.desktopAppProfile = {
               id: profile.id,
@@ -2594,14 +2594,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     try {
       const targetAgentId = currentSession?.agentId ?? agentId;
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'get', agentId: targetAgentId },
         reason: `UI: Get agent ${targetAgentId}`,
       });
-      if (!result.success || !result.data?.agent) {
+      const agentData = result.data?.agent;
+      if (!result.success || !agentData?.id) {
         throw new Error(result.error || 'Failed to load agent');
       }
-      setPublishApiAgent(result.data.agent);
+      setPublishApiAgent(agentData as ApiAgent & { id: string });
       setPublishDialogOpen(true);
     } catch (error) {
       console.error('❌ Failed to open publish dialog', error);
@@ -2623,14 +2624,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       await abortStreaming();
 
       const agentIdentifier = currentSession?.agentId ?? agent?.id ?? agentId;
-      await typedApi
-        .post('/chats/{sessionId}/stop', {}, {
-          params: { sessionId: targetSessionId },
-          query: agentIdentifier ? { agentId: agentIdentifier } : undefined,
-        })
-        .catch(error => {
-          console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);
-        });
+      await executeTool({
+        toolName: 'p1_system',
+        args: { action: 'stop_session', sessionId: targetSessionId },
+        reason: 'UI: Stop chat session',
+        agentId: agentIdentifier ?? undefined,
+      }).catch(error => {
+        console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);
+      });
 
       // Close browser, terminal, and desktop app resources for this session via profile tools
       const closeTasks: Promise<unknown>[] = [];
@@ -2675,7 +2676,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (sessionProfileIds.desktopAppProfileId) {
         closeTasks.push(
           systemTools
-            .desktopAppProfile(
+            .desktopProfile(
               { action: 'close_resources', profileId: sessionProfileIds.desktopAppProfileId },
               'Closing desktop app resources for session'
             )
@@ -2720,9 +2721,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       try {
         setRenameSubmitting(true);
-        await typedApi.patch('/chats/{sessionId}/title', { title: trimmedTitle }, {
-          params: { sessionId: targetSessionId },
+        const result = await executeTool({
+          toolName: 'p1_chat',
+          args: { action: 'rename', sessionId: targetSessionId, agentId, title: trimmedTitle },
+          agentId,
+          reason: 'UI: Rename chat session',
         });
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to rename chat');
+        }
         await reconnectSession();
         await refreshSessionHistory(undefined, agentId).catch(() => {});
       } catch (error) {
@@ -2749,11 +2756,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       try {
-        await typedApi.patch(
-          '/chats/{sessionId}/agent-mode',
-          { autoApproveTools: enabled },
-          { params: { sessionId: targetSessionId }, query: { agentId } }
-        );
+        const result = await executeTool({
+          toolName: 'p1_chat',
+          args: { action: 'set_agent_mode', sessionId: targetSessionId, agentId, autoApproveTools: enabled },
+          agentId,
+          reason: 'UI: Update agent mode',
+        });
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to update agent mode');
+        }
         // Keep the override fresh so session context hydration doesn't flip the UI mid-flight
         autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
 
@@ -2789,10 +2800,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     try {
       setDeleteSubmitting(true);
       await abortStreaming();
-      await typedApi.delete('/chats/{sessionId}', {
-        params: { sessionId: targetSessionId },
-        query: { agentId },
+      const result = await executeTool({
+        toolName: 'p1_chat',
+        args: { action: 'delete', sessionId: targetSessionId, agentId },
+        agentId,
+        reason: 'UI: Delete chat session',
       });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to delete chat');
+      }
       await refreshSessionHistory(undefined, agentId).catch(() => {});
       setDeleteDialogOpen(false);
 
@@ -2968,8 +2984,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     setUserMessageSentCounter(prev => prev + 1);
-    await handleSendMessage(attachmentPayload ? { attachment: attachmentPayload } : undefined);
+    // Clear attachment immediately for responsive UI feedback - payload is already captured
     clearPendingAttachment();
+    await handleSendMessage(attachmentPayload ? { attachment: attachmentPayload } : undefined);
   }, [
     canSend,
     message,
@@ -3699,7 +3716,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           queuedMessages={queuedMessages}
           queuedPendingCount={queuedPendingCount}
           isSessionActive={
-            loading || hydratingSession || isChatActive || Boolean(pendingToolApproval)
+            // Only queue if session is truly running - don't include `loading` which can stay
+            // true after session ends. isChatActive comes from the store and accurately reflects
+            // whether the session is actively processing.
+            isChatActive || Boolean(pendingToolApproval)
           }
           toolExecutions={currentSession?.toolExecutions}
           liveStreams={liveStreams}
@@ -3848,7 +3868,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               <section>
                 <ul className="list-disc space-y-1 pl-5 text-blue-50/80">
                   <li>
-                    Use `p1_system_chat` with action: &quot;send_message&quot; to start a fresh
+                    Use `p1_chat` with action: &quot;send_message&quot; to start a fresh
                     conversation with attachments.
                   </li>
                   <li>
@@ -4177,7 +4197,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const approvalToolReason = (() => {
     const args = effectivePendingApproval?.tool?.arguments;
     if (!args || typeof args !== 'object') return null;
-    const reasonKeys = ['x_aglit_ai_tool_reason', 'toolReason', 'reason'];
+    const reasonKeys = ['reason', 'toolReason', 'reason'];
     for (const key of reasonKeys) {
       const value = (args as Record<string, unknown>)[key];
       if (typeof value === 'string' && value.trim().length > 0) {

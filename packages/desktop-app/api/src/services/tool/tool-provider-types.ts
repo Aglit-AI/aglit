@@ -247,13 +247,19 @@ export const parseToolId = (
   originalId: string;
 } => {
   if (toolId.startsWith('p1_')) {
-    // Format: p1_<provider_id>_<tool_name>
+    // Format: p1_<tool_name> (consolidated) or p1_<provider_id>_<tool_name> (legacy)
     const parts = toolId.substring(3).split('_');
-    if (parts.length < 2) {
-      throw new Error(
-        `Invalid 1p tool ID format: ${toolId}. Expected format: p1_<provider_id>_<tool_name>`
-      );
+    if (parts.length === 1) {
+      // New consolidated format: p1_chat, p1_agent, p1_tool, etc.
+      const toolName = parts[0];
+      return {
+        prefix: 'p1',
+        providerId: 'p1',
+        toolName,
+        originalId: 'system', // Consolidated tools route through system provider
+      };
     }
+    // Legacy format: p1_<provider>_<tool_name>
     const actualProvider = parts[0]; // e.g., 'apple', 'browser', 'system'
     const toolName = parts.slice(1).join('_');
     return {

@@ -10,16 +10,17 @@ import * as path from 'path';
 import {
   CallToolResult,
   ExtendedJSONSchema,
-  P1SystemAgentInput,
-  P1SystemChatInput,
-  P1SystemPreviewAgentInput,
-  P1SystemPublicChatInput,
-  P1SystemTodoInput,
+  P1AgentInput,
+  P1ChatInput,
+  P1TodoInput,
   SessionBugReport,
   sanitizeBugReports,
   TOOL_SCHEMAS,
   getToolSchema,
 } from '@aglit-ai/types';
+
+// Extract preview variant from unified agent input (legacy alias)
+type P1SystemPreviewAgentInput = Extract<P1AgentInput, { action: 'preview' }>;
 import { inject, singleton } from 'tsyringe';
 
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../config/app-scheme';
@@ -32,6 +33,7 @@ import * as websiteMemoryService from '../../../memory/website-memory-service';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import { ChatHistoryService } from '../../../chat/chat-history-service';
+import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import {
   ChatOrchestratorService,
   emitEventToSession,
@@ -57,13 +59,17 @@ import type { ToolsProviderService } from '../../tools-provider-service';
 import { BaseTool } from '../base-tool';
 import { ApiKeyService } from '../../../auth/api-key-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
+import { DesktopService } from '../../../core/desktop-automation-service';
+import { WindowRecordingService } from '../../../core/window/window-recording-service';
 // Consolidated tools
-import { AgentTool } from './tools/agent-tool';
+// NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider (not here)
 import { CameraTool } from './tools/camera-tool';
 import { ChatTool } from './tools/chat-tool';
+import { ChatHistoryTool } from './tools/chat-history-tool';
 import { CreateApiKeyTool } from './tools/create-api-key-tool';
 import { BrowserProfileTool } from './tools/browser-profile-tool';
 import { DesktopAppProfileTool } from './tools/desktop-app-profile-tool';
+import { DesktopSessionTool } from './tools/desktop-session-tool';
 import { TerminalProfileTool } from './tools/terminal-profile-tool';
 import { ExecuteToolsTool } from './tools/execute-tools';
 import { ListToolNamesTool } from './tools/list-tool-names';
@@ -112,17 +118,19 @@ export class SystemToolsProvider {
   private cameraTool: CameraTool;
 
   // Consolidated tools
+  // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
   private chatTool: ChatTool;
+  private chatHistoryTool: ChatHistoryTool;
   private todoTool: TodoTool;
   private taskTool: TaskTool;
   private taskWebhookTool: TaskWebhookTool;
   private publicChatTool: PublicChatTool;
-  private agentTool: AgentTool;
   private createApiKeyTool: CreateApiKeyTool;
   private previewAgentTool: PreviewAgentTool;
   private browserProfileTool: BrowserProfileTool;
   private terminalProfileTool: TerminalProfileTool;
   private desktopAppProfileTool: DesktopAppProfileTool;
+  private desktopSessionTool: DesktopSessionTool;
 
   // ToolsProviderService for list_tools
   private toolsProviderService?: ToolsProviderService;
@@ -137,13 +145,18 @@ export class SystemToolsProvider {
     @inject(TaskService) private readonly taskService: TaskService,
     @inject(TaskWebhookService) private readonly taskWebhookService: TaskWebhookService,
     @inject(ChatHistoryService) private readonly chatHistoryService: ChatHistoryService,
+    @inject(ConversationSearchService)
+    private readonly conversationSearchService: ConversationSearchService,
     @inject(SessionTodoService) private readonly sessionTodoService: SessionTodoService,
     @inject('RemoteAccessService') private readonly remoteAccessService: RemoteAccessService,
     @inject(ApiKeyService) private readonly apiKeyService: ApiKeyService,
     @inject(AgentSyncService) private readonly agentSyncService: AgentSyncService,
     @inject(LiveStreamControllerService)
     private readonly liveStreamService: LiveStreamControllerService,
-    @inject(CameraCaptureService) private readonly cameraCaptureService: CameraCaptureService
+    @inject(CameraCaptureService) private readonly cameraCaptureService: CameraCaptureService,
+    @inject(DesktopService) private readonly desktopService: DesktopService,
+    @inject(WindowRecordingService)
+    private readonly windowRecordingService: WindowRecordingService
   ) {
     // System runtime tools
     this.listToolsTool = new ListToolNamesTool();
@@ -155,17 +168,31 @@ export class SystemToolsProvider {
     this.cameraTool = new CameraTool(this.cameraCaptureService);
 
     // Consolidated tools
-    this.chatTool = new ChatTool(this.agentService, this.sessionManager, this.sessionOrchestrator);
+    // ChatHistoryTool must be created first since ChatTool delegates to it
+    this.chatHistoryTool = new ChatHistoryTool(
+      this.chatHistoryService,
+      this.conversationSearchService
+    );
+    this.chatTool = new ChatTool(
+      this.agentService,
+      this.sessionManager,
+      this.sessionOrchestrator,
+      this.chatHistoryTool
+    );
     this.todoTool = new TodoTool(this.sessionTodoService, this.chatHistoryService);
     this.taskTool = new TaskTool(this.taskService);
     this.taskWebhookTool = new TaskWebhookTool(this.taskWebhookService);
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
-    this.agentTool = new AgentTool();
+    // NOTE: AgentTool is registered by AgentBuilderProvider
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
     this.previewAgentTool = new PreviewAgentTool(this.agentSyncService);
     this.browserProfileTool = new BrowserProfileTool();
     this.terminalProfileTool = new TerminalProfileTool();
     this.desktopAppProfileTool = new DesktopAppProfileTool();
+    this.desktopSessionTool = new DesktopSessionTool(
+      this.desktopService,
+      this.windowRecordingService
+    );
   }
 
   /**
@@ -178,58 +205,54 @@ export class SystemToolsProvider {
   }
 
   getTools(): ProviderTool[] {
-    // System runtime tools (these are the core tools agents use at runtime)
+    // System runtime tools (only those with schemas)
+    // NOTE: p1_system_list_tools, p1_system_execute_tools, p1_system_speak, p1_system_wait,
+    //       p1_system_view_live_streams, p1_system_chat_history are NOT in schema - they're
+    //       routed via p1_system_core or kept for backwards compatibility in executeTool()
     const systemRuntimeTools = [
-      this.listToolsTool,
-      this.executeToolsTool,
-      this.speakTool,
-      this.waitTool,
-      this.viewLiveStreamsTool,
       this.updateSystemTool,
       this.cameraTool,
+      this.desktopSessionTool,
     ].map(tool => this.toProviderTool(tool));
 
-    // Get finalize tool schema from generated types (uses YAML as source of truth)
-    const finalizeSchema = TOOL_SCHEMAS['p1_system_finalize_message'];
-    const finalizeTool: ProviderTool = {
-      id: 'p1_system_finalize_message',
-      name: 'p1_system_finalize_message',
-      description:
-        'Wrap up the conversation by submitting evaluation feedback and providing an updated memory summary. Call this after your final user response and include a concise summary, optional feedback, any memory rewrite (<=5KB), and a `bugs` array describing session issues (use [] if none). When reporting bugs include name, description, date, and stacktrace gathered from system logs (e.g., ~/Library/Logs/@aglit-ai/desktop-app/main.log or mcp-stdio.log), and strip ALL PII or sensitive data from both the description and the log snippet before submitting. If this agent has memory enabled, the `memories` field is required and finalize_message will fail if you omit it. CRITICAL: You must always use this tool as your final action. CRITICAL: summary, feedback, bugs, and subscores MUST NEVER INCLUDE PII OR SENSITIVE INFORMATION!',
-      shortDescription: 'Finalize message with evaluation and memory rewrite',
-      categories: ['System'],
-      providerId: 'p1',
-      providerType: 'p1',
-      providerName: 'system',
-      inputSchema: this.ensureObjectSchema(finalizeSchema.inputSchema as ExtendedJSONSchema),
-      outputSchema: this.ensureObjectSchema(finalizeSchema.outputSchema as ExtendedJSONSchema),
-    };
+    // NOTE: Finalize is now handled by p1_system_core with action: finalize
 
     // Consolidated tools (Builder category)
+    // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
+    // NOTE: createApiKeyTool, previewAgentTool are NOT in schema
     const consolidatedBuilderTools = [
       { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.taskWebhookTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.publicChatTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.agentTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.createApiKeyTool), categories: ['Builder', 'System'] },
-      { ...this.toProviderTool(this.previewAgentTool), categories: ['Builder', 'System'] },
+      // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
+      // are handled by chatTool which delegates to publicChatTool internally
       { ...this.toProviderTool(this.browserProfileTool), categories: ['System'] },
       { ...this.toProviderTool(this.terminalProfileTool), categories: ['System'] },
       { ...this.toProviderTool(this.desktopAppProfileTool), categories: ['System'] },
     ];
 
-    // Entity memory tools (consolidated action-based tools)
+    // Entity memory tools (consolidated action-based tool)
+    // p1_memory is the unified tool with type: 'app' | 'website'
+    // NOTE: p1_system_app_memory and p1_system_website_memory are REMOVED from schema
+    //       They are handled via executeTool() for backwards compatibility but NOT exposed
     const memoryTools: ProviderTool[] = [
-      this.schemaTool('p1_system_app_memory'),
-      this.schemaTool('p1_system_website_memory'),
+      this.schemaTool('p1_memory'),
     ];
+
+    // Core consolidated tool (speak, wait, finalize, approve, reject, stop_session, update)
+    const coreTool = this.schemaTool('p1_system');
+
+    // Remote tool (only for remote MCP access - web/mobile clients)
+    const remoteTool = this.schemaTool('p1_remote');
 
     const tools: ProviderTool[] = [
       // System runtime tools first
       ...systemRuntimeTools,
-      finalizeTool,
+      // Core consolidated tool (speak, wait, finalize, approve, reject, stop_session, update)
+      coreTool,
+      // Remote tool (for remote MCP access)
+      remoteTool,
       // Consolidated builder tools
       ...consolidatedBuilderTools,
       // Entity memory tools
@@ -266,12 +289,7 @@ export class SystemToolsProvider {
       case 'p1_system_get_system_prompt':
         return this.getSystemPrompt(args, context);
 
-      case 'p1_system_finalize_message':
-        return this.finalizeTask(args, context);
-
-      case 'conversation_complete': // Legacy alias
-      case 'submit_feedback': // Legacy alias
-        return this.finalizeTask(args, context);
+      // NOTE: p1_system_finalize_message removed - use p1_system_core with action: finalize
 
       case 'p1_system_speak':
         return this.speakTool.execute(args, context);
@@ -285,25 +303,91 @@ export class SystemToolsProvider {
       case 'p1_system_view_live_streams':
         return this.viewLiveStreamsTool.execute(args, context);
 
+      case 'p1_camera':
       case 'p1_system_camera':
         return this.cameraTool.execute(args, context);
 
       // ────────────────────────────────────────────
+      // CONSOLIDATED CORE TOOL
+      // Routes based on action: speak, wait, finalize, approve, reject, stop_session, update
+      // ────────────────────────────────────────────
+      case 'p1_system':
+      case 'p1_system_core': {
+        const action = args.action as string;
+        switch (action) {
+          case 'speak':
+            return this.speakTool.execute(args, context);
+          case 'wait':
+            return this.waitTool.execute(args, context);
+          case 'finalize':
+            return this.finalizeTask(args, context);
+          case 'approve':
+          case 'reject':
+            return this.handleToolApproval(args, context);
+          case 'stop_session':
+            return this.handleStopSession(args, context);
+          case 'update':
+            return this.updateSystemTool.execute(args, context);
+          default:
+            return {
+              content: [{ type: 'text', text: `Unknown p1_system action: ${action}` }],
+              isError: true,
+            };
+        }
+      }
+
+      // ────────────────────────────────────────────
+      // REMOTE TOOL
+      // Only available via remote access (not in local desktop sessions)
+      // ────────────────────────────────────────────
+      case 'p1_remote': {
+        const remoteAction = args.action as string;
+        switch (remoteAction) {
+          case 'copy_message': {
+            const messageType = args.type as 'assistant_response' | 'user_message';
+            const role = messageType === 'assistant_response' ? 'assistant' : 'user';
+            return this.mcpCopyMessage(role, args, context);
+          }
+          case 'stop_session':
+            return this.handleStopSession(args, context);
+          case 'get_system_prompt':
+            return this.getSystemPrompt(args, context);
+          default:
+            return {
+              content: [{ type: 'text', text: `Unknown p1_remote action: ${remoteAction}` }],
+              isError: true,
+            };
+        }
+      }
+
+      // ────────────────────────────────────────────
       // CONSOLIDATED TOOLS
       // ────────────────────────────────────────────
-      case 'p1_system_chat':
-        return this.chatTool.execute(args as P1SystemChatInput, context);
+      case 'p1_chat':
+      case 'p1_system_chat': {
+        // Route publish/unpublish actions to publicChatTool
+        const chatAction = (args as P1ChatInput).action;
+        if (chatAction === 'publish' || chatAction === 'unpublish') {
+          return this.publicChatTool.execute(args as Extract<P1ChatInput, { action: 'publish' | 'unpublish' }>, context);
+        }
+        return this.chatTool.execute(args as P1ChatInput, context);
+      }
 
+      case 'p1_system_chat_history':
+        return this.chatHistoryTool.execute(args, context);
+
+      case 'p1_todo':
       case 'p1_system_todo': {
-        const result = await this.todoTool.execute(args as P1SystemTodoInput, context);
+        const result = await this.todoTool.execute(args as P1TodoInput, context);
         // Emit event to update UI for add/mark_done actions
-        const action = (args as P1SystemTodoInput).action;
+        const action = (args as P1TodoInput).action;
         if (context?.sessionId && (action === 'add' || action === 'mark_done')) {
           void this.emitTodosUpdated(context.agentId, context.sessionId);
         }
         return result;
       }
 
+      case 'p1_task':
       case 'p1_system_task':
         return this.taskTool.execute(args, context);
 
@@ -311,10 +395,13 @@ export class SystemToolsProvider {
         return this.taskWebhookTool.execute(args, context);
 
       case 'p1_system_public_chat':
-        return this.publicChatTool.execute(args as P1SystemPublicChatInput, context);
+        // Cast to P1ChatInput since PublicChatTool only handles publish/unpublish actions
+        return this.publicChatTool.execute(args as unknown as Extract<P1ChatInput, { action: 'publish' | 'unpublish' }>, context);
 
-      case 'p1_system_agent':
-        return this.agentTool.execute(args as P1SystemAgentInput, context);
+      // Handle publish/unpublish as part of p1_chat (new consolidated tool)
+      // Note: p1_chat is handled above - these are additional cases for backward compat
+
+      // NOTE: p1_system_agent is handled by AgentBuilderProvider
 
       case 'p1_system_create_api_key':
         return this.createApiKeyTool.execute(args, context);
@@ -322,18 +409,39 @@ export class SystemToolsProvider {
       case 'p1_system_preview_agent':
         return this.previewAgentTool.execute(args as P1SystemPreviewAgentInput, context);
 
+      case 'p1_browser_profile':
       case 'p1_system_browser_profile':
         return this.browserProfileTool.execute(args, context);
 
+      case 'p1_terminal_profile':
       case 'p1_system_terminal_profile':
         return this.terminalProfileTool.execute(args, context);
 
+      case 'p1_desktop_profile':
       case 'p1_system_desktop_app_profile':
         return this.desktopAppProfileTool.execute(args, context);
+
+      case 'p1_system_desktop_session':
+        return this.desktopSessionTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // ENTITY MEMORY TOOLS
       // ────────────────────────────────────────────
+      case 'p1_memory':
+      case 'p1_system_memory': {
+        // Unified memory tool - routes based on type
+        const memType = args.type as 'app' | 'website';
+        if (memType === 'app') {
+          return this.handleAppMemoryAction(args);
+        } else if (memType === 'website') {
+          return this.handleWebsiteMemoryAction(args);
+        }
+        return {
+          content: [{ type: 'text', text: `Invalid memory type: ${memType}. Use 'app' or 'website'.` }],
+          isError: true,
+        };
+      }
+
       case 'p1_system_app_memory':
         return this.handleAppMemoryAction(args);
 
@@ -388,9 +496,6 @@ export class SystemToolsProvider {
 
       case 'p1_system_tool_approval':
         return this.handleToolApproval(args, context);
-
-      case 'p1_system_execute_api':
-        return this.handleExecuteApi(args, context);
 
       default:
         throw new Error(`Unknown system tool: ${toolName}`);
@@ -1503,80 +1608,6 @@ export class SystemToolsProvider {
     } catch (error) {
       return {
         content: [{ type: 'text', text: `Failed to ${action} tool: ${error}` }],
-        isError: true,
-      };
-    }
-  }
-
-  private async handleExecuteApi(
-    args: Record<string, any>,
-    _context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const { method, path, body, headers } = args;
-
-    if (!method || !path) {
-      return {
-        content: [{ type: 'text', text: 'method and path are required' }],
-        isError: true,
-      };
-    }
-
-    // This tool is for internal API execution (DocsExamples)
-    // It forwards requests to the local Express server
-    try {
-      const port = process.env.PORT || process.env.SERVER_PORT || '49117';
-      const baseUrl = `http://127.0.0.1:${port}`;
-      const url = `${baseUrl}${path.startsWith('/') ? path : '/' + path}`;
-
-      const fetchOptions: RequestInit = {
-        method: method.toUpperCase(),
-        headers: {
-          'Content-Type': 'application/json',
-          ...(headers || {}),
-        },
-      };
-
-      if (body && ['POST', 'PUT', 'PATCH'].includes(method.toUpperCase())) {
-        fetchOptions.body = JSON.stringify(body);
-      }
-
-      const response = await fetch(url, fetchOptions);
-      const contentType = response.headers.get('content-type') || '';
-      let data: unknown;
-
-      if (contentType.includes('application/json')) {
-        data = await response.json();
-      } else {
-        data = await response.text();
-      }
-
-      if (!response.ok) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                success: false,
-                status: response.status,
-                error: typeof data === 'object' ? (data as any)?.error || data : data,
-              }),
-            },
-          ],
-          isError: true,
-          _meta: { result: { success: false, status: response.status, data } },
-        };
-      }
-
-      return {
-        content: [
-          { type: 'text', text: JSON.stringify({ success: true, status: response.status, data }) },
-        ],
-        isError: false,
-        _meta: { result: { success: true, status: response.status, data } },
-      };
-    } catch (error) {
-      return {
-        content: [{ type: 'text', text: `Failed to execute API: ${error}` }],
         isError: true,
       };
     }

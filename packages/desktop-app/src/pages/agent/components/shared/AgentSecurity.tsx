@@ -84,10 +84,11 @@ export function AgentSecurity({
       // Load browser profiles
       try {
         const browserResult = await systemTools.browserProfile(
-          { action: 'list' },
+          { action: 'list' as const },
           'Loading browser profiles for agent security'
         );
-        setBrowserProfiles(browserResult.success ? (browserResult.data?.profiles || []) : []);
+        const browserData = browserResult.data as { profiles?: BrowserProfile[] } | undefined;
+        setBrowserProfiles(browserResult.success ? (browserData?.profiles || []) : []);
       } catch (browserError) {
         console.warn('Browser profiles not available:', browserError);
         setBrowserProfiles([]);
@@ -96,10 +97,11 @@ export function AgentSecurity({
       // Load terminal profiles
       try {
         const terminalResult = await systemTools.terminalProfile(
-          { action: 'list' },
+          { action: 'list' as const },
           'Loading terminal profiles for agent security'
         );
-        setTerminalProfiles(terminalResult.success ? (terminalResult.data?.profiles || []) : []);
+        const terminalData = terminalResult.data as { profiles?: TerminalProfile[] } | undefined;
+        setTerminalProfiles(terminalResult.success ? (terminalData?.profiles || []) : []);
       } catch (terminalError: unknown) {
         console.warn('Terminal profiles not available:', terminalError);
         setTerminalProfiles([]);
@@ -107,12 +109,13 @@ export function AgentSecurity({
 
       // Load desktop app profiles
       try {
-        const desktopResult = await systemTools.desktopAppProfile(
-          { action: 'list' },
+        const desktopResult = await systemTools.desktopProfile(
+          { action: 'list' as const },
           'Loading desktop app profiles for agent security'
         );
+        const desktopData = desktopResult.data as { profiles?: DesktopAppProfile[] } | undefined;
         setDesktopAppProfiles(
-          desktopResult.success ? ((desktopResult.data?.profiles || []) as DesktopAppProfile[]) : []
+          desktopResult.success ? (desktopData?.profiles || []) : []
         );
       } catch (desktopProfileError) {
         console.warn('Desktop app profiles not available:', desktopProfileError);

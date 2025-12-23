@@ -36,6 +36,26 @@ export interface ScreenCaptureKitCaptureResult {
   windowStatus: WindowCaptureStatus;
 }
 
+export interface SCKWindowInfo {
+  windowNumber: number;
+  title: string | null;
+  appName: string | null;
+  appBundleId: string | null;
+  appPid: number | null;
+  isOnScreen: boolean;
+  bounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null;
+}
+
+export interface SCKListWindowsResult {
+  windows: SCKWindowInfo[];
+  appIcons: Record<string, string>; // bundleId -> base64 PNG data URI
+}
+
 type HelperResponse =
   | {
       type: 'result';
@@ -49,6 +69,12 @@ type HelperResponse =
   | {
       type: 'ack';
       requestId: string;
+    }
+  | {
+      type: 'windows';
+      requestId: string;
+      windows: SCKWindowInfo[];
+      appIcons: Record<string, string>;
     }
   | {
       type: 'error';
@@ -72,6 +98,12 @@ export class ScreenCaptureKitWorker {
       | {
           kind: 'command';
           resolve: () => void;
+          reject: (reason?: unknown) => void;
+          timer: NodeJS.Timeout;
+        }
+      | {
+          kind: 'list_windows';
+          resolve: (value: SCKListWindowsResult) => void;
           reject: (reason?: unknown) => void;
           timer: NodeJS.Timeout;
         }
@@ -104,6 +136,14 @@ export class ScreenCaptureKitWorker {
 
   async warm(): Promise<void> {
     await this.ensureProcess();
+    // Also pre-cache SCShareableContent by listing windows
+    // This makes subsequent listWindows calls much faster
+    try {
+      await this.listWindows({ includeOffScreen: false });
+    } catch (error) {
+      // Ignore errors during warm-up, the helper will retry on next request
+      console.warn('[ScreenCaptureKitWorker] Failed to pre-cache windows during warm:', error);
+    }
   }
 
   async capture(request: ScreenCaptureKitCaptureRequest): Promise<ScreenCaptureKitCaptureResult> {
@@ -185,6 +225,53 @@ export class ScreenCaptureKitWorker {
       timer.unref?.();
 
       this.pendingRequests.set(requestId, { kind: 'command', resolve, reject, timer });
+
+      try {
+        child.stdin.write(`${payload}\n`);
+      } catch (error) {
+        this.rejectPendingRequest(
+          requestId,
+          error instanceof Error ? error : new Error(String(error))
+        );
+      }
+    });
+  }
+
+  async listWindows(options?: { includeOffScreen?: boolean }): Promise<SCKListWindowsResult> {
+    if (process.platform !== 'darwin') {
+      throw new Error('ScreenCaptureKit is only available on macOS');
+    }
+
+    const ensureStart = Date.now();
+    await this.ensureProcess();
+    const ensureTime = Date.now() - ensureStart;
+    if (ensureTime > 50) {
+      console.log(`⏱️ [SCKWorker] ensureProcess took ${ensureTime}ms`);
+    }
+
+    const requestId = randomUUID();
+    const payload = JSON.stringify({
+      type: 'list_windows',
+      requestId,
+      includeOffScreen: options?.includeOffScreen ?? false,
+    });
+
+    return new Promise<SCKListWindowsResult>((resolve, reject) => {
+      const child = this.child;
+      if (!child || !child.stdin || child.killed) {
+        reject(new Error('Screen capture helper unavailable'));
+        return;
+      }
+
+      const timer = setTimeout(() => {
+        this.rejectPendingRequest(
+          requestId,
+          new Error('Screen capture helper timed out before responding')
+        );
+      }, 10000);
+      timer.unref?.();
+
+      this.pendingRequests.set(requestId, { kind: 'list_windows', resolve, reject, timer });
 
       try {
         child.stdin.write(`${payload}\n`);
@@ -333,6 +420,15 @@ export class ScreenCaptureKitWorker {
         return;
       }
       pending.reject(new Error('Received unexpected ack for capture request'));
+      return;
+    }
+
+    if (parsed.type === 'windows') {
+      if (pending.kind !== 'list_windows') {
+        pending.reject(new Error('Received windows result for non-list_windows request'));
+        return;
+      }
+      pending.resolve({ windows: parsed.windows, appIcons: parsed.appIcons });
       return;
     }
 

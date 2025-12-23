@@ -127,7 +127,7 @@ describe('SendFollowUpChatTool', () => {
     it('should process image attachment with explicit MIME type', async () => {
       const testImagePath = path.join(
         __dirname,
-        '../../../../../../tests/fixtures/images/simple-text.png'
+        '../../../../../testing/fixtures/images/simple-text.png'
       );
 
       const result = await tool.execute({
@@ -153,7 +153,7 @@ describe('SendFollowUpChatTool', () => {
     it('should infer MIME type from file extension when not provided', async () => {
       const testImagePath = path.join(
         __dirname,
-        '../../../../../../tests/fixtures/images/ui-mockup.png'
+        '../../../../../testing/fixtures/images/ui-mockup.png'
       );
 
       const result = await tool.execute({
@@ -214,7 +214,7 @@ describe('SendFollowUpChatTool', () => {
     it('should include image attachment in conversation metadata', async () => {
       const testImagePath = path.join(
         __dirname,
-        '../../../../../../tests/fixtures/images/code-snippet.png'
+        '../../../../../testing/fixtures/images/code-snippet.png'
       );
       const appendSpy = jest.spyOn(require('fs'), 'appendFileSync');
 

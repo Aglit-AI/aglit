@@ -9,10 +9,10 @@ import { KeyValueGrid } from '../../browserPreviewUtils';
 export { OpenTerminalRequest } from './OpenTerminalRequest';
 export { TerminalTypeRequest } from './TerminalTypeRequest';
 
-// p1_terminal_session (close)
+// p1_terminal (action=close)
 export const CloseTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = args.windowId as string | undefined;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const action = args.action as string | undefined;
   const closeAll = args.close_all_for_session as boolean | undefined;
   const terminalProfileId = args.terminalProfileId as string | undefined;
@@ -40,11 +40,11 @@ export const CloseTerminalRequest = memo(({ args }: ToolRequestProps) => {
 });
 CloseTerminalRequest.displayName = 'CloseTerminalRequest';
 
-// p1_terminal_session (list)
+// p1_terminal (action=list)
 export const ViewTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = args.windowId as string | undefined;
   const listSessions = !windowId;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const action = args.action as string | undefined;
   const closeAll = args.close_all_for_session as boolean | undefined;
   const terminalProfileId = args.terminalProfileId as string | undefined;

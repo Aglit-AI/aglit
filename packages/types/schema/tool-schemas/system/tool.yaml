@@ -1,0 +1,771 @@
+# =============================================================================
+# System Tools - Tool
+# =============================================================================
+# Unified custom tool management with discriminated union types.
+# Input is discriminated by 'action'.
+# =============================================================================
+
+p1_tool:
+  displayName: Tool
+  description: |
+    Unified tool management for custom tools and MCP servers.
+
+    Custom Tool Actions: create, update, delete, clone, test, list, get,
+    list_versions, get_metadata, rollback, metrics, open_directory.
+    Tools are stored under ~/.aglit-ai/tools/.
+
+    MCP Server Actions (prefixed with mcp_):
+    - mcp_search: Search MCP server registries
+    - mcp_integrate: Connect to an MCP server
+    - mcp_list: List configured MCP providers
+    - mcp_get: Get a specific MCP provider
+    - mcp_create: Add a new MCP provider
+    - mcp_delete: Remove an MCP provider
+    - mcp_status: Test MCP provider connection
+    - mcp_status_summary: Get MCP provider status summary
+    - mcp_oauth: Start OAuth for a provider
+    - mcp_reconnect: Reconnect a provider
+
+    ## Templates
+
+    Use `useTemplate` to scaffold tools with a language template:
+    - `typescript` (default): Creates a TypeScript project with build system and helpers
+    - `bash`: Creates a simple bash script (legacy behavior)
+
+    The TypeScript template includes an `aglit.ts` helper for invoking other tools.
+
+    ## Invoking Other Tools
+
+    Environment variables available in your tool:
+    - AGLIT_API_URL: Full API base URL (e.g., http://localhost:49117)
+    - AGLIT_AGENT_ID: Agent executing the tool (e.g., root-agent)
+    - AGLIT_SESSION_ID: Current session identifier
+    - AGLIT_TOOL_ID: This tool's ID
+    - AGLIT_TOOL_DIR: Path to this tool's directory
+
+    ### TypeScript Example
+    ```typescript
+    import { invokeTool } from './aglit';
+    const result = await invokeTool('p1_browser_session', {
+      action: 'navigate',
+      url: 'https://example.com'
+    }, 'Opening page');
+    ```
+
+    ### Bash Example
+    ```bash
+    curl -sS -X POST "${AGLIT_API_URL}/agents/${AGLIT_AGENT_ID}/tools/execute" \
+      -H "Content-Type: application/json" \
+      -d '{"jsonrpc":"2.0","id":"1","params":{"name":"p1_browser_session","arguments":{"action":"navigate","url":"https://example.com"}}}'
+    ```
+
+    ## Updating Tools
+
+    After editing tool source files, rebuild if needed before testing. Compiled tools
+    (TypeScript, etc.) require a build step after source changes take effect.
+
+  inputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Shared Types
+      # -------------------------------------------------------------------------
+      ToolDefinitionDef:
+        type: object
+        description: Raw tool definition for immediate testing
+        properties:
+          toolPath:
+            type: string
+            description: Path to tool directory
+
+      ProposedToolDef:
+        type: object
+        description: Proposed update to evaluate before committing
+        properties:
+          toolId:
+            type: string
+          name:
+            type: string
+          description:
+            type: string
+          categories:
+            type: array
+            items:
+              type: string
+          inputSchema:
+            type: object
+          outputSchema:
+            type: object
+          files:
+            type: object
+            description: Map of relative paths to contents
+
+      # -------------------------------------------------------------------------
+      # Input Variants (discriminated by 'action')
+      # -------------------------------------------------------------------------
+      CreateInput:
+        type: object
+        required: [action, name, description, inputSchema, outputSchema]
+        properties:
+          action:
+            type: string
+            const: create
+          name:
+            type: string
+            description: Display name (required for create)
+          description:
+            type: string
+            description: Tool description (required for create)
+          categories:
+            type: array
+            items:
+              type: string
+            description: Tool categories
+            minItems: 1
+          inputSchema:
+            type: object
+            description: JSON schema for inputs (required for create)
+          outputSchema:
+            type: object
+            description: JSON schema for outputs (required for create)
+          script:
+            type: string
+            description: Shell script for main.sh (optional for create, ignored if useTemplate is set)
+          useTemplate:
+            type: string
+            enum: [typescript, bash]
+            default: typescript
+            description: |
+              Template to use for scaffolding the tool implementation.
+              - typescript: Creates a TypeScript project with package.json, tsconfig.json, and helper library
+              - bash: Creates a simple bash script (legacy behavior)
+              Defaults to typescript if not specified.
+            x_enum_presentation:
+              typescript: TypeScript project with build system and invokeTool helper
+              bash: Simple bash script (legacy)
+
+      UpdateInput:
+        type: object
+        required: [action, toolId]
+        properties:
+          action:
+            type: string
+            const: update
+          toolId:
+            type: string
+            description: Tool ID to update
+          name:
+            type: string
+            description: Display name
+          description:
+            type: string
+            description: Tool description
+          categories:
+            type: array
+            items:
+              type: string
+            description: Tool categories
+          inputSchema:
+            type: object
+            description: JSON schema for inputs
+          outputSchema:
+            type: object
+            description: JSON schema for outputs
+          proposedTool:
+            $ref: '#/$defs/ProposedToolDef'
+
+      DeleteInput:
+        type: object
+        required: [action, toolId]
+        properties:
+          action:
+            type: string
+            const: delete
+          toolId:
+            type: string
+            description: Tool ID to delete
+          version:
+            type: number
+            description: Tool version (deletes specific version if provided)
+
+      CloneInput:
+        type: object
+        required: [action, cloneFrom]
+        properties:
+          action:
+            type: string
+            const: clone
+          cloneFrom:
+            type: string
+            description: ID of tool to clone from
+          toolId:
+            type: string
+            description: Optional ID for the cloned tool
+
+      TestInput:
+        type: object
+        required: [action, toolId]
+        properties:
+          action:
+            type: string
+            const: test
+          toolId:
+            type: string
+            description: Tool ID to test
+          commitId:
+            type: string
+            description: Git commit ID for versioned test
+          toolDefinition:
+            $ref: '#/$defs/ToolDefinitionDef'
+          testAction:
+            type: string
+            description: Action/command to pass to tool
+          args:
+            type: object
+            description: Arguments for tool test (converted to CLI flags)
+          timeout:
+            type: number
+            description: Test timeout in ms (default 30000)
+
+      ListInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list
+
+      GetInput:
+        type: object
+        required: [action, toolId]
+        properties:
+          action:
+            type: string
+            const: get
+          toolId:
+            type: string
+            description: Tool ID to retrieve
+          version:
+            type: number
+            description: Tool version (optional, defaults to latest)
+
+      ListVersionsInput:
+        type: object
+        required: [action, toolId]
+        properties:
+          action:
+            type: string
+            const: list_versions
+          toolId:
+            type: string
+            description: Tool ID
+
+      GetMetadataInput:
+        type: object
+        required: [action, toolId]
+        properties:
+          action:
+            type: string
+            const: get_metadata
+          toolId:
+            type: string
+            description: Tool ID
+
+      RollbackInput:
+        type: object
+        required: [action, toolId, version]
+        properties:
+          action:
+            type: string
+            const: rollback
+          toolId:
+            type: string
+            description: Tool ID
+          version:
+            type: number
+            description: Version to rollback to
+
+      MetricsInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: metrics
+          toolId:
+            type: string
+            description: Optional tool ID to filter metrics
+
+      OpenDirectoryInput:
+        type: object
+        required: [action, toolId]
+        properties:
+          action:
+            type: string
+            const: open_directory
+          toolId:
+            type: string
+            description: Tool ID
+
+    # ---------------------------------------------------------------------------
+    # Input Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/CreateInput'
+      - $ref: '#/$defs/UpdateInput'
+      - $ref: '#/$defs/DeleteInput'
+      - $ref: '#/$defs/CloneInput'
+      - $ref: '#/$defs/TestInput'
+      - $ref: '#/$defs/ListInput'
+      - $ref: '#/$defs/GetInput'
+      - $ref: '#/$defs/ListVersionsInput'
+      - $ref: '#/$defs/GetMetadataInput'
+      - $ref: '#/$defs/RollbackInput'
+      - $ref: '#/$defs/MetricsInput'
+      - $ref: '#/$defs/OpenDirectoryInput'
+    discriminator:
+      propertyName: action
+      mapping:
+        create: '#/$defs/CreateInput'
+        update: '#/$defs/UpdateInput'
+        delete: '#/$defs/DeleteInput'
+        clone: '#/$defs/CloneInput'
+        test: '#/$defs/TestInput'
+        list: '#/$defs/ListInput'
+        get: '#/$defs/GetInput'
+        list_versions: '#/$defs/ListVersionsInput'
+        get_metadata: '#/$defs/GetMetadataInput'
+        rollback: '#/$defs/RollbackInput'
+        metrics: '#/$defs/MetricsInput'
+        open_directory: '#/$defs/OpenDirectoryInput'
+
+  outputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Shared Output Types
+      # -------------------------------------------------------------------------
+      ToolSummaryDef:
+        type: object
+        required: [id, name]
+        properties:
+          id:
+            type: string
+          name:
+            type: string
+          description:
+            type: string
+          type:
+            type: string
+          providerId:
+            type: string
+          providerType:
+            type: string
+          providerName:
+            type: string
+          categories:
+            type: array
+            items:
+              type: string
+          inputSchema:
+            type: object
+            additionalProperties: true
+          outputSchema:
+            type: object
+            additionalProperties: true
+          requiresAuth:
+            type: boolean
+          version:
+            type: number
+          createdAt:
+            type: string
+          updatedAt:
+            type: string
+
+      UnavailableToolDef:
+        type: object
+        required: [id, name]
+        properties:
+          id:
+            type: string
+          name:
+            type: string
+          description:
+            type: string
+          type:
+            type: string
+          providerId:
+            type: string
+          providerType:
+            type: string
+          providerName:
+            type: string
+          categories:
+            type: array
+            items:
+              type: string
+          inputSchema:
+            type: object
+            additionalProperties: true
+          outputSchema:
+            type: object
+            additionalProperties: true
+          requiresAuth:
+            type: boolean
+          version:
+            type: number
+          createdAt:
+            type: string
+          updatedAt:
+            type: string
+          reason:
+            type: string
+
+      ToolInnerDef:
+        type: object
+        required: [name]
+        additionalProperties: true
+        properties:
+          id:
+            type: string
+          name:
+            type: string
+          normalizedName:
+            type: string
+          displayName:
+            type: string
+          description:
+            type: string
+          inputSchema:
+            type: object
+            additionalProperties: true
+          outputSchema:
+            type: object
+            additionalProperties: true
+          parameters:
+            type: object
+            additionalProperties: true
+          categories:
+            type: array
+            items:
+              type: string
+          type:
+            type: string
+
+      CustomToolRecordDef:
+        type: object
+        required: [id, tool, createdAt, updatedAt, testCases, version, isLatest]
+        properties:
+          id:
+            type: string
+          tool:
+            $ref: '#/$defs/ToolInnerDef'
+          createdAt:
+            type: string
+          updatedAt:
+            type: string
+          testCases:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+          version:
+            type: number
+          isLatest:
+            type: boolean
+          commitId:
+            type: string
+          storage:
+            type: object
+            properties:
+              sessionId:
+                type: string
+              relativePath:
+                type: string
+
+      ToolMetricDef:
+        type: object
+        properties:
+          id:
+            type: string
+          toolId:
+            type: string
+          toolName:
+            type: string
+          displayName:
+            type: string
+          providerId:
+            type: string
+          providerType:
+            type: string
+          providerName:
+            type: string
+          volume:
+            type: number
+          errorCount:
+            type: number
+          p99LatencyMs:
+            type: number
+          avgLatencyMs:
+            type: number
+          lastRunAt:
+            type: number
+          lastInvocation:
+            type: number
+
+      # -------------------------------------------------------------------------
+      # Output Variants
+      # Operation values match action values for automatic type inference
+      # -------------------------------------------------------------------------
+      CreateOutput:
+        type: object
+        required: [action, success, toolId]
+        properties:
+          action:
+            type: string
+            const: create
+          success:
+            type: boolean
+            const: true
+          toolId:
+            type: string
+          toolPath:
+            type: string
+            description: Tool directory path
+          entryPoint:
+            type: string
+            description: Primary script (main.sh)
+          commitId:
+            type: string
+            description: Git commit ID
+          scriptIncluded:
+            type: boolean
+            description: Whether script was included in creation
+          templateUsed:
+            type: string
+            enum: [typescript, bash]
+            description: Template used for tool scaffolding
+
+      UpdateOutput:
+        type: object
+        required: [action, success, toolId]
+        properties:
+          action:
+            type: string
+            const: update
+          success:
+            type: boolean
+            const: true
+          toolId:
+            type: string
+          toolPath:
+            type: string
+          commitId:
+            type: string
+
+      DeleteOutput:
+        type: object
+        required: [action, success, toolId]
+        properties:
+          action:
+            type: string
+            const: delete
+          success:
+            type: boolean
+            const: true
+          toolId:
+            type: string
+
+      CloneOutput:
+        type: object
+        required: [action, success, toolId]
+        properties:
+          action:
+            type: string
+            const: clone
+          success:
+            type: boolean
+            const: true
+          toolId:
+            type: string
+          toolPath:
+            type: string
+          clonedFrom:
+            type: string
+            description: Source tool ID
+          commitId:
+            type: string
+
+      TestOutput:
+        type: object
+        required: [action, success]
+        properties:
+          action:
+            type: string
+            const: test
+          success:
+            type: boolean
+            const: true
+          toolId:
+            type: string
+          exitCode:
+            type: number
+            description: Test exit code
+          stdout:
+            type: string
+            description: Test stdout
+          stderr:
+            type: string
+            description: Test stderr
+          executionTime:
+            type: number
+            description: Test execution time in ms
+
+      ListOutput:
+        type: object
+        required: [action, success]
+        properties:
+          action:
+            type: string
+            const: list
+          success:
+            type: boolean
+            const: true
+          tools:
+            type: array
+            description: Available tools
+            items:
+              $ref: '#/$defs/ToolSummaryDef'
+          unavailableTools:
+            type: array
+            description: Unavailable tools
+            items:
+              $ref: '#/$defs/UnavailableToolDef'
+          customTools:
+            type: array
+            description: Custom tools
+            items:
+              $ref: '#/$defs/CustomToolRecordDef'
+
+      GetOutput:
+        type: object
+        required: [action, success]
+        properties:
+          action:
+            type: string
+            const: get
+          success:
+            type: boolean
+            const: true
+          tool:
+            $ref: '#/$defs/CustomToolRecordDef'
+            description: Tool record
+
+      ListVersionsOutput:
+        type: object
+        required: [action, success]
+        properties:
+          action:
+            type: string
+            const: list_versions
+          success:
+            type: boolean
+            const: true
+          versions:
+            type: array
+            description: Tool versions
+            items:
+              $ref: '#/$defs/CustomToolRecordDef'
+
+      GetMetadataOutput:
+        type: object
+        required: [action, success]
+        properties:
+          action:
+            type: string
+            const: get_metadata
+          success:
+            type: boolean
+            const: true
+          metadata:
+            type: object
+            description: Tool metadata
+
+      RollbackOutput:
+        type: object
+        required: [action, success, toolId]
+        properties:
+          action:
+            type: string
+            const: rollback
+          success:
+            type: boolean
+            const: true
+          toolId:
+            type: string
+          tool:
+            $ref: '#/$defs/CustomToolRecordDef'
+            description: Tool record after rollback
+
+      MetricsOutput:
+        type: object
+        required: [action, success]
+        properties:
+          action:
+            type: string
+            const: metrics
+          success:
+            type: boolean
+            const: true
+          metrics:
+            type: array
+            description: Tool metrics
+            items:
+              $ref: '#/$defs/ToolMetricDef'
+
+      OpenDirectoryOutput:
+        type: object
+        required: [action, success, toolId]
+        properties:
+          action:
+            type: string
+            const: open_directory
+          success:
+            type: boolean
+            const: true
+          toolId:
+            type: string
+          path:
+            type: string
+            description: Absolute path for directory
+
+      ErrorOutput:
+        type: object
+        required: [success]
+        properties:
+          success:
+            type: boolean
+            const: false
+          error:
+            type: string
+          message:
+            type: string
+
+    # ---------------------------------------------------------------------------
+    # Output Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/CreateOutput'
+      - $ref: '#/$defs/UpdateOutput'
+      - $ref: '#/$defs/DeleteOutput'
+      - $ref: '#/$defs/CloneOutput'
+      - $ref: '#/$defs/TestOutput'
+      - $ref: '#/$defs/ListOutput'
+      - $ref: '#/$defs/GetOutput'
+      - $ref: '#/$defs/ListVersionsOutput'
+      - $ref: '#/$defs/GetMetadataOutput'
+      - $ref: '#/$defs/RollbackOutput'
+      - $ref: '#/$defs/MetricsOutput'
+      - $ref: '#/$defs/OpenDirectoryOutput'
+      - $ref: '#/$defs/ErrorOutput'
+    discriminator:
+      propertyName: action
+# Legacy individual tool management tools have been consolidated into p1_tool with actions

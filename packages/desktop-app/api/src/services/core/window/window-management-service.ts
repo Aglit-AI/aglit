@@ -61,8 +61,11 @@ export class WindowManagementService implements IWindowManagementService {
     return this.impl.enumerateWindows(filter);
   }
 
-  async getWindowById(windowId: string | number): Promise<EnumeratedWindow | null> {
-    return this.impl.getWindowById(windowId);
+  async getWindowById(
+    windowId: string | number,
+    options?: { includeOffScreen?: boolean }
+  ): Promise<EnumeratedWindow | null> {
+    return this.impl.getWindowById(windowId, options);
   }
 
   /**
@@ -119,8 +122,11 @@ export class WindowManagementService implements IWindowManagementService {
     return onScreen ?? windows[0] ?? null;
   }
 
-  async getWindowIdentity(windowId: string | number): Promise<WindowIdentity | null> {
-    return this.impl.getWindowIdentity(windowId);
+  async getWindowIdentity(
+    windowId: string | number,
+    options?: { includeOffScreen?: boolean }
+  ): Promise<WindowIdentity | null> {
+    return this.impl.getWindowIdentity(windowId, options);
   }
 
   async listRunningApplications(): Promise<RunningApplicationInfo[]> {
@@ -159,15 +165,21 @@ export async function enumerateWindows(filter?: WindowFilter): Promise<Enumerate
 /**
  * Get a specific window by ID
  */
-export async function getWindowById(windowId: string | number): Promise<EnumeratedWindow | null> {
-  return jxaGetWindowById(windowId);
+export async function getWindowById(
+  windowId: string | number,
+  options?: { includeOffScreen?: boolean }
+): Promise<EnumeratedWindow | null> {
+  return jxaGetWindowById(windowId, options);
 }
 
 /**
  * Get detailed identity information for a window
  */
-export async function getWindowIdentity(windowId: string | number): Promise<WindowIdentity | null> {
-  return jxaGetWindowIdentity(windowId);
+export async function getWindowIdentity(
+  windowId: string | number,
+  options?: { includeOffScreen?: boolean }
+): Promise<WindowIdentity | null> {
+  return jxaGetWindowIdentity(windowId, options);
 }
 
 /**

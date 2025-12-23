@@ -1,19 +1,19 @@
 /**
- * E2E tests for system task tool (p1_system_task)
+ * E2E tests for system task tool (p1_task)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-task.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-task.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-system-task';
 
-describe('System task tool (p1_system_task) E2E', () => {
+describe('System task tool (p1_task) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -33,7 +33,7 @@ describe('System task tool (p1_system_task) E2E', () => {
         name: 'System Task Test Agent',
         shortDescription: 'Test agent for system task tool',
         provider: 'claude',
-        toolIds: ['p1_system_task'],
+        toolIds: ['p1_task'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -54,7 +54,7 @@ describe('System task tool (p1_system_task) E2E', () => {
     const sessionId = `system-task-${Date.now().toString(36)}`;
 
     const createResult = await harness.executeTool(
-      'p1_system_task',
+      'p1_task',
       {
         action: 'create',
         name: `E2E Task ${Date.now()}`,
@@ -70,7 +70,7 @@ describe('System task tool (p1_system_task) E2E', () => {
     expect(typeof taskId).toBe('string');
 
     const updateResult = await harness.executeTool(
-      'p1_system_task',
+      'p1_task',
       {
         action: 'update',
         taskId,
@@ -83,7 +83,7 @@ describe('System task tool (p1_system_task) E2E', () => {
     expect(updateResult.success).toBe(true);
 
     const listResult = await harness.executeTool(
-      'p1_system_task',
+      'p1_task',
       { action: 'list' },
       agentId,
       { sessionId }
@@ -91,7 +91,7 @@ describe('System task tool (p1_system_task) E2E', () => {
     expect(listResult.success).toBe(true);
 
     const cloneResult = await harness.executeTool(
-      'p1_system_task',
+      'p1_task',
       { action: 'clone', cloneFrom: taskId },
       agentId,
       { sessionId }
@@ -101,7 +101,7 @@ describe('System task tool (p1_system_task) E2E', () => {
     const clonedTaskId = clonedTask?.id;
 
     const deleteResult = await harness.executeTool(
-      'p1_system_task',
+      'p1_task',
       { action: 'delete', taskId },
       agentId,
       { sessionId }
@@ -110,7 +110,7 @@ describe('System task tool (p1_system_task) E2E', () => {
 
     if (typeof clonedTaskId === 'string') {
       await harness.executeTool(
-        'p1_system_task',
+        'p1_task',
         { action: 'delete', taskId: clonedTaskId },
         agentId,
         { sessionId }

@@ -1,0 +1,1222 @@
+# =============================================================================
+# System Tools - Profiles
+# =============================================================================
+# Unified profile management tools with discriminated union types.
+# Input is discriminated by 'action'.
+# =============================================================================
+
+p1_browser_profile:
+  displayName: Browser Profile
+  description: |
+    Unified browser profile management. Actions:
+    - list: List all browser profiles
+    - get: Get a specific profile by profileId
+    - create: Create a new profile (name required)
+    - update: Update a profile (profileId required)
+    - delete: Delete a profile (profileId required)
+    - launch: Launch a profile session (profileId required, optional url)
+    - list_sessions: List all browser sessions (optional profileId filter)
+    - get_sessions: Get sessions for a specific profile (profileId required)
+    - get_resources: Get resources for a profile/session
+    - close_resources: Close resources for a profile/session
+    - close_session: Close a browser session (sessionId required)
+
+  inputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Input Variants (discriminated by 'action')
+      # -------------------------------------------------------------------------
+      ListInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list
+
+      GetInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: get
+          profileId:
+            type: string
+            description: Profile ID to retrieve
+
+      CreateInput:
+        type: object
+        required: [action, name]
+        properties:
+          action:
+            type: string
+            const: create
+          name:
+            type: string
+            description: Profile name
+          description:
+            type: string
+            description: Profile description
+          securitySettings:
+            $ref: '#/$defs/BrowserSecuritySettings'
+            description: Security settings
+          settings:
+            type: object
+            description: Additional profile settings
+          cloneFrom:
+            type: string
+            description: ID of profile to clone from
+
+      UpdateInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: update
+          profileId:
+            type: string
+            description: Profile ID to update
+          name:
+            type: string
+            description: Profile name
+          description:
+            type: string
+            description: Profile description
+          securitySettings:
+            $ref: '#/$defs/BrowserSecuritySettings'
+            description: Security settings
+          settings:
+            type: object
+            description: Additional profile settings
+
+      DeleteInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: delete
+          profileId:
+            type: string
+            description: Profile ID to delete
+
+      LaunchInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: launch
+          profileId:
+            type: string
+            description: Profile ID to launch
+          url:
+            type: string
+            description: URL to navigate to after launch
+          headless:
+            type: boolean
+            description: Whether to run in headless mode
+
+      ListSessionsInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list_sessions
+          profileId:
+            type: string
+            description: Optional profile ID to filter sessions
+
+      GetSessionsInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: get_sessions
+          profileId:
+            type: string
+            description: Profile ID to get sessions for
+
+      GetResourcesInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: get_resources
+          profileId:
+            type: string
+            description: Profile ID
+          sessionId:
+            type: string
+            description: Session ID
+
+      CloseResourcesInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: close_resources
+          profileId:
+            type: string
+            description: Profile ID
+          sessionId:
+            type: string
+            description: Session ID
+
+      CloseSessionInput:
+        type: object
+        required: [action, sessionId]
+        properties:
+          action:
+            type: string
+            const: close_session
+          sessionId:
+            type: string
+            description: Session ID to close
+
+    # ---------------------------------------------------------------------------
+    # Input Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/ListInput'
+      - $ref: '#/$defs/GetInput'
+      - $ref: '#/$defs/CreateInput'
+      - $ref: '#/$defs/UpdateInput'
+      - $ref: '#/$defs/DeleteInput'
+      - $ref: '#/$defs/LaunchInput'
+      - $ref: '#/$defs/ListSessionsInput'
+      - $ref: '#/$defs/GetSessionsInput'
+      - $ref: '#/$defs/GetResourcesInput'
+      - $ref: '#/$defs/CloseResourcesInput'
+      - $ref: '#/$defs/CloseSessionInput'
+    discriminator:
+      propertyName: action
+      mapping:
+        list: '#/$defs/ListInput'
+        get: '#/$defs/GetInput'
+        create: '#/$defs/CreateInput'
+        update: '#/$defs/UpdateInput'
+        delete: '#/$defs/DeleteInput'
+        launch: '#/$defs/LaunchInput'
+        list_sessions: '#/$defs/ListSessionsInput'
+        get_sessions: '#/$defs/GetSessionsInput'
+        get_resources: '#/$defs/GetResourcesInput'
+        close_resources: '#/$defs/CloseResourcesInput'
+        close_session: '#/$defs/CloseSessionInput'
+
+  outputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Output Variants
+      # Operation values match action values for automatic type inference
+      # -------------------------------------------------------------------------
+      ListOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: list
+          profiles:
+            type: array
+            items:
+              $ref: '#/$defs/BrowserProfile'
+          total:
+            type: integer
+
+      GetOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: get
+          profile:
+            $ref: '#/$defs/BrowserProfile'
+
+      CreateOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: create
+          profile:
+            $ref: '#/$defs/BrowserProfile'
+
+      UpdateOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: update
+          profile:
+            $ref: '#/$defs/BrowserProfile'
+
+      DeleteOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: delete
+          profileId:
+            type: string
+
+      LaunchOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: launch
+          profile:
+            $ref: '#/$defs/BrowserProfile'
+          session:
+            $ref: '#/$defs/BrowserSession'
+          sessions:
+            type: array
+            items:
+              $ref: '#/$defs/BrowserSession'
+          securitySettings:
+            type: object
+            description: Applied security settings
+          navigation:
+            description: Navigation result (when url provided)
+
+      ListSessionsOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: list_sessions
+          sessions:
+            type: array
+            items:
+              $ref: '#/$defs/BrowserSession'
+          total:
+            type: integer
+
+      GetSessionsOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: get_sessions
+          sessions:
+            type: array
+            items:
+              $ref: '#/$defs/BrowserSession'
+          total:
+            type: integer
+
+      GetResourcesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: get_resources
+          resources:
+            type: array
+            items:
+              $ref: '#/$defs/BrowserResource'
+          total:
+            type: integer
+
+      CloseResourcesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: close_resources
+          closedCount:
+            type: integer
+
+      CloseSessionOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: close_session
+          sessionId:
+            type: string
+
+      ErrorOutput:
+        type: object
+        required: [success]
+        properties:
+          success:
+            type: boolean
+            const: false
+          error:
+            type: string
+          message:
+            type: string
+
+    # ---------------------------------------------------------------------------
+    # Output Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/ListOutput'
+      - $ref: '#/$defs/GetOutput'
+      - $ref: '#/$defs/CreateOutput'
+      - $ref: '#/$defs/UpdateOutput'
+      - $ref: '#/$defs/DeleteOutput'
+      - $ref: '#/$defs/LaunchOutput'
+      - $ref: '#/$defs/ListSessionsOutput'
+      - $ref: '#/$defs/GetSessionsOutput'
+      - $ref: '#/$defs/GetResourcesOutput'
+      - $ref: '#/$defs/CloseResourcesOutput'
+      - $ref: '#/$defs/CloseSessionOutput'
+      - $ref: '#/$defs/ErrorOutput'
+    discriminator:
+      propertyName: action
+# =============================================================================
+# Terminal Profile Tools
+# =============================================================================
+
+p1_terminal_profile:
+  displayName: Terminal Profile
+  description: |
+    Unified terminal profile management. Actions:
+    - list: List all terminal profiles
+    - get: Fetch a terminal profile by ID
+    - create: Create a new terminal profile
+    - update: Update an existing terminal profile
+    - delete: Delete a terminal profile
+    - launch: Launch a terminal profile session
+    - list_sessions: List all terminal sessions (optionally filtered by profile)
+    - get_sessions: Get sessions for a specific profile
+    - get_resources: Get resources for a profile session
+    - close_resources: Close resources for a profile session
+    - close_session: Close a specific terminal session
+
+  inputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Input Variants (discriminated by 'action')
+      # -------------------------------------------------------------------------
+      ListInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list
+
+      GetInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: get
+          profileId:
+            type: string
+            description: Terminal profile ID to retrieve
+
+      CreateInput:
+        type: object
+        required: [action, name]
+        properties:
+          action:
+            type: string
+            const: create
+          name:
+            type: string
+            description: Profile name
+            example: Docs demo terminal
+          description:
+            type: string
+            description: Profile description
+            example: Locked-down terminal for documentation workflows.
+          securitySettings:
+            $ref: '#/$defs/TerminalSecuritySettings'
+            description: Security settings for the profile
+            example:
+              allowedCommands:
+                - git
+                - pnpm
+                - npm
+                - ls
+                - cat
+              allowedReadDirectories:
+                - ${session}
+              allowedWriteDirectories:
+                - ${session}
+              workingDirectory: ${session}
+              environmentVariables:
+                NODE_ENV: development
+          settings:
+            type: object
+            description: Additional profile settings
+          cloneFrom:
+            type: string
+            description: ID of profile to clone from
+
+      UpdateInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: update
+          profileId:
+            type: string
+            description: Terminal profile ID to update
+          name:
+            type: string
+            description: Profile name
+          description:
+            type: string
+            description: Profile description
+          securitySettings:
+            $ref: '#/$defs/TerminalSecuritySettings'
+            description: Security settings for the profile
+          settings:
+            type: object
+            description: Additional profile settings
+
+      DeleteInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: delete
+          profileId:
+            type: string
+            description: Terminal profile ID to delete
+
+      LaunchInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: launch
+          profileId:
+            type: string
+            description: Terminal profile ID to launch
+          command:
+            type: string
+            description: Command to execute after launch
+          workingDirectory:
+            type: string
+            description: Working directory override
+
+      ListSessionsInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list_sessions
+          profileId:
+            type: string
+            description: Optional profile ID to filter sessions
+
+      GetSessionsInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: get_sessions
+          profileId:
+            type: string
+            description: Profile ID to get sessions for
+
+      GetResourcesInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: get_resources
+          profileId:
+            type: string
+            description: Profile ID
+          sessionId:
+            type: string
+            description: Session ID
+
+      CloseResourcesInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: close_resources
+          profileId:
+            type: string
+            description: Profile ID
+          sessionId:
+            type: string
+            description: Session ID
+
+      CloseSessionInput:
+        type: object
+        required: [action, sessionId]
+        properties:
+          action:
+            type: string
+            const: close_session
+          sessionId:
+            type: string
+            description: Terminal session ID to close
+
+    # ---------------------------------------------------------------------------
+    # Input Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/ListInput'
+      - $ref: '#/$defs/GetInput'
+      - $ref: '#/$defs/CreateInput'
+      - $ref: '#/$defs/UpdateInput'
+      - $ref: '#/$defs/DeleteInput'
+      - $ref: '#/$defs/LaunchInput'
+      - $ref: '#/$defs/ListSessionsInput'
+      - $ref: '#/$defs/GetSessionsInput'
+      - $ref: '#/$defs/GetResourcesInput'
+      - $ref: '#/$defs/CloseResourcesInput'
+      - $ref: '#/$defs/CloseSessionInput'
+    discriminator:
+      propertyName: action
+      mapping:
+        list: '#/$defs/ListInput'
+        get: '#/$defs/GetInput'
+        create: '#/$defs/CreateInput'
+        update: '#/$defs/UpdateInput'
+        delete: '#/$defs/DeleteInput'
+        launch: '#/$defs/LaunchInput'
+        list_sessions: '#/$defs/ListSessionsInput'
+        get_sessions: '#/$defs/GetSessionsInput'
+        get_resources: '#/$defs/GetResourcesInput'
+        close_resources: '#/$defs/CloseResourcesInput'
+        close_session: '#/$defs/CloseSessionInput'
+
+  outputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Output Variants
+      # Operation values match action values for automatic type inference
+      # -------------------------------------------------------------------------
+      ListOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: list
+          profiles:
+            type: array
+            items:
+              $ref: '#/$defs/TerminalProfile'
+          total:
+            type: integer
+
+      GetOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: get
+          profile:
+            $ref: '#/$defs/TerminalProfile'
+
+      CreateOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: create
+          profile:
+            $ref: '#/$defs/TerminalProfile'
+
+      UpdateOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: update
+          profile:
+            $ref: '#/$defs/TerminalProfile'
+
+      DeleteOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: delete
+          profileId:
+            type: string
+
+      LaunchOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: launch
+          profile:
+            $ref: '#/$defs/TerminalProfile'
+          session:
+            $ref: '#/$defs/TerminalSession'
+          securitySettings:
+            type: object
+            properties:
+              executionMode:
+                type: string
+                enum: [container, unrestricted]
+              allowedCommands:
+                type: array
+                items:
+                  type: string
+                nullable: true
+              hasRestrictions:
+                type: boolean
+            description: Applied security settings
+
+      ListSessionsOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: list_sessions
+          sessions:
+            type: array
+            items:
+              $ref: '#/$defs/TerminalSession'
+          total:
+            type: integer
+
+      GetSessionsOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: get_sessions
+          sessions:
+            type: array
+            items:
+              $ref: '#/$defs/TerminalSession'
+          total:
+            type: integer
+
+      GetResourcesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: get_resources
+          resources:
+            type: array
+            items:
+              $ref: '#/$defs/TerminalResource'
+          total:
+            type: integer
+
+      CloseResourcesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: close_resources
+          closedCount:
+            type: integer
+          closedResources:
+            type: array
+            items:
+              type: string
+            description: IDs of closed resources
+
+      CloseSessionOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: close_session
+          sessionId:
+            type: string
+          message:
+            type: string
+
+      ErrorOutput:
+        type: object
+        required: [success]
+        properties:
+          success:
+            type: boolean
+            const: false
+          error:
+            type: string
+          message:
+            type: string
+
+    # ---------------------------------------------------------------------------
+    # Output Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/ListOutput'
+      - $ref: '#/$defs/GetOutput'
+      - $ref: '#/$defs/CreateOutput'
+      - $ref: '#/$defs/UpdateOutput'
+      - $ref: '#/$defs/DeleteOutput'
+      - $ref: '#/$defs/LaunchOutput'
+      - $ref: '#/$defs/ListSessionsOutput'
+      - $ref: '#/$defs/GetSessionsOutput'
+      - $ref: '#/$defs/GetResourcesOutput'
+      - $ref: '#/$defs/CloseResourcesOutput'
+      - $ref: '#/$defs/CloseSessionOutput'
+      - $ref: '#/$defs/ErrorOutput'
+    discriminator:
+      propertyName: action
+# =============================================================================
+# Desktop App Profile Tools
+# =============================================================================
+
+p1_desktop_profile:
+  displayName: Desktop Profile
+  description: |
+    Unified desktop app profile management. Actions:
+    - list: List all desktop app profiles
+    - get: Fetch a desktop app profile by ID
+    - create: Create a new desktop app profile
+    - update: Update an existing desktop app profile
+    - delete: Delete a desktop app profile
+    - get_resources: Get active resources for a profile
+    - close_resources: Close resources for a profile
+    - list_sessions: List all desktop sessions (optionally filtered by profile or app IDs)
+    - close_session: Close a specific desktop session
+
+  inputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Input Variants (discriminated by 'action')
+      # -------------------------------------------------------------------------
+      ListInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list
+
+      GetInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: get
+          profileId:
+            type: string
+            description: Desktop app profile ID to retrieve
+
+      CreateInput:
+        type: object
+        required: [action, name]
+        properties:
+          action:
+            type: string
+            const: create
+          name:
+            type: string
+            description: Profile name
+          description:
+            type: string
+            description: Profile description
+          allowedAppIds:
+            type: array
+            items:
+              type: string
+            description: List of allowed application bundle IDs
+          settings:
+            type: object
+            description: Additional profile settings
+          cloneFrom:
+            type: string
+            description: ID of profile to clone from
+
+      UpdateInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: update
+          profileId:
+            type: string
+            description: Desktop app profile ID to update
+          name:
+            type: string
+            description: Profile name
+          description:
+            type: string
+            description: Profile description
+          allowedAppIds:
+            type: array
+            items:
+              type: string
+            description: List of allowed application bundle IDs
+          settings:
+            type: object
+            description: Additional profile settings
+
+      DeleteInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: delete
+          profileId:
+            type: string
+            description: Desktop app profile ID to delete
+
+      GetResourcesInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: get_resources
+          profileId:
+            type: string
+            description: Profile ID to get resources for
+
+      CloseResourcesInput:
+        type: object
+        required: [action, profileId]
+        properties:
+          action:
+            type: string
+            const: close_resources
+          profileId:
+            type: string
+            description: Profile ID
+          resourceIds:
+            type: array
+            items:
+              type: string
+            description: Specific resource IDs to close (all if omitted)
+
+      ListSessionsInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list_sessions
+          profileId:
+            type: string
+            description: Optional profile ID to filter sessions
+          appIds:
+            type: array
+            items:
+              type: string
+            description: App bundle IDs to filter sessions
+
+      CloseSessionInput:
+        type: object
+        required: [action, sessionId]
+        properties:
+          action:
+            type: string
+            const: close_session
+          sessionId:
+            type: string
+            description: Desktop session ID to close
+
+    # ---------------------------------------------------------------------------
+    # Input Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/ListInput'
+      - $ref: '#/$defs/GetInput'
+      - $ref: '#/$defs/CreateInput'
+      - $ref: '#/$defs/UpdateInput'
+      - $ref: '#/$defs/DeleteInput'
+      - $ref: '#/$defs/GetResourcesInput'
+      - $ref: '#/$defs/CloseResourcesInput'
+      - $ref: '#/$defs/ListSessionsInput'
+      - $ref: '#/$defs/CloseSessionInput'
+    discriminator:
+      propertyName: action
+      mapping:
+        list: '#/$defs/ListInput'
+        get: '#/$defs/GetInput'
+        create: '#/$defs/CreateInput'
+        update: '#/$defs/UpdateInput'
+        delete: '#/$defs/DeleteInput'
+        get_resources: '#/$defs/GetResourcesInput'
+        close_resources: '#/$defs/CloseResourcesInput'
+        list_sessions: '#/$defs/ListSessionsInput'
+        close_session: '#/$defs/CloseSessionInput'
+
+  outputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Output Variants
+      # Operation values match action values for automatic type inference
+      # -------------------------------------------------------------------------
+      ListOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: list
+          profiles:
+            type: array
+            items:
+              $ref: '#/$defs/DesktopAppProfile'
+          total:
+            type: integer
+
+      GetOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: get
+          profile:
+            $ref: '#/$defs/DesktopAppProfile'
+
+      CreateOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: create
+          profile:
+            $ref: '#/$defs/DesktopAppProfile'
+
+      UpdateOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: update
+          profile:
+            $ref: '#/$defs/DesktopAppProfile'
+
+      DeleteOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: delete
+          profileId:
+            type: string
+
+      GetResourcesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: get_resources
+          resources:
+            type: array
+            items:
+              $ref: '#/$defs/DesktopAppResource'
+          total:
+            type: integer
+
+      CloseResourcesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: close_resources
+          closedCount:
+            type: integer
+          closedResources:
+            type: array
+            items:
+              type: string
+            description: IDs of closed resources
+
+      ListSessionsOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: list_sessions
+          sessions:
+            type: array
+            items:
+              $ref: '#/$defs/DesktopSession'
+          total:
+            type: integer
+
+      CloseSessionOutput:
+        type: object
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+            const: true
+          action:
+            type: string
+            const: close_session
+          sessionId:
+            type: string
+          message:
+            type: string
+
+      ErrorOutput:
+        type: object
+        required: [success]
+        properties:
+          success:
+            type: boolean
+            const: false
+          error:
+            type: string
+          message:
+            type: string
+
+    # ---------------------------------------------------------------------------
+    # Output Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/ListOutput'
+      - $ref: '#/$defs/GetOutput'
+      - $ref: '#/$defs/CreateOutput'
+      - $ref: '#/$defs/UpdateOutput'
+      - $ref: '#/$defs/DeleteOutput'
+      - $ref: '#/$defs/GetResourcesOutput'
+      - $ref: '#/$defs/CloseResourcesOutput'
+      - $ref: '#/$defs/ListSessionsOutput'
+      - $ref: '#/$defs/CloseSessionOutput'
+      - $ref: '#/$defs/ErrorOutput'
+    discriminator:
+      propertyName: action
+# Legacy desktop app profile and session tools removed - consolidated into p1_system_desktop_app_profile
+
+# Terminal Session Tools removed - consolidated into p1_system_terminal_profile
+# NOTE: Terminal session history removed - use /terminal/sessions/:windowId/stream with replay instead
+
+# =============================================================================
+# Remote Access / API Key Tools
+# =============================================================================

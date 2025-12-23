@@ -9,7 +9,7 @@ export class ModelManagementProviderTool extends BaseTool {
   }
 
   get id(): string {
-    return 'p1_model_management_provider';
+    return 'p1_model';
   }
 
   get name(): string {
@@ -17,11 +17,11 @@ export class ModelManagementProviderTool extends BaseTool {
   }
 
   get inputSchema() {
-    return getToolSchema(this.id)?.inputSchema ?? { type: 'object', properties: {} };
+    return getToolSchema('p1_model')?.inputSchema ?? { type: 'object', properties: {} };
   }
 
   get outputSchema() {
-    return getToolSchema(this.id)?.outputSchema ?? undefined;
+    return getToolSchema('p1_model')?.outputSchema ?? undefined;
   }
 
   async execute(args: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {

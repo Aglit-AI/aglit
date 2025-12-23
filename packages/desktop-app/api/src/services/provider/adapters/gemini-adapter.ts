@@ -720,6 +720,10 @@ export class GeminiAdapter implements ProviderAdapter {
       merged.PATH = process.env.PATH;
     }
 
+    // Always include SERVER_PORT so MCP stdio server connects to correct backend
+    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    merged.SERVER_PORT = serverPort;
+
     if (env) {
       for (const [key, value] of Object.entries(env)) {
         if (value !== undefined && value !== null && value !== '') {

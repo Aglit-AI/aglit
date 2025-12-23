@@ -136,7 +136,7 @@ const stripCodexBoldWrapper = (text: string): string => {
   return text;
 };
 
-const TOOL_PREVIEW_BLACKLIST = new Set<string>(['p1_desktop_list_terminals', 'p1_browser_session']);
+const TOOL_PREVIEW_BLACKLIST = new Set<string>(['p1_desktop_list_terminals', 'p1_browser']);
 
 /**
  * Tools that are completely hidden from UI. These are wrapper tools that call
@@ -1354,7 +1354,7 @@ const MessageItem = memo(
     // Extract tool reason from latest tool's arguments for placeholder text
     const latestTool = assistantToolPlaceholder ? tools[tools.length - 1] : null;
     const latestToolReason = latestTool?.arguments
-      ? (latestTool.arguments as Record<string, unknown>)?.x_aglit_ai_tool_reason ||
+      ? (latestTool.arguments as Record<string, unknown>)?.reason ||
         (latestTool.arguments as Record<string, unknown>)?.toolReason
       : null;
     const assistantToolPlaceholderText = (() => {
@@ -1441,7 +1441,7 @@ const MessageItem = memo(
           const isUserSource = toolMeta?.source === 'user' || toolMeta?.isUserAction === true;
           const isUserResult = resultMeta?.source === 'user';
           const isUserInitiatedArg = toolArgs?.__userInitiated === true;
-          const isUserTypedReason = toolArgs?.x_aglit_ai_tool_reason === 'User typed in terminal';
+          const isUserTypedReason = toolArgs?.reason === 'User typed in terminal';
 
           if (isUserSource || isUserResult || isUserInitiatedArg || isUserTypedReason) {
             return false;
@@ -2533,7 +2533,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       (typeof toolArgs?.action === 'string' && (toolArgs.action as string)) ||
       (typeof executionMetadata?.action === 'string' && (executionMetadata.action as string)) ||
       undefined;
-    const isOpenTerminalTool = toolId === 'p1_terminal_session' && terminalAction === 'open';
+    const isOpenTerminalTool = toolId === 'p1_terminal' && terminalAction === 'open';
     const hasInteractiveTerminalSession =
       isTerminalTool &&
       typeof executionMetadata?.terminalSessionId === 'string' &&
@@ -3119,7 +3119,7 @@ export const ChatTimeline = memo(function ChatTimeline({
         const canonicalToolName = canonicalizeToolIdentifier(toolName);
         const args = execution.arguments as Record<string, unknown> | undefined;
 
-        if (canonicalToolName === 'p1_desktop_input') {
+        if (canonicalToolName === 'p1_desktop') {
           const action = typeof args?.action === 'string' ? (args.action as string) : '';
           if (action === 'click') {
             const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
@@ -3325,7 +3325,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       (typeof toolArgs?.action === 'string' && (toolArgs.action as string)) ||
       (typeof executionMetadata?.action === 'string' && (executionMetadata.action as string)) ||
       undefined;
-    const isOpenTerminalTool = toolId === 'p1_terminal_session' && terminalAction === 'open';
+    const isOpenTerminalTool = toolId === 'p1_terminal' && terminalAction === 'open';
     const hasInteractiveTerminalSession =
       isTerminalTool &&
       typeof executionMetadata?.terminalSessionId === 'string' &&

@@ -19,12 +19,14 @@ import { LiveStreamControllerService } from '../../../../live-stream/live-stream
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { formatAppStreamLabel } from '../../desktop/base-desktop-tool';
 import { DesktopAppSecurityService } from '../../../../core/desktop/desktop-app-security-service';
-import { MakeCallTool } from './tools/make-call';
+// MakeCallTool removed - use CallTool with operation: start instead (p1_app_make_call is not in schema)
 import { PhotosTool } from './tools/photos';
 
-// Modular Messages Tools
-import { ListMessagesTool, SendMessageTool } from './tools/messages';
-import { ListPhoneCallsTool, CallTool } from './tools/phone';
+// Consolidated Call Tool (includes transcription with start/view/end operations)
+// Note: Individual message tools (SendMessageTool, ListMessagesTool) are NOT in schema
+//       Messages is marked as _p1_app_messages_REMOVED in app.yaml
+import { CallTool } from './tools/phone';
+// Note: ListPhoneCallsTool returns p1_app_phone_list_calls which is NOT in schema
 
 // Modular Contacts Tools
 import { ContactsTool } from './tools/contacts/contacts';
@@ -78,24 +80,20 @@ export class AppleProvider {
   ) {
     this.desktopService = desktopService;
 
-    // Register all Apple Script tools dynamically
+    // Register consolidated Apple Script tools
+    // NOTE: Only tools with IDs in the schema (packages/types/schema/tool-schemas/app.yaml)
+    // are registered. Individual/legacy tools are NOT registered:
+    // - SendMessageTool (p1_app_send_message) - Messages is REMOVED from schema
+    // - ListMessagesTool (p1_app_list_messages) - Messages is REMOVED from schema
+    // - ListPhoneCallsTool (p1_app_phone_list_calls) - not in schema
+    // - MakeCallTool (p1_app_make_call) - use CallTool with operation: start
     this.registerTools([
-      SendMessageTool,
-      ListMessagesTool,
-      ListPhoneCallsTool,
-      CallTool, // Unified call tool with start/view/end operations
-      MakeCallTool,
-      // ExecuteAppleScriptTool, // Not really useful. Terminal type is better.
+      // Unified Call Tool (includes transcription with start/view/end operations)
+      CallTool,
+      // Photos Tool
       PhotosTool,
-      // Modular Maps Tools - HIDDEN FOR NOW
-      // SearchMapsTool,
-      // GetDirectionsTool,
-      // OpenLocationTool,
-      // SearchNearbyTool,
       // Modular Contacts Tools
       ContactsTool,
-      // CreateContactTool, // HIDDEN - use ContactsTool action=create
-      // GetContactsDatabaseTool, // HIDDEN - use ContactsTool
       // Unified Notes Tool (replaces individual List/Read/Create/Search/Update/Delete tools)
       NotesTool,
       // Unified Reminders Tool (replaces individual Create/List/Search/Complete/Delete tools)
@@ -588,7 +586,7 @@ Some tools may require user permissions on first use:
       const existingToolReason = (result._meta as any)?.toolReason;
       const toolReason =
         existingToolReason ||
-        (metadata.x_aglit_ai_tool_reason as string) ||
+        (metadata.reason as string) ||
         (metadata.reason as string) ||
         '';
       if (toolReason) {

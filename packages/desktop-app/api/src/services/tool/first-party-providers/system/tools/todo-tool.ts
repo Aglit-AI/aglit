@@ -1,6 +1,9 @@
 import type {
   CallToolResult,
-  P1SystemTodoInput,
+  P1TodoInput,
+  TodoAddInput,
+  TodoMarkDoneInput,
+  TodoViewInput,
   SessionTodoItem,
   SessionTodoItemStatus,
   SessionTodoProof,
@@ -10,6 +13,14 @@ import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
+
+// All valid actions for p1_system_todo
+type TodoAction = 'add' | 'mark_done' | 'view';
+
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
 
 /**
  * Unified tool for session todo management
@@ -24,7 +35,7 @@ export class TodoTool extends BaseTool {
   }
 
   get id(): string {
-    return 'p1_system_todo';
+    return 'p1_todo';
   }
 
   get displayName(): string {
@@ -47,7 +58,7 @@ export class TodoTool extends BaseTool {
     return ['view'];
   }
 
-  async execute(args: P1SystemTodoInput, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(args: P1TodoInput, context?: ToolExecutionContext): Promise<CallToolResult> {
     const agentId = context?.agentId;
     const sessionId = context?.sessionId;
 
@@ -57,6 +68,7 @@ export class TodoTool extends BaseTool {
       });
     }
 
+    // Exhaustive switch ensures all actions are handled
     switch (args.action) {
       case 'add':
         return this.addTodos(agentId, sessionId, args.items);
@@ -64,10 +76,11 @@ export class TodoTool extends BaseTool {
         return this.markDone(agentId, sessionId, args);
       case 'view':
         return this.viewTodos(agentId, sessionId, args.statusFilter, args.includeProofs);
-      default:
-        return this.createErrorResult(`Unknown action: ${(args as any).action}`, {
-          windowId: 'system',
-        });
+      default: {
+        // TypeScript will error here if any action is not handled
+        const _exhaustiveCheck: never = args;
+        return assertNever(_exhaustiveCheck);
+      }
     }
   }
 
@@ -128,7 +141,7 @@ export class TodoTool extends BaseTool {
   private async markDone(
     agentId: string,
     sessionId: string,
-    args: P1SystemTodoInput
+    args: TodoMarkDoneInput
   ): Promise<CallToolResult> {
     const { todoId, toolExecutionId, windowId, cancelledType, cancelledReason, notes } = args;
 

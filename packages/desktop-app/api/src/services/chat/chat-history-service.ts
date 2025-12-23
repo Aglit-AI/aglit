@@ -737,11 +737,8 @@ ${toolsList}
             const hiddenFromConversation =
               entryHidden || (entryMetadata?.excludeFromLLM === true ? true : false);
             if (hiddenFromConversation) {
-              toolRecord.hiddenFromConversation = true;
-              toolRecord.metadata = mergeMetadata(
-                toolRecord.metadata as Record<string, any> | undefined,
-                { hiddenFromConversation: true }
-              );
+              // Skip tool executions that are hidden from conversation (e.g., MCP internal calls)
+              continue;
             }
 
             const structuredContent =
@@ -1703,7 +1700,8 @@ ${toolsList}
     if (!entry) {
       return false;
     }
-    if (entry.hidden_from_conversation === true) {
+    // Check both snake_case and camelCase at entry level
+    if (entry.hidden_from_conversation === true || entry.hiddenFromConversation === true) {
       return true;
     }
     const metadata =

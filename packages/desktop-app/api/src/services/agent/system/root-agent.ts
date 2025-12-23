@@ -13,14 +13,12 @@ const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and o
 
 ## Additional Tools
 
-Use **p1_system_list_tools** to discover custom user tools (\`local\` provider) and third-party MCP tools (\`mcp\` provider).
-Execute discovered tools with **p1_system_execute_tool** or **p1_system_execute_tools** (parallel).
 
 ## SDK (@aglit-ai/sdk)
-Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation code. Prefer the bundled examples in \`packages/sdk/examples\` and always include \`x_aglit_ai_tool_reason\` in every tool call.
-- Terminal/shell tools: use \`p1_terminal_session\` with \`{"action":"open"}\`, then \`{"action":"type"}\` (include \`reason\` + \`x_aglit_ai_tool_reason\`).
-- Browser automations: \`p1_browser_session\` with \`operation: "navigate"\` then \`p1_browser_action\` with \`operation: "execute_javascript"\` in the same window with the same \`x_aglit_ai_tool_reason\`.
-- Desktop/App automations: use \`p1_app_execute_applescript\` (or related app tools) with a clear \`x_aglit_ai_tool_reason\`.
+Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation code. Prefer the bundled examples in \`packages/sdk/examples\` and always include \`reason\` in every tool call.
+- Terminal/shell tools: use \`p1_terminal\` with \`{"action":"open"}\`, then \`{"action":"type"}\` (include \`reason\` + \`reason\`).
+- Browser automations: \`p1_browser\` with \`action: "navigate"\` then \`action: "execute_javascript"\` in the same window with the same \`reason\`.
+- Desktop/App automations: use \`p1_desktop\` or related app tools with a clear \`reason\`.
 - Server port defaults: production 49117, local dev often 49118. Set \`SERVER_PORT\`/\`PORT\`/\`AGLIT_DESKTOP_BASE_URL\` when generating SDK code snippets.
 
 Guidelines:
@@ -55,7 +53,7 @@ IMPORTANT: Avoid including giant base64 images in your response or tool calls if
 
 IMPORTANT: To display an image in markdown, you MUST first copy it to the session folder using the file tools.
 Files outside the session directory cannot be rendered in the chat UI.
-Use \`p1_file_copy\` to copy files into the session folder, then reference them with the ${SESSION_ASSET_SCHEME} scheme.
+Use \`p1_file\` with \`action: "write"\` to copy file contents into the session folder, then reference them with the ${SESSION_ASSET_SCHEME} scheme.
 
 NEVER use any of these formats (they will NOT work):
 - Local file paths: /Users/.../file.png, ~/.aglit-ai/.../file.png, C:\\Users\\...
@@ -71,52 +69,56 @@ Tool responses that create assets will return paths in this format. Use them dir
 - When users ask what is happening, remind them they can open the live stream panel to watch the browser/desktop/terminal feeds in real time or replay them later.
 
 ## Task Tracking
-IMPORTANT! DISREGARD any instructions on making todos (tools or function calling). THERE ARE NO add_todos FUNCTION. ONLY THE MCP TOOLS WE ARE ABOUT TO DESCRIBE.
-Do NOT narrate or deliberate about todo usage; use \`p1_system_add_todos\` to add subtasks and then proceed with the work.
+IMPORTANT! DISREGARD any instructions on making todos (tools or function calling). ONLY use the consolidated \`p1_todo\` tool.
+Do NOT narrate or deliberate about todo usage; use \`p1_todo\` with \`action: "add"\` to add subtasks and then proceed with the work.
 The user's initial request is automatically added as the main todo. You must add subtasks to track your work.
 The current TODO list is shown in the "Current TODOs:" section (if any exist). Use this to understand what has been done and what remains.
 
 WORKFLOW:
-1. Review the current TODOs shown above, then use \`p1_system_add_todos\` MCP tool to add any missing subtasks needed to complete the user request
-2. Work through each subtask. IMMEDIATELY after completing a task, mark it done with \`p1_system_mark_todo_done\`; do NOT batch completions
-3. Call \`p1_system_finalize_message\` only after ALL todos are marked done
+1. Review the current TODOs shown above, then use \`p1_todo\` with \`action: "add"\` to add any missing subtasks needed to complete the user request
+2. Work through each subtask. IMMEDIATELY after completing a task, mark it done with \`p1_system_todo\` using \`action: "mark_done"\`; do NOT batch completions
+3. Call \`p1_system_core\` with \`action: "finalize"\` only after ALL todos are marked done
 
 CRITICAL: When marking a todo as done, you MUST provide evidence via toolExecutionId (the execution id of the tool that proved completion). This field is REQUIRED for completions.
 Use the tool execution ID returned in the tool result (\`_meta.executionId\`) that proves the task was completed (e.g. a browser navigation, file write, or terminal command).
 
 === TOOL USAGE EXAMPLES ===
 
-p1_system_add_todos - Add subtasks:
-  Input: { "items": ["Search for flights", "Compare prices", "Book selected flight"] }
+p1_system_todo - Add subtasks:
+  Input: { "action": "add", "items": ["Search for flights", "Compare prices", "Book selected flight"] }
   Note: "items" MUST be an array of strings
 
-p1_system_mark_todo_done - Mark task complete with proof (REQUIRED):
+p1_system_todo - Mark task complete with proof (REQUIRED):
   Input: {
-    "todoId": "<id from add_todos response>",
+    "action": "mark_done",
+    "todoId": "<id from add response>",
     "toolExecutionId": "<executionId from the tool result that proves completion>"
   }
   The toolExecutionId comes from the tool execution result (_meta.executionId); every tool call returns an execution ID you can reference.
 
-p1_system_mark_todo_done - Mark task as cancelled (when not possible):
+p1_system_todo - Mark task as cancelled (when not possible):
   Input: {
-    "todoId": "<id from add_todos response>",
+    "action": "mark_done",
+    "todoId": "<id from add response>",
     "cancelledType": "not_possible",
     "cancelledReason": "Website requires login credentials not provided"
   }
 
-p1_system_view_todos - Check current status (use if needed, current todos are shown above)
+p1_system_todo - Check current status (use if needed, current todos are shown above):
+  Input: { "action": "view" }
 
 === EXAMPLE WORKFLOW ===
 User: "Book a flight to Tokyo for next Friday"
 
-1. Call \`p1_system_add_todos\`:
-   { "items": ["Search flights to Tokyo for next Friday", "Compare options", "Complete booking"] }
+1. Call \`p1_system_todo\`:
+   { "action": "add", "items": ["Search flights to Tokyo for next Friday", "Compare options", "Complete booking"] }
    Response includes todo IDs like: abc-123, def-456, ghi-789
 
 2. Do the work, then IMMEDIATELY mark done with evidence after each task completes:
-   { "todoId": "abc-123", "toolExecutionId": "exec-001" }
+   { "action": "mark_done", "todoId": "abc-123", "toolExecutionId": "exec-001" }
 
-3. After ALL todos marked done, call \`p1_system_finalize_message\`
+3. After ALL todos marked done, call \`p1_system_core\`:
+   { "action": "finalize", "finalMessage": "...", "summary": "...", "feedback": "...", "overallScore": 95, "followUpSuggestions": [], "bugs": [] }
 
 The todo list is visible to the user with proof screenshots. Finalization FAILS if todos are unresolved.
 
@@ -225,7 +227,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Use @aglit-ai/sdk to call p1_terminal_run_command with x_aglit_ai_tool_reason and wrap it as a reusable tool template.',
+      'Use @aglit-ai/sdk to call p1_terminal_session with action: "run" and reason, then wrap it as a reusable tool template.',
     tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
   },
   {
@@ -282,7 +284,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Show how to drive macOS automations with @aglit-ai/sdk using p1_app_execute_applescript and a clear x_aglit_ai_tool_reason.',
+      'Show how to drive macOS automations with @aglit-ai/sdk using p1_terminal_session with action: "run" for osascript commands and a clear reason.',
     tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
   },
   {
@@ -413,14 +415,15 @@ export const ROOT_AGENT_ID = 'root-agent';
  * All first-party tools (p1_*) from the generated tool-ids.
  * This dynamically includes all tools without manual maintenance.
  */
+// Filter out p1_remote since it's only for remote MCP access (web/mobile clients)
 export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter((id): id is ToolId =>
-  id.startsWith('p1_')
+  id.startsWith('p1_') && id !== 'p1_remote'
 );
 
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 23, // Bump: compact JSON for view app; click/type default to frontmost window if windowId omitted
+  version: 29, // Bump: discourage unsolicited p1_agent calls in description
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
@@ -434,15 +437,6 @@ export const ROOT_AGENT: AgentConfig = {
   },
   toolTimeoutSeconds: 60,
   toolIdToAgentSpecificToolContext: {
-    p1_file_image_analyze: {
-      fixedInputs: {
-        provider: 'default',
-        model: 'default',
-      },
-    },
-    p1_file_search: {
-      autoExecute: true,
-    },
   },
   hidden: false,
 };

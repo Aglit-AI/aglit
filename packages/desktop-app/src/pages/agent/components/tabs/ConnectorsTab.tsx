@@ -115,7 +115,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     setClaudeWebConfigStatus('configuring');
     try {
       const response = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'configure_claude', agentId: agent.id },
         reason: `UI: Configure Claude for ${agent.id}`,
       });
@@ -135,7 +135,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     setClaudeDesktopConfigStatus('configuring');
     try {
       const response = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'configure_claude', agentId: agent.id, autoRestart: true },
         reason: `UI: Configure Claude Desktop for ${agent.id}`,
       });
@@ -198,7 +198,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     setChatgptConfigStatus('configuring');
     try {
       const response = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'configure_chatgpt', agentId: agent.id },
         reason: `UI: Configure ChatGPT for ${agent.id}`,
       });
@@ -402,7 +402,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
 
     try {
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'update', agentId: agent.id, remoteMcpEnabled: false },
         reason: `UI: Disable MCP for ${agent.id}`,
       });

@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 
 import { AlertCircle, Clock, RotateCcw, Trash2 } from 'lucide-react';
 
-import type { components } from '@aglit-ai/types/generated/api-types';
+import { executeTool } from '../../../hooks/useToolsAPI';
+import type { ToolOutput } from '../../../hooks/useToolsAPI';
 
-import { typedApi } from '../../../api/typed-api';
-
-type Version = components['schemas']['CustomToolApiModel'];
-type StoredToolDefinition = components['schemas']['StoredToolDefinition'];
+// Extract the 'list_versions' variant from the discriminated union
+type P1SystemToolListVersionsOutput = Extract<ToolOutput<'p1_tool'>, { action: 'list_versions' }>;
+type Version = NonNullable<P1SystemToolListVersionsOutput['versions']>[number];
+type StoredToolDefinition = Version['tool'];
 
 interface VersionsTabProps {
   tool: {
@@ -48,11 +49,17 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       setLoading(true);
       setError(null);
 
-      const response = await typedApi.get('/user/tools/{toolId}/versions', {
-        params: { toolId: tool.id },
+      const response = await executeTool({
+        toolName: 'p1_tool',
+        args: { action: 'list_versions' as const, toolId: tool.id },
+        reason: 'UI: Load tool versions',
       });
+      if (!response.success) {
+        throw new Error(response.error || 'Failed to load versions');
+      }
 
-      setVersions(response.versions ?? []);
+      const data = response.data as { versions?: Version[] } | undefined;
+      setVersions(data?.versions ?? []);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to load versions';
       console.error('Failed to load versions:', err);
@@ -71,9 +78,14 @@ export function VersionsTab({ tool }: VersionsTabProps) {
     try {
       setActionLoading(prev => ({ ...prev, [actionKey]: true }));
 
-      await typedApi.post('/user/tools/{toolId}/rollback', { version }, {
-        params: { toolId: tool.id },
+      const response = await executeTool({
+        toolName: 'p1_tool',
+        args: { action: 'rollback', toolId: tool.id, version },
+        reason: 'UI: Roll back tool version',
       });
+      if (!response.success) {
+        throw new Error(response.error || 'Failed to rollback');
+      }
 
       // Reload versions to show updated state
       await loadVersions();
@@ -94,10 +106,14 @@ export function VersionsTab({ tool }: VersionsTabProps) {
     try {
       setActionLoading(prev => ({ ...prev, [actionKey]: true }));
 
-      await typedApi.delete('/user/tools/{toolId}', {
-        params: { toolId: tool.id },
-        query: { version },
+      const response = await executeTool({
+        toolName: 'p1_tool',
+        args: { action: 'delete', toolId: tool.id, version },
+        reason: 'UI: Delete tool version',
       });
+      if (!response.success) {
+        throw new Error(response.error || 'Failed to delete tool version');
+      }
 
       // Reload versions to show updated state
       await loadVersions();

@@ -1,4 +1,4 @@
-import type { AgentExamplePhrase } from './generated/agent-interface';
+import type { P1AgentExamplePhrase as AgentExamplePhrase } from './generated/tool-schemas';
 
 export type ExamplePhraseWithTags = AgentExamplePhrase & { tags?: string[] };
 type MaybeExamplePhrase = ExamplePhraseWithTags | string | null | undefined;

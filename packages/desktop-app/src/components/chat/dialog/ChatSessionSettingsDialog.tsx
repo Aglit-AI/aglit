@@ -1,4 +1,3 @@
-import type { CSSProperties } from 'react';
 import { memo, useCallback, useEffect, useState } from 'react';
 
 import {
@@ -18,7 +17,6 @@ import {
   MANAGED_TERMINAL_PROFILES,
   getProviderLogoFile,
 } from '@aglit-ai/types';
-import { Switch } from '@headlessui/react';
 import { Bot, Download, Shield } from 'lucide-react';
 
 import { getAssetPath } from '../../../utils/assets';
@@ -209,10 +207,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     onAutoApproveChange(nextValue);
   };
 
-  const agentModeSwitchStyle: CSSProperties | undefined = autoApproveTools
-    ? { backgroundSize: '200% 200%', animation: 'assistant-shimmer 3s linear infinite' }
-    : undefined;
-
   const renderDetailsTab = () => (
     <div className="space-y-3 text-sm text-slate-200">
       {/* Chat name field */}
@@ -375,6 +369,26 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             </div>
           </div>
         </div>
+        {/* Approval Mode row */}
+        <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/50">
+          <span className="text-slate-400 shrink-0">Approval Mode</span>
+          <select
+            value={autoApproveTools ? 'approve-all' : 'per-tool'}
+            onChange={e => handleAutoApproveChange(e.target.value === 'approve-all')}
+            className={`appearance-none rounded-md border px-2.5 py-1 text-sm font-medium transition focus:outline-none focus:ring-1 ${
+              autoApproveTools
+                ? 'border-sky-500/50 bg-slate-800 text-slate-100 focus:ring-sky-500/50'
+                : 'border-slate-700/70 bg-slate-900 text-slate-300 focus:border-slate-600 focus:ring-slate-500/50'
+            }`}
+          >
+            <option value="approve-all" className="text-slate-900">
+              Approve All (Agent Mode)
+            </option>
+            <option value="per-tool" className="text-slate-900">
+              Per Tool Agent Config
+            </option>
+          </select>
+        </div>
         {/* Session ID row */}
         <div className="flex items-center justify-between gap-2 px-3 py-2">
           <span className="text-slate-400 shrink-0">Session ID</span>
@@ -518,32 +532,10 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   };
 
   const customHeader = (
-    <div className="grid grid-cols-3 items-center px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0 gap-2">
-      <h2 className="col-span-2 text-lg sm:text-xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+    <div className="flex items-center px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
+      <h2 className="text-lg sm:text-xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
         Settings
       </h2>
-      <div className="col-span-1 flex items-center justify-end gap-2">
-        <span className="text-xs sm:text-sm font-semibold text-sky-200">Agent Mode</span>
-        <Switch
-          checked={autoApproveTools}
-          onChange={handleAutoApproveChange}
-          className={`relative inline-flex h-5 w-11 items-center rounded-full transition ${
-            autoApproveTools
-              ? 'bg-gradient-to-r from-sky-500 via-emerald-400 to-sky-500 shadow-[0_0_16px_rgba(56,189,248,0.45)]'
-              : 'bg-slate-600/80'
-          }`}
-          style={agentModeSwitchStyle}
-        >
-          <span className="sr-only">Agent Mode</span>
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-              autoApproveTools
-                ? 'translate-x-6 shadow-[0_0_10px_rgba(94,234,212,0.6)]'
-                : 'translate-x-1'
-            }`}
-          />
-        </Switch>
-      </div>
     </div>
   );
 

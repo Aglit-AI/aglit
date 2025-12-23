@@ -13,6 +13,21 @@ import { BrowserSelectFileTool } from './select-file';
 import { SwitchTabTool } from './switch-tab';
 import { ViewBrowserLogsTool } from './view-logs';
 
+type BrowserActionOperation =
+  | 'execute_javascript'
+  | 'list_tabs'
+  | 'open_tab'
+  | 'close_tab'
+  | 'switch_tab'
+  | 'view_logs'
+  | 'select_file'
+  | 'download_file'
+  | 'check_download_progress';
+
+function assertNever(x: never): never {
+  throw new Error(`Unexpected browser action operation: ${x}`);
+}
+
 @singleton()
 export class BrowserActionTool extends BaseTool {
   private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
@@ -69,12 +84,12 @@ export class BrowserActionTool extends BaseTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const operation = args.operation as string | undefined;
-    if (!operation) {
-      return this.createErrorResult('operation is required');
+    const action = (args.action ?? args.operation) as BrowserActionOperation | undefined;
+    if (!action) {
+      return this.createErrorResult('action is required');
     }
 
-    switch (operation) {
+    switch (action) {
       case 'execute_javascript':
         return await this.runTool(this.executeJavaScriptTool, args, context);
       case 'list_tabs':
@@ -94,9 +109,7 @@ export class BrowserActionTool extends BaseTool {
       case 'check_download_progress':
         return await this.runTool(this.checkDownloadProgressTool, args, context);
       default:
-        return this.createErrorResult(
-          `Invalid operation: ${operation}. Use execute_javascript, list_tabs, open_tab, close_tab, switch_tab, view_logs, select_file, download_file, or check_download_progress.`
-        );
+        return assertNever(action);
     }
   }
 }

@@ -1,0 +1,543 @@
+# =============================================================================
+# System Tools - MCP (Model Context Protocol)
+# =============================================================================
+# Unified MCP server management with discriminated union types.
+# Input is discriminated by 'action'.
+# =============================================================================
+
+p1_mcp:
+  displayName: MCP
+  description: |
+    Manage MCP (Model Context Protocol) servers. Actions:
+    - search: Search MCP server registries (Claude, Rube.dev, GitHub)
+    - integrate: Connect to an MCP server (handles OAuth, registers provider, discovers tools)
+    - list: List configured MCP providers
+    - get: Get a specific MCP provider
+    - create: Add a new MCP provider
+    - delete: Remove an MCP provider
+    - status: Test MCP provider connection
+    - status_summary: Get MCP provider status summary
+    - oauth: Start OAuth for a provider
+    - reconnect: Reconnect a provider
+
+  inputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Shared Field Groups
+      # -------------------------------------------------------------------------
+      CliConfigDef:
+        type: object
+        properties:
+          provider:
+            type: string
+            enum: [codex, claude]
+          command:
+            type: string
+          args:
+            type: array
+            items:
+              type: string
+          env:
+            type: object
+            additionalProperties:
+              type: string
+          projectPath:
+            type: string
+
+      # -------------------------------------------------------------------------
+      # Input Variants (discriminated by 'action')
+      # -------------------------------------------------------------------------
+      SearchInput:
+        type: object
+        required: [action, query]
+        properties:
+          action:
+            type: string
+            const: search
+          query:
+            type: string
+            description: Search query for servers
+          registry:
+            type: string
+            enum: [all, claude, rube, github]
+            description: Registry to search
+          limit:
+            type: number
+            description: Maximum number of results
+
+      IntegrateInput:
+        type: object
+        required: [action, url]
+        properties:
+          action:
+            type: string
+            const: integrate
+          name:
+            type: string
+            description: Friendly name for the MCP server
+          url:
+            type: string
+            description: Base URL of the MCP server
+          description:
+            type: string
+            description: Optional description
+          connectionType:
+            type: string
+            enum: [http, sse, streamable-http, stdio]
+            description: Connection type
+
+      ListInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list
+
+      GetInput:
+        type: object
+        required: [action, providerId]
+        properties:
+          action:
+            type: string
+            const: get
+          providerId:
+            type: string
+            description: Provider ID to retrieve
+
+      CreateInput:
+        type: object
+        required: [action, name]
+        properties:
+          action:
+            type: string
+            const: create
+          name:
+            type: string
+            description: Name for the provider
+          url:
+            type: string
+            description: URL for HTTP-based providers
+          description:
+            type: string
+            description: Optional description
+          connectionType:
+            type: string
+            enum: [http, sse, streamable-http, stdio]
+            description: Connection type
+          cliConfig:
+            $ref: '#/$defs/CliConfigDef'
+            description: CLI config for stdio providers
+
+      DeleteInput:
+        type: object
+        required: [action, providerId]
+        properties:
+          action:
+            type: string
+            const: delete
+          providerId:
+            type: string
+            description: Provider ID to delete
+
+      StatusInput:
+        type: object
+        required: [action, providerId]
+        properties:
+          action:
+            type: string
+            const: status
+          providerId:
+            type: string
+            description: Provider ID to test connection
+
+      StatusSummaryInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: status_summary
+
+      OauthInput:
+        type: object
+        required: [action, providerId]
+        properties:
+          action:
+            type: string
+            const: oauth
+          providerId:
+            type: string
+            description: Provider ID to start OAuth for
+
+      ReconnectInput:
+        type: object
+        required: [action, providerId]
+        properties:
+          action:
+            type: string
+            const: reconnect
+          providerId:
+            type: string
+            description: Provider ID to reconnect
+
+    # ---------------------------------------------------------------------------
+    # Input Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/SearchInput'
+      - $ref: '#/$defs/IntegrateInput'
+      - $ref: '#/$defs/ListInput'
+      - $ref: '#/$defs/GetInput'
+      - $ref: '#/$defs/CreateInput'
+      - $ref: '#/$defs/DeleteInput'
+      - $ref: '#/$defs/StatusInput'
+      - $ref: '#/$defs/StatusSummaryInput'
+      - $ref: '#/$defs/OauthInput'
+      - $ref: '#/$defs/ReconnectInput'
+    discriminator:
+      propertyName: action
+      mapping:
+        search: '#/$defs/SearchInput'
+        integrate: '#/$defs/IntegrateInput'
+        list: '#/$defs/ListInput'
+        get: '#/$defs/GetInput'
+        create: '#/$defs/CreateInput'
+        delete: '#/$defs/DeleteInput'
+        status: '#/$defs/StatusInput'
+        status_summary: '#/$defs/StatusSummaryInput'
+        oauth: '#/$defs/OauthInput'
+        reconnect: '#/$defs/ReconnectInput'
+
+  outputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Shared Output Types
+      # -------------------------------------------------------------------------
+      McpServerSearchResult:
+        type: object
+        properties:
+          name:
+            type: string
+          url:
+            type: string
+          description:
+            type: string
+          source:
+            type: string
+          connectionType:
+            type: string
+          requiresAuth:
+            type: boolean
+          categories:
+            type: array
+            items:
+              type: string
+
+      McpToolDef:
+        type: object
+        properties:
+          name:
+            type: string
+          description:
+            type: string
+
+      CliConfigDef:
+        type: object
+        properties:
+          provider:
+            type: string
+            enum: [codex, claude]
+          command:
+            type: string
+          args:
+            type: array
+            items:
+              type: string
+          env:
+            type: object
+            additionalProperties:
+              type: string
+          projectPath:
+            type: string
+
+      McpProviderDef:
+        type: object
+        required: [id, name, requiresAuth, status]
+        properties:
+          id:
+            type: string
+          name:
+            type: string
+          description:
+            type: string
+          url:
+            type: string
+          version:
+            type: string
+          status:
+            type: string
+            enum: [connected, disconnected, error, authenticating]
+          requiresAuth:
+            type: boolean
+          authType:
+            type: string
+            enum: [oauth, api_key, basic, none]
+          lastConnected:
+            type: string
+          errorMessage:
+            type: string
+          capabilities:
+            type: array
+            items:
+              type: string
+          connectionType:
+            type: string
+            enum: [http, sse, streamable-http, stdio]
+          tools:
+            type: array
+            items:
+              $ref: '#/$defs/McpToolDef'
+          cliConfig:
+            $ref: '#/$defs/CliConfigDef'
+          source:
+            type: string
+
+      McpStatusSummaryDef:
+        type: object
+        properties:
+          total:
+            type: number
+          connected:
+            type: number
+          disconnected:
+            type: number
+          errors:
+            type: number
+          authenticating:
+            type: number
+
+      McpConnectionStatusDef:
+        type: object
+        properties:
+          status:
+            type: string
+          message:
+            type: string
+
+      # -------------------------------------------------------------------------
+      # Output Variants
+      # Operation values match action values for automatic type inference
+      # -------------------------------------------------------------------------
+      SearchOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: search
+          success:
+            type: boolean
+            const: true
+          servers:
+            type: array
+            items:
+              $ref: '#/$defs/McpServerSearchResult'
+            description: List of MCP servers found
+          totalResults:
+            type: number
+            description: Total results found
+          searchQuery:
+            type: string
+            description: Search query used
+
+      IntegrateOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: integrate
+          success:
+            type: boolean
+            const: true
+          providerId:
+            type: string
+            description: ID of the registered provider
+          status:
+            type: string
+            enum: [connected, authenticating, disconnected, error]
+            description: Connection status
+          requiresAuth:
+            type: boolean
+            description: Whether OAuth is required
+          toolsDiscovered:
+            type: number
+            description: Number of tools discovered
+          tools:
+            type: array
+            items:
+              $ref: '#/$defs/McpToolDef'
+            description: Available tools
+          errorMessage:
+            type: string
+            description: Error message if failed
+          oauthUrl:
+            type: string
+            description: OAuth URL if auth required
+
+      ListOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: list
+          success:
+            type: boolean
+            const: true
+          providers:
+            type: array
+            items:
+              $ref: '#/$defs/McpProviderDef'
+            description: List of MCP providers
+          total:
+            type: number
+            description: Total count
+
+      GetOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get
+          success:
+            type: boolean
+            const: true
+          provider:
+            $ref: '#/$defs/McpProviderDef'
+            description: Provider details
+
+      CreateOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: create
+          success:
+            type: boolean
+            const: true
+          provider:
+            $ref: '#/$defs/McpProviderDef'
+            description: Created provider
+
+      DeleteOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: delete
+          success:
+            type: boolean
+            const: true
+          providerId:
+            type: string
+            description: Deleted provider ID
+
+      StatusOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: status
+          success:
+            type: boolean
+            const: true
+          providerId:
+            type: string
+            description: Provider ID tested
+          connectionStatus:
+            $ref: '#/$defs/McpConnectionStatusDef'
+            description: Connection test result
+
+      StatusSummaryOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: status_summary
+          success:
+            type: boolean
+            const: true
+          summary:
+            $ref: '#/$defs/McpStatusSummaryDef'
+            description: Provider status summary
+
+      OauthOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: oauth
+          success:
+            type: boolean
+            const: true
+          providerId:
+            type: string
+            description: Provider ID
+          authUrl:
+            type: string
+            description: OAuth URL to open
+
+      ReconnectOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: reconnect
+          success:
+            type: boolean
+            const: true
+          provider:
+            $ref: '#/$defs/McpProviderDef'
+            description: Reconnected provider
+
+      ErrorOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            description: The action that failed
+          success:
+            type: boolean
+            const: false
+          error:
+            type: string
+          message:
+            type: string
+
+    # ---------------------------------------------------------------------------
+    # Output Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/SearchOutput'
+      - $ref: '#/$defs/IntegrateOutput'
+      - $ref: '#/$defs/ListOutput'
+      - $ref: '#/$defs/GetOutput'
+      - $ref: '#/$defs/CreateOutput'
+      - $ref: '#/$defs/DeleteOutput'
+      - $ref: '#/$defs/StatusOutput'
+      - $ref: '#/$defs/StatusSummaryOutput'
+      - $ref: '#/$defs/OauthOutput'
+      - $ref: '#/$defs/ReconnectOutput'
+      - $ref: '#/$defs/ErrorOutput'
+    discriminator:
+      propertyName: action

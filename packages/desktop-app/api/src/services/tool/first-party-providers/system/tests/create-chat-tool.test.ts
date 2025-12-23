@@ -9,7 +9,7 @@
  *   - Dev server running (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/tests/create-chat-tool.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/tests/create-chat-tool.test.ts --runInBand
  */
 
 import * as fs from 'fs';
@@ -342,13 +342,13 @@ async function createTestAgent(provider: Provider): Promise<boolean> {
   }
 }
 
-function buildToolContextOverrides(): Record<string, { x_aglit_ai_requires_approval: boolean }> {
+function buildToolContextOverrides(): Record<string, { requires_approval: boolean }> {
   return TEST_AGENT_TOOL_IDS.reduce(
     (acc, toolId) => {
-      acc[toolId] = { x_aglit_ai_requires_approval: false };
+      acc[toolId] = { requires_approval: false };
       return acc;
     },
-    {} as Record<string, { x_aglit_ai_requires_approval: boolean }>
+    {} as Record<string, { requires_approval: boolean }>
   );
 }
 

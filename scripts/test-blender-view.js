@@ -13,7 +13,7 @@ const payload = {
     arguments: {
       action: 'view',
       appId: 'org.blenderfoundation.blender',
-      x_aglit_ai_tool_reason: 'Performance verification test'
+      reason: 'Performance verification test'
     }
   },
   context: {
@@ -49,7 +49,7 @@ const req = http.request(options, (res) => {
     const end = performance.now();
     const duration = (end - start).toFixed(2);
     console.log(`Request completed in ${duration}ms`);
-    
+
     if (res.statusCode >= 200 && res.statusCode < 300) {
       try {
         const response = JSON.parse(data);

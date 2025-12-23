@@ -88,9 +88,10 @@ export class CallTool extends BaseAppleTool {
     try {
       this.checkMacOSCompatibility();
 
-      const { operation, phoneNumber } = args;
+      const action = (args.action ?? args.operation) as string | undefined;
+      const { phoneNumber } = args;
 
-      switch (operation) {
+      switch (action) {
         case 'start':
           return await this.startCall(phoneNumber);
         case 'end':
@@ -99,7 +100,7 @@ export class CallTool extends BaseAppleTool {
           return await this.viewTranscription();
         default:
           return this.formatErrorResult(
-            `Unknown operation: ${operation}. Use 'start', 'view', or 'end'.`
+            `Unknown action: ${action ?? 'unknown'}. Use 'start', 'view', or 'end'.`
           );
       }
     } catch (error: any) {

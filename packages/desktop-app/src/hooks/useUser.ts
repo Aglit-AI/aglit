@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import type { Plan, UserSubscriptionData } from '@aglit-ai/types';
 import { create } from 'zustand';
 
+import { typedApi } from '../api/typed-api';
 import { MCPTool } from '../types/toolTypes';
 import { executeTool } from './useToolsAPI';
 
@@ -35,7 +36,7 @@ export function useAllTools() {
       setError(null);
 
       const response = await executeTool({
-        toolName: 'p1_system_tool',
+        toolName: 'p1_tool',
         args: { action: 'list' },
         reason: 'UI: Load all tools',
       });
@@ -57,7 +58,7 @@ export function useAllTools() {
       try {
         setError(null);
         const response = await executeTool({
-          toolName: 'p1_system_tool',
+          toolName: 'p1_tool',
           args: { action: 'list' },
           reason: 'UI: Load available tools',
         });

@@ -4,7 +4,7 @@ const DEFAULT_REASON_DESCRIPTION =
   'Brief explanation of why this tool is being used. Displayed alongside live stream annotations and session history.';
 
 /**
- * Returns a copy of the provided schema with `x_aglit_ai_tool_reason` defined and required.
+ * Returns a copy of the provided schema with `reason` defined and required.
  * If no schema is provided, an object schema shell is created automatically.
  */
 export function enforceReasonRequirementOnSchema(
@@ -33,9 +33,9 @@ export function enforceReasonRequirementOnSchema(
       ? customDescription.trim()
       : DEFAULT_REASON_DESCRIPTION;
 
-  const existingReason = normalizedSchema.properties.x_aglit_ai_tool_reason;
+  const existingReason = normalizedSchema.properties.reason;
   if (!existingReason || typeof existingReason !== 'object') {
-    normalizedSchema.properties.x_aglit_ai_tool_reason = {
+    normalizedSchema.properties.reason = {
       type: 'string',
       description: reasonDescription,
     };
@@ -43,7 +43,7 @@ export function enforceReasonRequirementOnSchema(
     !existingReason.description ||
     (typeof existingReason.description === 'string' && !existingReason.description.trim())
   ) {
-    normalizedSchema.properties.x_aglit_ai_tool_reason = {
+    normalizedSchema.properties.reason = {
       ...existingReason,
       description: reasonDescription,
     };
@@ -53,8 +53,8 @@ export function enforceReasonRequirementOnSchema(
     ? normalizedSchema.required.filter(field => typeof field === 'string')
     : [];
 
-  if (!requiredFields.includes('x_aglit_ai_tool_reason')) {
-    requiredFields.push('x_aglit_ai_tool_reason');
+  if (!requiredFields.includes('reason')) {
+    requiredFields.push('reason');
   }
 
   normalizedSchema.required = requiredFields;

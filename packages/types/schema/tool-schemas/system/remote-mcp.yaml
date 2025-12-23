@@ -1,0 +1,94 @@
+# =============================================================================
+# Remote Tool
+# =============================================================================
+# This tool is specifically for remote access (web/mobile clients connecting
+# via the remote MCP server). It should NOT be included in local desktop sessions.
+#
+# To use: Add p1_remote to the agent's toolIds and optionally mark it with
+# remote_mcp_only: true in toolIdToAgentSpecificToolContext to ensure it's only
+# available via remote access.
+
+p1_remote:
+  displayName: Remote MCP
+  description: |
+    Remote MCP session utilities. These actions are only available when accessing
+    the agent via the remote MCP server (web/mobile clients).
+    Actions:
+    - copy_message: Copy assistant response or user message to session history
+    - stop_session: Stop a running chat session
+    - get_system_prompt: Get the current agent system prompt
+  inputSchema:
+    type: object
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [action, type, message]
+        properties:
+          action:
+            type: string
+            const: copy_message
+          type:
+            type: string
+            enum: [assistant_response, user_message]
+            description: Type of message to copy
+          message:
+            type: string
+            description: The message content to copy to session history
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: stop_session
+          sessionId:
+            type: string
+            description: Session ID to stop (optional, uses current session if not provided)
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: get_system_prompt
+    discriminator:
+      propertyName: action
+  outputSchema:
+    type: object
+    oneOf:
+      - type: object
+        properties:
+          action:
+            type: string
+            const: copy_message
+          success:
+            type: boolean
+          type:
+            type: string
+          message:
+            type: string
+        required: [action, success]
+      - type: object
+        properties:
+          action:
+            type: string
+            const: stop_session
+          success:
+            type: boolean
+          sessionId:
+            type: string
+          message:
+            type: string
+        required: [action, success]
+      - type: object
+        properties:
+          action:
+            type: string
+            const: get_system_prompt
+          success:
+            type: boolean
+          prompt:
+            type: string
+        required: [action, success, prompt]
+    discriminator:
+      propertyName: action

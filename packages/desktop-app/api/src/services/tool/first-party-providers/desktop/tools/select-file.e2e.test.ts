@@ -1,5 +1,5 @@
 /**
- * E2E tests for Browser Select File Tool (p1_browser_action operation=select_file)
+ * E2E tests for Browser Select File Tool (p1_browser operation=select_file)
  *
  * Tests setting files on input elements using the DataTransfer API.
  * Uses https://the-internet.herokuapp.com/upload as a test target.
@@ -9,12 +9,12 @@
  *   - Google Chrome installed
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/select-file.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/select-file.e2e.test.ts --runInBand
  */
 
 import * as fs from 'fs';
 
-import { TestHarness } from '../../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 // Test file upload site
 const TEST_UPLOAD_URL = 'https://the-internet.herokuapp.com/upload';
@@ -30,8 +30,8 @@ const TEST_TOOL_IDS = [
   'p1_desktop_app',
   'p1_desktop_window',
   'p1_desktop_input',
-  'p1_browser_session',
-  'p1_browser_action',
+  'p1_browser',
+  'p1_browser',
   'p1_desktop_window',
 ] as const;
 
@@ -52,7 +52,7 @@ function ensureTestFileExists(): void {
   }
 }
 
-describe('Browser Select File Tool (p1_browser_action select_file) E2E', () => {
+describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -118,7 +118,7 @@ describe('Browser Select File Tool (p1_browser_action select_file) E2E', () => {
 
       console.log('   Step 2: Navigating to upload test page...');
       const navResult = await harness.executeTool(
-        'p1_browser_session',
+        'p1_browser',
         {
           operation: 'navigate',
           url: TEST_UPLOAD_URL,
@@ -144,7 +144,7 @@ describe('Browser Select File Tool (p1_browser_action select_file) E2E', () => {
 
       console.log('   Step 3: Setting file on input element using DataTransfer API...');
       const selectResult = await harness.executeTool(
-        'p1_browser_action',
+        'p1_browser',
         {
           operation: 'select_file',
           filePath: TEST_FILE_PATH,
@@ -170,7 +170,7 @@ describe('Browser Select File Tool (p1_browser_action select_file) E2E', () => {
       // Verify the file was actually set
       console.log('   Step 4: Verifying file was set...');
       const verifyResult = await harness.executeTool(
-        'p1_browser_action',
+        'p1_browser',
         {
           operation: 'execute_javascript',
           windowId: windowId,
@@ -223,7 +223,7 @@ describe('Browser Select File Tool (p1_browser_action select_file) E2E', () => {
 
       console.log('   Testing with non-existent file...');
       const selectResult = await harness.executeTool(
-        'p1_browser_action',
+        'p1_browser',
         {
           operation: 'select_file',
           filePath: '/Users/nonexistent/fake-file.txt',
@@ -255,7 +255,7 @@ describe('Browser Select File Tool (p1_browser_action select_file) E2E', () => {
 
       console.log('   Testing with missing windowId...');
       const selectResult = await harness.executeTool(
-        'p1_browser_action',
+        'p1_browser',
         {
           operation: 'select_file',
           filePath: TEST_FILE_PATH,
@@ -288,7 +288,7 @@ describe('Browser Select File Tool (p1_browser_action select_file) E2E', () => {
 
       console.log('   Step 1: Navigating to upload test page...');
       const navResult = await harness.executeTool(
-        'p1_browser_session',
+        'p1_browser',
         {
           operation: 'navigate',
           url: TEST_UPLOAD_URL,
@@ -308,7 +308,7 @@ describe('Browser Select File Tool (p1_browser_action select_file) E2E', () => {
 
       console.log('   Step 2: Testing with non-matching selector...');
       const selectResult = await harness.executeTool(
-        'p1_browser_action',
+        'p1_browser',
         {
           operation: 'select_file',
           filePath: TEST_FILE_PATH,

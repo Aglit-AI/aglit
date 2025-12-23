@@ -22,7 +22,6 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
-
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-scheme.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware.js';
@@ -561,9 +560,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const isChatConfig = req.originalUrl.endsWith('/chat-config');
+      // Use centralized route definitions to determine target path
+      const isPublicRoute = req.originalUrl.includes('/remote-access/public/');
+      const routes = isPublicRoute ? REMOTE_ACCESS_ROUTES.public : REMOTE_ACCESS_ROUTES.user;
       const targetPath = isChatConfig
-        ? `/remote-access/agent/${agentId}/chat-config`
-        : `/api/agents/${agentId}`;
+        ? `${routes.apiPrefix}/agents/${agentId}/chat-config`
+        : `${routes.apiPrefix}/agents/${agentId}`;
 
       const originalQueryIndex = req.originalUrl.indexOf('?');
       const querySuffix =
@@ -1211,77 +1213,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  // Proxy /public/* endpoints to the main server (used by web dashboards)
-  // The main server doesn't have /public/* routes - it has the routes directly (e.g., /agents, /chats)
-  // So we strip the /public prefix when proxying
-  app.use('/public', async (req: any, res: any) => {
-    if (req.method === 'OPTIONS') {
-      res.status(200).end();
-      return;
-    }
-
-    try {
-      // Use req.path (not req.originalUrl) to strip the /public prefix
-      // e.g., /public/agents -> /agents
-      const targetPath = req.path || '/';
-      const queryString = req.originalUrl.includes('?')
-        ? req.originalUrl.substring(req.originalUrl.indexOf('?'))
-        : '';
-      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${queryString}`;
-
-      const headers: Record<string, string> = {
-        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-        ...(req.headers['x-aglit-authorization']
-          ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
-          : {}),
-        ...(req.headers['x-aglit-user-token']
-          ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
-          : {}),
-        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-      };
-      const cloudflareEmailHeader =
-        (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-        (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-      if (cloudflareEmailHeader) {
-        headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
-      }
-      if (typeof req.headers['x-aglit-user-email'] === 'string') {
-        headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
-      }
-
-      console.log(`🔀 [RemoteAccess] Proxying /public request: ${req.method} ${req.originalUrl} -> ${targetUrl}`);
-
-      const response = await fetch(targetUrl, {
-        method: req.method,
-        headers,
-        body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method)
-          ? undefined
-          : JSON.stringify(req.body),
-      });
-
-      res.status(response.status);
-      response.headers.forEach((value, key) => {
-        if (!['content-encoding', 'transfer-encoding'].includes(key.toLowerCase())) {
-          res.setHeader(key, value);
-        }
-      });
-
-      const contentType = response.headers.get('content-type') ?? '';
-      if (contentType.includes('application/json')) {
-        const data = await response.json();
-        res.json(data);
-      } else {
-        const buffer = await response.arrayBuffer();
-        res.end(Buffer.from(buffer));
-      }
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to proxy /public request to main server:', error);
-      res.status(502).json({
-        error: 'proxy_error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      });
-    }
-  });
+  // NOTE: Legacy /public/* routes have been removed.
+  // All requests should go through /remote-access/user/api/* (with 2FA + E2E encryption)
+  // or /remote-access/public/api/* (with API key authentication).
 
   // Proxy API requests needed by remote chat UI back to the main desktop API
   app.use('/api', async (req: any, res: any) => {
@@ -2305,7 +2239,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     });
   });
 
-  const handleToolApprovalProxy = async (req: any, res: any, action: 'approve' | 'reject') => {
+  const handleToolApproval = async (req: any, res: any, action: 'approve' | 'reject') => {
+    // agentId is derived from subdomain, not from request body (security)
     const agentId = req.resolvedAgent?.agentId;
 
     if (!agentId) {
@@ -2323,51 +2258,40 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
 
-    const normalizedId = encodeURIComponent(String(toolExecutionId));
-    const targetPath = `/agents/${agentId}/tools/approval/${normalizedId}/${action}`;
-    console.log(
-      `🔄 [RemoteAccess] Proxying tool approval for ${agentId}: ${req.method} ${targetPath}`
-    );
+    console.log(`🔄 [RemoteAccess] Tool ${action} for ${agentId}: toolExecutionId=${toolExecutionId}`);
+
+    // Execute p1_system_core tool with approve/reject action
+    const toolBody = {
+      toolName: 'p1_system_core',
+      args: {
+        action,
+        toolExecutionId: String(toolExecutionId),
+        ...(action === 'reject' && req.body?.reason ? { reason: req.body.reason } : {}),
+        ...(req.body?.tool ? { tool: req.body.tool } : {}),
+        ...(req.body?.targetSessionId ? { targetSessionId: req.body.targetSessionId } : {}),
+      },
+      reason: `Remote: ${action === 'approve' ? 'Approve' : 'Reject'} pending tool`,
+    };
 
     try {
-      const url = `${MAIN_SERVER_URL}${targetPath}`;
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-      };
-      const body =
-        req.method !== 'GET' && req.method !== 'HEAD'
-          ? typeof req.body === 'string'
-            ? req.body
-            : JSON.stringify(req.body ?? {})
-          : undefined;
-
+      const url = `${MAIN_SERVER_URL}/agents/${encodeURIComponent(agentId)}/tools/execute`;
       const response = await fetch(url, {
-        method: req.method,
-        headers,
-        body,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+          ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+        },
+        body: JSON.stringify(toolBody),
       });
 
-      const contentType = response.headers.get('content-type');
-      response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
-      });
-
-      res.status(response.status);
-
-      if (contentType?.includes('application/json')) {
-        const data = await response.json();
-        res.json(data);
-      } else {
-        const text = await response.text();
-        res.send(text);
-      }
+      const data = await response.json();
+      res.status(response.status).json(data);
     } catch (error) {
-      console.error(`❌ [RemoteAccess] Tool approval proxy error (${action}):`, error);
+      console.error(`❌ [RemoteAccess] Tool ${action} error:`, error);
       res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy tool approval request',
+        error: 'Tool Execution Error',
+        message: error instanceof Error ? error.message : `Failed to ${action} tool`,
       });
     }
   };
@@ -2382,7 +2306,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       `${prefix}/tools/approval/:toolExecutionId/approve`,
       ...middlewares,
       async (req: any, res: any) => {
-        await handleToolApprovalProxy(req, res, 'approve');
+        await handleToolApproval(req, res, 'approve');
       }
     );
   });
@@ -2396,7 +2320,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       `${prefix}/tools/approval/:toolExecutionId/reject`,
       ...middlewares,
       async (req: any, res: any) => {
-        await handleToolApprovalProxy(req, res, 'reject');
+        await handleToolApproval(req, res, 'reject');
       }
     );
   });

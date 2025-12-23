@@ -70,10 +70,7 @@ p1_app_calendar:
       success:
         type: boolean
         description: Whether action completed successfully
-      operation:
-        type: string
-        description: The operation that was performed (list, create, update, delete)
-    required: [success, operation]
+    required: [success]
 
 p1_app_reminders:
   displayName: Reminders
@@ -141,10 +138,7 @@ p1_app_reminders:
       success:
         type: boolean
         description: Whether action completed successfully
-      operation:
-        type: string
-        description: The operation that was performed (list, create, search, complete, delete, etc.)
-    required: [success, operation]
+    required: [success]
 
 p1_app_notes:
   displayName: Notes
@@ -207,10 +201,7 @@ p1_app_notes:
       success:
         type: boolean
         description: Whether action completed successfully
-      operation:
-        type: string
-        description: The operation that was performed (list, create, read, update, delete, search)
-    required: [success, operation]
+    required: [success]
 
 p1_app_mail:
   displayName: Mail
@@ -278,60 +269,7 @@ p1_app_mail:
       success:
         type: boolean
         description: Whether action completed successfully
-      operation:
-        type: string
-        description: The operation that was performed (list, read, send)
-    required: [success, operation]
-
-p1_app_messages:
-  displayName: Messages
-  description: Send and list messages via the Messages app. Use phone numbers or email addresses for recipients (contact names are not supported).
-  inputSchema:
-    type: object
-    properties:
-      action:
-        type: string
-        enum: [send, list]
-        description: Messages action to perform
-        x_enum_presentation:
-          send: Send a new message.
-          list: List recent messages.
-      recipient:
-        type: string
-        description: Recipient phone number (e.g., +14025551234) or email address. Contact names are NOT supported - use the Contacts tool to look up phone numbers first.
-      message:
-        type: string
-        description: Message text to send
-      limit:
-        type: integer
-        description: Maximum messages to return
-    required: [action]
-  outputSchema:
-    type: object
-    properties:
-      messages:
-        type: array
-        items:
-          type: object
-          properties:
-            id:
-              type: string
-            text:
-              type: string
-            sender:
-              type: string
-            date:
-              type: string
-            isFromMe:
-              type: boolean
-        description: List of messages
-      success:
-        type: boolean
-        description: Whether action completed successfully
-      operation:
-        type: string
-        description: The operation that was performed (send, list)
-    required: [success, operation]
+    required: [success]
 
 p1_app_contacts:
   displayName: Contacts
@@ -385,10 +323,7 @@ p1_app_contacts:
       success:
         type: boolean
         description: Whether action completed successfully
-      operation:
-        type: string
-        description: The operation that was performed (list, search, create)
-    required: [success, operation]
+    required: [success]
 
 p1_app_photos:
   displayName: Photos
@@ -448,79 +383,7 @@ p1_app_photos:
       success:
         type: boolean
         description: Whether action completed successfully
-      operation:
-        type: string
-        description: The operation that was performed (list_albums, list_photos, export)
-    required: [success, operation]
-
-p1_app_maps:
-  displayName: Maps
-  description: Search locations or get directions using the Maps app.
-  inputSchema:
-    type: object
-    properties:
-      action:
-        type: string
-        enum: [search, directions, open_location]
-        description: Maps action to perform
-        x_enum_presentation:
-          search: Search for a location.
-          directions: Get directions between locations.
-          open_location: Open a location in Maps.
-      query:
-        type: string
-        description: Search query or address
-      startAddress:
-        type: string
-        description: Starting address for directions
-      endAddress:
-        type: string
-        description: Destination address for directions
-      transportType:
-        type: string
-        enum: [driving, walking, transit]
-        description: Transportation type for directions
-      latitude:
-        type: number
-        description: Latitude coordinate
-      longitude:
-        type: number
-        description: Longitude coordinate
-    required: [action]
-  outputSchema:
-    type: object
-    properties:
-      results:
-        type: array
-        items:
-          type: object
-          properties:
-            name:
-              type: string
-            address:
-              type: string
-            latitude:
-              type: number
-            longitude:
-              type: number
-        description: Search results
-      directions:
-        type: object
-        properties:
-          distance:
-            type: string
-          duration:
-            type: string
-          steps:
-            type: array
-        description: Directions result
-      success:
-        type: boolean
-        description: Whether action completed successfully
-      operation:
-        type: string
-        description: The operation that was performed (search_location, get_directions, open_location, search_nearby)
-    required: [success, operation]
+    required: [success]
 
 p1_app_call:
   displayName: Call
@@ -528,10 +391,10 @@ p1_app_call:
   inputSchema:
     type: object
     properties:
-      operation:
+      action:
         type: string
         enum: [start, view, end]
-        description: "Operation: start (initiate call), view (see transcription), end (stop and get final)"
+        description: "Action: start (initiate call), view (see transcription), end (stop and get final)"
         x_enum_presentation:
           start: Start a call and begin recording.
           view: View the current transcription.
@@ -539,7 +402,7 @@ p1_app_call:
       phoneNumber:
         type: string
         description: Phone number to call (required for start, e.g., +14025551234)
-    required: [operation]
+    required: [action]
   outputSchema:
     type: object
     properties:

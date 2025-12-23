@@ -1,8 +1,13 @@
 module.exports = {
   preset: 'ts-jest',
-  testEnvironment: 'node', // deploy.js is Node.js-based
-  rootDir: '.', // Relative to project root
-  testMatch: ['<rootDir>/tests/unit/**/*.test.ts'],
+  testEnvironment: 'node',
+  rootDir: '.',
+  testMatch: [
+    '<rootDir>/packages/desktop-app/api/src/**/*.unit.test.ts',
+    '<rootDir>/packages/desktop-app/src/**/*.unit.test.ts',
+    '<rootDir>/packages/desktop-app/electron/**/*.unit.test.ts',
+    '<rootDir>/packages/published-agents/src/**/*.unit.test.ts',
+  ],
   transform: {
     '^.+\\.(ts|tsx)$': 'ts-jest',
   },

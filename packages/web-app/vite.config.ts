@@ -61,10 +61,6 @@ export default defineConfig(({ mode }) => ({
     alias: {
       '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
       '@aglit-ai/shared-ui': resolve(__dirname, '../shared-ui/src/index.ts'),
-      react: resolve(__dirname, 'node_modules/react'),
-      'react-dom': resolve(__dirname, 'node_modules/react-dom'),
-      'react/jsx-runtime': resolve(__dirname, 'node_modules/react/jsx-runtime.js'),
-      'react/jsx-dev-runtime': resolve(__dirname, 'node_modules/react/jsx-dev-runtime.js'),
     },
   },
   define: {

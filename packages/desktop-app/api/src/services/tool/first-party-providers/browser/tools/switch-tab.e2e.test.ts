@@ -1,19 +1,19 @@
 /**
- * E2E tests for Browser Switch Tab Tool (p1_browser_action operation=switch_tab)
+ * E2E tests for Browser Switch Tab Tool (p1_browser operation=switch_tab)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/switch-tab.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/switch-tab.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-browser-switch-tab';
 
-describe('Browser Switch Tab Tool (p1_browser_action switch_tab) E2E', () => {
+describe('Browser Switch Tab Tool (p1_browser switch_tab) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -33,7 +33,7 @@ describe('Browser Switch Tab Tool (p1_browser_action switch_tab) E2E', () => {
         name: 'Browser Switch Tab Test Agent',
         shortDescription: 'Test agent for browser switch tab tool',
         provider: 'claude',
-        toolIds: ['p1_browser_session', 'p1_browser_action'],
+        toolIds: ['p1_browser', 'p1_browser'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -54,8 +54,8 @@ describe('Browser Switch Tab Tool (p1_browser_action switch_tab) E2E', () => {
     const sessionId = `switch-tab-${Date.now().toString(36)}`;
 
     const navResult = await harness.executeTool(
-      'p1_browser_session',
-      { operation: 'navigate', url: 'https://example.com' },
+      'p1_browser',
+      { action: 'navigate', url: 'https://example.com' },
       agentId,
       { sessionId }
     );
@@ -71,15 +71,15 @@ describe('Browser Switch Tab Tool (p1_browser_action switch_tab) E2E', () => {
     }
 
     await harness.executeTool(
-      'p1_browser_action',
-      { operation: 'open_tab', windowId, url: 'https://example.org' },
+      'p1_browser',
+      { action: 'open_tab', windowId, url: 'https://example.org' },
       agentId,
       { sessionId }
     );
 
     const listResult = await harness.executeTool(
-      'p1_browser_action',
-      { operation: 'list_tabs', windowId },
+      'p1_browser',
+      { action: 'list_tabs', windowId },
       agentId,
       { sessionId }
     );
@@ -87,17 +87,17 @@ describe('Browser Switch Tab Tool (p1_browser_action switch_tab) E2E', () => {
     expect(tabs.length).toBeGreaterThanOrEqual(2);
 
     const switchToSecond = await harness.executeTool(
-      'p1_browser_action',
-      { operation: 'switch_tab', windowId, tabIndex: 1 },
+      'p1_browser',
+      { action: 'switch_tab', windowId, tabIndex: 1 },
       agentId,
       { sessionId }
     );
     expect(switchToSecond.success).toBe(true);
 
     const secondUrlResult = await harness.executeTool(
-      'p1_browser_action',
+      'p1_browser',
       {
-        operation: 'execute_javascript',
+        action: 'execute_javascript',
         windowId,
         code: 'document.location.href',
       },
@@ -107,17 +107,17 @@ describe('Browser Switch Tab Tool (p1_browser_action switch_tab) E2E', () => {
     expect(secondUrlResult.response).toContain('example.org');
 
     const switchToFirst = await harness.executeTool(
-      'p1_browser_action',
-      { operation: 'switch_tab', windowId, tabIndex: 0 },
+      'p1_browser',
+      { action: 'switch_tab', windowId, tabIndex: 0 },
       agentId,
       { sessionId }
     );
     expect(switchToFirst.success).toBe(true);
 
     const firstUrlResult = await harness.executeTool(
-      'p1_browser_action',
+      'p1_browser',
       {
-        operation: 'execute_javascript',
+        action: 'execute_javascript',
         windowId,
         code: 'document.location.href',
       },

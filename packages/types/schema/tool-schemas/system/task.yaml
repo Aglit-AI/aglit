@@ -1,0 +1,696 @@
+# =============================================================================
+# System Tools - Task
+# =============================================================================
+# Unified task management with discriminated union types.
+# Input is discriminated by 'action'.
+# =============================================================================
+
+p1_task:
+  displayName: Task
+  description: |
+    Unified automation task management. Actions: create, update, delete, clone, list, get,
+    cancel, list_runs, get_run, record_run.
+    Tasks are scheduled automation workflows with triggers and sequences.
+
+  inputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Shared Types
+      # -------------------------------------------------------------------------
+      TaskTrigger:
+        oneOf:
+          - $ref: '#/$defs/TimeBasedTrigger'
+          - $ref: '#/$defs/WebhookTrigger'
+
+      TimeBasedTrigger:
+        type: object
+        additionalProperties: false
+        required: [type, frequency, startDate, timeOfDay, timezone]
+        properties:
+          type:
+            type: string
+            enum: [time]
+          frequency:
+            type: string
+            enum: [once, daily, weekly, monthly, custom]
+          startDate:
+            type: string
+          timeOfDay:
+            type: string
+          timezone:
+            type: string
+          daysOfWeek:
+            type: array
+            items:
+              type: integer
+              minimum: 0
+              maximum: 6
+          cronExpression:
+            type: string
+
+      WebhookTrigger:
+        type: object
+        additionalProperties: false
+        required: [type, eventType]
+        properties:
+          type:
+            type: string
+            enum: [webhook]
+          eventType:
+            type: string
+
+      TaskSequenceGraph:
+        type: object
+        additionalProperties: false
+        required: [tool]
+        properties:
+          tool:
+            $ref: '#/$defs/ToolActionNode'
+
+      TaskActionNode:
+        $ref: '#/$defs/ToolActionNode'
+
+      TaskActionNodeBase:
+        type: object
+        additionalProperties: false
+        required: [id, type]
+        properties:
+          id:
+            type: string
+          type:
+            type: string
+          label:
+            type: string
+          description:
+            type: string
+
+      ToolActionNode:
+        allOf:
+          - $ref: '#/$defs/TaskActionNodeBase'
+          - type: object
+            required: [type, config]
+            properties:
+              type:
+                type: string
+                enum: [call-tool]
+              config:
+                type: object
+                additionalProperties: false
+                required: [toolId]
+                properties:
+                  toolId:
+                    type: string
+                  arguments:
+                    type: object
+                  resultKey:
+                    type: string
+                  injectWorkflowContext:
+                    type: boolean
+                  contextEnvironmentVariable:
+                    type: string
+                  stopOnError:
+                    type: boolean
+                  timeoutMs:
+                    type: number
+                  metadata:
+                    type: object
+
+      # -------------------------------------------------------------------------
+      # Input Variants (discriminated by 'action')
+      # -------------------------------------------------------------------------
+      CreateInput:
+        type: object
+        additionalProperties: false
+        required: [action, name]
+        properties:
+          action:
+            type: string
+            const: create
+          name:
+            type: string
+            description: Task name
+          description:
+            type: string
+            description: Task description
+          categories:
+            type: array
+            items:
+              type: string
+            description: Task categories
+          status:
+            type: string
+            enum: [draft, active, paused]
+            description: Task status
+          trigger:
+            type: array
+            description: Task trigger configuration (schedule, events, etc.)
+            items:
+              $ref: '#/$defs/TaskTrigger'
+          sequence:
+            $ref: '#/$defs/TaskSequenceGraph'
+            description: Sequence of actions to execute
+          nextRunAt:
+            type: string
+            description: Next scheduled run time (ISO 8601)
+
+      UpdateInput:
+        type: object
+        additionalProperties: false
+        required: [action, taskId]
+        properties:
+          action:
+            type: string
+            const: update
+          taskId:
+            type: string
+            description: Task ID to update
+          name:
+            type: string
+            description: Task name
+          description:
+            type: string
+            description: Task description
+          categories:
+            type: array
+            items:
+              type: string
+            description: Task categories
+          status:
+            type: string
+            enum: [draft, active, paused]
+            description: Task status
+          trigger:
+            type: array
+            description: Task trigger configuration (schedule, events, etc.)
+            items:
+              $ref: '#/$defs/TaskTrigger'
+          sequence:
+            $ref: '#/$defs/TaskSequenceGraph'
+            description: Sequence of actions to execute
+          nextRunAt:
+            type: string
+            description: Next scheduled run time (ISO 8601)
+
+      DeleteInput:
+        type: object
+        additionalProperties: false
+        required: [action, taskId]
+        properties:
+          action:
+            type: string
+            const: delete
+          taskId:
+            type: string
+            description: Task ID to delete
+
+      CloneInput:
+        type: object
+        additionalProperties: false
+        required: [action, cloneFrom]
+        properties:
+          action:
+            type: string
+            const: clone
+          cloneFrom:
+            type: string
+            description: ID of task to clone from
+          name:
+            type: string
+            description: Optional name for the cloned task
+
+      ListInput:
+        type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list
+          search:
+            type: string
+            description: Search filter for list action
+
+      GetInput:
+        type: object
+        additionalProperties: false
+        required: [action, taskId]
+        properties:
+          action:
+            type: string
+            const: get
+          taskId:
+            type: string
+            description: Task ID to retrieve
+
+      CancelInput:
+        type: object
+        additionalProperties: false
+        required: [action, taskId]
+        properties:
+          action:
+            type: string
+            const: cancel
+          taskId:
+            type: string
+            description: Task ID to cancel
+
+      ListRunsInput:
+        type: object
+        additionalProperties: false
+        required: [action, taskId]
+        properties:
+          action:
+            type: string
+            const: list_runs
+          taskId:
+            type: string
+            description: Task ID to list runs for
+
+      GetRunInput:
+        type: object
+        additionalProperties: false
+        required: [action, taskId, runId]
+        properties:
+          action:
+            type: string
+            const: get_run
+          taskId:
+            type: string
+            description: Task ID
+          runId:
+            type: string
+            description: Run ID to retrieve
+
+      RecordRunInput:
+        type: object
+        additionalProperties: false
+        required: [action, taskId, run]
+        properties:
+          action:
+            type: string
+            const: record_run
+          taskId:
+            type: string
+            description: Task ID
+          run:
+            type: object
+            description: Task run payload
+
+      # Webhook config actions (merged from p1_system_task_webhook)
+      GetConfigInput:
+        type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: get_config
+
+      EnableInput:
+        type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: enable
+
+      DisableInput:
+        type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: disable
+
+      CreateApiKeyInput:
+        type: object
+        additionalProperties: false
+        required: [action, name]
+        properties:
+          action:
+            type: string
+            const: create_api_key
+          name:
+            type: string
+            description: Name for the API key
+
+    # ---------------------------------------------------------------------------
+    # Input Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/CreateInput'
+      - $ref: '#/$defs/UpdateInput'
+      - $ref: '#/$defs/DeleteInput'
+      - $ref: '#/$defs/CloneInput'
+      - $ref: '#/$defs/ListInput'
+      - $ref: '#/$defs/GetInput'
+      - $ref: '#/$defs/CancelInput'
+      - $ref: '#/$defs/ListRunsInput'
+      - $ref: '#/$defs/GetRunInput'
+      - $ref: '#/$defs/RecordRunInput'
+      - $ref: '#/$defs/GetConfigInput'
+      - $ref: '#/$defs/EnableInput'
+      - $ref: '#/$defs/DisableInput'
+      - $ref: '#/$defs/CreateApiKeyInput'
+    discriminator:
+      propertyName: action
+      mapping:
+        create: '#/$defs/CreateInput'
+        update: '#/$defs/UpdateInput'
+        delete: '#/$defs/DeleteInput'
+        clone: '#/$defs/CloneInput'
+        list: '#/$defs/ListInput'
+        get: '#/$defs/GetInput'
+        cancel: '#/$defs/CancelInput'
+        list_runs: '#/$defs/ListRunsInput'
+        get_run: '#/$defs/GetRunInput'
+        record_run: '#/$defs/RecordRunInput'
+        get_config: '#/$defs/GetConfigInput'
+        enable: '#/$defs/EnableInput'
+        disable: '#/$defs/DisableInput'
+        create_api_key: '#/$defs/CreateApiKeyInput'
+
+  outputSchema:
+    $defs:
+      # -------------------------------------------------------------------------
+      # Shared Output Types
+      # -------------------------------------------------------------------------
+      TaskDef:
+        type: object
+        required: [id, name, status, trigger, sequence, createdAt, updatedAt]
+        properties:
+          id:
+            type: string
+          name:
+            type: string
+          description:
+            type: string
+          categories:
+            type: array
+            items:
+              type: string
+          status:
+            type: string
+            enum: [draft, active, paused]
+          trigger:
+            type: array
+            items:
+              $ref: '#/p1_task/inputSchema/$defs/TaskTrigger'
+          sequence:
+            $ref: '#/p1_task/inputSchema/$defs/TaskSequenceGraph'
+          nextRunAt:
+            type: string
+          lastRunAt:
+            type: string
+          createdAt:
+            type: string
+          updatedAt:
+            type: string
+
+      TaskRunDef:
+        type: object
+        required: [id, taskId, status, startedAt]
+        properties:
+          id:
+            type: string
+          taskId:
+            type: string
+          status:
+            type: string
+            enum: [pending, running, succeeded, failed, cancelled]
+          startedAt:
+            type: string
+          finishedAt:
+            type: string
+          summary:
+            type: string
+          errorDetails:
+            type: string
+          triggerSnapshot:
+            type: object
+            additionalProperties: true
+          actionSnapshot:
+            type: object
+            additionalProperties: true
+
+      # -------------------------------------------------------------------------
+      # Output Variants
+      # Operation values match action values for automatic type inference
+      # -------------------------------------------------------------------------
+      CreateOutput:
+        type: object
+        required: [success, taskId, action]
+        properties:
+          action:
+            type: string
+            const: create
+          success:
+            type: boolean
+            const: true
+          taskId:
+            type: string
+          task:
+            $ref: '#/$defs/TaskDef'
+
+      UpdateOutput:
+        type: object
+        required: [success, taskId, action]
+        properties:
+          action:
+            type: string
+            const: update
+          success:
+            type: boolean
+            const: true
+          taskId:
+            type: string
+          task:
+            $ref: '#/$defs/TaskDef'
+
+      DeleteOutput:
+        type: object
+        required: [success, taskId, action]
+        properties:
+          action:
+            type: string
+            const: delete
+          success:
+            type: boolean
+            const: true
+          taskId:
+            type: string
+
+      CloneOutput:
+        type: object
+        required: [success, taskId, action]
+        properties:
+          action:
+            type: string
+            const: clone
+          success:
+            type: boolean
+            const: true
+          taskId:
+            type: string
+          clonedFrom:
+            type: string
+          task:
+            $ref: '#/$defs/TaskDef'
+
+      ListOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: list
+          success:
+            type: boolean
+            const: true
+          tasks:
+            type: array
+            items:
+              $ref: '#/$defs/TaskDef'
+          total:
+            type: number
+
+      GetOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get
+          success:
+            type: boolean
+            const: true
+          taskId:
+            type: string
+          task:
+            $ref: '#/$defs/TaskDef'
+
+      CancelOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: cancel
+          success:
+            type: boolean
+            const: true
+          taskId:
+            type: string
+          cancelled:
+            type: boolean
+            description: Whether cancellation was requested
+
+      ListRunsOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: list_runs
+          success:
+            type: boolean
+            const: true
+          taskId:
+            type: string
+          runs:
+            type: array
+            items:
+              $ref: '#/$defs/TaskRunDef'
+
+      GetRunOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get_run
+          success:
+            type: boolean
+            const: true
+          taskId:
+            type: string
+          run:
+            $ref: '#/$defs/TaskRunDef'
+
+      RecordRunOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: record_run
+          success:
+            type: boolean
+            const: true
+          taskId:
+            type: string
+          run:
+            $ref: '#/$defs/TaskRunDef'
+
+      # Webhook config outputs (merged from p1_system_task_webhook)
+      GetConfigOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get_config
+          success:
+            type: boolean
+            const: true
+          enabled:
+            type: boolean
+          webhookUrl:
+            type: string
+
+      EnableOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: enable
+          success:
+            type: boolean
+            const: true
+          enabled:
+            type: boolean
+          webhookUrl:
+            type: string
+
+      DisableOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: disable
+          success:
+            type: boolean
+            const: true
+          enabled:
+            type: boolean
+
+      CreateApiKeyOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: create_api_key
+          success:
+            type: boolean
+            const: true
+          key:
+            type: object
+            properties:
+              key:
+                type: string
+              name:
+                type: string
+              createdAt:
+                type: string
+
+      ErrorOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: error
+          success:
+            type: boolean
+            const: false
+          error:
+            type: string
+          message:
+            type: string
+
+    # ---------------------------------------------------------------------------
+    # Output Schema (oneOf with discriminator)
+    # ---------------------------------------------------------------------------
+    oneOf:
+      - $ref: '#/$defs/CreateOutput'
+      - $ref: '#/$defs/UpdateOutput'
+      - $ref: '#/$defs/DeleteOutput'
+      - $ref: '#/$defs/CloneOutput'
+      - $ref: '#/$defs/ListOutput'
+      - $ref: '#/$defs/GetOutput'
+      - $ref: '#/$defs/CancelOutput'
+      - $ref: '#/$defs/ListRunsOutput'
+      - $ref: '#/$defs/GetRunOutput'
+      - $ref: '#/$defs/RecordRunOutput'
+      - $ref: '#/$defs/GetConfigOutput'
+      - $ref: '#/$defs/EnableOutput'
+      - $ref: '#/$defs/DisableOutput'
+      - $ref: '#/$defs/CreateApiKeyOutput'
+      - $ref: '#/$defs/ErrorOutput'
+    discriminator:
+      propertyName: action

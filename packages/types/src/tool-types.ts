@@ -1,5 +1,5 @@
 import type { RequestMeta } from '@modelcontextprotocol/sdk/types.js';
-import type { AgentToolContext } from './agent-types';
+import type { AgentToolContext } from './generated/tool-schemas';
 import type { LiveStreamFrameEntry } from './live-stream-types';
 
 /**
@@ -214,19 +214,18 @@ export interface ToolExecutionOptions {
 }
 
 // System tools that represent completion/final actions (should not auto-continue)
-export const SYSTEM_TOOLS = ['p1_system_get_system_prompt', 'p1_system_finalize_message'] as const;
+// Note: These are now actions within p1_system: "get_system_prompt", "finalize"
+export const SYSTEM_TOOLS = ['p1_system'] as const;
 
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
 // The finalize tool ID - always available to all agents
-export const FINALIZE_TOOL_ID = 'p1_system_finalize_message' as const;
+// Note: Finalization is now done via p1_system with action: "finalize"
+export const FINALIZE_TOOL_ID = 'p1_system' as const;
 
-// Todo tools - always available to all agents
-export const TODO_TOOL_IDS = [
-  'p1_system_add_todos',
-  'p1_system_mark_todo_done',
-  'p1_system_view_todos',
-] as const;
+// Todo tool - always available to all agents
+// Note: Todo operations are now done via p1_todo with actions: "add", "mark_done", "view"
+export const TODO_TOOL_IDS = ['p1_todo'] as const;
 
 export type TodoToolId = (typeof TODO_TOOL_IDS)[number];
 

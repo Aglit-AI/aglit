@@ -980,7 +980,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     if (!isInteractive || !hasInteractionContext || !sessionId || !agentId) return;
 
     const startInteractiveCapture = async () => {
-      // Parse windowId to number if present (p1_desktop_window expects number)
+      // Parse windowId to number if present (p1_desktop expects number)
       const numericWindowId = windowId
         ? parseInt(windowId.replace(/^window:/, ''), 10)
         : undefined;
@@ -988,7 +988,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       if (streamType === 'desktop') {
         // For desktop: start interactive capture (bypasses session-active check)
         await executeTool({
-          toolName: 'p1_desktop_window',
+          toolName: 'p1_desktop',
           args: {
             action: 'start_live_stream',
             appId: 'desktop',
@@ -1008,7 +1008,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       } else if (streamType === 'app' && appId && numericWindowId) {
         // For app: attempt to start interactive capture for smoother feedback.
         await executeTool({
-          toolName: 'p1_desktop_window',
+          toolName: 'p1_desktop',
           args: {
             action: 'start_live_stream',
             appId,

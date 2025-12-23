@@ -57,7 +57,7 @@ async function runMcpExample() {
       name: todoTool.name,
       arguments: {
         action: 'view',
-        x_aglit_ai_tool_reason: 'SDK example: MCP tool call',
+        reason: 'SDK example: MCP tool call',
       },
     });
 

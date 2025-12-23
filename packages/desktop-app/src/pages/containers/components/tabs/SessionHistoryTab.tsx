@@ -74,12 +74,13 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         // Get container session data from the terminal service using tools API
         try {
           const result = await systemTools.terminalProfile(
-            { action: 'get_sessions', profileId: item.id },
+            { action: 'get_sessions' as const, profileId: item.id },
             'UI: Get terminal profile sessions for history tab'
           );
 
-          if (result.success && result.data?.sessions) {
-            const sessions = result.data.sessions;
+          const resultData = result.data as { sessions?: any[] } | undefined;
+          if (result.success && resultData?.sessions) {
+            const sessions = resultData.sessions;
             // Cast to extended session type that may have additional runtime properties
             interface ExtendedSession {
               sessionId?: string;

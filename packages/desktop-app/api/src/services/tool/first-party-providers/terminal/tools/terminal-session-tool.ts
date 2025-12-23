@@ -11,6 +11,10 @@ import { TERMINAL_SESSION_TOOL_ID } from './terminal-tool-utils';
 
 type TerminalSessionAction = 'open' | 'type' | 'list' | 'close';
 
+function assertNever(x: never): never {
+  throw new Error(`Unexpected terminal session action: ${x}`);
+}
+
 @singleton()
 export class TerminalSessionTool {
   private readonly typeTool = new TypeTool();
@@ -18,11 +22,11 @@ export class TerminalSessionTool {
   private readonly closeTool = new CloseTerminalTool();
 
   get id(): string {
-    return 'p1_terminal_session';
+    return 'p1_terminal';
   }
 
   get name(): string {
-    return 'p1_terminal_session';
+    return 'p1_terminal';
   }
 
   get displayName(): string {
@@ -83,10 +87,11 @@ export class TerminalSessionTool {
   ): Promise<CallToolResult> {
     this.validateArgs(args);
 
-    const { action, ...rest } = args;
+    const { action: rawAction, ...rest } = args;
+    const action = rawAction as TerminalSessionAction;
     let result: CallToolResult;
 
-    switch (action as TerminalSessionAction) {
+    switch (action) {
       case 'open': {
         const openTool = container.resolve(OpenTerminalTool);
         result = await openTool.execute(terminalService, rest, context);
@@ -111,16 +116,7 @@ export class TerminalSessionTool {
         result = await this.closeTool.execute(terminalService, rest, context);
         break;
       default:
-        result = {
-          content: [
-            {
-              type: 'text',
-              text: `Invalid terminal session action: ${action}`,
-            },
-          ],
-          isError: true,
-        };
-        break;
+        assertNever(action);
     }
 
     const meta = (result._meta ?? {}) as Record<string, unknown>;

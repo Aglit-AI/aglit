@@ -5,7 +5,7 @@ import { ExternalLink, Globe } from 'lucide-react';
 import { ToolRequestProps } from '../../shared';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 
-/** Request preview for p1_browser_session (operation=navigate) */
+/** Request preview for p1_browser (action=navigate) */
 export const BrowserNavigateRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -17,7 +17,7 @@ export const BrowserNavigateRequest = memo(({ args }: ToolRequestProps) => {
     pauseOnStart,
     pauseOnExceptions,
   } = args as Record<string, unknown>;
-  const reason = args.reason || args.x_aglit_ai_tool_reason;
+  const reason = args.reason;
   const resolvedUrl = typeof url === 'string' ? url : '';
 
   return (

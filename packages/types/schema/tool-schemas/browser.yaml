@@ -1,42 +1,66 @@
 # =============================================================================
 # SOURCE FILE - Edit this file directly
 # =============================================================================
-# Browser Tools - Input/Output Schemas
+# Browser Tools - Consolidated Input/Output Schemas
 # Provider: p1_browser
 #
-# This file defines input/output schemas for browser automation tools.
 # Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
-#
-# To regenerate after editing: node scripts/sync-tool-interface.js
 # =============================================================================
 
-p1_browser_session:
+p1_browser:
   displayName: Browser
   description: |
-    Manage browser sessions and navigation. Operations:
+    Browser automation and session management. Actions:
+    - navigate: Navigate to a URL. Use `debugger: true` for CDP debugging or `networkLogs: true` for full network logging.
     - list: List all active browser sessions.
-    - navigate: Navigate to a URL in a Playwright session. Use the app view tools to see parsed content or use Javascript to search for fields.
-    - navigate_with_debugger: Navigate with Playwright + Chrome DevTools Protocol debugging enabled. Use the app view tools to see parsed content or use Javascript to search for fields.
-      This launches a fresh, sandboxed profile without user cookies.
-    - navigate_with_network_logs: Navigate with full network logging enabled. This restarts Chrome and closes existing Chrome windows. Use the app view tools to see parsed content or use Javascript to search for fields.
+    - execute_javascript: Execute JavaScript in the browser context.
+    - list_tabs: List all tabs in the current session.
+    - open_tab: Open a new tab.
+    - close_tab: Close a tab by index.
+    - switch_tab: Switch to a tab by index.
+    - view_logs: Fetch browser console logs.
+    - select_file: Inject a local file into an <input type="file">.
+    - download_file: Download a file and stream progress.
+    - check_download_progress: Poll a download started by download_file.
   inputSchema:
     type: object
     properties:
-      operation:
+      action:
         type: string
-        enum: [list, navigate, navigate_with_debugger, navigate_with_network_logs]
-        description: The operation to perform
+        enum:
+          [
+            navigate,
+            list,
+            execute_javascript,
+            list_tabs,
+            open_tab,
+            close_tab,
+            switch_tab,
+            view_logs,
+            select_file,
+            download_file,
+            check_download_progress,
+          ]
+        description: The action to perform
         x_enum_presentation:
-          list: List browser sessions.
-          navigate: Navigate to a URL.
-          navigate_with_debugger: Navigate with Playwright + CDP debugging enabled.
-          navigate_with_network_logs: Navigate with full network logging (restarts Chrome).
+          navigate: Navigate to a URL. Enable debugger or networkLogs via params.
+          list: List all active browser sessions.
+          execute_javascript: Execute JavaScript in the browser context.
+          list_tabs: List all open tabs.
+          open_tab: Open a new tab.
+          close_tab: Close a tab.
+          switch_tab: Switch to a tab.
+          view_logs: View browser console logs.
+          select_file: Upload a file to a file input.
+          download_file: Download a file.
+          check_download_progress: Check download progress.
+      # Navigate params
       url:
         type: string
-        description: The URL to navigate to (for navigate operations)
+        description: The URL to navigate to (for navigate/open_tab/download_file)
       windowId:
         type: string
-        description: Browser instance ID (creates new if omitted)
+        description: Browser instance ID (creates new if omitted for navigate)
       browserType:
         type: string
         enum: [chrome, safari, firefox, edge]
@@ -47,17 +71,84 @@ p1_browser_session:
       initialCookies:
         type: array
         description: Optional cookies to pre-load before navigation
+      debugger:
+        type: boolean
+        description: Enable Playwright + Chrome DevTools Protocol debugging (launches sandboxed profile)
+      networkLogs:
+        type: boolean
+        description: Enable full network logging (restarts Chrome, closes existing windows)
       pauseOnStart:
         type: boolean
-        description: When true, pauses execution at the first statement of the page (debugger only).
+        description: Pause execution at the first statement (debugger mode only)
       pauseOnExceptions:
         type: string
         enum: [none, uncaught, all]
-        description: Configure when to pause on exceptions (debugger only).
-    required: [operation]
+        description: When to pause on exceptions (debugger mode only)
+      # JavaScript execution params
+      code:
+        type: string
+        description: JavaScript code to execute in the browser context
+      context:
+        type: object
+        description: Optional context variables for execution environment
+      timeout:
+        type: number
+        description: Execution timeout in milliseconds (1000-60000)
+        minimum: 1000
+        maximum: 60000
+      # Tab params
+      tabIndex:
+        type: integer
+        description: Tab index (0-based) for close/switch actions
+      # Log viewing params
+      levels:
+        type: array
+        items:
+          type: string
+        description: Console levels to include (error, warn, info)
+      page:
+        type: number
+        description: Page number (1-indexed)
+      pageSize:
+        type: number
+        description: Number of log entries per page
+      search:
+        type: string
+        description: Case-insensitive search term
+      includeArguments:
+        type: boolean
+        description: Include serialized console arguments
+      forceOpenConsole:
+        type: boolean
+        description: Toggle developer console before streaming
+      # File selection params
+      filePath:
+        type: string
+        description: Absolute path to the file to upload
+      selector:
+        type: string
+        description: CSS selector for the file input (defaults to input[type="file"])
+      # Download params
+      file_name:
+        type: string
+        description: Optional filename hint (for download_file)
+      streamId:
+        type: string
+        description: Download stream ID (for check_download_progress)
+      sessionId:
+        type: string
+        description: Optional chat session ID (inferred when omitted)
+    required: [action]
   outputSchema:
     type: object
     properties:
+      success:
+        type: boolean
+        description: Whether operation succeeded
+      action:
+        type: string
+        description: The action that was performed
+      # Navigate output
       windowId:
         type: string
         description: Browser session ID for subsequent operations
@@ -84,14 +175,11 @@ p1_browser_session:
         description: Path to network log file
       debuggerEnabled:
         type: boolean
-        description: Whether the debugger was successfully initialized
+        description: Whether the debugger was initialized
       scriptCount:
         type: integer
-        description: Number of scripts detected by the debugger
-      pauseOnExceptions:
-        type: string
-        enum: [none, uncaught, all]
-        description: Current pause-on-exceptions mode
+        description: Number of scripts detected by debugger
+      # List output
       browsers:
         type: array
         items:
@@ -108,120 +196,8 @@ p1_browser_session:
         description: List of open browser sessions
       count:
         type: integer
-        description: Number of open browsers
-
-p1_browser_action:
-  displayName: Browser Action
-  description: |
-    Perform browser actions within an existing session. Operations:
-    - execute_javascript: Execute JavaScript in the browser context.
-    - list_tabs: List all tabs in the current session.
-    - open_tab: Open a new tab.
-    - close_tab: Close a tab by index.
-    - switch_tab: Switch to a tab by index.
-    - view_logs: Fetch browser console logs.
-    - select_file: Inject a local file into an <input type="file">.
-    - download_file: Download a file and stream progress.
-    - check_download_progress: Poll a download started by download_file.
-  inputSchema:
-    type: object
-    properties:
-      operation:
-        type: string
-        enum:
-          [
-            execute_javascript,
-            list_tabs,
-            open_tab,
-            close_tab,
-            switch_tab,
-            view_logs,
-            select_file,
-            download_file,
-            check_download_progress,
-          ]
-        description: The operation to perform
-        x_enum_presentation:
-          execute_javascript: Execute JavaScript in the browser context.
-          list_tabs: List all open tabs.
-          open_tab: Open a new tab.
-          close_tab: Close a tab.
-          switch_tab: Switch to a tab.
-          view_logs: View browser console logs.
-          select_file: Upload a file to a file input.
-          download_file: Download a file.
-          check_download_progress: Check download progress.
-      windowId:
-        type: string
-        description: Browser instance ID
-      url:
-        type: string
-        description: URL to open (for open_tab/download_file)
-      tabIndex:
-        type: integer
-        description: Tab index (0-based) for close/switch actions
-      code:
-        type: string
-        description: JavaScript code to execute in the browser context
-      reason:
-        type: string
-        description: Brief explanation of why you are executing this JavaScript
-      context:
-        type: object
-        description: Optional context variables to make available in the execution environment
-      timeout:
-        type: number
-        description: Execution timeout in milliseconds (1000-60000)
-        minimum: 1000
-        maximum: 60000
-      levels:
-        type: array
-        items:
-          type: string
-        description: Console levels to include (error, warn, info)
-      page:
-        type: number
-        description: Page number (1-indexed)
-      pageSize:
-        type: number
-        description: Number of log entries per page
-      search:
-        type: string
-        description: Case-insensitive search term
-      includeArguments:
-        type: boolean
-        description: Include serialized console arguments in the response (may increase output size).
-      forceOpenConsole:
-        type: boolean
-        description: Toggle developer console before streaming
-      filePath:
-        type: string
-        description: Absolute path to the file to upload
-      selector:
-        type: string
-        description: CSS selector for the file input (defaults to input[type="file"])
-      file_name:
-        type: string
-        description: Optional filename hint (for download_file)
-      sessionId:
-        type: string
-        description: Optional chat session ID (inferred when omitted)
-      x_aglit_ai_tool_reason:
-        type: string
-        description: Structured reason override (preferred)
-      streamId:
-        type: string
-        description: Download stream ID (for check_download_progress)
-    required: [operation]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-        description: Whether operation succeeded
-      operation:
-        type: string
-        description: The operation that was performed
+        description: Number of items returned
+      # JavaScript execution output
       result:
         description: Return value from execute_javascript
       consoleOutput:
@@ -232,6 +208,7 @@ p1_browser_action:
       error:
         type: string
         description: Error message if execution failed
+      # Tab output
       tabs:
         type: array
         items:
@@ -245,22 +222,17 @@ p1_browser_action:
               type: string
             active:
               type: boolean
-        description: List of open tabs (for list_tabs)
+        description: List of open tabs
       activeTabIndex:
         type: integer
         description: Index of the currently active tab
       tabIndex:
         type: integer
-        description: Index of the affected tab (for open_tab)
-      url:
-        type: string
-        description: URL of the active/opened tab
-      title:
-        type: string
-        description: Title of the active tab
+        description: Index of the affected tab
       remainingTabs:
         type: integer
         description: Number of remaining tabs (for close_tab)
+      # Log output
       logs:
         type: array
         items:
@@ -276,9 +248,7 @@ p1_browser_action:
       totalCount:
         type: integer
         description: Total number of log entries
-      page:
-        type: integer
-        description: Current page number
+      # File selection output
       fileName:
         type: string
         description: Uploaded file name
@@ -288,9 +258,7 @@ p1_browser_action:
       fileType:
         type: string
         description: MIME type of the uploaded file
-      streamId:
-        type: string
-        description: Download stream ID for progress monitoring
+      # Download output
       filePath:
         type: string
         description: Path where file will be saved
@@ -301,3 +269,4 @@ p1_browser_action:
       progress:
         type: number
         description: Download progress (0-100)
+    required: [success, action]

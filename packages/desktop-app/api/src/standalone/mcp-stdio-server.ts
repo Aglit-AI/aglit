@@ -16,7 +16,8 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, P1Agent_GetOutput, AgentToolContext } from '@aglit-ai/types';
+import { createDesktopClient } from '@aglit-ai/sdk';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
@@ -293,14 +294,39 @@ let agentName = 'Aglit AI';
 
 async function getAgentConfig() {
   try {
-    // Fetch agent config from the backend HTTP API
-    const url = resolveTargetUrl(`/agents/${agentId}`).toString();
-    process.stderr.write(`📡 [MCP Stdio] Fetching agent config from ${url}...\n`);
+    // Fetch agent config via p1_agent tool using SDK (type-safe)
+    const effectiveSessionPath = await ensureSessionPath();
+    process.stderr.write(`📡 [MCP Stdio] Fetching agent name via SDK p1_agent tool...\n`);
     const reqStart = Date.now();
-    const response = await makeHttpRequest(url);
+
+    const client = createDesktopClient({ baseUrl: API_BASE_DISPLAY });
+    const toolResponse = await client.POST('/agents/{agentId}/tools/execute', {
+      params: { path: { agentId } },
+      body: {
+        params: {
+          name: 'p1_agent',
+          arguments: {
+            action: 'get',
+            agentId,
+            reason: 'MCP: Fetching agent name for server initialization',
+          },
+        },
+        _meta: {
+          sessionId: mcpSessionId,
+          sessionPath: effectiveSessionPath,
+          hiddenFromConversation: true, // Don't log internal MCP initialization calls
+        },
+      },
+    });
+
     const reqDuration = Date.now() - reqStart;
     process.stderr.write(`📡 [MCP Stdio] Agent config request completed (${reqDuration}ms)\n`);
-    agentName = response.name || 'Executive Assistant';
+
+    // MCP CallToolResult has the typed output in _meta.result, not directly in result
+    // result = { content: [...], _meta: { result: { agent: {...} } } }
+    const callToolResult = toolResponse.data?.result as { _meta?: { result?: unknown } } | undefined;
+    const toolResult = callToolResult?._meta?.result as P1Agent_GetOutput | undefined;
+    agentName = toolResult?.agent?.name || 'Executive Assistant';
     process.stderr.write(`✅ [MCP Stdio] Loaded agent config: ${agentName}\n`);
   } catch (error) {
     process.stderr.write(
@@ -374,11 +400,41 @@ function setupMCPHandlers(server: Server) {
       );
       process.stderr.write(`🔍 [MCP Stdio] Backend URL: ${API_BASE_DISPLAY}\n`);
 
-      // Get agent details from the agents endpoint to retrieve tool list
-      const agentConfigUrl = resolveTargetUrl(`/agents/${agentId}`).toString();
-      process.stderr.write(`📡 [MCP Stdio] Fetching agent config from: ${agentConfigUrl}\n`);
+      // Get agent details by executing the p1_agent tool with action: "get" via SDK
       const agentConfigStart = Date.now();
-      const agentResponse = await makeHttpRequest(agentConfigUrl);
+      const effectiveSessionPath = await ensureSessionPath();
+      process.stderr.write(`📡 [MCP Stdio] Fetching agent config via SDK p1_agent tool\n`);
+
+      // Create SDK client for type-safe API calls
+      // Use API_BASE_URL.toString() to convert URL object to string (remove trailing slash for SDK)
+      const client = createDesktopClient({ baseUrl: API_BASE_DISPLAY });
+      const toolResponse = await client.POST('/agents/{agentId}/tools/execute', {
+        params: { path: { agentId } },
+        body: {
+          // MCP-compliant request structure: params.name + params.arguments
+          params: {
+            name: 'p1_agent',
+            arguments: {
+              action: 'get',
+              agentId,
+              reason: 'MCP: Fetching agent config for tool listing',
+            },
+          },
+          _meta: {
+            sessionId: mcpSessionId,
+            sessionPath: effectiveSessionPath,
+            hiddenFromConversation: true, // Don't log internal MCP initialization calls
+          },
+        },
+      });
+
+      // Extract agent config from tool result
+      // MCP CallToolResult has the typed output in _meta.result, not directly in result
+      // result = { content: [...], _meta: { result: { agent: {...} } } }
+      const callToolResult = toolResponse.data?.result as { _meta?: { result?: unknown } } | undefined;
+      const toolResult = callToolResult?._meta?.result as P1Agent_GetOutput | undefined;
+      // AgentConfigDef has toolIds, toolIdToAgentSpecificToolContext, etc.
+      const agentResponse = toolResult?.agent ?? {};
       process.stderr.write(`⏱️  [MCP Stdio] Agent config fetch took ${Date.now() - agentConfigStart}ms\n`);
       process.stderr.write(
         `✅ [MCP Stdio] Agent config received: ${JSON.stringify(agentResponse).substring(0, 200)}...\n`
@@ -388,10 +444,29 @@ function setupMCPHandlers(server: Server) {
       const agentToolIds = agentResponse.toolIds || [];
       // Always include core tools (finalize, todo tools) that cannot be disabled
       const toolIdSet = new Set<string>([...agentToolIds, ...ALWAYS_ENABLED_TOOL_IDS]);
-      const toolIds = Array.from(toolIdSet);
-      const toolContexts = agentResponse.toolIdToAgentSpecificToolContext || {};
+      // Type the tool contexts map properly for access to AgentToolContext properties
+      const toolContexts: Partial<Record<string, Partial<AgentToolContext>>> =
+        agentResponse.toolIdToAgentSpecificToolContext || {};
+
+      // Filter out tools marked as remote_mcp_only (these are only for remote MCP access, not local sessions)
+      // This applies to tools like "copy assistant messages", "copy user messages", "copy system prompt"
+      // which are only useful when accessed via the remote MCP server
+      const allToolIds = Array.from(toolIdSet);
+      const remoteMcpOnlyCount = allToolIds.filter((id) => {
+        const ctx = toolContexts[id];
+        return ctx?.remote_mcp_only === true;
+      }).length;
+      const toolIds = allToolIds.filter((id) => {
+        const ctx = toolContexts[id];
+        return ctx?.remote_mcp_only !== true;
+      });
+      if (remoteMcpOnlyCount > 0) {
+        process.stderr.write(
+          `🚫 [MCP Stdio] Filtered out ${remoteMcpOnlyCount} remote_mcp_only tools (not available in local sessions)\n`
+        );
+      }
       process.stderr.write(
-        `📋 [MCP Stdio] Agent has ${agentToolIds.length} configured + ${ALWAYS_ENABLED_TOOL_IDS.length} core tools = ${toolIds.length} total tool IDs\n`
+        `📋 [MCP Stdio] Agent has ${agentToolIds.length} configured + ${ALWAYS_ENABLED_TOOL_IDS.length} core tools = ${toolIds.length} available tool IDs\n`
       );
 
       // Fetch full tool metadata from the tools registry
@@ -411,8 +486,9 @@ function setupMCPHandlers(server: Server) {
       process.stderr.write(`✅ [MCP Stdio] Tools registry has ${standardTools.length} standard + ${customTools.length} custom = ${allTools.length} total tools\n`);
 
       const tools = toolIds.map((stableId: string, index: number) => {
-        const context = toolContexts[stableId] || {};
-        const defaultContext = toolContexts.__default__ || {};
+        // Type context as Partial<AgentToolContext> for proper property access
+        const context: Partial<AgentToolContext> = toolContexts[stableId] || {};
+        const defaultContext: Partial<AgentToolContext> = toolContexts.__default__ || {};
         const toolMetadata = allTools.find((t: any) => {
           if (t.id === stableId || t.name === stableId) return true;
           if (t.name?.endsWith(`_${stableId}`)) return true;
@@ -425,7 +501,7 @@ function setupMCPHandlers(server: Server) {
 
         const fullToolName = toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
-        const requiresApprovalFlag = context?.x_aglit_ai_requires_approval === true;
+        const requiresApprovalFlag = context?.requires_approval === true;
         toolRequiresApprovalMap.set(sanitizedName, requiresApprovalFlag);
         if (requiresApprovalFlag) {
           process.stderr.write(
@@ -438,8 +514,8 @@ function setupMCPHandlers(server: Server) {
           ? `${fallbackDescription}\n\n⚠️ This tool requires manual approval before it will run.`
           : fallbackDescription;
 
-        const rawReasonMetadata = (context as any)?.x_aglit_ai_tool_reason;
-        const rawDefaultReasonMetadata = (defaultContext as any)?.x_aglit_ai_tool_reason;
+        const rawReasonMetadata = context.reason;
+        const rawDefaultReasonMetadata = defaultContext.reason;
         const stringReason =
           typeof rawReasonMetadata === 'string' ? rawReasonMetadata.trim() : undefined;
         const defaultStringReason =
@@ -473,7 +549,7 @@ function setupMCPHandlers(server: Server) {
           : baseSchema;
         if (reasonRequired) {
           process.stderr.write(
-            `🟦 [MCP Stdio] Requiring x_aglit_ai_tool_reason for tool ${sanitizedName}\n`
+            `🟦 [MCP Stdio] Requiring reason for tool ${sanitizedName}\n`
           );
         }
 
@@ -483,7 +559,7 @@ function setupMCPHandlers(server: Server) {
           inputSchema,
           metadata: {
             ...(toolMetadata?.metadata || {}),
-            x_aglit_ai_requires_approval: requiresApprovalFlag,
+            requires_approval: requiresApprovalFlag,
           },
         };
       });

@@ -809,7 +809,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
     setIsSaving(true);
     try {
-      await fileTools.session(
+      await fileTools.file(
         {
           action: 'update',
           file_path: filePath,

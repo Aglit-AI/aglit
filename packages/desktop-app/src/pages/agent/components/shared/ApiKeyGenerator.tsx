@@ -56,11 +56,11 @@ export function ApiKeyGenerator({
       setError(null);
 
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: {
-          action: 'create_api_key',
+          action: 'create_api_key' as const,
           agentId,
-          name: finalKeyName,
+          apiKeyName: finalKeyName,
         },
         reason: 'UI: Create agent API key',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
@@ -70,11 +70,12 @@ export function ApiKeyGenerator({
         throw new Error(result.error || 'Failed to create API key');
       }
 
+      const data = result.data as { keyId: string; key: string; name: string; createdAt: string };
       const newKey: ApiKey = {
-        id: result.data.keyId,
-        key: result.data.key,
-        name: result.data.name,
-        createdAt: result.data.createdAt,
+        id: data.keyId ?? '',
+        key: data.key ?? '',
+        name: data.name ?? '',
+        createdAt: data.createdAt ?? '',
       };
 
       setGeneratedKey(newKey);

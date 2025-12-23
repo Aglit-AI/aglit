@@ -25,8 +25,6 @@ export {
 } from './routers/remote-access-mcp-router';
 export { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router';
 export { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router';
-// Deprecated - kept for rollback capability
-export { createLiveStreamInteractionRouter } from './routers/live-stream-interaction-router';
 export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 export { createPublicApiRouter } from './routers/public-api-router';
 export { createPushNotificationRouter } from './routers/push-notification-router';
@@ -36,7 +34,6 @@ export { createSessionLiveStreamRouter } from './routers/session-live-stream-rou
 export { createSetupRouter } from './routers/setup-router';
 export { createSubscriptionRouter } from './routers/subscription-router';
 export { createSystemRouter } from './routers/system-router';
-export { createTaskRouter } from './routers/task-router';
 export { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
 export { createToolProvidersRouter } from './routers/tool-providers-router';
 export { createUserOAuthRouter } from './routers/user-oauth-router';

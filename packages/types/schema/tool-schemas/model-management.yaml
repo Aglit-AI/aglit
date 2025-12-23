@@ -1,145 +1,136 @@
 # =============================================================================
 # SOURCE FILE - Edit this file directly
 # =============================================================================
-# Model Management Tools - Input/Output Schemas
-# Provider: p1_model_management
+# Model Management Tools - Consolidated Input/Output Schemas
+# Provider: p1_model
 #
 # Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
 # =============================================================================
 
-$defs:
-  Header:
-    type: object
-    additionalProperties: false
-    required: [name, value]
-    properties:
-      name:
-        type: string
-      value:
-        type: string
-  ProviderTransportStdout:
-    type: object
-    additionalProperties: false
-    required: [type, url]
-    properties:
-      type:
-        type: string
-        enum: [stdout]
-      url:
-        type: string
-      headers:
-        type: array
-        items:
-          $ref: '#/$defs/Header'
-  ProviderTransportStdio:
-    type: object
-    additionalProperties: false
-    required: [type, command]
-    properties:
-      type:
-        type: string
-        enum: [stdio]
-      command:
-        type: string
-      args:
-        type: array
-        items:
-          type: string
-      env:
-        type: object
-        additionalProperties:
-          type: string
-      cwd:
-        type: string
-  ProviderTransport:
-    oneOf:
-      - $ref: '#/$defs/ProviderTransportStdout'
-      - $ref: '#/$defs/ProviderTransportStdio'
+p1_model:
+  displayName: Model
+  description: |
+    Manage custom model providers and models. Actions:
 
-p1_model_management_provider:
-  displayName: Model Provider
-  description: Register, update, delete, and list custom model providers.
+    Provider operations:
+    - list_providers: List all registered providers
+    - get_provider: Get a specific provider by ID
+    - register_provider: Register a new provider
+    - update_provider: Update a provider configuration
+    - delete_provider: Delete a provider
+
+    Model operations:
+    - list_models: List models for a provider
+    - get_model: Get a specific model
+    - register_model: Register a new model
+    - update_model: Update a model configuration
+    - delete_model: Delete a model
+
+    Testing:
+    - test: Test a provider/model by invoking createChat and verifying MCP tool access
   inputSchema:
+    $defs:
+      Header:
+        type: object
+        properties:
+          name:
+            type: string
+          value:
+            type: string
+      ProviderTransport:
+        type: object
+        properties:
+          type:
+            type: string
+            enum: [stdout, stdio]
+          url:
+            type: string
+            description: URL for stdout transport
+          command:
+            type: string
+            description: Command for stdio transport
+          args:
+            type: array
+            items:
+              type: string
+            description: Arguments for stdio transport
+          env:
+            type: object
+            additionalProperties:
+              type: string
+            description: Environment variables for stdio transport
+          cwd:
+            type: string
+            description: Working directory for stdio transport
+          headers:
+            type: array
+            items:
+              $ref: '#/$defs/Header'
+            description: Headers for stdout transport
     type: object
-    additionalProperties: false
     properties:
       action:
         type: string
-        enum: [list, get, register, update, delete]
+        enum:
+          [
+            list_providers,
+            get_provider,
+            register_provider,
+            update_provider,
+            delete_provider,
+            list_models,
+            get_model,
+            register_model,
+            update_model,
+            delete_model,
+            test,
+          ]
+        description: The action to perform
+        x_enum_presentation:
+          list_providers: List all registered model providers.
+          get_provider: Get a specific provider by ID.
+          register_provider: Register a new model provider.
+          update_provider: Update a provider configuration.
+          delete_provider: Delete a model provider.
+          list_models: List models for a provider.
+          get_model: Get a specific model by ID.
+          register_model: Register a new model for a provider.
+          update_model: Update a model configuration.
+          delete_model: Delete a model.
+          test: Test a provider/model configuration.
+      # Provider params
       providerId:
         type: string
+        description: Provider ID
       displayName:
         type: string
+        description: Display name for provider or model
       transport:
         $ref: '#/$defs/ProviderTransport'
-    required: [action]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-      provider:
-        type: object
-      providers:
-        type: array
-        items:
-          type: object
-    required: [success]
-
-p1_model_management_model:
-  displayName: Model
-  description: Register, update, delete, and list custom models for a provider.
-  inputSchema:
-    type: object
-    additionalProperties: false
-    properties:
-      action:
-        type: string
-        enum: [list, get, register, update, delete]
-      providerId:
-        type: string
+        description: Transport configuration for provider
+      # Model params
       modelId:
         type: string
-      displayName:
-        type: string
+        description: Model ID
       supportsVision:
         type: boolean
+        description: Whether the model supports vision
       isDefault:
         type: boolean
+        description: Set as default model for provider
       isDefaultVision:
         type: boolean
-    required: [action]
-  outputSchema:
-    type: object
-    properties:
-      success:
-        type: boolean
-      model:
-        type: object
-      models:
-        type: array
-        items:
-          type: object
-    required: [success]
-
-p1_model_management_test_registration:
-  displayName: Test Provider
-  description: Invoke the provider SPI createChat endpoint and verify MCP tool access.
-  inputSchema:
-    type: object
-    additionalProperties: false
-    properties:
+        description: Set as default vision model
+      # Test params
       agentId:
         type: string
-      providerId:
-        type: string
-      modelId:
-        type: string
+        description: Agent ID for testing
       prompt:
         type: string
+        description: Test prompt to send
       mcp:
         type: object
-        additionalProperties: false
+        description: MCP configuration for testing
         properties:
           transport:
             type: string
@@ -150,13 +141,11 @@ p1_model_management_test_registration:
             type: array
             items:
               type: object
-              additionalProperties: false
               properties:
                 name:
                   type: string
                 value:
                   type: string
-              required: [name, value]
           command:
             type: string
           args:
@@ -169,14 +158,39 @@ p1_model_management_test_registration:
               type: string
           cwd:
             type: string
-    required: [agentId, providerId, modelId]
+    required: [action]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
+        description: Whether operation succeeded
+      action:
+        type: string
+        description: The action that was performed
+      # Provider output
+      provider:
+        type: object
+        description: Provider details
+      providers:
+        type: array
+        items:
+          type: object
+        description: List of providers
+      # Model output
+      model:
+        type: object
+        description: Model details
+      models:
+        type: array
+        items:
+          type: object
+        description: List of models
+      # Test output
       message:
         type: string
+        description: Result message
       thought:
         type: string
-    required: [success]
+        description: Model's thought/response during test
+    required: [success, action]

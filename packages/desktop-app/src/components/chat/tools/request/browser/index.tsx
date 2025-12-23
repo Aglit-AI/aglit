@@ -20,7 +20,7 @@ import { KeyValueGrid } from '../../browserPreviewUtils';
 
 export { BrowserNavigateRequest } from './BrowserNavigateRequest';
 
-// p1_browser_session (operation=navigate_with_network_logs)
+// p1_browser (action=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -32,7 +32,7 @@ export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequest
     pauseOnStart,
     pauseOnExceptions,
   } = args as Record<string, unknown>;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : '';
   return (
     <div className="space-y-2">
@@ -60,7 +60,7 @@ export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequest
 });
 BrowserNavigateWithNetworkLogsRequest.displayName = 'BrowserNavigateWithNetworkLogsRequest';
 
-// p1_browser_action (operation=execute_javascript)
+// p1_browser (action=execute_javascript)
 export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -81,10 +81,9 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
     selector,
     file_name,
     sessionId,
-    x_aglit_ai_tool_reason,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason || x_aglit_ai_tool_reason) as string | undefined;
+  const effectiveReason = (reason) as string | undefined;
   const script = ((code || (args.script as string)) as string) || '';
   return (
     <div className="space-y-2">
@@ -122,7 +121,7 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
 });
 BrowserExecuteJavascriptRequest.displayName = 'BrowserExecuteJavascriptRequest';
 
-// p1_browser_action (operation=list_tabs)
+// p1_browser (action=list_tabs)
 export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -143,10 +142,9 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
     selector,
     file_name,
     sessionId,
-    x_aglit_ai_tool_reason,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason || x_aglit_ai_tool_reason) as string | undefined;
+  const effectiveReason = (reason) as string | undefined;
   const resolvedWindowId = typeof windowId === 'string' ? windowId : undefined;
   return (
     <div className="space-y-2">
@@ -186,7 +184,7 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserListTabsRequest.displayName = 'BrowserListTabsRequest';
 
-// p1_browser_action (operation=select_file)
+// p1_browser (action=select_file)
 export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -207,10 +205,9 @@ export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
     selector,
     file_name,
     sessionId,
-    x_aglit_ai_tool_reason,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason || x_aglit_ai_tool_reason) as string | undefined;
+  const effectiveReason = (reason) as string | undefined;
   const resolvedFilePath = typeof filePath === 'string' ? filePath : undefined;
   const resolvedSelector = typeof selector === 'string' ? selector : undefined;
   return (
@@ -256,7 +253,7 @@ export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserSelectFileRequest.displayName = 'BrowserSelectFileRequest';
 
-// p1_browser_action (operation=open_tab)
+// p1_browser (action=open_tab)
 export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -277,10 +274,9 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
     selector,
     file_name,
     sessionId,
-    x_aglit_ai_tool_reason,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason || x_aglit_ai_tool_reason) as string | undefined;
+  const effectiveReason = (reason) as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : undefined;
   return (
     <div className="space-y-2">
@@ -320,7 +316,7 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserOpenTabRequest.displayName = 'BrowserOpenTabRequest';
 
-// p1_browser_action (operation=close_tab)
+// p1_browser (action=close_tab)
 export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -341,10 +337,9 @@ export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
     selector,
     file_name,
     sessionId,
-    x_aglit_ai_tool_reason,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason || x_aglit_ai_tool_reason) as string | undefined;
+  const effectiveReason = (reason) as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-rose-300">
@@ -380,7 +375,7 @@ export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserCloseTabRequest.displayName = 'BrowserCloseTabRequest';
 
-// p1_browser_action (operation=switch_tab)
+// p1_browser (action=switch_tab)
 export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -401,10 +396,9 @@ export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
     selector,
     file_name,
     sessionId,
-    x_aglit_ai_tool_reason,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason || x_aglit_ai_tool_reason) as string | undefined;
+  const effectiveReason = (reason) as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
@@ -440,7 +434,7 @@ export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserSwitchTabRequest.displayName = 'BrowserSwitchTabRequest';
 
-// p1_browser_session (operation=list)
+// p1_browser (action=list)
 export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -452,7 +446,7 @@ export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
     pauseOnStart,
     pauseOnExceptions,
   } = args as Record<string, unknown>;
-  const reason = (args.reason || args.x_aglit_ai_tool_reason) as string | undefined;
+  const reason = args.reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -477,7 +471,7 @@ export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserListBrowsersRequest.displayName = 'BrowserListBrowsersRequest';
 
-// p1_browser_action (operation=view_logs)
+// p1_browser (action=view_logs)
 export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -498,10 +492,9 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
     selector,
     file_name,
     sessionId,
-    x_aglit_ai_tool_reason,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason || x_aglit_ai_tool_reason) as string | undefined;
+  const effectiveReason = (reason) as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
@@ -540,7 +533,7 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserViewLogsRequest.displayName = 'BrowserViewLogsRequest';
 
-// p1_browser_action (operation=download_file)
+// p1_browser (action=download_file)
 export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -561,10 +554,9 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
     selector,
     file_name,
     sessionId,
-    x_aglit_ai_tool_reason,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason || x_aglit_ai_tool_reason) as string | undefined;
+  const effectiveReason = (reason) as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : undefined;
   const resolvedFileName = typeof file_name === 'string' ? file_name : undefined;
   return (
@@ -607,7 +599,7 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
 });
 BrowserDownloadFileRequest.displayName = 'BrowserDownloadFileRequest';
 
-// p1_browser_action (operation=check_download_progress)
+// p1_browser (action=check_download_progress)
 export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestProps) => {
   const {
     operation,
@@ -628,10 +620,9 @@ export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestPr
     selector,
     file_name,
     sessionId,
-    x_aglit_ai_tool_reason,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason || x_aglit_ai_tool_reason) as string | undefined;
+  const effectiveReason = (reason) as string | undefined;
   const resolvedStreamId = typeof streamId === 'string' ? streamId : undefined;
   return (
     <div className="space-y-2">

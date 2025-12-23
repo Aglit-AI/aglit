@@ -9,7 +9,7 @@
  * @see scripts/sync-tool-interface.js - Generator script
  * @see src/generated/tool-client.ts - Generated tool client
  */
-import type { TypedToolId, ToolInput, ToolOutput } from '@aglit-ai/types';
+import type { TypedToolId, ToolInput, ToolOutput, InferToolOutput } from '@aglit-ai/types';
 
 import { typedApi } from '../api/typed-api';
 
@@ -57,13 +57,15 @@ export interface ToolExecutionMetaOptions {
 /**
  * Options for executing a tool via the agent system
  */
-export interface ExecuteToolOptions<TToolId extends TypedToolId = TypedToolId>
-  extends ToolExecutionMetaOptions {
+export interface ExecuteToolOptions<
+  TToolId extends TypedToolId = TypedToolId,
+  TArgs extends ToolInput<TToolId> = ToolInput<TToolId>
+> extends ToolExecutionMetaOptions {
   /** The tool ID to execute */
   toolName: TToolId;
   /** Arguments to pass to the tool (strongly typed based on tool ID) */
-  args?: ToolInput<TToolId>;
-  /** Required reason for the tool execution (passed as x_aglit_ai_tool_reason) */
+  args?: TArgs;
+  /** Required reason for the tool execution (passed as reason) */
   reason: string;
 }
 
@@ -137,9 +139,12 @@ interface ToolExecutionResponse<T = unknown> {
  * }
  * ```
  */
-export async function executeTool<TToolId extends TypedToolId>(
-  options: ExecuteToolOptions<TToolId>
-): Promise<ToolExecutionResult<ToolOutput<TToolId>>> {
+export async function executeTool<
+  TToolId extends TypedToolId,
+  TArgs extends ToolInput<TToolId> = ToolInput<TToolId>
+>(
+  options: ExecuteToolOptions<TToolId, TArgs>
+): Promise<ToolExecutionResult<InferToolOutput<TToolId, TArgs>>> {
   const {
     toolName,
     args,
@@ -185,7 +190,7 @@ export async function executeTool<TToolId extends TypedToolId>(
       name: toolName,
       arguments: {
         ...((args as Record<string, unknown>) || {}),
-        x_aglit_ai_tool_reason: reason,
+        reason: reason,
         __userInitiated: userInitiated,
       },
     },

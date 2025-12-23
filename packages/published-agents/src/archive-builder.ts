@@ -330,7 +330,6 @@ export function extractPublishableInfo(
       : undefined,
     uploadedAt: now,
     ownerId,
-    version: agent.version ?? 1,
     platform: process.platform,
   };
 }

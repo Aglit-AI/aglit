@@ -1,0 +1,450 @@
+import {
+  CallToolResult,
+  ConversationSummary,
+  SessionConversation,
+  SessionPausedAction,
+} from '@aglit-ai/types';
+import { inject, singleton } from 'tsyringe';
+
+import { ConversationSearchService } from '../../../../chat/conversation-search-service';
+import { ChatHistoryService } from '../../../../chat/chat-history-service';
+import { getActiveProviderInvocations } from '../../../../chat/chat-orchestrator-service';
+import { stripPastedTags } from '../../../../../utils/text-utils';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseTool } from '../../base-tool';
+
+type ChatHistoryAction =
+  | 'list'
+  | 'get'
+  | 'search'
+  | 'rename'
+  | 'delete'
+  | 'delete_all'
+  | 'refresh'
+  | 'errors';
+
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
+
+type ToolExecutionError = {
+  toolName: string;
+  timestamp: string;
+  arguments: Record<string, unknown>;
+  result: unknown;
+  metadata?: Record<string, unknown>;
+};
+
+const toIsoString = (value: unknown): string | undefined => {
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return new Date(value).toISOString();
+  }
+  return undefined;
+};
+
+const normalizePausedAction = (action?: SessionPausedAction | null) => {
+  if (!action) {
+    return undefined;
+  }
+  return {
+    id: action.id,
+    type: action.type,
+    status: action.status,
+    createdAt: toIsoString(action.createdAt) ?? new Date().toISOString(),
+    ...(action.updatedAt ? { updatedAt: toIsoString(action.updatedAt) ?? undefined } : {}),
+    agentId: action.agentId,
+    ...(action.sessionId ? { sessionId: action.sessionId } : {}),
+    ...(action.tool
+      ? {
+          tool: {
+            name: action.tool.name,
+            ...(action.tool.resolvedId ? { resolvedId: action.tool.resolvedId } : {}),
+            arguments: action.tool.arguments ?? {},
+          },
+        }
+      : {}),
+    ...(action.message ? { message: action.message } : {}),
+  };
+};
+
+const normalizeSummary = (
+  summary: ConversationSummary,
+  activeEntry?: { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
+) => {
+  const pausedAction = normalizePausedAction(summary.pausedAction ?? undefined);
+  const hasPendingApproval = activeEntry?.hasPendingApproval ?? summary.hasPendingApproval ?? false;
+
+  let status: 'active' | 'paused' | 'completed' = 'completed';
+  if (activeEntry?.status === 'active') {
+    status = hasPendingApproval ? 'paused' : 'active';
+  } else if (summary.status) {
+    status = summary.status;
+  }
+
+  const sanitizedTitle =
+    stripPastedTags(summary.title || '').trim() ||
+    summary.title ||
+    `Session ${summary.id.split('-').pop()}`;
+
+  return {
+    id: summary.id,
+    agentId: summary.agentId,
+    agentName: summary.agentName,
+    title: sanitizedTitle,
+    lastActivity: toIsoString(summary.lastActivity) ?? new Date().toISOString(),
+    messageCount: summary.messageCount ?? 0,
+    toolExecutionCount: summary.toolExecutionCount ?? 0,
+    hasErrors: summary.hasErrors ?? false,
+    ...(hasPendingApproval ? { hasPendingApproval } : {}),
+    ...(pausedAction ? { pausedAction } : {}),
+    ...(summary.preview ? { preview: summary.preview } : {}),
+    status,
+    ...(summary.sessionContext ? { sessionContext: summary.sessionContext } : {}),
+  };
+};
+
+const normalizeConversation = (conversation: SessionConversation) => {
+  const messages = (conversation.messages ?? []).map(message => ({
+    role: message.role,
+    content: message.content,
+    timestamp: toIsoString(message.timestamp) ?? new Date().toISOString(),
+    ...(message.toolUseId ? { toolUseId: message.toolUseId } : {}),
+    ...(typeof message.hidden === 'boolean' ? { hidden: message.hidden } : {}),
+    ...(message.attachments
+      ? {
+          attachments: message.attachments.map(attachment => ({
+            name: attachment.name,
+            ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+            ...(typeof attachment.size === 'number' ? { size: attachment.size } : {}),
+            ...(attachment.sessionAssetUri ? { sessionAssetUri: attachment.sessionAssetUri } : {}),
+            ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
+            ...(attachment.localUri ? { localUri: attachment.localUri } : {}),
+          })),
+        }
+      : {}),
+    ...(message.metadata ? { metadata: message.metadata } : {}),
+    ...(message.messageType ? { messageType: message.messageType } : {}),
+    ...(message.finalized !== undefined ? { finalized: message.finalized } : {}),
+    ...(message.id ? { id: message.id } : {}),
+  }));
+
+  const toolExecutions = (conversation.toolExecutions ?? []).map(record => ({
+    id: record.id,
+    toolName: record.toolName,
+    arguments: record.arguments ?? {},
+    result: record.result ?? {},
+    isError: record.isError === true,
+    timestamp: toIsoString(record.timestamp) ?? new Date().toISOString(),
+    filePath: record.filePath,
+    ...(record.duration !== undefined ? { duration: record.duration } : {}),
+    ...(record.displayName ? { displayName: record.displayName } : {}),
+    ...(record.metadata ? { metadata: record.metadata } : {}),
+    ...(record.fullToolData ? { fullToolData: record.fullToolData } : {}),
+    ...(record.requiresApproval !== undefined ? { requiresApproval: record.requiresApproval } : {}),
+    ...(record.approvalStatus ? { approvalStatus: record.approvalStatus } : {}),
+    ...(record.provider ? { provider: record.provider } : {}),
+    ...(record.hiddenFromConversation !== undefined
+      ? { hiddenFromConversation: record.hiddenFromConversation }
+      : {}),
+    ...(record.source ? { source: record.source } : {}),
+  }));
+
+  return {
+    id: conversation.id,
+    agentId: conversation.agentId,
+    agentName: conversation.agentName,
+    sessionPath: conversation.sessionPath,
+    startTime: toIsoString(conversation.startTime) ?? new Date().toISOString(),
+    lastActivity: toIsoString(conversation.lastActivity) ?? new Date().toISOString(),
+    title: conversation.title,
+    messages,
+    toolExecutions,
+    ...(conversation.pausedAction ? { pausedAction: normalizePausedAction(conversation.pausedAction) } : {}),
+    ...(conversation.recordings ? { recordings: conversation.recordings } : {}),
+    sessionContext: conversation.sessionContext ?? {},
+    ...(conversation.metadata ? { metadata: conversation.metadata } : {}),
+    ...(conversation.liveStreamSnapshots ? { liveStreamSnapshots: conversation.liveStreamSnapshots } : {}),
+    ...(conversation.followUpSuggestions ? { followUpSuggestions: conversation.followUpSuggestions } : {}),
+    ...(conversation.bugs ? { bugs: conversation.bugs } : {}),
+  };
+};
+
+@singleton()
+export class ChatHistoryTool extends BaseTool {
+  constructor(
+    @inject(ChatHistoryService) private readonly chatHistoryService: ChatHistoryService,
+    @inject(ConversationSearchService)
+    private readonly conversationSearchService: ConversationSearchService
+  ) {
+    super();
+  }
+
+  get id(): string {
+    return 'p1_system_chat_history';
+  }
+
+  get description(): string {
+    return 'Manage chat history: list, get, search, rename, delete sessions, and fetch errors.';
+  }
+
+  get shortDescription(): string {
+    return 'Chat history operations (list/search/delete/rename)';
+  }
+
+  get categories(): string[] {
+    return ['System', 'Chat'];
+  }
+
+  async execute(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const action = args?.action as ChatHistoryAction | undefined;
+    if (!action) {
+      return this.createErrorResult(
+        'action is required. Valid actions: list, get, search, rename, delete, delete_all, refresh, errors.'
+      );
+    }
+
+    // Exhaustive switch ensures all actions are handled
+    switch (action) {
+      case 'list':
+        return this.listSessions(args);
+      case 'get':
+        return this.getSession(args);
+      case 'search':
+        return this.searchSessions(args);
+      case 'rename':
+        return this.renameSession(args);
+      case 'delete':
+        return this.deleteSession(args);
+      case 'delete_all':
+        return this.deleteAllSessions();
+      case 'refresh':
+        return this.refreshSessions(args);
+      case 'errors':
+        return this.getSessionErrors(args);
+      default:
+        // TypeScript will error here if any ChatHistoryAction is not handled
+        return assertNever(action);
+    }
+  }
+
+  private async listSessions(args: Record<string, any>): Promise<CallToolResult> {
+    const limit =
+      typeof args.limit === 'number' && Number.isFinite(args.limit)
+        ? Math.min(Math.max(Math.trunc(args.limit), 1), 250)
+        : 50;
+    const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
+
+    const query = {
+      agentId,
+      limit,
+      sortBy: 'lastActivity',
+      sortOrder: 'desc',
+      includeMessages: false,
+      includeToolExecutions: false,
+    } as const;
+
+    const result = await this.chatHistoryService.getRecentConversations(query);
+
+    const activeSessions = getActiveProviderInvocations();
+    const activeSessionMap = new Map<
+      string,
+      { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
+    >();
+    for (const session of activeSessions) {
+      if (session.sessionId) {
+        activeSessionMap.set(session.sessionId, {
+          status: session.status ?? 'active',
+          hasPendingApproval: session.hasPendingApproval ?? false,
+        });
+      }
+    }
+
+    const summaries = result.conversations.map(summary =>
+      normalizeSummary(summary as ConversationSummary, activeSessionMap.get(summary.id))
+    );
+
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'list',
+        summaries,
+        totalCount: result.totalCount,
+        lastScanTime: toIsoString(result.lastScanTime),
+      },
+      'system',
+      `Loaded ${summaries.length} conversation summaries.`
+    );
+  }
+
+  private async getSession(args: Record<string, any>): Promise<CallToolResult> {
+    const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+    const agentId = typeof args.agentId === 'string' ? args.agentId : '';
+
+    if (!sessionId || !agentId) {
+      return this.createErrorResult('sessionId and agentId are required for get.');
+    }
+
+    const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
+    if (!conversation) {
+      return this.createErrorResult(`Session not found: ${sessionId}`);
+    }
+
+    return this.createSuccessResult(
+      { success: true, action: 'get', conversation: normalizeConversation(conversation) },
+      'system',
+      `Loaded conversation ${sessionId}.`
+    );
+  }
+
+  private async searchSessions(args: Record<string, any>): Promise<CallToolResult> {
+    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    if (!query) {
+      return this.createErrorResult('query is required for search.');
+    }
+    const limit =
+      typeof args.limit === 'number' && Number.isFinite(args.limit)
+        ? Math.min(Math.max(Math.trunc(args.limit), 1), 100)
+        : 20;
+
+    const results = await this.conversationSearchService.search(query, limit);
+    const normalized = results.map(result => ({
+      sessionId: result.sessionId,
+      agentId: result.agentId,
+      title: result.title,
+      snippet: result.snippet,
+      lastActivity: toIsoString(result.lastActivity) ?? new Date().toISOString(),
+      score: result.score,
+    }));
+
+    return this.createSuccessResult(
+      { success: true, action: 'search', results: normalized, query, count: normalized.length },
+      'system',
+      `Found ${normalized.length} matching sessions.`
+    );
+  }
+
+  private async renameSession(args: Record<string, any>): Promise<CallToolResult> {
+    const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+    const agentId = typeof args.agentId === 'string' ? args.agentId : '';
+    const title = typeof args.title === 'string' ? args.title.trim() : '';
+
+    if (!sessionId || !agentId) {
+      return this.createErrorResult('sessionId and agentId are required for rename.');
+    }
+    if (!title) {
+      return this.createErrorResult('title is required for rename.');
+    }
+
+    const updatedTitle = await this.chatHistoryService.updateSessionTitle(agentId, sessionId, title);
+    return this.createSuccessResult(
+      { success: true, action: 'rename', title: updatedTitle },
+      'system',
+      `Updated title for ${sessionId}.`
+    );
+  }
+
+  private async deleteSession(args: Record<string, any>): Promise<CallToolResult> {
+    const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+    const agentId = typeof args.agentId === 'string' ? args.agentId : '';
+
+    if (!sessionId || !agentId) {
+      return this.createErrorResult('sessionId and agentId are required for delete.');
+    }
+
+    const { deleted } = await this.chatHistoryService.deleteSession(agentId, sessionId);
+    if (!deleted) {
+      return this.createErrorResult(`Session not found: ${sessionId}`);
+    }
+
+    return this.createSuccessResult(
+      { success: true, action: 'delete', deleted: true },
+      'system',
+      `Deleted session ${sessionId}.`
+    );
+  }
+
+  private async deleteAllSessions(): Promise<CallToolResult> {
+    const deletedCount = await this.chatHistoryService.deleteAllSessions();
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'delete_all',
+        deletedCount,
+        message: `Deleted ${deletedCount} session(s)`,
+      },
+      'system',
+      `Deleted ${deletedCount} session(s).`
+    );
+  }
+
+  private async refreshSessions(args: Record<string, any>): Promise<CallToolResult> {
+    const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
+    const sessionId = typeof args.sessionId === 'string' ? args.sessionId : undefined;
+
+    if (agentId && sessionId) {
+      await this.chatHistoryService.refreshSession(agentId, sessionId);
+      return this.createSuccessResult(
+        {
+          success: true,
+          action: 'refresh',
+          message: `Refreshed session: ${sessionId} for agent: ${agentId}`,
+        },
+        'system',
+        `Refreshed session ${sessionId}.`
+      );
+    }
+
+    this.chatHistoryService.clearCache();
+    return this.createSuccessResult(
+      { success: true, action: 'refresh', message: 'Session history cache cleared' },
+      'system',
+      'Session history cache cleared.'
+    );
+  }
+
+  private async getSessionErrors(args: Record<string, any>): Promise<CallToolResult> {
+    const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+    const agentId = typeof args.agentId === 'string' ? args.agentId : '';
+
+    if (!sessionId || !agentId) {
+      return this.createErrorResult('sessionId and agentId are required for errors.');
+    }
+
+    const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
+    if (!conversation) {
+      return this.createErrorResult(`Session not found: ${sessionId}`);
+    }
+
+    const erroredTools = (conversation.toolExecutions ?? []).filter(tool => tool.isError);
+    const errors: ToolExecutionError[] = erroredTools.map(tool => ({
+      toolName: tool.toolName,
+      timestamp: toIsoString(tool.timestamp) ?? new Date().toISOString(),
+      arguments: tool.arguments ?? {},
+      result: tool.result ?? {},
+      ...(tool.metadata ? { metadata: tool.metadata } : {}),
+    }));
+
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'errors',
+        sessionId,
+        agentId,
+        errorCount: errors.length,
+        errors,
+      },
+      'system',
+      `Loaded ${errors.length} errored tool executions.`
+    );
+  }
+}

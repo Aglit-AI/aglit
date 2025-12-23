@@ -1,12 +1,12 @@
-import { ConversationSummary, SessionConversation } from '@aglit-ai/types';
+import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
 import { create } from 'zustand';
 
-import { typedApi } from '../api/typed-api';
+import { executeTool } from '../hooks/useToolsAPI';
 
 interface SessionHistoryState {
   // State
-  summaries: ConversationSummary[];
-  currentConversation: SessionConversation | null;
+  summaries: P1ChatConversationSummary[];
+  currentConversation: P1ChatConversation | null;
   loading: boolean;
   lastScanTime: Date | null;
   totalCount: number;
@@ -30,16 +30,19 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     set({ loading: true });
 
     try {
-      const result = await typedApi.get('/chats', {
-        query: { limit, agentId },
+      const result = await executeTool({
+        toolName: 'p1_chat',
+        args: { action: 'list', limit, ...(agentId ? { agentId } : {}) },
+        reason: 'UI: Load recent conversations',
       });
 
-      if (result.success) {
+      if (result.success && result.data) {
+        // Cast to the list action output type
+        const data = result.data as { summaries: P1ChatConversationSummary[]; totalCount: number; lastScanTime?: string };
         set({
-          // API returns lastActivity as string; cast for legacy type compatibility
-          summaries: result.summaries as unknown as ConversationSummary[],
-          totalCount: result.totalCount,
-          lastScanTime: result.lastScanTime ? new Date(result.lastScanTime) : null,
+          summaries: data.summaries ?? [],
+          totalCount: data.totalCount ?? 0,
+          lastScanTime: data.lastScanTime ? new Date(data.lastScanTime) : null,
           loading: false,
         });
       } else {
@@ -56,15 +59,17 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     set({ loading: true });
 
     try {
-      const result = await typedApi.get('/chats/{sessionId}', {
-        params: { sessionId },
-        query: { agentId },
+      const result = await executeTool({
+        toolName: 'p1_chat',
+        args: { action: 'get', sessionId, agentId },
+        reason: 'UI: Load conversation',
       });
 
-      if (result.success) {
+      // Cast to the get action output type
+      const data = result.data as { conversation?: P1ChatConversation } | undefined;
+      if (result.success && data?.conversation) {
         set({
-          // API returns OpenAPI Conversation type; cast for legacy type compatibility
-          currentConversation: result.conversation as unknown as SessionConversation,
+          currentConversation: data.conversation,
           loading: false,
         });
       } else {
@@ -79,7 +84,11 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
   refreshHistory: async () => {
     try {
-      await typedApi.post('/chats/refresh', {});
+      await executeTool({
+        toolName: 'p1_chat',
+        args: { action: 'refresh' },
+        reason: 'UI: Refresh chat history',
+      });
 
       await get().loadRecentConversations();
     } catch (error) {

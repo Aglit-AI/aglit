@@ -9,7 +9,7 @@ import { KeyValueGrid } from '../../browserPreviewUtils';
 export { OpenTerminalResponse } from './OpenTerminalResponse';
 export { TerminalTypeResponse } from './TerminalTypeResponse';
 
-// p1_terminal_session (close)
+// p1_terminal (action=close)
 export const CloseTerminalResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const result = extractTypedOutput<{
     success?: boolean;
@@ -56,7 +56,7 @@ export const CloseTerminalResponse = memo(({ isError, _meta }: ToolResponseProps
 });
 CloseTerminalResponse.displayName = 'CloseTerminalResponse';
 
-// p1_terminal_session (list)
+// p1_terminal (action=list)
 export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const listSessions = !args.windowId;
   const result = extractTypedOutput<{

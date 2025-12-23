@@ -63,14 +63,19 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
       try {
         setLoading(true);
         const result = await executeTool({
-          toolName: 'p1_system_agent',
+          toolName: 'p1_agent',
           args: { action: 'list_api_keys', agentId: agent.id },
           reason: `UI: List API keys for ${agent.id}`,
         });
         if (!result.success || !result.data?.apiKeys) {
           throw new Error(result.error || 'Failed to load API keys');
         }
-        setConfig({ keys: result.data.apiKeys });
+        setConfig({
+          keys: result.data.apiKeys.map(apiKey => ({
+            ...apiKey,
+            key: apiKey.key ?? '',
+          })),
+        });
       } catch {
         console.warn('API keys config not found, using defaults');
       } finally {
@@ -102,7 +107,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
       setSaving(true);
       setError(null);
       const result = await executeTool({
-        toolName: 'p1_system_agent',
+        toolName: 'p1_agent',
         args: { action: 'delete_api_key', agentId: agent.id, apiKeyId: keyId },
         reason: `UI: Delete API key ${keyId}`,
       });

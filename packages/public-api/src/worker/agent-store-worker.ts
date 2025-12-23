@@ -20,6 +20,7 @@ const SYSTEM_OWNER_ID = '00000000-0000-0000-0000-000000000000';
 const AGENT_ARCHIVE_PREFIX = 'agent-archive:';
 const AGENT_INFO_PREFIX = 'agent-info:';
 const AGENT_INDEX_PREFIX = 'agent-index:';
+const AGENT_PICTURE_PREFIX = 'agent-picture:';
 const DEFAULT_AGENT_ARCHIVE_CONTENT_TYPE = 'application/zip';
 
 interface AgentArchiveMetadata {
@@ -27,6 +28,12 @@ interface AgentArchiveMetadata {
   uploadedAt: string;
   size: number;
   filename?: string;
+}
+
+interface AgentPictureMetadata {
+  contentType: string;
+  uploadedAt: string;
+  size: number;
 }
 
 interface AgentIndexEntry {
@@ -41,6 +48,9 @@ const buildAgentInfoKey = (userId: string, agentId: string): string =>
   `${AGENT_INFO_PREFIX}${userId}:${agentId}`;
 
 const buildAgentIndexKey = (agentId: string): string => `${AGENT_INDEX_PREFIX}${agentId}`;
+
+const buildAgentPictureKey = (userId: string, agentId: string): string =>
+  `${AGENT_PICTURE_PREFIX}${userId}:${agentId}`;
 
 // Create Hono app for store routes
 const app = new Hono<{ Bindings: Env }>();
@@ -172,6 +182,71 @@ app.get('/agents/:agentId/info', async c => {
     return c.json(agentInfo);
   } catch (error) {
     console.error('Store agent info error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+// Get agent picture by ID
+app.get('/agents/:agentId/picture', async c => {
+  try {
+    const agentId = c.req.param('agentId')?.trim();
+    if (!agentId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Agent ID is required.',
+        },
+        400
+      );
+    }
+
+    let lookupUserId: string | null = null;
+    const indexEntry = await c.env.AGENT_STORE.get<AgentIndexEntry>(
+      buildAgentIndexKey(agentId),
+      'json'
+    );
+
+    if (indexEntry?.userId) {
+      lookupUserId = indexEntry.userId;
+    } else {
+      lookupUserId = SYSTEM_OWNER_ID;
+    }
+
+    const stored = await c.env.AGENT_STORE.getWithMetadata<AgentPictureMetadata>(
+      buildAgentPictureKey(lookupUserId, agentId),
+      'arrayBuffer'
+    );
+
+    if (!stored || !stored.value) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: 'Agent picture not found.',
+        },
+        404
+      );
+    }
+
+    const meta = (stored.metadata || {}) as AgentPictureMetadata;
+    const contentType = meta.contentType || 'image/png';
+
+    return new Response(stored.value as ArrayBuffer, {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Content-Length': String((stored.value as ArrayBuffer).byteLength),
+        'Cache-Control': 'public, max-age=300',
+        ...(meta.uploadedAt && { 'X-Uploaded-At': meta.uploadedAt }),
+      },
+    });
+  } catch (error) {
+    console.error('Store agent picture error:', error);
     return c.json(
       {
         error: 'Internal Server Error',

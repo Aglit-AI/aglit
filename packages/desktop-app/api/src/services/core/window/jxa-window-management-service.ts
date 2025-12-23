@@ -87,6 +87,7 @@ try {
 
 let filterBundle = normalized(filter.appId);
 let filterApp = normalized(filter.appName);
+let includeOffScreen = filter.includeOffScreen === true;
 if (!filterApp && filterBundle) {
     const parts = filterBundle.split('.');
     filterApp = parts[parts.length - 1];
@@ -113,7 +114,9 @@ function matchesFilter(appId, ownerName, title) {
     return !filterBundle && !filterApp;
 }
 
-const options = $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements;
+// Use kCGWindowListOptionAll to include off-screen/minimized windows when requested
+const baseOptions = includeOffScreen ? 0 : $.kCGWindowListOptionOnScreenOnly;
+const options = baseOptions | $.kCGWindowListExcludeDesktopElements;
 const windowInfoRef = $.CGWindowListCopyWindowInfo(options, $.kCGNullWindowID);
 const windowArray = windowInfoRef ? ObjC.castRefToObject(windowInfoRef) : null;
 const windowCount = windowArray ? windowArray.count : 0;
@@ -420,15 +423,18 @@ async function enumerateWindowsLinux(filter: WindowFilter): Promise<EnumeratedWi
   }
 }
 
-export async function getWindowById(windowId: string | number): Promise<EnumeratedWindow | null> {
+export async function getWindowById(
+  windowId: string | number,
+  options?: { includeOffScreen?: boolean }
+): Promise<EnumeratedWindow | null> {
   const target = normalizeWindowIdInput(windowId);
   if (!target) {
     // Not a valid CGWindowNumber - could be a terminal ID, file path, etc.
     return null;
   }
 
-  // First check if we have a valid cached result
-  const filterKey = JSON.stringify({});
+  const includeOffScreen = options?.includeOffScreen ?? false;
+  const filterKey = JSON.stringify({ includeOffScreen });
   const cached = windowCache.get(filterKey);
   const now = Date.now();
 
@@ -444,12 +450,15 @@ export async function getWindowById(windowId: string | number): Promise<Enumerat
   }
 
   // Enumerate windows (cache was either stale or invalidated above)
-  const windows = await enumerateWindows();
+  const windows = await enumerateWindows({ includeOffScreen });
   return windows.find(window => windowMatchesId(window, target)) || null;
 }
 
-export async function getWindowIdentity(windowId: string | number): Promise<WindowIdentity | null> {
-  const windowInfo = await getWindowById(windowId);
+export async function getWindowIdentity(
+  windowId: string | number,
+  options?: { includeOffScreen?: boolean }
+): Promise<WindowIdentity | null> {
+  const windowInfo = await getWindowById(windowId, options);
   if (!windowInfo) {
     return null;
   }
@@ -523,6 +532,22 @@ export async function listRunningApplications(): Promise<RunningApplicationInfo[
       icon: await getAppIconBase64(app.appId).catch(() => null),
     }))
   );
+}
+
+/**
+ * Preload window enumeration caches for faster first access.
+ * Call this during server startup to warm the JXA script and caches.
+ */
+export async function preloadWindowEnumeration(): Promise<void> {
+  try {
+    // Warm up both on-screen only and include-off-screen caches in parallel
+    await Promise.all([
+      enumerateWindows({}).catch(() => []),
+      enumerateWindows({ includeOffScreen: true }).catch(() => []),
+    ]);
+  } catch {
+    // Ignore errors during preload - it's just warming the cache
+  }
 }
 
 // --- App icon lookup helpers ---
@@ -638,12 +663,18 @@ export class JxaWindowManagementService implements IWindowManagementService {
     return enumerateWindows(filter);
   }
 
-  async getWindowById(windowId: string | number): Promise<EnumeratedWindow | null> {
-    return getWindowById(windowId);
+  async getWindowById(
+    windowId: string | number,
+    options?: { includeOffScreen?: boolean }
+  ): Promise<EnumeratedWindow | null> {
+    return getWindowById(windowId, options);
   }
 
-  async getWindowIdentity(windowId: string | number): Promise<WindowIdentity | null> {
-    return getWindowIdentity(windowId);
+  async getWindowIdentity(
+    windowId: string | number,
+    options?: { includeOffScreen?: boolean }
+  ): Promise<WindowIdentity | null> {
+    return getWindowIdentity(windowId, options);
   }
 
   async listRunningApplications(): Promise<RunningApplicationInfo[]> {

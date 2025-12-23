@@ -10,11 +10,23 @@ export type DocsExampleLanguage =
   | 'scala'
   | 'cpp';
 
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonObject
+  | JsonValue[];
+
+export type JsonObject = { [key: string]: JsonValue };
+
 export interface DocsExampleRequest {
-  method: string;
+  method: HttpMethod;
   path: string;
   headers?: Record<string, string>;
-  body?: unknown;
+  body?: JsonObject;
   responseMode?: 'json' | 'text' | 'stream';
 }
 

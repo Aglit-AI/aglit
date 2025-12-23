@@ -5,10 +5,10 @@
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/terminal-session.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/terminal-session.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-terminal-session';
@@ -35,7 +35,7 @@ describe('Terminal Session Tool (p1_terminal_session) E2E', () => {
         name: 'Terminal Session Test Agent',
         shortDescription: 'Test agent for terminal session tool',
         provider: 'claude',
-        toolIds: ['p1_terminal_session'],
+        toolIds: ['p1_terminal'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -57,7 +57,7 @@ describe('Terminal Session Tool (p1_terminal_session) E2E', () => {
     const marker = `AGLIT_TERMINAL_${Date.now().toString(36)}`;
 
     const openResult = await harness.executeTool(
-      'p1_terminal_session',
+      'p1_terminal',
       { action: 'open' },
       agentId,
       { sessionId }
@@ -68,7 +68,7 @@ describe('Terminal Session Tool (p1_terminal_session) E2E', () => {
     expect(windowId).toBeTruthy();
 
     const typeResult = await harness.executeTool(
-      'p1_terminal_session',
+      'p1_terminal',
       {
         action: 'type',
         windowId,
@@ -80,10 +80,11 @@ describe('Terminal Session Tool (p1_terminal_session) E2E', () => {
     );
     expect(typeResult.success).toBe(true);
 
-    await sleep(500);
+    // Wait for terminal to process command and capture output
+    await sleep(2000);
 
     const listResult = await harness.executeTool(
-      'p1_terminal_session',
+      'p1_terminal',
       { action: 'list', windowId },
       agentId,
       { sessionId }
@@ -92,7 +93,7 @@ describe('Terminal Session Tool (p1_terminal_session) E2E', () => {
     expect(listResult.response).toContain(marker);
 
     await harness.executeTool(
-      'p1_terminal_session',
+      'p1_terminal',
       { action: 'close', windowId, reason: 'cleanup' },
       agentId,
       { sessionId }

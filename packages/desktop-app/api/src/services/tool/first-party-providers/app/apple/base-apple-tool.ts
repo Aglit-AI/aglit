@@ -404,6 +404,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
    * Format a successful result for tool output
    */
   protected formatSuccessResult(message: string, data?: any): CallToolResult {
+    const sanitizedData = data ? this.stripOperationField(data) : undefined;
     return {
       content: [
         {
@@ -412,7 +413,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
         },
       ],
       isError: false,
-      _meta: data ? { data } : undefined,
+      _meta: sanitizedData ? { data: sanitizedData } : undefined,
     };
   }
 

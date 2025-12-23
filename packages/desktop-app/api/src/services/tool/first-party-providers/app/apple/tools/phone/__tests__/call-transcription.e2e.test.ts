@@ -37,7 +37,7 @@ describe('CallTool E2E', () => {
     expect(result.isError).toBe(true);
     expect(result.content[0]).toMatchObject({
       type: 'text',
-      text: expect.stringContaining('Unknown operation'),
+      text: expect.stringContaining('Unknown action'),
     });
   });
 

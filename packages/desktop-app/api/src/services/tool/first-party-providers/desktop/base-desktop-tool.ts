@@ -44,10 +44,10 @@ const normalizeExecOutput = (value: unknown): string => {
 };
 
 /**
- * Extract reason from tool args, checking both `reason` and `x_aglit_ai_tool_reason`
+ * Extract reason from tool args, checking both `reason` and `reason`
  */
 export function extractReasonFromArgs(args: Record<string, unknown>, defaultReason = ''): string {
-  const candidates = [args?.reason, args?.x_aglit_ai_tool_reason];
+  const candidates = [args?.reason, args?.reason];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
       return candidate.trim();
@@ -844,9 +844,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     data?: any,
     metadata?: Record<string, unknown>
   ): CallToolResult {
+    const sanitizedData = data ? this.stripOperationField(data) : undefined;
     const metaPayload: Record<string, unknown> = metadata ? { ...metadata } : {};
-    if (data !== undefined) {
-      metaPayload.data = data;
+    if (sanitizedData !== undefined) {
+      metaPayload.data = sanitizedData;
     }
 
     // Ensure appId and windowId are present in both metadata and _meta for stream identification

@@ -470,7 +470,6 @@ export class FileSearchTool {
         submit_command: true,
         windowId,
         reason: reason ?? 'File search',
-        x_aglit_ai_tool_reason: reason ?? 'File search',
       },
       context
     );

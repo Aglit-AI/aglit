@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types';
 import {
@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 
 import type { components } from '@aglit-ai/types/generated/api-types';
+import type { ToolSummaryDef } from '@aglit-ai/types/generated/tool-schemas';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { DocsButton } from '../../components/DocsButton';
 import { Dialog } from '../../components/Dialog';
@@ -48,6 +49,7 @@ import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { createBuildAction } from '../../utils/buildAction';
+import { ToolBuilderService } from '../tools/tool-builder-service';
 
 interface TaskListItem extends BaseListItem {
   status: TaskStatus;
@@ -59,9 +61,10 @@ type TimeBasedTrigger = components['schemas']['TimeBasedTrigger'];
 type WebhookTrigger = components['schemas']['WebhookTrigger'];
 type TimeBasedTaskFrequency = TimeBasedTrigger['frequency'];
 type TaskActionNode = components['schemas']['TaskActionNode'];
-type AskLLMActionNode = components['schemas']['AskLLMActionNode'];
-type AskLLMActionConfig = AskLLMActionNode['config'];
-type TaskSequenceEdge = components['schemas']['TaskSequenceEdge'];
+type ToolActionNode = components['schemas']['ToolActionNode'];
+type ToolActionConfig = ToolActionNode['config'];
+type TaskSequenceGraph = components['schemas']['TaskSequenceGraph'];
+type BuiltinTool = ToolSummaryDef;
 
 interface DetailsFormState {
   name: string;
@@ -72,10 +75,7 @@ interface DetailsFormState {
 
 interface TriggerFormState extends TimeBasedTrigger {}
 
-interface WorkflowFormState {
-  nodes: TaskActionNode[];
-  edges: TaskSequenceEdge[];
-}
+type WorkflowFormState = TaskSequenceGraph;
 
 interface TaskDetailsTabProps {
   item: Task;
@@ -275,62 +275,88 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   const [generatedWebhookKey, setGeneratedWebhookKey] = useState<string | null>(null);
   const [webhookKeyStatus, setWebhookKeyStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const [showWebhookDocs, setShowWebhookDocs] = useState(false);
+  const webhookRequestInFlight = useRef(false);
 
   const loadWebhookConfig = useCallback(async () => {
-    setWebhookConfigStatus('loading');
-    const result = await executeTool({
-      toolName: 'p1_system_task_webhook',
-      args: { action: 'get_config' },
-      reason: 'UI: Load task webhook config',
-    });
-    if (!result.success || !result.data) {
-      setWebhookConfigStatus('error');
-      toast.error(result.error || 'Failed to load webhook config');
+    if (webhookRequestInFlight.current) {
       return;
     }
-    setWebhookConfig({
-      enabled: result.data.enabled === true,
-      webhookUrl: result.data.webhookUrl ?? null,
-    });
-    setWebhookConfigStatus('idle');
+    webhookRequestInFlight.current = true;
+    setWebhookConfigStatus('loading');
+    try {
+      const result = await executeTool({
+        toolName: 'p1_task',
+        args: { action: 'get_config' },
+        reason: 'UI: Load task webhook config',
+      });
+      if (!result.success || !result.data) {
+        setWebhookConfigStatus('error');
+        toast.error(result.error || 'Failed to load webhook config');
+        return;
+      }
+      setWebhookConfig({
+        enabled: result.data.enabled === true,
+        webhookUrl: result.data.webhookUrl ?? null,
+      });
+      setWebhookConfigStatus('idle');
+    } finally {
+      webhookRequestInFlight.current = false;
+    }
   }, [toast]);
 
   const enableWebhooks = useCallback(async () => {
-    setWebhookConfigStatus('loading');
-    const result = await executeTool({
-      toolName: 'p1_system_task_webhook',
-      args: { action: 'enable' },
-      reason: 'UI: Enable task webhooks',
-    });
-    if (!result.success || !result.data) {
-      setWebhookConfigStatus('error');
-      toast.error(result.error || 'Failed to enable webhooks');
+    if (webhookRequestInFlight.current) {
       return;
     }
-    setWebhookConfig({
-      enabled: result.data.enabled === true,
-      webhookUrl: result.data.webhookUrl ?? null,
-    });
-    setWebhookConfigStatus('idle');
+    webhookRequestInFlight.current = true;
+    setWebhookConfigStatus('loading');
+    try {
+      const result = await executeTool({
+        toolName: 'p1_task',
+        args: { action: 'enable' },
+        reason: 'UI: Enable task webhooks',
+      });
+      if (!result.success || !result.data) {
+        setWebhookConfigStatus('error');
+        toast.error(result.error || 'Failed to enable webhooks');
+        return;
+      }
+      setWebhookConfig({
+        enabled: result.data.enabled === true,
+        webhookUrl: result.data.webhookUrl ?? null,
+      });
+      setWebhookConfigStatus('idle');
+    } finally {
+      webhookRequestInFlight.current = false;
+    }
   }, [toast]);
 
   const disableWebhooks = useCallback(async () => {
-    setWebhookConfigStatus('loading');
-    const result = await executeTool({
-      toolName: 'p1_system_task_webhook',
-      args: { action: 'disable' },
-      reason: 'UI: Disable task webhooks',
-    });
-    if (!result.success || !result.data) {
-      setWebhookConfigStatus('error');
-      toast.error(result.error || 'Failed to disable webhooks');
+    if (webhookRequestInFlight.current) {
       return;
     }
-    setWebhookConfig({
-      enabled: result.data.enabled === true,
-      webhookUrl: result.data.webhookUrl ?? null,
-    });
-    setWebhookConfigStatus('idle');
+    webhookRequestInFlight.current = true;
+    setWebhookConfigStatus('loading');
+    try {
+      const result = await executeTool({
+        toolName: 'p1_task',
+        args: { action: 'disable' },
+        reason: 'UI: Disable task webhooks',
+      });
+      if (!result.success || !result.data) {
+        setWebhookConfigStatus('error');
+        toast.error(result.error || 'Failed to disable webhooks');
+        return;
+      }
+      // P1SystemTaskWebhook_DisableOutput does not include webhookUrl since the webhook is now disabled
+      setWebhookConfig({
+        enabled: result.data.enabled === true,
+        webhookUrl: null,
+      });
+      setWebhookConfigStatus('idle');
+    } finally {
+      webhookRequestInFlight.current = false;
+    }
   }, [toast]);
 
   const createWebhookApiKey = useCallback(async () => {
@@ -339,20 +365,28 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       toast.error('Enter a name for the API key');
       return;
     }
-    setWebhookKeyStatus('loading');
-    const result = await executeTool({
-      toolName: 'p1_system_task_webhook',
-      args: { action: 'create_api_key', name: trimmedName },
-      reason: 'UI: Create task webhook API key',
-    });
-    if (!result.success || !result.data?.key) {
-      setWebhookKeyStatus('error');
-      toast.error(result.error || 'Failed to create API key');
+    if (webhookRequestInFlight.current) {
       return;
     }
-    setGeneratedWebhookKey(result.data.key.key ?? null);
-    setWebhookKeyName('');
-    setWebhookKeyStatus('idle');
+    webhookRequestInFlight.current = true;
+    setWebhookKeyStatus('loading');
+    try {
+      const result = await executeTool({
+        toolName: 'p1_task',
+        args: { action: 'create_api_key', name: trimmedName },
+        reason: 'UI: Create task webhook API key',
+      });
+      if (!result.success || !result.data?.key) {
+        setWebhookKeyStatus('error');
+        toast.error(result.error || 'Failed to create API key');
+        return;
+      }
+      setGeneratedWebhookKey(result.data.key.key ?? null);
+      setWebhookKeyName('');
+      setWebhookKeyStatus('idle');
+    } finally {
+      webhookRequestInFlight.current = false;
+    }
   }, [toast, webhookKeyName]);
 
   const handleCopyWebhookValue = useCallback(
@@ -686,26 +720,24 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                 tool (including conditional debug chat calls).
               </p>
               <pre className="mt-2 whitespace-pre-wrap text-xs text-slate-100">{`{
-  "toolId": "p1_custom_handle_webhook",
+  "toolId": "p1_custom_open_url",
   "arguments": {
-    "eventType": "{{results.webhook.eventType}}",
-    "payload": "{{results.webhook.payload}}",
-    "receivedAt": "{{results.webhook.receivedAt}}"
+    "url": "{{results.webhook.payload.url}}",
+    "eventType": "{{results.webhook.eventType}}"
   }
 }`}</pre>
-              <pre className="mt-3 whitespace-pre-wrap text-xs text-slate-100">{`// p1_custom_handle_webhook (custom tool)
+              <pre className="mt-3 whitespace-pre-wrap text-xs text-slate-100">{`// p1_custom_open_url (custom tool)
 export default async function handler({ args, tools }) {
-  const openResult = await tools.execute('p1_browser_session', {
-    action: 'open',
-    url: args.payload?.url,
-    reason: 'Webhook-driven navigation',
+  const openResult = await tools.execute('p1_browser', {
+    action: 'navigate',
+    url: args.url,
   });
 
-  if (openResult?.isError) {
-    await tools.execute('p1_system_chat', {
+  if (openResult?.is_error) {
+    await tools.execute('p1_chat', {
       action: 'send_message',
       agent_id: 'root-agent',
-      message: \`Failed to open \${args.payload?.url}. Please investigate and suggest a fix.\`,
+      message: \`Failed to open \${args.url} from webhook \${args.eventType}. Please investigate.\`,
     });
   }
 
@@ -719,96 +751,320 @@ export default async function handler({ args, tools }) {
   );
 };
 
+type ActionToolOption = {
+  id: string;
+  displayName: string;
+  description: string;
+  inputSchema?: Record<string, any> | null;
+  isCustom?: boolean;
+};
+
+const DEFAULT_TASK_TOOL_ID = 'p1_chat';
+
+const buildDefaultToolArgs = (toolId: string, schema?: Record<string, any> | null) => {
+  if (toolId === 'p1_chat') {
+    return {
+      action: 'send_message',
+      agent_id: 'root-agent',
+      message:
+        'Webhook event {{results.webhook.eventType}}: {{results.webhook.payload.message}}',
+    };
+  }
+
+  const defaults: Record<string, any> = {};
+  const properties = schema?.properties ?? {};
+  Object.entries(properties).forEach(([key, value]) => {
+    const prop = value as Record<string, any>;
+    if (prop.default !== undefined) {
+      defaults[key] = prop.default;
+      return;
+    }
+    if (prop.type === 'string') {
+      if (key.toLowerCase().includes('url')) {
+        defaults[key] = '{{results.webhook.payload.url}}';
+      } else if (key.toLowerCase().includes('message')) {
+        defaults[key] = '{{results.webhook.payload.message}}';
+      } else {
+        defaults[key] = '';
+      }
+    } else if (prop.type === 'number') {
+      defaults[key] = 0;
+    } else if (prop.type === 'boolean') {
+      defaults[key] = false;
+    }
+  });
+  return defaults;
+};
+
+const flattenSchema = (
+  schema: any,
+  prefix = ''
+): Array<{ key: string; schema: any; required: boolean }> => {
+  if (!schema?.properties) return [];
+
+  const flattened: Array<{ key: string; schema: any; required: boolean }> = [];
+
+  Object.entries(schema.properties).forEach(([key, propSchema]: [string, any]) => {
+    const fullKey = prefix ? `${prefix}.${key}` : key;
+    const isRequired = schema.required?.includes(key) || false;
+
+    if (propSchema.type === 'object' && propSchema.properties) {
+      flattened.push(...flattenSchema(propSchema, fullKey));
+    } else {
+      flattened.push({ key: fullKey, schema: propSchema, required: isRequired });
+    }
+  });
+
+  return flattened;
+};
+
+const updateNestedValue = (value: Record<string, any>, path: string, nextValue: any) => {
+  const next = { ...value };
+  const segments = path.split('.');
+  let current: any = next;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const key = segments[i];
+    if (!current[key] || typeof current[key] !== 'object') {
+      current[key] = {};
+    }
+    current = current[key];
+  }
+  current[segments[segments.length - 1]] = nextValue;
+  return next;
+};
+
+const readNestedValue = (value: Record<string, any>, path: string) => {
+  const segments = path.split('.');
+  let current: any = value;
+  for (const segment of segments) {
+    if (current == null) {
+      return '';
+    }
+    current = current[segment];
+  }
+  return current ?? '';
+};
+
 const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => {
-  const askNode = findFirstAskNode(workflow);
-  const askConfig: AskLLMActionConfig | null = askNode ? askNode.config : null;
+  const toast = useToast();
+  const [tools, setTools] = useState<ActionToolOption[]>([]);
+  const [toolSearch, setToolSearch] = useState('');
+  const [toolsStatus, setToolsStatus] = useState<'idle' | 'loading' | 'error'>('idle');
 
-  const updateAskConfig = useCallback(
-    (updater: (current: AskLLMActionConfig) => AskLLMActionConfig) => {
-      if (!askNode) return;
-      const nextNodes = workflow.nodes.map(node => {
-        if (node.id !== askNode.id) {
-          return node;
-        }
-        const currentConfig = (node as AskLLMActionNode).config;
-        return {
-          ...node,
-          config: updater(currentConfig),
-        } as AskLLMActionNode;
-      });
-      onChange({ ...workflow, nodes: nextNodes });
-    },
-    [askNode, onChange, workflow]
-  );
+  const loadTools = useCallback(async () => {
+    setToolsStatus('loading');
+    const result = await executeTool({
+      toolName: 'p1_tool',
+      args: { action: 'list' },
+      reason: 'UI: List tools for task actions',
+    });
+    if (!result.success || !result.data) {
+      setToolsStatus('error');
+      toast.error(result.error || 'Failed to load tools');
+      return;
+    }
 
-  const handleAgentIdChange = (value: string) => {
-    if (!askNode || !askConfig) return;
-    updateAskConfig(current => ({ ...current, agentId: value }));
+    const builtin = (result.data.tools ?? []).map((tool: BuiltinTool) => {
+      const listItem = ToolBuilderService.mapBuiltinTool(tool);
+      return {
+        id: listItem.id,
+        displayName: listItem.displayName || listItem.name || listItem.id,
+        description: listItem.shortDescription || listItem.description || 'Tool description',
+        inputSchema: (listItem.inputSchema as Record<string, any>) ?? null,
+        isCustom: listItem.isCustom,
+      } as ActionToolOption;
+    });
+    const custom = (result.data.customTools ?? []).map((entry: any) => {
+      const listItem = ToolBuilderService.mapCustomTool(entry);
+      return {
+        id: listItem.id,
+        displayName: listItem.displayName || listItem.name || listItem.id,
+        description: listItem.shortDescription || listItem.description || 'Custom tool',
+        inputSchema: (listItem.inputSchema as Record<string, any>) ?? null,
+        isCustom: true,
+      } as ActionToolOption;
+    });
+
+    const merged = [...custom, ...builtin].sort((a, b) =>
+      a.displayName.localeCompare(b.displayName)
+    );
+    setTools(merged);
+    setToolsStatus('idle');
+  }, [toast]);
+
+  useEffect(() => {
+    void loadTools();
+  }, [loadTools]);
+
+  const toolNode = useMemo(() => workflow.tool as ToolActionNode | undefined, [workflow.tool]);
+
+  useEffect(() => {
+    if (toolNode) {
+      return;
+    }
+    const defaultTool = tools.find(tool => tool.id === DEFAULT_TASK_TOOL_ID) ?? null;
+    const args = buildDefaultToolArgs(DEFAULT_TASK_TOOL_ID, defaultTool?.inputSchema ?? null);
+    const nextNode: ToolActionNode = {
+      id: generateNodeId('call-tool'),
+      type: 'call-tool',
+      label: 'Run tool',
+      description: 'Invoke a tool when the task triggers.',
+      config: {
+        toolId: DEFAULT_TASK_TOOL_ID,
+        arguments: args,
+      } as ToolActionConfig,
+    };
+    onChange({ tool: nextNode });
+  }, [toolNode, onChange, tools]);
+
+  const selectedToolId = toolNode?.config?.toolId ?? DEFAULT_TASK_TOOL_ID;
+  const selectedTool = tools.find(tool => tool.id === selectedToolId) ?? null;
+  const selectedArgs = (toolNode?.config?.arguments as Record<string, any>) ?? {};
+
+  const filteredTools = useMemo(() => {
+    const query = toolSearch.trim().toLowerCase();
+    if (!query) return tools;
+    return tools.filter(tool => tool.displayName.toLowerCase().includes(query));
+  }, [toolSearch, tools]);
+
+  const handleToolChange = (toolId: string) => {
+    const nextTool = tools.find(tool => tool.id === toolId) ?? null;
+    const nextArgs = buildDefaultToolArgs(toolId, nextTool?.inputSchema ?? null);
+    const nextNode: ToolActionNode = {
+      id: toolNode?.id ?? generateNodeId('call-tool'),
+      type: 'call-tool',
+      label: toolNode?.label ?? 'Run tool',
+      description: toolNode?.description ?? 'Invoke a tool when the task triggers.',
+      config: {
+        toolId,
+        arguments: nextArgs,
+      } as ToolActionConfig,
+    };
+    onChange({ tool: nextNode });
   };
 
-  const handlePromptChange = (value: string) => {
-    if (!askNode || !askConfig) return;
-    updateAskConfig(current => ({ ...current, promptTemplate: value }));
+  const handleArgChange = (key: string, value: any) => {
+    if (!toolNode) return;
+    const nextArgs = updateNestedValue(selectedArgs, key, value);
+    const nextNode: ToolActionNode = {
+      ...toolNode,
+      config: {
+        ...toolNode.config,
+        arguments: nextArgs,
+      } as ToolActionConfig,
+    };
+    onChange({ tool: nextNode });
   };
+
+  const inputSchema = selectedTool?.inputSchema ?? null;
+  const flattenedParams = inputSchema ? flattenSchema(inputSchema) : [];
 
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Ask agent action"
-        description="Tune the agent and prompt used when this task runs. More advanced workflow editing will return soon."
+        title="Tool action"
+        description="Pick a tool to run when the task triggers, then fill in its arguments."
       >
-        {askNode && askConfig ? (
-          <div className="space-y-4">
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-[1fr,2fr]">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Agent ID
+                Search tools
               </label>
               <input
-                value={String(askConfig.agentId ?? '')}
-                onChange={event => handleAgentIdChange(event.target.value)}
-                placeholder="agent-id or slug"
+                value={toolSearch}
+                onChange={event => setToolSearch(event.target.value)}
+                placeholder="Search tools..."
                 className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Prompt template
+                Tool
               </label>
-              <textarea
-                value={askConfig.promptTemplate ?? ''}
-                onChange={event => handlePromptChange(event.target.value)}
-                rows={6}
-                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
-                placeholder="Summarise the latest context and draft a concise update for the team..."
-              />
-              <p className="mt-2 text-xs text-slate-500">
-                Use handlebars-style variables such as {'{{last_run_summary}}'} to reference data
-                from previous steps.
-              </p>
+              <select
+                value={selectedToolId}
+                onChange={event => handleToolChange(event.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+              >
+                {toolsStatus === 'loading' ? (
+                  <option value={selectedToolId}>Loading tools...</option>
+                ) : (
+                  filteredTools.map(tool => (
+                    <option key={tool.id} value={tool.id}>
+                      {tool.displayName}
+                    </option>
+                  ))
+                )}
+              </select>
+              {selectedTool ? (
+                <p className="mt-2 text-xs text-slate-400">{selectedTool.description}</p>
+              ) : null}
             </div>
           </div>
-        ) : (
-          <p className="text-sm text-slate-400">
-            The workflow builder is temporarily offline. Existing steps are preserved, but only the
-            ask-agent prompt can be edited right now.
-          </p>
-        )}
-      </DetailSectionCard>
 
-      <DetailSectionCard
-        title="Workflow snapshot"
-        description="A quick summary of the configured steps."
-      >
-        <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
-          <p>
-            {workflow.nodes.length === 0
-              ? 'No workflow steps configured yet.'
-              : `${workflow.nodes.length} step${workflow.nodes.length === 1 ? '' : 's'} configured.`}
-          </p>
-          <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
-            Multi-step branching and tool integrations will return soon. For now, edit the prompt
-            above and use test runs to validate behaviour.
-          </p>
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
+              Tool inputs
+            </label>
+            {toolsStatus === 'error' ? (
+              <p className="mt-2 text-sm text-rose-300">Failed to load tools.</p>
+            ) : flattenedParams.length === 0 ? (
+              <p className="mt-2 text-sm text-slate-400">No input parameters.</p>
+            ) : (
+              <div className="mt-2 space-y-3">
+                {flattenedParams.map(param => {
+                  const inputValue = readNestedValue(selectedArgs, param.key);
+                  const isBoolean = param.schema.type === 'boolean';
+                  const isNumber = param.schema.type === 'number';
+                  return (
+                    <div key={param.key}>
+                      <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                        {param.key}
+                        {param.required ? ' *' : ''}
+                      </label>
+                      {isBoolean ? (
+                        <select
+                          value={String(Boolean(inputValue))}
+                          onChange={event =>
+                            handleArgChange(param.key, event.target.value === 'true')
+                          }
+                          className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+                        >
+                          <option value="false">False</option>
+                          <option value="true">True</option>
+                        </select>
+                      ) : (
+                        <input
+                          type={isNumber ? 'number' : 'text'}
+                          value={inputValue}
+                          onChange={event =>
+                            handleArgChange(
+                              param.key,
+                              isNumber ? Number(event.target.value) : event.target.value
+                            )
+                          }
+                          placeholder={
+                            param.schema.description || `Enter ${param.key}`
+                          }
+                          className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                        />
+                      )}
+                      {param.schema.description ? (
+                        <p className="mt-1 text-xs text-slate-500">
+                          {param.schema.description}
+                        </p>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <p className="mt-3 text-xs text-slate-500">
+              Use webhook data in inputs with templates like{' '}
+              <code>{'{{results.webhook.payload.url}}'}</code>.
+            </p>
+          </div>
         </div>
       </DetailSectionCard>
     </div>
@@ -821,34 +1077,23 @@ function normalizeDays(days?: number[]): number[] | undefined {
   return unique.length > 0 ? unique.sort((a, b) => a - b) : undefined;
 }
 
-function createDefaultNode(type: AskLLMActionNode['type']): AskLLMActionNode {
-  switch (type) {
-    case 'ask-llm':
-    default:
-      return {
-        id: generateNodeId('ask-llm'),
-        type: 'ask-llm',
-        label: 'Draft message',
-        description: 'Use the sandbox assistant to draft a quick response.',
-        config: {
-          agentId: 'sandbox-text-agent',
-          promptTemplate: [
-            'You are Allen’s sandbox drafting assistant.',
-            'Summarise any context from the workflow and propose a concise text message Allen could send.',
-            'Keep it friendly, professional, and under three sentences.',
-            'Never send anything automatically—only return draft text.',
-          ].join('\n'),
-          handoffStrategy: 'append-to-chat',
-        },
-      };
-  }
+function createDefaultToolNode(toolId: string = DEFAULT_TASK_TOOL_ID): ToolActionNode {
+  return {
+    id: generateNodeId('call-tool'),
+    type: 'call-tool',
+    label: 'Run tool',
+    description: 'Invoke a tool when the task triggers.',
+    config: {
+      toolId,
+      arguments: buildDefaultToolArgs(toolId),
+    } as ToolActionConfig,
+  };
 }
 
 function createDefaultWorkflowForm(): WorkflowFormState {
-  const defaultNode = createDefaultNode('ask-llm') as AskLLMActionNode;
+  const defaultNode = createDefaultToolNode(DEFAULT_TASK_TOOL_ID) as ToolActionNode;
   return {
-    nodes: [defaultNode],
-    edges: [],
+    tool: defaultNode,
   };
 }
 
@@ -1109,39 +1354,22 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
 };
 
 function cloneWorkflowFromTask(task: Task | null): WorkflowFormState {
-  if (!task || !task.sequence || !task.sequence.nodes || task.sequence.nodes.length === 0) {
+  if (!task || !task.sequence || !task.sequence.tool) {
     return createDefaultWorkflowForm();
   }
 
-  const firstAskNode = task.sequence.nodes.find(node => node.type === 'ask-llm');
-  if (!firstAskNode) {
-    return createDefaultWorkflowForm();
-  }
-
-  const askClone = JSON.parse(JSON.stringify(firstAskNode)) as TaskActionNode;
-  return { nodes: [askClone], edges: [] };
+  const toolClone = JSON.parse(JSON.stringify(task.sequence.tool)) as TaskActionNode;
+  return { tool: toolClone };
 }
 
 function serializeWorkflow(form: WorkflowFormState): string {
-  const nodes = form.nodes.map(node => ({
-    ...node,
-    config: node.config ?? {},
-  }));
-  nodes.sort((a, b) => a.id.localeCompare(b.id));
-
-  const edges = form.edges.map(edge => ({ ...edge }));
-  edges.sort((a, b) => {
-    const left = `${a.from}->${a.to}:${a.conditionOutcome ?? 'default'}`;
-    const right = `${b.from}->${b.to}:${b.conditionOutcome ?? 'default'}`;
-    return left.localeCompare(right);
-  });
-
-  return JSON.stringify({ nodes, edges });
+  const tool = form.tool ? { ...form.tool, config: form.tool.config ?? {} } : null;
+  return JSON.stringify({ tool });
 }
 
-function findFirstAskNode(form: WorkflowFormState): AskLLMActionNode | null {
-  const node = form.nodes.find(candidate => candidate.type === 'ask-llm');
-  return node ? (node as AskLLMActionNode) : null;
+function findFirstToolNode(form: WorkflowFormState): ToolActionNode | null {
+  const node = form.tool;
+  return node ? (node as ToolActionNode) : null;
 }
 
 export function TasksPage() {
@@ -1453,7 +1681,7 @@ export function TasksPage() {
       if (response.cancelled) {
         toast.success('Cancellation requested');
       } else {
-        toast.info(response.message || 'No running task to cancel.');
+        toast.info('No running task to cancel.');
       }
       await refetchRuns();
     } catch (error) {
@@ -1480,8 +1708,7 @@ export function TasksPage() {
       const sequenceClone = JSON.parse(
         JSON.stringify(
           currentTask.sequence ?? {
-            nodes: [],
-            edges: [],
+            tool: createDefaultToolNode(DEFAULT_TASK_TOOL_ID),
           }
         )
       );
@@ -1545,10 +1772,7 @@ export function TasksPage() {
         await updateTaskMutation.mutateAsync({
           taskId: currentTask.id,
           updates: {
-            sequence: {
-              nodes: workflowForm.nodes,
-              edges: workflowForm.edges,
-            },
+            sequence: workflowForm,
           },
         });
       }
@@ -1601,19 +1825,14 @@ export function TasksPage() {
   const handleSimulateRun = useCallback(async () => {
     if (!currentTask) return;
 
-    const askNode = findFirstAskNode(workflowForm);
-    if (!askNode) {
-      toast.error('Add an ask-llm node before running the task');
+    const toolNode = findFirstToolNode(workflowForm);
+    if (!toolNode) {
+      toast.error('Select a tool before running the task');
       return;
     }
 
-    if (!askNode.config.agentId) {
-      toast.error('Select an agent on the ask-llm node before running the task');
-      return;
-    }
-
-    if (!askNode.config.promptTemplate.trim()) {
-      toast.error('Provide a prompt template on the ask-llm node before running the task');
+    if (!toolNode.config.toolId) {
+      toast.error('Choose a tool to run before testing');
       return;
     }
 
@@ -1636,11 +1855,10 @@ export function TasksPage() {
           },
           actionSnapshot: {
             workflow: workflowSnapshot,
-            primaryAskNode: {
-              id: askNode.id,
-              agentId: askNode.config.agentId,
-              promptTemplate: askNode.config.promptTemplate,
-              handoffStrategy: askNode.config.handoffStrategy,
+            tool: {
+              id: toolNode.id,
+              toolId: toolNode.config.toolId,
+              arguments: toolNode.config.arguments ?? {},
             },
           },
           logs: [
@@ -1649,8 +1867,7 @@ export function TasksPage() {
               level: 'info',
               message: 'Manual task execution triggered from Tasks UI',
               metadata: {
-                agentId: askNode.config.agentId,
-                workflowNodeCount: workflowSnapshot.nodes.length,
+                toolId: toolNode.config.toolId,
               },
             },
           ],
@@ -1746,8 +1963,8 @@ export function TasksPage() {
   );
 
   const canExecuteWorkflow = useMemo(() => {
-    const askNode = findFirstAskNode(workflowForm);
-    return !!(askNode && askNode.config.agentId && askNode.config.promptTemplate.trim());
+    const toolNode = findFirstToolNode(workflowForm);
+    return !!(toolNode && toolNode.config.toolId);
   }, [workflowForm]);
 
   const currentTaskDescription = currentTask?.description?.trim();

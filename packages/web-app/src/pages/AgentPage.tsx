@@ -233,9 +233,9 @@ export function AgentPage() {
             systemPrompt={agent.systemPrompt}
             examplePhrases={agent.examplePhrases}
             provider={agent.provider}
-            model={agent.model}
-            visionProvider={agent.visionProvider}
-            visionModel={agent.visionModel}
+            model={agent.providerSettings?.chatModel}
+            visionProvider={agent.providerSettings?.visionProvider}
+            visionModel={agent.providerSettings?.visionModel}
             categories={agent.categories}
             memories={agent.memories}
             assets={agent.assets}

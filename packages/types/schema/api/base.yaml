@@ -13,7 +13,7 @@ info:
     url: https://aglit.ai/terms
 
 servers:
-  - url: http://127.0.0.1:{port}
+  - url: http://localhost:{port}
     description: Local desktop app server
     variables:
       port:
@@ -27,12 +27,6 @@ tags:
     description: Chat sessions and messaging
   - name: User Tools
     description: Custom tool management
-  - name: Browser Profiles
-    description: Browser automation profiles
-  - name: Terminal Profiles
-    description: Terminal security profiles
-  - name: Desktop App Profiles
-    description: Desktop automation profiles
   - name: System
     description: System configuration and utilities
   - name: Remote Access - Public Chat

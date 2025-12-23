@@ -59,7 +59,15 @@ type AgentAction =
   | 'status'
   | 'statuses'
   | 'configure_claude'
-  | 'configure_chatgpt';
+  | 'configure_chatgpt'
+  // Evaluation actions (merged from p1_system_evaluation)
+  | 'get_evaluation'
+  | 'clear_evaluation';
+
+// Exhaustive check helper
+function assertNever(x: never): never {
+  throw new Error(`Unexpected action: ${x}`);
+}
 
 interface AgentToolInput {
   action: AgentAction;
@@ -93,6 +101,10 @@ interface AgentToolInput {
   // For configure actions
   autoRestart?: boolean;
   version?: string;
+  // For evaluation actions (merged from p1_system_evaluation)
+  includeAddressed?: boolean;
+  limit?: number;
+  evaluationIds?: string[];
   // Agent config fields for create/update
   [key: string]: any;
 }
@@ -142,11 +154,11 @@ function deepMergeWithNull<T extends Record<string, any>>(
 
 export class AgentTool extends BaseAgentBuilderTool {
   get id(): string {
-    return 'p1_system_agent';
+    return 'p1_agent';
   }
 
   get name(): string {
-    return 'p1_system_agent';
+    return 'p1_agent';
   }
 
   get displayName(): string {
@@ -189,6 +201,7 @@ export class AgentTool extends BaseAgentBuilderTool {
     try {
       this.ensureAgentManagementService();
 
+      // Exhaustive switch ensures all actions are handled
       switch (action) {
         case 'create':
           return await this.createAgent(args);
@@ -239,10 +252,13 @@ export class AgentTool extends BaseAgentBuilderTool {
           return await this.configureClaude(args);
         case 'configure_chatgpt':
           return await this.configureChatGPT(args);
+        case 'get_evaluation':
+          return await this.getEvaluation(args);
+        case 'clear_evaluation':
+          return await this.clearEvaluation(args);
         default:
-          return this.createErrorResult(
-            `Invalid action: ${action}. Valid actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key, list_api_keys, delete_api_key, get_memories, update_memories, clear_memories, status, statuses, configure_claude, configure_chatgpt`
-          );
+          // TypeScript will error here if any AgentAction is not handled
+          return assertNever(action);
       }
     } catch (error) {
       return this.createErrorResult(
@@ -277,7 +293,7 @@ export class AgentTool extends BaseAgentBuilderTool {
     this.logExecution('Agent created successfully', { agentId: savedAgent.id });
 
     return this.createSuccessResult(
-      { success: true, operation: 'created', agentId: savedAgent.id, config: savedAgent },
+      { success: true, action: 'create', agentId: savedAgent.id, config: savedAgent },
       'system',
       `Agent created successfully:\n\nID: ${savedAgent.id}\nName: ${savedAgent.name}`
     );
@@ -335,7 +351,7 @@ export class AgentTool extends BaseAgentBuilderTool {
     return this.createSuccessResult(
       {
         success: true,
-        operation: 'updated',
+        action: 'update',
         agentId: updatedAgent.id,
         config: updatedAgent,
         changes,
@@ -394,7 +410,7 @@ export class AgentTool extends BaseAgentBuilderTool {
     this.logExecution('Agent deleted successfully', { agentId, cleanedUpRemoteAccess });
 
     return this.createSuccessResult(
-      { success: true, operation: 'deleted', agentId, cleanedUpRemoteAccess },
+      { success: true, action: 'delete', agentId, cleanedUpRemoteAccess },
       'system',
       `Agent deleted successfully: ${agentId}${cleanedUpRemoteAccess ? ' (remote access cleaned up)' : ''}`
     );
@@ -445,7 +461,7 @@ export class AgentTool extends BaseAgentBuilderTool {
     return this.createSuccessResult(
       {
         success: true,
-        operation: 'cloned',
+        action: 'clone',
         agentId: savedAgent.id,
         config: savedAgent,
         clonedFrom: cloneFrom,
@@ -492,7 +508,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       this.logExecution('Agent(s) imported successfully', { count: agents.length, agentNames });
 
       return this.createSuccessResult(
-        { success: true, operation: 'imported', agents: agentSummaries },
+        { success: true, action: 'import', agents: agentSummaries },
         'system',
         `Successfully imported ${agents.length} agent(s): ${agentNames}`
       );
@@ -1319,8 +1335,8 @@ export class AgentTool extends BaseAgentBuilderTool {
     memoryEnabled: boolean
   ): Record<string, unknown> {
     return {
-      text: data?.text ?? null,
-      updatedAt: data?.updatedAt ?? null,
+      text: data?.text ?? '',
+      updatedAt: data?.updatedAt ?? undefined,
       sizeBytes: data?.sizeBytes ?? 0,
       byteLimit: MEMORY_BYTE_LIMIT,
       memoryEnabled,
@@ -1427,18 +1443,18 @@ export class AgentTool extends BaseAgentBuilderTool {
           (remoteAccessMapping.tunnelUrl && remoteAccessMapping.tunnelUrl.length > 0));
 
       const status = {
+        remoteAccessEnabled: remoteAccessMapping?.enabled ?? false,
         isOnline: agentStatus?.isOnline ?? false,
         lastHeartbeat: agentStatus?.lastHeartbeat
           ? agentStatus.lastHeartbeat.toISOString()
-          : null,
+          : undefined,
         remoteMcpEnabled: !!(hasRemoteAccess && (agent?.remoteMcpEnabled ?? false)),
         remotePublicChatEnabled: !!(hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false)),
-        remotePublicChatDomain: remoteAccessMapping?.domain || null,
-        remotePublicChatUrl:
-          remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
-        tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
+        remotePublicChatDomain: remoteAccessMapping?.domain || undefined,
+        remotePublicChatUrl: remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || undefined,
+        tunnelStatus: remoteAccessMapping?.tunnelStatus || undefined,
         isActive: remoteAccessMapping?.isActive || false,
-        tunnelUrl: remoteAccessMapping?.tunnelUrl || null,
+        tunnelUrl: remoteAccessMapping?.tunnelUrl || undefined,
       };
 
       return this.createSuccessResult({
@@ -1502,14 +1518,14 @@ export class AgentTool extends BaseAgentBuilderTool {
           isOnline: agentStatus?.isOnline ?? false,
           lastHeartbeat: agentStatus?.lastHeartbeat
             ? agentStatus.lastHeartbeat.toISOString()
-            : null,
+            : undefined,
           remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
           remotePublicChatEnabled: hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false),
-          remotePublicChatDomain: remoteMapping?.domain || null,
-          remotePublicChatUrl: remoteMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
-          tunnelStatus: remoteMapping?.tunnelStatus || null,
+          remotePublicChatDomain: remoteMapping?.domain || undefined,
+          remotePublicChatUrl: remoteMapping?.publicChatUrl || agent?.remotePublicChatUrl || undefined,
+          tunnelStatus: remoteMapping?.tunnelStatus || undefined,
           isActive: remoteMapping?.isActive || false,
-          tunnelUrl: remoteMapping?.tunnelUrl || null,
+          tunnelUrl: remoteMapping?.tunnelUrl || undefined,
         };
       });
 
@@ -1739,6 +1755,76 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to configure ChatGPT: ${message}`);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // EVALUATION (merged from p1_system_evaluation)
+  // ─────────────────────────────────────────────────────────────
+
+  private async getEvaluation(args: AgentToolInput): Promise<CallToolResult> {
+    const evaluationService = this.evaluationService;
+
+    if (!evaluationService) {
+      return this.createErrorResult('Evaluation service not available');
+    }
+
+    const { agentId, includeAddressed = true, limit } = args;
+
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for get_evaluation action');
+    }
+
+    try {
+      const entries = await evaluationService.getAgentEvaluation(agentId, {
+        includeAddressed,
+        limit,
+      });
+
+      return this.createSuccessResult(
+        {
+          action: 'get_evaluation',
+          agentId,
+          entries: entries || [],
+          count: entries?.length || 0,
+        },
+        'system',
+        `Retrieved ${entries?.length || 0} evaluation entries for agent ${agentId}`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to get evaluation: ${message}`);
+    }
+  }
+
+  private async clearEvaluation(args: AgentToolInput): Promise<CallToolResult> {
+    const evaluationService = this.evaluationService;
+
+    if (!evaluationService) {
+      return this.createErrorResult('Evaluation service not available');
+    }
+
+    const { evaluationIds } = args as { evaluationIds?: string[] };
+
+    if (!evaluationIds || evaluationIds.length === 0) {
+      return this.createErrorResult('evaluationIds is required for clear_evaluation action');
+    }
+
+    try {
+      const clearedCount = await evaluationService.markAsAddressed(evaluationIds);
+
+      return this.createSuccessResult(
+        {
+          action: 'clear_evaluation',
+          clearedCount,
+          evaluationIds,
+        },
+        'system',
+        `Cleared ${clearedCount} evaluation entries`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to clear evaluation: ${message}`);
     }
   }
 }

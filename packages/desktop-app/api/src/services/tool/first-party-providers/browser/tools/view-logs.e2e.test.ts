@@ -5,10 +5,10 @@
  *   - Dev server running locally (pnpm run dev)
  *
  * Run with:
- *   pnpm exec jest --config tests/integration/jest.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/view-logs.e2e.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/view-logs.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../../../../../tests/integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-browser-view-logs';
@@ -33,7 +33,7 @@ describe('Browser View Logs Tool (p1_browser_view_logs) E2E', () => {
         name: 'Browser View Logs Test Agent',
         shortDescription: 'Test agent for browser console log viewer',
         provider: 'claude',
-        toolIds: ['p1_browser_session', 'p1_browser_action', 'p1_browser_view_logs'],
+        toolIds: ['p1_browser', 'p1_browser', 'p1_browser_view_logs'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -55,8 +55,8 @@ describe('Browser View Logs Tool (p1_browser_view_logs) E2E', () => {
     const marker = `aglit-log-${Date.now().toString(36)}`;
 
     const navigateResult = await harness.executeTool(
-      'p1_browser_session',
-      { operation: 'navigate', url: 'https://example.com' },
+      'p1_browser',
+      { action: 'navigate', url: 'https://example.com' },
       agentId,
       { sessionId }
     );
@@ -72,9 +72,9 @@ describe('Browser View Logs Tool (p1_browser_view_logs) E2E', () => {
     }
 
     await harness.executeTool(
-      'p1_browser_action',
+      'p1_browser',
       {
-        operation: 'execute_javascript',
+        action: 'execute_javascript',
         windowId,
         code: `console.log("${marker}"); console.error("${marker}-error");`,
       },

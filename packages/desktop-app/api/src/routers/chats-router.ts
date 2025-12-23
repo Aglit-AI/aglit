@@ -1,4 +1,3 @@
-import { ConversationSummary, SessionHistoryQuery } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import multer from 'multer';
@@ -9,7 +8,6 @@ import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ToolApprovalService } from '../services/agent/tool-approval-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
-import { ChatHistoryService, updateSessionAgentMode } from '../services/chat/chat-history-service';
 import {
   ChatOrchestratorService,
   addSubscriber,
@@ -20,16 +18,13 @@ import {
   removePersistedInvocationsForSession,
   removeSubscriber,
   setActiveSessionsChangeCallback,
-  setSessionAutoApproveTools,
   subscribeToGlobalSessionEvents,
   unsubscribeFromGlobalSessionEvents,
   waitForSessionCompletion,
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
-import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
-import { BugReportService } from '../services/bug/bug-report-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -39,13 +34,11 @@ import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { BrowserProfileService } from '../services/profile/browser-profile-service';
 import { TerminalProfileService } from '../services/profile/terminal-profile-service';
-import { stripPastedTags } from '../utils/text-utils';
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { transcribeAudio } from '../services/whisper-bridge';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
-import { createLiveStreamInteractionRouter } from './live-stream-interaction-router';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -54,8 +47,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 
 export interface ChatsRouterDependencies {
   // All dependencies are optional - resolved from container if not provided
-  sessionHistoryService?: ChatHistoryService;
-  conversationSearchService?: ConversationSearchService;
   agentManagementService?: AgentManagementService;
   sessionOrchestratorService?: ChatOrchestratorService;
   liveStreamStateService?: StreamStateRepository;
@@ -66,7 +57,6 @@ export interface ChatsRouterDependencies {
   terminalService?: TerminalService;
   toolsProviderService?: any;
   toolApprovalService?: ToolApprovalService;
-  bugReportService?: BugReportService;
 }
 
 /**
@@ -112,11 +102,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // ===========================================
   // Resolve all dependencies from container (deps allows overrides for testing)
   // ===========================================
-  const sessionHistoryService =
-    deps.sessionHistoryService || container.resolve<ChatHistoryService>(ChatHistoryService);
-  const conversationSearchService =
-    deps.conversationSearchService ||
-    container.resolve<ConversationSearchService>(ConversationSearchService);
   const agentManagementService =
     deps.agentManagementService || container.resolve(AgentManagementService);
   const sessionOrchestratorService =
@@ -137,7 +122,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return null;
       }
     })();
-  const bugReportService = deps.bugReportService || container.resolve(BugReportService);
 
   const baseRouter = new BaseRouter({
     ...config,
@@ -315,422 +299,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   setActiveSessionsChangeCallback(broadcastActiveSessions);
 
   // ===========================================
-  // Chat History Handlers
+  // Handler Definitions
   // ===========================================
-
-  /**
-   * GET /chats/:sessionId
-   * Get full conversation details for a specific session
-   */
-  const getSessionConversationHandler = createTypedHandler<'/chats/{sessionId}', 'get'>(
-    async (req, res) => {
-      try {
-        const { sessionId } = req.params;
-        const agentId = req.query.agentId;
-
-        if (!agentId) {
-          res.status(400).json({
-            success: false,
-            error: 'agentId query parameter is required',
-          });
-          return;
-        }
-
-        const conversation = await sessionHistoryService.getConversationById(sessionId, agentId);
-
-        if (!conversation) {
-          res.status(404).json({
-            success: false,
-            error: `Session not found: ${sessionId} for agent: ${agentId}`,
-          });
-          return;
-        }
-
-        res.json({
-          success: true,
-          conversation,
-        });
-      } catch (error: any) {
-        console.error(`❌ [ChatsRouter] Failed to get session ${req.params.sessionId}:`, error);
-        res.status(500).json({
-          success: false,
-          error: error.message || 'Failed to get session conversation',
-        });
-      }
-    }
-  );
-
-  /**
-   * POST /chats/refresh
-   * Force refresh of session history cache
-   */
-  const refreshSessionHistoryHandler = async (req: Request, res: Response) => {
-    try {
-      const { agentId, sessionId } = req.body;
-
-      if (agentId && sessionId) {
-        // Refresh specific session
-        await sessionHistoryService.refreshSession(agentId, sessionId);
-        res.json({
-          success: true,
-          message: `Refreshed session: ${sessionId} for agent: ${agentId}`,
-        });
-      } else {
-        // Clear entire cache
-        sessionHistoryService.clearCache();
-        res.json({
-          success: true,
-          message: 'Session history cache cleared',
-        });
-      }
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to refresh session history:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to refresh session history',
-      });
-    }
-  };
-
-  /**
-   * PATCH /chats/:sessionId/title
-   * Update the display title for a specific session
-   */
-  const updateSessionTitleHandler = createTypedHandler<'/chats/{sessionId}/title', 'patch'>(
-    async (req, res) => {
-      const { sessionId } = req.params;
-      const agentId = req.query.agentId || req.body?.agentId;
-      const title = req.body?.title;
-
-      if (!agentId) {
-        res.status(400).json({
-          success: false,
-          error: 'agentId parameter is required',
-        });
-        return;
-      }
-
-      const trimmedTitle = typeof title === 'string' ? title.trim() : '';
-      if (!trimmedTitle) {
-        res.status(400).json({
-          success: false,
-          error: 'title is required',
-        });
-        return;
-      }
-
-      try {
-        const updatedTitle = await sessionHistoryService.updateSessionTitle(
-          agentId,
-          sessionId,
-          trimmedTitle
-        );
-        res.json({
-          success: true,
-          title: updatedTitle,
-        });
-      } catch (error: any) {
-        console.error(`❌ [ChatsRouter] Failed to update title for session ${sessionId}:`, error);
-        res.status(500).json({
-          success: false,
-          error: error.message || 'Failed to update session title',
-        });
-      }
-    }
-  );
-
-  /**
-   * PATCH /chats/:sessionId/agent-mode
-   * Update agent mode settings (autoApproveTools) for a specific session
-   */
-  const updateSessionAgentModeHandler = async (req: Request, res: Response) => {
-    const { sessionId } = req.params;
-    const agentId = (req.query.agentId as string) || (req.body?.agentId as string);
-    const autoApproveTools = req.body?.autoApproveTools;
-
-    if (!agentId) {
-      res.status(400).json({
-        success: false,
-        error: 'agentId parameter is required',
-      });
-      return;
-    }
-
-    if (typeof autoApproveTools !== 'boolean') {
-      res.status(400).json({
-        success: false,
-        error: 'autoApproveTools must be a boolean',
-      });
-      return;
-    }
-
-    try {
-      // Get session path from storage manager
-      const sessionPath = storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId],
-        { ensureParent: false }
-      );
-
-      await updateSessionAgentMode(sessionPath, { autoApproveTools });
-
-      // Update in-memory cache for active sessions (fast path for tool approval checks)
-      setSessionAutoApproveTools(sessionId, autoApproveTools);
-
-      // Emit event to session to notify listeners of the change
-      emitEventToSession(sessionId, {
-        type: 'agent_mode_changed',
-        autoApproveTools,
-        timestamp: new Date().toISOString(),
-      });
-
-      res.json({
-        success: true,
-        autoApproveTools,
-      });
-    } catch (error: any) {
-      console.error(
-        `❌ [ChatsRouter] Failed to update agent mode for session ${sessionId}:`,
-        error
-      );
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to update session agent mode',
-      });
-    }
-  };
-
-  /**
-   * DELETE /chats/:sessionId
-   * Delete a specific session and its resources from disk
-   */
-  const deleteSessionHandler = createTypedHandler<'/chats/{sessionId}', 'delete'>(
-    async (req, res) => {
-      const { sessionId } = req.params;
-      const agentId = req.query.agentId || (req.body?.agentId as string);
-
-      if (!agentId) {
-        res.status(400).json({
-          success: false,
-          error: 'agentId parameter is required',
-        });
-        return;
-      }
-
-      try {
-        const { deleted } = await sessionHistoryService.deleteSession(agentId, sessionId);
-        if (!deleted) {
-          res.status(404).json({
-            success: false,
-            error: `Session not found: ${sessionId} for agent: ${agentId}`,
-          });
-          return;
-        }
-
-        res.json({
-          success: true,
-          deleted: true,
-        });
-      } catch (error: any) {
-        console.error(
-          `❌ [ChatsRouter] Failed to delete session ${sessionId} for agent ${agentId}:`,
-          error
-        );
-        res.status(500).json({
-          success: false,
-          error: error.message || 'Failed to delete session',
-        });
-      }
-    }
-  );
-
-  /**
-   * DELETE /chats/all
-   * Delete all agent session data from filesystem
-   */
-  const deleteAllSessionsHandler = createTypedHandler<'/chats/all', 'delete'>(async (_req, res) => {
-    try {
-      const deletedCount = await sessionHistoryService.deleteAllSessions();
-
-      res.json({
-        success: true,
-        deletedCount,
-        message: `Deleted ${deletedCount} session(s)`,
-      });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to delete all sessions:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to delete all sessions',
-      });
-    }
-  });
-
-  /**
-   * GET /chats/:sessionId/errors
-   * Get errored tool executions for a specific session
-   */
-  const getSessionErrorsHandler = async (req: Request, res: Response) => {
-    try {
-      const { sessionId } = req.params;
-      const agentId = req.query.agentId as string;
-
-      if (!agentId) {
-        res.status(400).json({
-          success: false,
-          error: 'agentId query parameter is required',
-        });
-        return;
-      }
-
-      const conversation = await sessionHistoryService.getConversationById(sessionId, agentId);
-
-      if (!conversation) {
-        res.status(404).json({
-          success: false,
-          error: `Session not found: ${sessionId} for agent: ${agentId}`,
-        });
-        return;
-      }
-
-      // Filter for only errored tool executions
-      const erroredTools = conversation.toolExecutions.filter(tool => tool.isError);
-
-      res.json({
-        success: true,
-        sessionId,
-        agentId,
-        errorCount: erroredTools.length,
-        errors: erroredTools.map(tool => ({
-          toolName: tool.toolName,
-          timestamp: tool.timestamp,
-          arguments: tool.arguments,
-          result: tool.result,
-          metadata: tool.metadata,
-        })),
-      });
-    } catch (error: any) {
-      console.error(
-        `❌ [ChatsRouter] Failed to get session errors for ${req.params.sessionId}:`,
-        error
-      );
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to get session errors',
-      });
-    }
-  };
-
-  /**
-   * GET /chats
-   * Get conversation summaries (lightweight version for sidebar)
-   */
-  const getConversationSummariesHandler = createTypedHandler<'/chats', 'get'>(async (req, res) => {
-    try {
-      const query: SessionHistoryQuery = {
-        agentId: req.query.agentId as string | undefined,
-        limit: req.query.limit ?? 50,
-        sortBy: 'lastActivity',
-        sortOrder: 'desc',
-        includeMessages: false, // Don't include full messages for summaries
-        includeToolExecutions: false, // Don't include tool executions for summaries
-      };
-
-      const result = await sessionHistoryService.getRecentConversations(query);
-
-      // Get active sessions to determine status (SSOT for hasPendingApproval)
-      const activeSessions = getActiveProviderInvocations();
-      const activeSessionMap = new Map<
-        string,
-        { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
-      >();
-      for (const session of activeSessions) {
-        if (session.sessionId) {
-          activeSessionMap.set(session.sessionId, {
-            status: session.status ?? 'active',
-            hasPendingApproval: session.hasPendingApproval ?? false,
-          });
-        }
-      }
-
-      // Transform to summaries (lighter weight)
-      const summaries = result.conversations.map(conv => {
-        const fullConv = conv as any;
-        const pausedAction = fullConv?.pausedAction ?? null;
-        const sessionContext = fullConv?.sessionContext ?? undefined;
-        // hasPendingApproval comes from active sessions (SSOT), not from disk
-        const activeEntry = activeSessionMap.get(conv.id);
-        const hasPendingApproval = activeEntry?.hasPendingApproval ?? false;
-
-        // Determine status: 'active' if running, 'paused' if pending approval, 'completed' otherwise
-        let status: 'active' | 'paused' | 'completed' = 'completed';
-        if (activeEntry?.status === 'active') {
-          status = hasPendingApproval ? 'paused' : 'active';
-        }
-        const sanitizedTitle =
-          stripPastedTags(conv.title || '').trim() ||
-          conv.title ||
-          `Session ${conv.id.split('-').pop()}`;
-
-        const summary: ConversationSummary = {
-          id: conv.id,
-          agentId: conv.agentId,
-          agentName: conv.agentName,
-          title: sanitizedTitle,
-          lastActivity: conv.lastActivity,
-          messageCount: 0, // Not included in summary mode
-          toolExecutionCount: 0, // Not included in summary mode
-          hasErrors: false, // Not included in summary mode
-          hasPendingApproval,
-          pausedAction,
-          preview: undefined, // Not included in summary mode
-          status,
-          sessionContext,
-        };
-        return summary;
-      });
-
-      res.json({
-        success: true,
-        summaries,
-        totalCount: result.totalCount,
-        lastScanTime: result.lastScanTime,
-      });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Failed to get conversation summaries:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to get conversation summaries',
-      });
-    }
-  });
-
-  /**
-   * GET /chats/bug-reports
-   * Aggregate recent bug reports captured via finalize_message metadata
-   */
-  const getBugReportsHandler = async (req: Request, res: Response) => {
-    try {
-      const limitParam = parseInt((req.query.limit as string) ?? '', 10);
-      const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 250) : 100;
-      const sessionLimitParam = parseInt((req.query.sessionLimit as string) ?? '', 10);
-      const sessionLimit = Number.isFinite(sessionLimitParam)
-        ? Math.min(Math.max(sessionLimitParam, limit), 500)
-        : Math.min(Math.max(limit * 3, 60), 500);
-
-      const { items } = await bugReportService.getBugReportFeed({
-        limit,
-        sessionSampleSize: sessionLimit,
-      });
-
-      res.json({
-        success: true,
-        bugs: items,
-      });
-    } catch (error) {
-      console.error('❌ [ChatsRouter] Failed to load bug reports:', error);
-      res.status(500).json({ success: false, error: 'Failed to load bug reports' });
-    }
-  };
 
   /**
    * POST /chats/speech-to-text
@@ -831,109 +401,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
     }
   };
-
-  /**
-   * POST /chats/:sessionId/user-message
-   * Log a user interaction as a user message (right-aligned, no LLM response)
-   */
-  const logUserMessageHandler = async (req: Request, res: Response) => {
-    try {
-      const { sessionId, agentId, content, metadata } = req.body;
-
-      if (!sessionId || !agentId || !content) {
-        res.status(400).json({ error: 'Missing required fields: sessionId, agentId, content' });
-        return;
-      }
-
-      // ✅ Ensure the session folder + conversation.jsonl exist
-      await sessionHistoryService.ensureSessionExists(agentId, sessionId);
-
-      await sessionHistoryService.logUserMessage(sessionId, agentId, {
-        content,
-        timestamp: new Date(),
-        metadata: metadata ?? {},
-      });
-
-      res.json({ success: true });
-    } catch (error) {
-      console.error('❌ [ChatsRouter] Failed to log user message:', error);
-      res.status(500).json({ error: 'Failed to log user message' });
-    }
-  };
-
-  /**
-   * GET /chats/search
-   * Search conversations using full-text search
-   */
-  const searchConversationsHandler = createTypedHandler<'/chats/search', 'get'>(
-    async (req, res) => {
-      try {
-        const query = req.query.q;
-        const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 20;
-
-        if (!query || query.trim().length === 0) {
-          res.status(400).json({
-            success: false,
-            error: 'Search query (q) is required',
-          });
-          return;
-        }
-
-        const results = await conversationSearchService.search(query, limit);
-
-        res.json({
-          success: true,
-          results: results.map(r => ({
-            ...r,
-            id: r.sessionId,
-            lastActivity: r.lastActivity.toISOString(),
-          })),
-          query,
-          count: results.length,
-        });
-      } catch (error: any) {
-        console.error('❌ [ChatsRouter] Search failed:', error);
-        res.status(500).json({
-          success: false,
-          error: error.message || 'Search failed',
-        });
-      }
-    }
-  );
-
-  // ===========================================
-  // Provider Invocation Handlers (Active Sessions, Streaming, Cancellation)
-  // ===========================================
-
-  /**
-   * GET /chats/:sessionId/todos
-   * Get session todo list with proof of completion
-   */
-  const getTodosHandler = createTypedHandler<'/chats/{sessionId}/todos', 'get'>(
-    async (req, res) => {
-      const { sessionId } = req.params ?? {};
-      const agentIdParam = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
-      const agentId = agentIdParam?.trim();
-
-      if (!sessionId || !agentId) {
-        res.status(400).json({ success: false, error: 'sessionId and agentId are required' });
-        return;
-      }
-
-      try {
-        const items = await sessionTodoService.list(agentId, sessionId);
-        const summary = await sessionTodoService.getSummary(agentId, sessionId);
-        res.json({
-          success: true,
-          todos: items,
-          summary,
-        });
-      } catch (error: any) {
-        console.error('❌ [ChatsRouter] Failed to retrieve todos:', error);
-        res.status(500).json({ success: false, error: error?.message || 'Failed to load todos' });
-      }
-    }
-  );
 
   /**
    * GET /chats/active/stream
@@ -1300,119 +767,48 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   );
 
-  // Mount live-stream interaction routes at /chats/:sessionId/live-streams/*
-  // Use getRawRouter() to avoid adding 404 handler before all routes are registered
-  // IMPORTANT: The prefix here must match the full IPC path for routes to be found in RouteRegistry
-  const liveStreamRouter = createLiveStreamInteractionRouter(
-    {
-      browserService: browserService!,
-      storageManager,
-      desktopCapturerService,
-      desktopService,
-    },
-    { prefix: 'chats/:sessionId/live-streams', mergeParams: true }
-  );
-  baseRouter.getRawRouter().use('/:sessionId/live-streams', liveStreamRouter);
+  // Live-stream interaction routes removed - functionality now uses tools API directly
+  // See useVisualStreamInteraction.ts which calls p1_desktop_input tool
 
   // ===========================================
   // Register all routes
   // ===========================================
-  // IMPORTANT: Order matters! More specific routes must come before generic /:param routes
+  // NOTE: Most chat operations are now via p1_system_chat tool.
+  // Only streaming (SSE), stop, and speech-to-text routes remain here.
 
   baseRouter.registerRoutes([
-    // Search routes (must be before /:sessionId)
-    {
-      path: '/search',
-      method: 'GET',
-      handler: searchConversationsHandler,
-    },
-    // Active sessions stream (must be before /:sessionId)
+    // Active sessions stream (SSE)
     {
       path: '/active/stream',
       method: 'GET',
       handler: activeSessionsStreamHandler,
       streaming: true,
     },
-    // Other specific routes (must be before /:sessionId)
-    {
-      path: '/refresh',
-      method: 'POST',
-      handler: refreshSessionHistoryHandler,
-    },
-    {
-      path: '/all',
-      method: 'DELETE',
-      handler: deleteAllSessionsHandler,
-    },
+    // Speech-to-text (audio file upload)
     {
       path: '/speech-to-text',
       method: 'POST',
       handler: speechToTextHandler,
     },
-    {
-      path: '/bug-reports',
-      method: 'GET',
-      handler: getBugReportsHandler,
-    },
-    // List chats - root path for chat listing
-    {
-      path: '/',
-      method: 'GET',
-      handler: getConversationSummariesHandler,
-    },
-    // Provider invocation stream (POST /:agentId/stream for starting sessions)
+    // Provider invocation stream (SSE for starting sessions)
     {
       path: '/:agentId/stream',
       method: 'POST',
       handler: executeInvocationHandler,
       streaming: true,
     },
-    // Session-specific routes (these have :sessionId param)
-    {
-      path: '/:sessionId/todos',
-      method: 'GET',
-      handler: getTodosHandler,
-    },
+    // Session events stream (SSE)
     {
       path: '/:sessionId/events/stream',
       method: 'GET',
       handler: sessionEventsStreamHandler,
       streaming: true,
     },
+    // Stop session (needs immediate HTTP response)
     {
       path: '/:sessionId/stop',
       method: 'POST',
       handler: stopSessionHandler,
-    },
-    {
-      path: '/:sessionId/errors',
-      method: 'GET',
-      handler: getSessionErrorsHandler,
-    },
-    {
-      path: '/:sessionId/user-message',
-      method: 'POST',
-      handler: logUserMessageHandler,
-    },
-    {
-      path: '/:sessionId/title',
-      method: 'PATCH',
-      handler: updateSessionTitleHandler,
-    },
-    {
-      path: '/:sessionId/agent-mode',
-      method: 'PATCH',
-      handler: updateSessionAgentModeHandler,
-    },
-    {
-      path: '/:sessionId',
-      method: 'GET',
-      handler: getSessionConversationHandler,
-    },
-    {
-      path: '/:sessionId',
-      method: 'DELETE',
-      handler: deleteSessionHandler,
     },
   ]);
 

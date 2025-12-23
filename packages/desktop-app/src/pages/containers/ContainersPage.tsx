@@ -823,11 +823,12 @@ export function ContainersPage() {
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const result = await systemTools.terminalProfile({ action: 'list' }, 'Loading terminal profiles');
+      const result = await systemTools.terminalProfile({ action: 'list' as const }, 'Loading terminal profiles');
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load profiles');
       }
-      const profileList = (result.data.profiles ?? []).map(normalizeContainerProfile);
+      const resultData = result.data as { profiles?: any[] };
+      const profileList = (resultData.profiles ?? []).map(normalizeContainerProfile);
       setProfiles(profileList);
 
       // Only clear selection if currently selected profile no longer exists
@@ -863,15 +864,16 @@ export function ContainersPage() {
 
     try {
       const result = await systemTools.terminalProfile(
-        { action: 'create', name: candidateName, description: '', securitySettings: defaultSecurity },
+        { action: 'create' as const, name: candidateName, description: '', securitySettings: defaultSecurity },
         'Quick creating terminal profile'
       );
 
-      if (!result.success || !result.data?.profile) {
+      const resultData = result.data as { profile?: any } | undefined;
+      if (!result.success || !resultData?.profile) {
         throw new Error(result.error || 'Failed to create profile');
       }
 
-      const createdProfile = normalizeContainerProfile(result.data.profile as ContainerProfile);
+      const createdProfile = normalizeContainerProfile(resultData.profile as ContainerProfile);
       setProfiles(prev => {
         const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
         return next;
@@ -888,7 +890,7 @@ export function ContainersPage() {
     const body = creationReviewBody;
     const result = await systemTools.terminalProfile(
       {
-        action: 'create',
+        action: 'create' as const,
         name: body.name,
         description: body.description,
         securitySettings: body.settings?.securitySettings,
@@ -897,12 +899,13 @@ export function ContainersPage() {
       'Creating terminal profile from wizard'
     );
 
-    if (!result.success || !result.data?.profile) {
+    const resultData = result.data as { profile?: any } | undefined;
+    if (!result.success || !resultData?.profile) {
       toast.error('Failed to create terminal profile.');
       return;
     }
 
-    const createdProfile = normalizeContainerProfile(result.data.profile as ContainerProfile);
+    const createdProfile = normalizeContainerProfile(resultData.profile as ContainerProfile);
     setProfiles(prev => {
       const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
       return next;
@@ -946,15 +949,16 @@ export function ContainersPage() {
 
         // Use the dedicated terminal profile launch tool
         const result = await systemTools.terminalProfile(
-          { action: 'launch', profileId },
+          { action: 'launch' as const, profileId },
           'Launching terminal profile'
         );
 
+        const resultData = result.data as { message?: string; session?: any } | undefined;
         const response: LaunchProfileResponse = {
           success: result.success,
           error: result.error,
-          message: result.data?.message,
-          session: result.data?.session,
+          message: resultData?.message,
+          session: resultData?.session,
         };
 
         if (response.success) {
@@ -1149,15 +1153,16 @@ export function ContainersPage() {
 
       try {
         const result = await systemTools.terminalProfile(
-          { action: 'update', profileId, securitySettings: securityPayload },
+          { action: 'update' as const, profileId, securitySettings: securityPayload },
           'Updating terminal profile security settings'
         );
 
-        if (!result.success || !result.data?.profile) {
+        const resultData = result.data as { profile?: any } | undefined;
+        if (!result.success || !resultData?.profile) {
           throw new Error(result.error || 'Failed to update security settings');
         }
 
-        const updatedProfile = normalizeContainerProfile(result.data.profile as ContainerProfile);
+        const updatedProfile = normalizeContainerProfile(resultData.profile as ContainerProfile);
 
         setProfiles(prev =>
           prev
@@ -1190,7 +1195,7 @@ export function ContainersPage() {
       try {
         const result = await systemTools.terminalProfile(
           {
-            action: 'update',
+            action: 'update' as const,
             profileId,
             name: trimmedName,
             description: trimmedDescription,
@@ -1199,11 +1204,12 @@ export function ContainersPage() {
           'Updating terminal profile details'
         );
 
-        if (!result.success || !result.data?.profile) {
+        const resultData = result.data as { profile?: any } | undefined;
+        if (!result.success || !resultData?.profile) {
           throw new Error(result.error || 'Failed to update profile details');
         }
 
-        const updated = normalizeContainerProfile(result.data.profile as ContainerProfile);
+        const updated = normalizeContainerProfile(resultData.profile as ContainerProfile);
         setProfiles(prev =>
           prev
             .map(profile => (profile.id === profileId ? updated : profile))
@@ -1498,7 +1504,7 @@ export function ContainersPage() {
 
       const result = await systemTools.terminalProfile(
         {
-          action: 'create',
+          action: 'create' as const,
           name: cloneName,
           description: selectedProfile.description || '',
           securitySettings,
@@ -1507,11 +1513,12 @@ export function ContainersPage() {
         'Cloning terminal profile'
       );
 
-      if (!result.success || !result.data?.profile) {
+      const resultData = result.data as { profile?: any } | undefined;
+      if (!result.success || !resultData?.profile) {
         throw new Error(result.error || 'Failed to clone profile');
       }
 
-      const createdProfile = normalizeContainerProfile(result.data.profile as ContainerProfile);
+      const createdProfile = normalizeContainerProfile(resultData.profile as ContainerProfile);
       setProfiles(prev => {
         const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
         return next;
@@ -1531,11 +1538,12 @@ export function ContainersPage() {
       setIsClosingAllContainers(true);
 
       const response = await systemTools.terminalProfile(
-        { action: 'list_sessions' },
+        { action: 'list_sessions' as const },
         'UI: List terminal sessions for closing all containers'
       );
 
-      const allSessions = Array.isArray(response?.data?.sessions) ? response.data.sessions : [];
+      const responseData = response?.data as { sessions?: any[] } | undefined;
+      const allSessions = Array.isArray(responseData?.sessions) ? responseData.sessions : [];
       const containerProfileIds = new Set(profiles.map(profile => profile.id));
       const sessionIdsToClose = new Set<string>();
 

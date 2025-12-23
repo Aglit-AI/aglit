@@ -2281,10 +2281,10 @@ export class AgentManagementService {
           id: req.body.id || null,
           error: {
             code: -32602,
-            message: `x_aglit_ai_tool_reason is required when running tools for this agent${hint}`,
+            message: `reason is required when running tools for this agent${hint}`,
             data: {
               instructions:
-                'Include a short justification in `x_aglit_ai_tool_reason` every time you call a tool (for example: "grabbing current page HTML", "clicking submit button").',
+                'Include a short justification in `reason` every time you call a tool (for example: "grabbing current page HTML", "clicking submit button").',
             },
           },
         };
@@ -2292,14 +2292,14 @@ export class AgentManagementService {
         return;
       }
       if (normalizedToolReason) {
-        args.x_aglit_ai_tool_reason = normalizedToolReason;
+        args.reason = normalizedToolReason;
       }
 
       // Check if desktop approval flow is enabled (opt-in, defaults to false for SDK/API)
       const enableDesktopApprovals = this.useDesktopApprovals(_meta);
       // Check both static agent config AND dynamic args for approval requirement
       const staticRequiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName, args);
-      const dynamicRequiresApproval = args.x_aglit_ai_requires_approval === true;
+      const dynamicRequiresApproval = args.requires_approval === true;
       const requiresApproval = staticRequiresApproval || dynamicRequiresApproval;
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
@@ -2473,7 +2473,8 @@ export class AgentManagementService {
             type: 'paused_action_created',
             data: pausedAction,
           });
-          if (!emitted) {
+          // Don't warn for 'hidden' sessions - this is expected behavior
+          if (!emitted && requestSessionId !== 'hidden') {
             console.warn(
               '⚠️ [AgentManagementService] Failed to emit paused action event to session:',
               requestSessionId
@@ -2665,6 +2666,10 @@ export class AgentManagementService {
         eventType: 'tool_start' | 'tool_complete' | 'tool_error',
         data: Record<string, unknown>
       ) => {
+        // Skip SSE events for hidden tool executions (e.g., MCP internal calls)
+        if (hideToolExecutionFromConversation) {
+          return;
+        }
         if (!requestSessionId) {
           return;
         }
@@ -2674,7 +2679,8 @@ export class AgentManagementService {
           model: llmModel,
           data,
         });
-        if (!emitted) {
+        // Don't warn for 'hidden' sessions - this is expected behavior
+        if (!emitted && requestSessionId !== 'hidden') {
           console.warn(
             `⚠️ [AgentManagementService] Failed to emit ${eventType} event to session:`,
             requestSessionId
@@ -3478,19 +3484,19 @@ export class AgentManagementService {
     const defaultOverride = contexts.__default__;
     const operation = this.getToolOperation(args);
 
-    if (override?.x_aglit_ai_requires_approval === true) {
+    if (override?.requires_approval === true) {
       return true;
     }
 
-    if (override?.x_aglit_ai_requires_approval === false) {
+    if (override?.requires_approval === false) {
       return false;
     }
 
-    if (defaultOverride?.x_aglit_ai_requires_approval === true) {
+    if (defaultOverride?.requires_approval === true) {
       return true;
     }
 
-    if (defaultOverride?.x_aglit_ai_requires_approval === false) {
+    if (defaultOverride?.requires_approval === false) {
       return false;
     }
 
@@ -3538,12 +3544,12 @@ export class AgentManagementService {
       return { required: false, explicit: true };
     };
 
-    const overrideResult = coerce((override as any)?.x_aglit_ai_tool_reason);
+    const overrideResult = coerce((override as any)?.reason);
     if (overrideResult.explicit) {
       return { required: overrideResult.required, hint: overrideResult.hint };
     }
 
-    const defaultResult = coerce((defaultOverride as any)?.x_aglit_ai_tool_reason);
+    const defaultResult = coerce((defaultOverride as any)?.reason);
     if (defaultResult.explicit) {
       return { required: defaultResult.required, hint: defaultResult.hint };
     }
@@ -3559,7 +3565,7 @@ export class AgentManagementService {
     const contexts: Record<string, AgentToolContext | undefined> =
       agent.toolIdToAgentSpecificToolContext || {};
     const requiresReason = Object.values(contexts).some(context => {
-      const raw = (context as any)?.x_aglit_ai_tool_reason;
+      const raw = (context as any)?.reason;
       return raw === true || (typeof raw === 'string' && raw.trim().length > 0);
     });
 
@@ -3568,11 +3574,11 @@ export class AgentManagementService {
     }
 
     const instruction =
-      'When calling any tool, include `x_aglit_ai_tool_reason` with a brief justification (e.g., "checking current page state", "clicking submit button").';
+      'When calling any tool, include `reason` with a brief justification (e.g., "checking current page state", "clicking submit button").';
 
     if (
       typeof agent.systemPrompt === 'string' &&
-      agent.systemPrompt.includes('x_aglit_ai_tool_reason')
+      agent.systemPrompt.includes('reason')
     ) {
       return agent;
     }
@@ -5390,7 +5396,7 @@ export class AgentManagementService {
       return null;
     }
     const candidateKeys = [
-      'x_aglit_ai_tool_reason',
+      'reason',
       'reason',
       'justification',
       'description',
@@ -5409,7 +5415,9 @@ export class AgentManagementService {
   }
 
   private shouldHideToolExecutionFromConversation(meta: AglitToolRequestMeta): boolean {
-    return meta?.hiddenFromConversation === true && meta?.source === 'user';
+    // Allow hiding for any source when explicitly requested
+    // This is used by MCP internal calls (like agent config fetching) and UI-initiated hidden actions
+    return meta?.hiddenFromConversation === true;
   }
 
   private buildHiddenConversationFlags(hidden?: boolean): Record<string, true> {
