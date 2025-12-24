@@ -2202,6 +2202,12 @@ export class DesktopService {
       height: Math.min(currentBounds.height, maxHeight),
     };
 
+    console.log(
+      `[DesktopService] Moving window ${resolvedWindowId} (${appId}) to virtual display ${virtualDisplay.displayId} at ` +
+        `${Math.round(targetBounds.x)},${Math.round(targetBounds.y)} ${Math.round(targetBounds.width)}x${Math.round(
+          targetBounds.height
+        )}`
+    );
     return await this.setWindowBounds(resolvedWindowId, appId, targetBounds, false);
   }
 

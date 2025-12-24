@@ -9,7 +9,7 @@ import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
-import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
+import { fetchRemoteSessionJson, isRemoteSessionSetupRequiredError } from '../utils/remoteSessionApi';
 import { AnywhereAccessHint } from './AnywhereAccessHint';
 import { AnywhereAccessSetupDialog } from './AnywhereAccessSetupDialog';
 import {
@@ -95,6 +95,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
+  const openedAnywhereAccessDialogRef = useRef(false);
   const [totalCount, setTotalCount] = useState(0);
   const [requestedLimit, setRequestedLimit] = useState(CHATS_PAGE_SIZE);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -141,7 +142,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
           success?: boolean;
           conversations?: ConversationSummary[];
           totalCount?: number;
-        }>(`/users/me/chats?limit=${effectiveLimit}`, { method: 'GET' });
+        }>(`/me/chats?limit=${effectiveLimit}`, { method: 'GET' });
 
         if (data.success === false) {
           if (!incremental) {
@@ -158,9 +159,10 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
       } catch (error) {
         console.error('Failed to load conversations:', error);
         const status = (error as any)?.status;
+        const requiresSetup = isRemoteSessionSetupRequiredError(error);
         const message = error instanceof Error ? error.message : 'Failed to load conversations';
         const resolvedMessage =
-          status === 401
+          requiresSetup
             ? DEVICE_SETUP_REQUIRED
             : status === 404
               ? ''
@@ -193,6 +195,13 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
     void loadConversations(CHATS_PAGE_SIZE);
   }, [isOpen, loadConversations]);
 
+  useEffect(() => {
+    if (error === DEVICE_SETUP_REQUIRED && !openedAnywhereAccessDialogRef.current) {
+      openedAnywhereAccessDialogRef.current = true;
+      setShowAnywhereAccessDialog(true);
+    }
+  }, [error]);
+
   // Search conversations
   const searchChats = useCallback(async (query: string) => {
     if (!query.trim()) {
@@ -204,7 +213,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
     setIsSearching(true);
     try {
       const data = await fetchRemoteSessionJson<{ success?: boolean; results?: SearchResult[] }>(
-        `/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
+        `/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
         { method: 'GET' }
       );
       if (data.success && Array.isArray(data.results)) {
@@ -480,7 +489,9 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
             <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-6 text-center">
               <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
               {error === DEVICE_SETUP_REQUIRED ? (
-                <AnywhereAccessHint onOpenDialog={() => setShowAnywhereAccessDialog(true)} />
+                <AnywhereAccessHint onOpenDialog={() => setShowAnywhereAccessDialog(true)}>
+                  Finish verification to enable Anywhere Access on this device.
+                </AnywhereAccessHint>
               ) : (
                 <p className="text-red-400">{error}</p>
               )}

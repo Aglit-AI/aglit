@@ -232,6 +232,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     const requireRemoteUser = mode === 'user-chat';
 
     const requestPath = typeof req.path === 'string' ? req.path : req.originalUrl || '';
+    const normalizedUserChatPath = requestPath.startsWith('/remote-access/user/api')
+      ? requestPath.slice('/remote-access/user/api'.length) || '/'
+      : requestPath;
     const userChatAgentOptionalPaths = new Set([
       '/agents',
       '/chats',
@@ -240,7 +243,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       '/chats/auth',
     ]);
     const allowUserChatWithoutAgent =
-      mode === 'user-chat' && userChatAgentOptionalPaths.has(requestPath);
+      mode === 'user-chat' && userChatAgentOptionalPaths.has(normalizedUserChatPath);
 
     try {
       // Step 1: Resolve agent ID

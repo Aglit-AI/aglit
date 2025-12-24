@@ -25,6 +25,7 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { container, singleton } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
+import { DesktopService } from '../desktop-automation-service';
 import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import type { StreamStateRepository } from '../../live-stream/stream-state-repository';
 import {
@@ -1432,6 +1433,16 @@ exit(1)
     console.log(
       `🍎 [DesktopAutomationBrowserProvider] Created session ${sessionId} with window ${windowId} (CGWindowNumber: ${browserIdentity}) for ${browserType}`
     );
+
+    try {
+      const desktopService = container.resolve(DesktopService);
+      await desktopService.moveWindowToVirtualDisplay({
+        windowId,
+        appId: bundleId,
+      });
+    } catch (error) {
+      console.warn('[DesktopAutomationBrowserProvider] Failed to move new window to virtual display:', error);
+    }
 
     return { session, windowId };
   }

@@ -1233,9 +1233,70 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  // NOTE: Legacy /public/* routes have been removed.
-  // All requests should go through /remote-access/user/api/* (with 2FA + E2E encryption)
-  // or /remote-access/public/api/* (with API key authentication).
+  // Proxy /public/* endpoints to the main server (used by mobile app and other clients)
+  // The main server has routes like /agents, /chats, etc. - we strip the /public prefix
+  app.use('/public', async (req: any, res: any) => {
+    if (req.method === 'OPTIONS') {
+      res.status(200).end();
+      return;
+    }
+
+    try {
+      // Use req.path (not req.originalUrl) to strip the /public prefix
+      // e.g., /public/agents -> /agents
+      const targetPath = req.path || '/';
+      const queryString = req.originalUrl.includes('?')
+        ? req.originalUrl.substring(req.originalUrl.indexOf('?'))
+        : '';
+      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${queryString}`;
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/plain, */*',
+      };
+      if (req.headers.authorization) {
+        headers.Authorization = req.headers.authorization;
+      }
+      const cloudflareEmailHeader =
+        (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+        (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+      if (cloudflareEmailHeader) {
+        headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
+      }
+
+      console.log(
+        `🔀 [RemoteAccess] Proxying /public request: ${req.method} ${req.originalUrl} -> ${targetUrl}`
+      );
+
+      const response = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : JSON.stringify(req.body),
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value: string, key: string) => {
+        if (!['content-encoding', 'transfer-encoding'].includes(key.toLowerCase())) {
+          res.setHeader(key, value);
+        }
+      });
+
+      const contentType = response.headers.get('content-type') ?? '';
+      if (contentType.includes('application/json')) {
+        const data = await response.json();
+        res.json(data);
+      } else {
+        const buffer = await response.arrayBuffer();
+        res.end(Buffer.from(buffer));
+      }
+    } catch (error) {
+      console.error('❌ [RemoteAccess] /public proxy error:', error);
+      res.status(502).json({
+        error: 'Bad Gateway',
+        message: error instanceof Error ? error.message : 'Failed to proxy /public request',
+      });
+    }
+  });
 
   // Proxy API requests needed by remote chat UI back to the main desktop API
   app.use('/api', async (req: any, res: any) => {

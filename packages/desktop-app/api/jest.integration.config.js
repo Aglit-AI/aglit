@@ -7,7 +7,7 @@ const path = require('path');
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  rootDir: path.resolve(__dirname, '../..'),
+  rootDir: path.resolve(__dirname, '../../..'),
   setupFilesAfterEnv: ['<rootDir>/packages/desktop-app/api/jest.integration.setup.js'],
   testMatch: ['<rootDir>/**/*.test.js', '<rootDir>/**/*.test.ts'],
   testPathIgnorePatterns: ['/node_modules/'],

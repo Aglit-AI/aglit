@@ -10,6 +10,14 @@ import {
 
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
+const REMOTE_SESSION_SETUP_REASONS = new Set([
+  'challenge_required',
+  'signing_key_missing',
+  'signature_required',
+  'invalid_session',
+  'no_encryption_key',
+  'encryption_required',
+]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
@@ -93,6 +101,49 @@ export const setRemoteSessionToken = (value: string): void => {
   }
 };
 
+export const clearRemoteSession = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.removeItem(REMOTE_SESSION_ID_STORAGE_KEY);
+    window.localStorage.removeItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+  } catch (error) {
+    console.warn('[RemoteSession] Failed to clear session storage:', error);
+  }
+  (window as any).__AGLIT_REMOTE_SESSION_ID__ = undefined;
+  (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = undefined;
+};
+
+const buildRemoteSessionError = (
+  message: string,
+  status: number,
+  code: string
+): Error & { status: number; code: string; body?: { reason: string } } => {
+  const error = new Error(message) as Error & {
+    status: number;
+    code: string;
+    body?: { reason: string };
+  };
+  error.status = status;
+  error.code = code;
+  error.body = { reason: code };
+  return error;
+};
+
+export const isRemoteSessionSetupRequiredError = (error: unknown): boolean => {
+  const reason =
+    (error as any)?.code ||
+    (error as any)?.body?.reason ||
+    (error as any)?.body?.error ||
+    (error as any)?.body?.message;
+  if (typeof reason === 'string' && REMOTE_SESSION_SETUP_REASONS.has(reason)) {
+    return true;
+  }
+  const status = (error as any)?.status;
+  return status === 401;
+};
+
 type RemoteSessionRequestOptions<TBody> = {
   method?: string;
   body?: TBody;
@@ -123,7 +174,17 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
   let payloadToSend: unknown = canonicalBody;
 
   if (remoteSessionId && payloadToSend !== undefined) {
-    payloadToSend = await encryptPayloadForSession(remoteSessionId, payloadToSend);
+    try {
+      payloadToSend = await encryptPayloadForSession(remoteSessionId, payloadToSend);
+    } catch (error) {
+      console.warn('[RemoteSession] Missing encryption key material:', error);
+      clearRemoteSession();
+      throw buildRemoteSessionError(
+        'Encryption key missing for this device. Complete 2FA to continue.',
+        401,
+        'no_encryption_key'
+      );
+    }
   }
 
   if (
@@ -142,10 +203,16 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
           ? canonicalBody
           : {};
     const signingHeaders = await getSigningHeaders(remoteSessionId, signingTarget ?? {});
-    if (signingHeaders) {
-      headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-      headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+    if (!signingHeaders) {
+      clearRemoteSession();
+      throw buildRemoteSessionError(
+        'Signing key missing for this device. Complete 2FA to continue.',
+        401,
+        'signing_key_missing'
+      );
     }
+    headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+    headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
   }
 
   let body: string | undefined;
@@ -198,10 +265,20 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
         if (!isEncryptedEnvelope(jsonPayload)) {
           throw new Error('Encrypted response payload was malformed');
         }
-        parsedBody = await decryptPayloadForSession(
-          remoteSessionId,
-          jsonPayload as EncryptedPayloadEnvelope
-        );
+        try {
+          parsedBody = await decryptPayloadForSession(
+            remoteSessionId,
+            jsonPayload as EncryptedPayloadEnvelope
+          );
+        } catch (error) {
+          console.warn('[RemoteSession] Failed to decrypt response payload:', error);
+          clearRemoteSession();
+          throw buildRemoteSessionError(
+            'Encryption key missing for this device. Complete 2FA to continue.',
+            401,
+            'no_encryption_key'
+          );
+        }
       } else {
         parsedBody = jsonPayload;
       }

@@ -209,6 +209,12 @@ export function AnywhereAccessSetupDialog({
     }
   }, [clientInstanceId, onClose, onComplete]);
 
+  useEffect(() => {
+    if (isOpen) {
+      void requestChallenge();
+    }
+  }, [isOpen, requestChallenge]);
+
   const handleOpenTwoFactor = useCallback(() => {
     if (!showTwoFactor) {
       setShowTwoFactor(true);
@@ -374,6 +380,16 @@ export function AnywhereAccessSetupDialog({
               Open the desktop app, go to Settings → Anywhere Access, and enable the toggle.
               Confirm that 2FA is required so web and mobile can authenticate securely.
             </p>
+            <div>
+              <a
+                href="https://aglit.ai/download"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/20 px-4 py-2 text-xs font-semibold text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-500/30"
+              >
+                Download desktop app
+              </a>
+            </div>
             {screenshotSrc ? (
               <div className="overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-900/60">
                 <img

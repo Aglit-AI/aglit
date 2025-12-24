@@ -47,7 +47,7 @@ import {
 import { useStartupSplash } from '../hooks/useStartupSplash';
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { buildUserChatPath } from '../utils/chatPaths';
-import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
+import { fetchRemoteSessionJson, isRemoteSessionSetupRequiredError } from '../utils/remoteSessionApi';
 import {
   BUILDER_AGENT_IDS,
   ROOT_AGENT_CONTEXT_IDS,
@@ -163,6 +163,7 @@ export function AppPortalHomePage() {
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
   const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
+  const openedAnywhereAccessDialogRef = useRef(false);
 
   const builderContextIds = useMemo(
     () => ({
@@ -374,7 +375,7 @@ export function AppPortalHomePage() {
 
       try {
         const data = await fetchRemoteSessionJson<{ conversations?: ConversationSummary[] }>(
-          `/users/me/chats?limit=${effectiveLimit}`,
+          `/me/chats?limit=${effectiveLimit}`,
           { method: 'GET' }
         );
 
@@ -411,12 +412,13 @@ export function AppPortalHomePage() {
       } catch (error) {
         console.error('Failed to load chats', error);
         const status = (error as any)?.status;
+        const requiresSetup = isRemoteSessionSetupRequiredError(error);
         const message =
           error instanceof Error
             ? error.message
             : 'Unable to load recent chats. Please try again later.';
         const resolvedMessage =
-          status === 401
+          requiresSetup
             ? DEVICE_SETUP_REQUIRED
             : status >= 500
               ? formatDesktopUnreachableError()
@@ -532,9 +534,15 @@ export function AppPortalHomePage() {
       setAgentsLoading(true);
       setAgentsError(null);
       const data = await fetchRemoteSessionJson<{ agents?: AgentSummary[] }>(
-        '/users/me/agents',
+        '/me/agents',
         { method: 'GET' }
       );
+      if (data && (data as any).success === false) {
+        setAgentsError(DEVICE_SETUP_REQUIRED);
+        setAgents([]);
+        setHasRemoteAccess(false);
+        return;
+      }
       setHasRemoteAccess(true);
       const listCandidates =
         (Array.isArray(data?.agents) && data.agents) ||
@@ -547,23 +555,24 @@ export function AppPortalHomePage() {
           agent && typeof agent.id === 'string' && !builderAgentIds.has(agent.id)
       );
       const hasRoot = filtered.some(agent => agent.id === ROOT_AGENT_ID);
-      setAgents(hasRoot ? filtered : [ROOT_AGENT_FALLBACK, ...filtered]);
+      setAgents(hasRoot || filtered.length === 0 ? filtered : [ROOT_AGENT_FALLBACK, ...filtered]);
     } catch (error) {
       console.error('Failed to load agents', error);
       const status = (error as any)?.status;
+      const requiresSetup = isRemoteSessionSetupRequiredError(error);
       const message =
         error instanceof Error ? error.message : 'Unable to load agents. Please try again later.';
-      if (status === 401) {
+      if (requiresSetup) {
         setAgentsError(DEVICE_SETUP_REQUIRED);
       } else if (status === 404) {
-        setAgentsError(null);
+        setAgentsError(DEVICE_SETUP_REQUIRED);
       } else if (status >= 500) {
         setAgentsError(formatDesktopUnreachableError());
       } else {
         setAgentsError(message);
       }
-      setAgents([ROOT_AGENT_FALLBACK]);
-      setHasRemoteAccess(Boolean(user));
+      setAgents([]);
+      setHasRemoteAccess(false);
     } finally {
       setAgentsLoading(false);
     }
@@ -630,6 +639,16 @@ export function AppPortalHomePage() {
       }
     };
   }, [showNavDrawer, showAccountDrawer]);
+
+  useEffect(() => {
+    if (
+      (agentsError === DEVICE_SETUP_REQUIRED || chatsError === DEVICE_SETUP_REQUIRED) &&
+      !openedAnywhereAccessDialogRef.current
+    ) {
+      openedAnywhereAccessDialogRef.current = true;
+      setShowAnywhereAccessDialog(true);
+    }
+  }, [agentsError, chatsError]);
 
   const handleAnywhereAccessComplete = useCallback(() => {
     setShowAnywhereAccessDialog(false);
@@ -845,7 +864,7 @@ export function AppPortalHomePage() {
 
     const verifyRemoteAccess = async () => {
       try {
-        await fetchRemoteSessionJson('/users/me/agents', { method: 'GET' });
+        await fetchRemoteSessionJson('/me/agents', { method: 'GET' });
         setHasRemoteAccess(true);
       } catch (error) {
         console.warn('Remote access check failed:', error);
@@ -1195,7 +1214,7 @@ export function AppPortalHomePage() {
                       onOpenDialog={() => setShowAnywhereAccessDialog(true)}
                       className="text-amber-100"
                     >
-                      Anywhere Access isn’t set up for this device.
+                      Finish verification to enable Anywhere Access on this device.
                     </AnywhereAccessHint>
                   </div>
                 ) : (
@@ -1932,7 +1951,7 @@ export function AppPortalHomePage() {
                           onOpenDialog={() => setShowAnywhereAccessDialog(true)}
                           className="text-amber-100"
                         >
-                          Anywhere Access isn’t set up for this device.
+                          Finish verification to enable Anywhere Access on this device.
                         </AnywhereAccessHint>
                       </div>
                     ) : (

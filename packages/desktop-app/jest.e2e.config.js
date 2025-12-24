@@ -9,6 +9,16 @@ module.exports = {
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
   },
+  // Coverage for directly imported code (test harness, utilities)
+  // Note: Server-side code hit via HTTP is NOT covered - requires server instrumentation
+  collectCoverageFrom: [
+    'api/src/testing/**/*.ts',
+    'api/src/services/tool/tool-provider-types.ts',
+    '!**/*.test.ts',
+    '!**/*.e2e.test.ts',
+  ],
+  coverageDirectory: 'coverage-e2e',
+  coverageProvider: 'v8',
   testPathIgnorePatterns: [
     '/node_modules/',
     '<rootDir>/api/src/services/remote/remote-chat-session-continuation.e2e.test.ts',

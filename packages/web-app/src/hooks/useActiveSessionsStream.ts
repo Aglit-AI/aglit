@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { API_BASE_URL } from '../config';
+import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from '../utils/requestSigning';
 import {
   decryptPayloadForSession,
@@ -99,7 +99,10 @@ export function useActiveSessionsStream(
     abortControllerRef.current = controller;
 
     try {
-      const url = `${API_BASE_URL}/chats/active/stream?agentId=${encodeURIComponent(agentId)}`;
+      const baseUrl = APP_CHAT_BASE_URL.replace(/\/$/, '');
+      const url = `${baseUrl}/remote-access/user/api/chats/active/stream?agentId=${encodeURIComponent(
+        agentId
+      )}`;
       const remoteSessionId = getRemoteSessionId();
       const remoteSessionToken = getRemoteSessionToken();
       const headers: Record<string, string> = {
