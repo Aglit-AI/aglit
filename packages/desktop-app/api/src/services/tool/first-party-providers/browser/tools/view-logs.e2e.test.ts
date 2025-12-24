@@ -33,7 +33,7 @@ describe('Browser View Logs Tool (p1_browser_view_logs) E2E', () => {
         name: 'Browser View Logs Test Agent',
         shortDescription: 'Test agent for browser console log viewer',
         provider: 'claude',
-        toolIds: ['p1_browser', 'p1_browser', 'p1_browser_view_logs'],
+        toolIds: ['p1_browser', 'p1_browser', 'p1_browser'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -83,7 +83,7 @@ describe('Browser View Logs Tool (p1_browser_view_logs) E2E', () => {
     );
 
     const logsResult = await harness.executeTool(
-      'p1_browser_view_logs',
+      'p1_browser',
       {
         windowId,
         search: marker,

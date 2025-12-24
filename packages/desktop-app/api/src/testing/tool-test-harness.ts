@@ -8,10 +8,17 @@
  *   await harness.ensureServerAvailable();
  *   const agent = await harness.createTestAgent({
  *     name: 'My Test Agent',
- *     toolIds: ['p1_browser_session', 'p1_browser_action'],
+ *     toolIds: ['p1_browser', 'p1_terminal'],
  *   });
- *   const result = await harness.executeTool('p1_browser_session', { operation: 'navigate', url: 'https://example.com' }, agent.id);
+ *
+ *   // Typed execution - args are validated at compile time
+ *   const result = await harness.executeTool('p1_browser', { action: 'navigate', url: 'https://example.com' }, agent.id);
+ *
+ *   // For tools without schemas, use the untyped overload
+ *   const result2 = await harness.executeToolUntyped('custom_tool', { foo: 'bar' }, agent.id);
  */
+
+import type { TypedToolId, ToolInput } from '@aglit-ai/types';
 
 export interface ToolExecutionResult {
   success: boolean;
@@ -468,11 +475,17 @@ export class TestHarness {
   }
 
   /**
-   * Execute a tool via the API.
+   * Execute a typed first-party tool via the API.
+   * Args are validated at compile time based on the tool's schema.
+   *
+   * For custom tools or tools without schemas, use executeToolUntyped().
+   *
+   * @example
+   * const result = await harness.executeTool('p1_browser', { action: 'navigate', url: 'https://example.com' }, agentId);
    */
-  async executeTool(
-    toolName: string,
-    args: Record<string, any>,
+  async executeTool<T extends TypedToolId>(
+    toolName: T,
+    args: ToolInput<T>,
     agentId: string,
     options?: ExecuteToolOptions
   ): Promise<ToolExecutionResult> {
@@ -550,6 +563,20 @@ export class TestHarness {
       clearTimeout(timeoutId);
       return { success: false, response: '', error: error.message };
     }
+  }
+
+  /**
+   * Execute a custom tool without type checking.
+   * Use this for user-created custom tools or tools without schemas.
+   * For first-party tools, use executeTool() to get compile-time validation.
+   */
+  async executeCustomTool(
+    toolName: string,
+    args: Record<string, unknown>,
+    agentId: string,
+    options?: ExecuteToolOptions
+  ): Promise<ToolExecutionResult> {
+    return this.executeTool(toolName as TypedToolId, args as ToolInput<TypedToolId>, agentId, options);
   }
 
   /**

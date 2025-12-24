@@ -73,7 +73,7 @@ describe('CreateChatTool', () => {
 
   describe('Tool Properties', () => {
     it('should have correct tool metadata', () => {
-      expect(tool.id).toBe('p1_system_create_chat');
+      expect(tool.id).toBe('p1_chat');
       expect(tool.description).toContain('Start a fresh chat session');
       expect(tool.shortDescription).toBe('Start sub-chat with attachments');
     });

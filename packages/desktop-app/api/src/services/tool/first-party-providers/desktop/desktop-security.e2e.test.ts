@@ -10,7 +10,7 @@ describe('Desktop allow-list security', () => {
   // Use 'hidden' to prevent tests from appearing in recent conversations
   const sessionId = 'hidden';
   const restrictedProfileId = DEFAULT_DESKTOP_APP_PROFILE_IDS.BROWSER_ONLY;
-  const requiredTools = ['p1_desktop_app', 'p1_app_list_notes'];
+  const requiredTools = ['p1_desktop', 'p1_app_notes'];
   let harness: TestHarness;
   let serverAvailable = false;
 
@@ -47,7 +47,7 @@ describe('Desktop allow-list security', () => {
     }
 
     const unauthorizedDesktop = await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       {
         action: 'open',
         appId: 'com.apple.Notes',
@@ -62,7 +62,7 @@ describe('Desktop allow-list security', () => {
     expect(desktopMessage).toMatch(/com\.apple\.Notes/);
 
     const unauthorizedAppleTool = await harness.executeTool(
-      'p1_app_list_notes',
+      'p1_app_notes',
       {},
       agentId,
       { sessionId }

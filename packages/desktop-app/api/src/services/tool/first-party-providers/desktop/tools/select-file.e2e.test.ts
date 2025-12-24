@@ -26,13 +26,13 @@ const TEST_FILE_PATH = '/tmp/test.txt';
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 const TEST_TOOL_IDS = [
-  'p1_desktop_app',
-  'p1_desktop_app',
-  'p1_desktop_window',
-  'p1_desktop_input',
+  'p1_desktop',
+  'p1_desktop',
+  'p1_desktop',
+  'p1_desktop',
   'p1_browser',
   'p1_browser',
-  'p1_desktop_window',
+  'p1_desktop',
 ] as const;
 
 const TEST_AGENT_ID = 'test-select-file';
@@ -103,7 +103,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
 
       console.log('   Step 1: Opening Chrome...');
       const openResult = await harness.executeTool(
-        'p1_desktop_app',
+        'p1_desktop',
         {
           action: 'open',
           appId: CHROME_BUNDLE_ID,
@@ -120,7 +120,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       const navResult = await harness.executeTool(
         'p1_browser',
         {
-          operation: 'navigate',
+          action: 'navigate',
           url: TEST_UPLOAD_URL,
           browserBundleId: CHROME_BUNDLE_ID,
         },
@@ -146,7 +146,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       const selectResult = await harness.executeTool(
         'p1_browser',
         {
-          operation: 'select_file',
+          action: 'select_file',
           filePath: TEST_FILE_PATH,
           windowId: windowId || 'test-window', // Tool will fail with better error if windowId is wrong
           selector: 'input[type="file"]',
@@ -172,7 +172,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       const verifyResult = await harness.executeTool(
         'p1_browser',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId: windowId,
           code: `
           const fileInput = document.querySelector('input[type="file"]');
@@ -197,7 +197,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       // Take a screenshot for visual verification
       console.log('   Step 5: Taking screenshot for verification...');
       await harness.executeTool(
-        'p1_desktop_window',
+        'p1_desktop',
         {
           action: 'view',
           appId: CHROME_BUNDLE_ID,
@@ -225,7 +225,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       const selectResult = await harness.executeTool(
         'p1_browser',
         {
-          operation: 'select_file',
+          action: 'select_file',
           filePath: '/Users/nonexistent/fake-file.txt',
           windowId: 'test-window-123',
         },
@@ -257,7 +257,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       const selectResult = await harness.executeTool(
         'p1_browser',
         {
-          operation: 'select_file',
+          action: 'select_file',
           filePath: TEST_FILE_PATH,
           // windowId intentionally omitted
         },
@@ -290,7 +290,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       const navResult = await harness.executeTool(
         'p1_browser',
         {
-          operation: 'navigate',
+          action: 'navigate',
           url: TEST_UPLOAD_URL,
           browserBundleId: CHROME_BUNDLE_ID,
         },
@@ -310,7 +310,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       const selectResult = await harness.executeTool(
         'p1_browser',
         {
-          operation: 'select_file',
+          action: 'select_file',
           filePath: TEST_FILE_PATH,
           windowId: windowId,
           selector: '#nonexistent-file-input',

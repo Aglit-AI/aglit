@@ -306,6 +306,9 @@ importers:
       tsyringe:
         specifier: ^4.10.0
         version: 4.10.0
+      yaml:
+        specifier: ^2.8.2
+        version: 2.8.2
       zustand:
         specifier: ^5.0.8
         version: 5.0.9(@types/react@19.2.6)(immer@11.1.0)(react@19.2.3)(use-sync-external-store@1.6.0(react@19.2.3))

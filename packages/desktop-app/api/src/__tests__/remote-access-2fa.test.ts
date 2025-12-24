@@ -61,12 +61,19 @@ describe('Remote access two-factor security', () => {
   };
 
   const createMockResponse = () => {
+    const headers = new Map<string, string>();
     const res: Partial<Response> & {
       status: jest.Mock;
       json: jest.Mock;
+      getHeader: jest.Mock;
+      setHeader: jest.Mock;
     } = {
       status: jest.fn().mockReturnThis(),
       json: jest.fn(),
+      getHeader: jest.fn((name: string) => headers.get(name.toLowerCase())),
+      setHeader: jest.fn((name: string, value: string) => {
+        headers.set(name.toLowerCase(), value);
+      }),
     } as any;
     return res;
   };
@@ -176,5 +183,100 @@ describe('Remote access two-factor security', () => {
 
     expect(secondAttempt.success).toBe(false);
     expect(secondAttempt.reason).toBe('already_verified');
+  });
+
+  it('rejects requests when signing keys are missing', async () => {
+    const { mockRemoteSessions } = registerMiddlewareDependencies({
+      validateSession: jest.fn().mockResolvedValue({
+        session: { sessionId: 'session-1' },
+      }),
+    });
+
+    mockRemoteSessions.sessionHasSigningKey = jest.fn().mockResolvedValue(false);
+
+    const req: Partial<RemoteAccessRequest> & Partial<Request> = {
+      remoteUser: { email: 'user@example.com' },
+      cookies: {},
+      headers: {
+        'x-aglit-remote-session': 'session-token',
+      },
+      get: ((name: string) => {
+        if (name.toLowerCase() === 'host') {
+          return 'app.aglit.ai';
+        }
+        return undefined;
+      }) as Request['get'],
+      method: 'GET',
+      ip: '127.0.0.1',
+    };
+    const res = createMockResponse();
+    const next = jest.fn();
+
+    await requireTwoFactorSession(req as RemoteAccessRequest as Request, res as Response, next);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticated: false,
+        requiresTwoFactor: true,
+        reason: 'signing_key_missing',
+      })
+    );
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('rejects unencrypted mutating payloads', async () => {
+    const { mockRemoteSessions } = registerMiddlewareDependencies({
+      validateSession: jest.fn().mockResolvedValue({
+        session: { sessionId: 'session-2' },
+      }),
+    });
+
+    mockRemoteSessions.sessionHasSigningKey = jest.fn().mockResolvedValue(true);
+    mockRemoteSessions.verifyRequestSignature = jest.fn().mockResolvedValue({ valid: true });
+    mockRemoteSessions.getEncryptionContext = jest.fn().mockResolvedValue({
+      key: Buffer.alloc(32),
+      algorithm: 'ECDH-P256',
+    });
+    mockRemoteSessions.encryptPayloadWithKey = jest.fn().mockReturnValue({
+      _aglitEncrypted: true,
+      algorithm: 'AES-256-GCM',
+      nonce: 'nonce',
+      ciphertext: 'ciphertext',
+    });
+    mockRemoteSessions.isEncryptedEnvelope = jest.fn().mockReturnValue(false);
+
+    const req: Partial<RemoteAccessRequest> & Partial<Request> = {
+      remoteUser: { email: 'user@example.com' },
+      cookies: {},
+      headers: {
+        'x-aglit-remote-session': 'session-token',
+        'x-aglit-request-nonce': 'nonce',
+        'x-aglit-request-signature': 'signature',
+      },
+      body: { hello: 'world' },
+      get: ((name: string) => {
+        if (name.toLowerCase() === 'host') {
+          return 'app.aglit.ai';
+        }
+        return undefined;
+      }) as Request['get'],
+      method: 'POST',
+      ip: '127.0.0.1',
+    };
+    const res = createMockResponse();
+    const next = jest.fn();
+
+    await requireTwoFactorSession(req as RemoteAccessRequest as Request, res as Response, next);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticated: false,
+        requiresTwoFactor: true,
+        reason: 'encryption_required',
+      })
+    );
+    expect(next).not.toHaveBeenCalled();
   });
 });

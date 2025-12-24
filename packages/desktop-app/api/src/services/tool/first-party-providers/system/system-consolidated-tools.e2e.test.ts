@@ -42,12 +42,12 @@ describe('Consolidated System Tools E2E Tests', () => {
         shortDescription: 'Test agent for consolidated system tools',
         provider: 'claude',
         toolIds: [
-          'p1_system_memory',
-          'p1_system_chat',
-          'p1_system_agent',
-          'p1_system_tool',
-          'p1_system_core',
-          'p1_system_remote',
+          'p1_memory',
+          'p1_chat',
+          'p1_agent',
+          'p1_tool',
+          'p1_system',
+          'p1_remote',
         ],
         systemPrompt: 'You are a test agent for consolidated system tools.',
         memoryEnabled: true,
@@ -74,7 +74,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_memory',
+          'p1_memory',
           {
             action: 'list',
             type: 'app',
@@ -93,7 +93,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_memory',
+          'p1_memory',
           {
             action: 'create',
             type: 'app',
@@ -117,7 +117,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_memory',
+          'p1_memory',
           {
             action: 'create',
             type: 'app',
@@ -139,7 +139,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_memory',
+          'p1_memory',
           {
             action: 'list',
             type: 'website',
@@ -158,7 +158,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_memory',
+          'p1_memory',
           {
             action: 'create',
             type: 'website',
@@ -179,7 +179,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_memory',
+          'p1_memory',
           {
             action: 'create',
             type: 'website',
@@ -206,7 +206,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_chat',
+          'p1_chat',
           {
             action: 'list',
             limit: 10,
@@ -224,7 +224,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_chat',
+          'p1_chat',
           {
             action: 'search',
             query: 'test',
@@ -243,7 +243,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_chat',
+          'p1_chat',
           {
             action: 'refresh',
             agentId: testAgentId,
@@ -267,7 +267,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_agent',
+          'p1_agent',
           {
             action: 'list',
           },
@@ -284,7 +284,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_agent',
+          'p1_agent',
           {
             action: 'get',
             agentId: testAgentId,
@@ -302,7 +302,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_agent',
+          'p1_agent',
           {
             action: 'status',
             agentId: testAgentId,
@@ -319,7 +319,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_agent',
+          'p1_agent',
           {
             action: 'statuses',
           },
@@ -338,7 +338,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_agent',
+          'p1_agent',
           {
             action: 'get_evaluation',
             agentId: testAgentId,
@@ -358,7 +358,7 @@ describe('Consolidated System Tools E2E Tests', () => {
 
         // First get evaluations to find any to clear
         const getResult = await harness.executeTool(
-          'p1_system_agent',
+          'p1_agent',
           {
             action: 'get_evaluation',
             agentId: testAgentId,
@@ -374,7 +374,7 @@ describe('Consolidated System Tools E2E Tests', () => {
 
         if (evaluationIds.length > 0) {
           const result = await harness.executeTool(
-            'p1_system_agent',
+            'p1_agent',
             {
               action: 'clear_evaluation',
               evaluationIds,
@@ -396,7 +396,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_agent',
+          'p1_agent',
           {
             action: 'list_api_keys',
             agentId: testAgentId,
@@ -416,7 +416,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_agent',
+          'p1_agent',
           {
             action: 'list_versions',
             agentId: testAgentId,
@@ -435,7 +435,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_agent',
+          'p1_agent',
           {
             action: 'get_memories',
             agentId: testAgentId,
@@ -459,7 +459,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_tool',
+          'p1_tool',
           {
             action: 'list',
           },
@@ -477,7 +477,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_tool',
+          'p1_tool',
           {
             action: 'mcp_list',
           },
@@ -494,7 +494,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_tool',
+          'p1_tool',
           {
             action: 'mcp_status_summary',
           },
@@ -510,7 +510,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         if (!serverAvailable || !testAgentId) return;
 
         const result = await harness.executeTool(
-          'p1_system_tool',
+          'p1_tool',
           {
             action: 'mcp_search',
             query: 'filesystem',
@@ -528,12 +528,12 @@ describe('Consolidated System Tools E2E Tests', () => {
   // =============================================================================
   // p1_system_core - Core Session Utilities
   // =============================================================================
-  describe('p1_system_core', () => {
+  describe('p1_system', () => {
     it('should wait for specified duration', async () => {
       if (!serverAvailable || !testAgentId) return;
 
       const result = await harness.executeTool(
-        'p1_system_core',
+        'p1_system',
         {
           action: 'wait',
           seconds: 1,
@@ -552,7 +552,7 @@ describe('Consolidated System Tools E2E Tests', () => {
       if (!serverAvailable || !testAgentId) return;
 
       const result = await harness.executeTool(
-        'p1_system_core',
+        'p1_system',
         {
           action: 'speak',
           text: 'Test speech',
@@ -574,12 +574,12 @@ describe('Consolidated System Tools E2E Tests', () => {
   // =============================================================================
   // p1_system_remote - Remote MCP Tools
   // =============================================================================
-  describe('p1_system_remote', () => {
+  describe('p1_remote', () => {
     it('should get system prompt', async () => {
       if (!serverAvailable || !testAgentId) return;
 
       const result = await harness.executeTool(
-        'p1_system_remote',
+        'p1_remote',
         {
           action: 'get_system_prompt',
         },
@@ -602,7 +602,7 @@ describe('Consolidated System Tools E2E Tests', () => {
 
       // Using appId (alias) should work the same as entityId
       const result = await harness.executeTool(
-        'p1_system_memory',
+        'p1_memory',
         {
           action: 'list',
           type: 'app',
@@ -620,7 +620,7 @@ describe('Consolidated System Tools E2E Tests', () => {
 
       // Using domain (alias) should work the same as entityId
       const result = await harness.executeTool(
-        'p1_system_memory',
+        'p1_memory',
         {
           action: 'list',
           type: 'website',

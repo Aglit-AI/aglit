@@ -258,7 +258,7 @@ async function createTestAgent(harness: TestHarness, provider: Provider): Promis
       name: `Test Image Analysis (${provider})`,
       shortDescription: `Test agent for image analysis using ${provider} provider`,
       provider: provider,
-      toolIds: ['p1_file_image_analyze'],
+      toolIds: ['p1_file'],
       systemPrompt:
         'You are a helpful assistant that analyzes images. When given an image, describe what you see concisely.',
     });
@@ -343,7 +343,7 @@ describe('ImageAnalysisTool E2E Tests', () => {
 
       const startTime = Date.now();
       const result = await harness.executeTool(
-        'p1_file_image_analyze',
+        'p1_file',
         {
           file_path: TEST_IMAGE_PATH,
           query: 'Describe this image briefly. What colors and shapes do you see?',

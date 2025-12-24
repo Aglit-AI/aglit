@@ -380,6 +380,8 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
   try {
     const remoteReq = req as RemoteAccessRequest;
     const response = res as Response;
+    const method = req.method.toUpperCase();
+    const isSafeMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
 
     const twoFactorRequired = await resolveTwoFactorRequirement();
     if (!twoFactorRequired) {
@@ -417,19 +419,27 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         RemoteAccessChatPageService.setRemoteSessionCookie(response, token, host);
       }
 
-      // Verify request signature for ALL requests if session has a signing key
-      // This ensures both read (GET) and write (POST/PUT/DELETE) operations are protected
-      const isAuthValidationRequest = req.path === AUTH_ROUTE && req.method === 'GET';
+      // Verify request signature for ALL requests and require signing keys when 2FA is enabled.
+      const isAuthValidationRequest = req.path === AUTH_ROUTE && method === 'GET';
+      if (!isAuthValidationRequest) {
+        const hasSigningKey = await remoteSessionService.sessionHasSigningKey(session.sessionId);
+        if (!hasSigningKey) {
+          console.warn(
+            `⚠️ [UserChat] Missing signing key for request (session=${session.sessionId}, method=${method}, path=${req.originalUrl.split('?')[0]})`
+          );
+          return response.status(401).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'signing_key_missing' as RemoteSessionFailureReason,
+            message: 'Request signing key is required for this session.',
+          });
+        }
 
-      if (
-        (await remoteSessionService.sessionHasSigningKey(session.sessionId)) &&
-        !isAuthValidationRequest
-      ) {
         const sigInfo = getSignatureInfo(remoteReq);
 
         if (!sigInfo.nonce || !sigInfo.signature || !sigInfo.source) {
           console.warn(
-            `⚠️ [UserChat] Missing signature for request (session=${session.sessionId}, method=${req.method}, path=${req.originalUrl.split('?')[0]})`
+            `⚠️ [UserChat] Missing signature for request (session=${session.sessionId}, method=${method}, path=${req.originalUrl.split('?')[0]})`
           );
           return response.status(401).json({
             authenticated: false,
@@ -466,7 +476,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         if (!verificationResult.valid) {
           const logPath = sigInfo.source === 'query' ? req.originalUrl.split('?')[0] : req.path;
           console.warn(
-            `⚠️ [UserChat] Invalid signature for request (session=${session.sessionId}, method=${req.method}, path=${logPath}, source=${sigInfo.source}, reason=${verificationResult.reason})`
+            `⚠️ [UserChat] Invalid signature for request (session=${session.sessionId}, method=${method}, path=${logPath}, source=${sigInfo.source}, reason=${verificationResult.reason})`
           );
 
           // For nonce replay or signature issues, don't require full 2FA - just ask client to retry
@@ -498,6 +508,20 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         remoteReq.encryptionKey = encryptionContext.key;
         remoteReq.encryptionKeyAlgorithm = encryptionContext.algorithm;
         wrapResponseEncryption(response, encryptionContext.key, remoteSessionService);
+        if (!isSafeMethod) {
+          const payload = remoteReq.body as EncryptedPayloadEnvelope | undefined;
+          if (!remoteSessionService.isEncryptedEnvelope(payload)) {
+            console.warn(
+              `⚠️ [UserChat] Unencrypted request payload rejected (session=${session.sessionId}, method=${method}, path=${req.originalUrl.split('?')[0]})`
+            );
+            return response.status(400).json({
+              authenticated: false,
+              requiresTwoFactor: true,
+              reason: 'encryption_required' as RemoteSessionFailureReason,
+              message: 'End-to-end encrypted payload is required for this request.',
+            });
+          }
+        }
         const decrypted = decryptRequestBodyIfNeeded(
           remoteReq,
           response,

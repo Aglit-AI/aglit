@@ -53,7 +53,7 @@ describe('Tool Template Tests', () => {
 
     testAgent = await harness.createTestAgent({
       name: 'tool-template-test-agent',
-      toolIds: ['p1_system_tool', 'p1_terminal_session'],
+      toolIds: ['p1_tool', 'p1_terminal_session'],
     });
   }, 30000);
 
@@ -83,7 +83,7 @@ describe('Tool Template Tests', () => {
     console.log(`   Using server: ${harness.baseUrl}`);
 
     const result = await harness.executeTool(
-      'p1_system_tool',
+      'p1_tool',
       {
         action: 'create',
         name: 'E2E Test Tool',
@@ -186,7 +186,7 @@ describe('Tool Template Tests', () => {
     console.log('\n🧪 Creating Bash tool template...');
 
     const result = await harness.executeTool(
-      'p1_system_tool',
+      'p1_tool',
       {
         action: 'create',
         name: 'E2E Bash Test Tool',
@@ -257,7 +257,7 @@ describe('Tool Template Tests', () => {
 
     // Create a bash tool with a custom script that echoes hello world
     const result = await harness.executeTool(
-      'p1_system_tool',
+      'p1_tool',
       {
         action: 'create',
         name: 'E2E Bash Hello World',
@@ -308,7 +308,7 @@ describe('Tool Template Tests', () => {
     console.log('\n🧪 Creating and testing TypeScript tool execution...');
 
     const createResult = await harness.executeTool(
-      'p1_system_tool',
+      'p1_tool',
       {
         action: 'create',
         name: 'E2E Hello World Tool',
@@ -343,7 +343,7 @@ describe('Tool Template Tests', () => {
     console.log('   🧪 Testing tool execution...');
 
     const testResult = await harness.executeTool(
-      'p1_system_tool',
+      'p1_tool',
       {
         action: 'test',
         toolId,

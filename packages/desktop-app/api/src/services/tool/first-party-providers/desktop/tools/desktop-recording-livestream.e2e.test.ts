@@ -34,7 +34,7 @@ test.describe('Desktop recording with live stream', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: {
           action: 'start_recording',
           display: 1,
@@ -49,7 +49,7 @@ test.describe('Desktop recording with live stream', () => {
         sessionId,
         toolName: 'p1_browser',
         args: {
-          operation: 'navigate',
+          action: 'navigate',
           url: YAHOO_URL,
         },
       });
@@ -80,7 +80,7 @@ test.describe('Desktop recording with live stream', () => {
         baseUrl,
         agentId: AGENT_ID,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: {
           action: 'stop_recording',
         },

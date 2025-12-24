@@ -83,9 +83,9 @@ function getTestAgentId(provider: Provider): string {
 }
 
 const ANNOTATE_TEST_TOOL_IDS = [
-  'p1_system_create_chat',
+  'p1_chat',
   'p1_file_annotate',
-  'p1_system_finalize_message',
+  'p1_system',
 ] as const;
 
 async function createTestAgent(harness: TestHarness, provider: Provider): Promise<boolean> {
@@ -753,7 +753,7 @@ async function createChatSession(
   }
 
   const result = await harnessInstance.executeTool(
-    'p1_system_create_chat',
+    'p1_chat',
     { ...payload },
     agentId,
     { sessionId }

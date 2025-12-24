@@ -101,7 +101,7 @@ class ConversationCompleteTest {
     for (const message of chat.messages) {
       if (message.toolExecutions) {
         const hasConversationComplete = message.toolExecutions.some(
-        te => te.toolName === 'p1_system_finalize_message'
+        te => te.toolName === 'p1_system'
         );
         if (hasConversationComplete) {
           console.log('✅ Found p1_system_finalize_message tool');

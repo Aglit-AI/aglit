@@ -55,7 +55,7 @@ describe('Webhook task triggers', () => {
     }
 
     const apiKeyResult = await harness.executeTool(
-      'p1_system_task_webhook',
+      'p1_task',
       { action: 'create_api_key', name: `Webhook test key ${Date.now()}` },
       'root-agent'
     );
@@ -105,7 +105,7 @@ describe('Webhook task triggers', () => {
     }
 
     const enableResult = await harness.executeTool(
-      'p1_system_task_webhook',
+      'p1_task',
       { action: 'enable' },
       'root-agent'
     );
@@ -174,7 +174,7 @@ describe('Webhook task triggers', () => {
     expect(results?.webhook?.payload?.ticketId).toBe(webhookPayloadInput.ticketId);
 
     const disableResult = await harness.executeTool(
-      'p1_system_task_webhook',
+      'p1_task',
       { action: 'disable' },
       'root-agent'
     );

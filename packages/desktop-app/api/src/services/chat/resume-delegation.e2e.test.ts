@@ -193,7 +193,7 @@ class ResumeApiTest {
           // Check if delegation is complete (has finalize_message tool execution)
           const lastMessage = delegatedChat.chat.messages[delegatedChat.chat.messages.length - 1];
           const hasCompletion = lastMessage?.toolExecutions?.some(
-            (te: any) => te.toolName === 'p1_system_finalize_message'
+            (te: any) => te.toolName === 'p1_system'
           );
 
           if (hasCompletion) {

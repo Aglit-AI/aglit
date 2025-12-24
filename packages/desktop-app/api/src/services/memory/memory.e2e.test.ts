@@ -43,10 +43,10 @@ function parseToolResult(result: ToolExecutionResult): any {
 
 // Tools needed for memory testing
 const MEMORY_TEST_TOOL_IDS = [
-  'p1_system_finalize_message',
-  'p1_browser_session',
-  'p1_desktop_window',
-  'p1_desktop_app',
+  'p1_system',
+  'p1_browser',
+  'p1_desktop',
+  'p1_desktop',
 ] as const;
 
 describe('Memory Services E2E Tests', () => {
@@ -98,7 +98,7 @@ describe('Memory Services E2E Tests', () => {
         // Step 1: Create a memory for the test URL via finalize tool
         console.log(`   📝 Creating website memory for ${TEST_URL_KEY} via finalize tool...`);
         const finalizeResult = await harness.executeTool(
-          'p1_system_finalize_message',
+          'p1_system',
           {
             summary: 'Creating website memory for testing',
             memories: 'Test memory', // Required field when memoryEnabled
@@ -120,7 +120,7 @@ describe('Memory Services E2E Tests', () => {
         // Step 2: Navigate to the URL and check for memories in response
         console.log(`   🌐 Navigating to ${TEST_URL}...`);
         const navigateResult = await harness.executeTool(
-          'p1_browser_session',
+          'p1_browser',
           { operation: 'navigate', url: TEST_URL },
           testAgentId,
           { timeout: 60000 }
@@ -171,7 +171,7 @@ describe('Memory Services E2E Tests', () => {
         // Step 1: Create a memory for the test app via finalize tool
         console.log(`   📝 Creating app memory for ${TEST_APP_ID} via finalize tool...`);
         const finalizeResult = await harness.executeTool(
-          'p1_system_finalize_message',
+          'p1_system',
           {
             summary: 'Creating app memory for testing',
             memories: 'Test memory', // Required field when memoryEnabled
@@ -193,7 +193,7 @@ describe('Memory Services E2E Tests', () => {
         // Step 2: View the application and check for memories in response
         console.log(`   🖥️ Viewing application ${TEST_APP_ID}...`);
         const viewResult = await harness.executeTool(
-          'p1_desktop_window',
+          'p1_desktop',
           { action: 'view', appId: TEST_APP_ID },
           testAgentId,
           { timeout: 60000 }
@@ -241,7 +241,7 @@ describe('Memory Services E2E Tests', () => {
         // Create multiple memories in one finalize call
         console.log('   📝 Creating multiple memories via single finalize call...');
         const finalizeResult = await harness.executeTool(
-          'p1_system_finalize_message',
+          'p1_system',
           {
             summary: 'Test multiple memories',
             memories: 'Test memory for multiple memory test', // Required field when memoryEnabled
@@ -275,7 +275,7 @@ describe('Memory Services E2E Tests', () => {
         // Verify by viewing the Calculator app
         console.log(`   🖥️ Viewing ${TEST_APP_ID} to verify memories...`);
         const viewResult = await harness.executeTool(
-          'p1_desktop_window',
+          'p1_desktop',
           { action: 'view', appId: TEST_APP_ID },
           testAgentId,
           { timeout: 60000 }

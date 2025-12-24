@@ -14,7 +14,7 @@ import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-const TEST_TOOL_IDS = ['p1_desktop_app', 'p1_desktop_app', 'p1_desktop_window'] as const;
+const TEST_TOOL_IDS = ['p1_desktop', 'p1_desktop', 'p1_desktop'] as const;
 
 const TEST_AGENT_ID = 'test-desktop-close';
 const TEST_TIMEOUT_MS = 60000;
@@ -65,7 +65,7 @@ describe('Desktop Close Tool (p1_desktop_app) E2E', () => {
     // Open TextEdit
     console.log('   Opening TextEdit...');
     await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       {
         action: 'open',
         appId: 'com.apple.TextEdit',
@@ -79,7 +79,7 @@ describe('Desktop Close Tool (p1_desktop_app) E2E', () => {
     // Close TextEdit
     console.log('   Closing TextEdit...');
     const closeResult = await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       { action: 'close', appId: 'com.apple.TextEdit' },
       agentId,
       { sessionId }
@@ -98,7 +98,7 @@ describe('Desktop Close Tool (p1_desktop_app) E2E', () => {
     // Open TextEdit
     console.log('   Opening TextEdit...');
     await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       {
         action: 'open',
         appId: 'com.apple.TextEdit',
@@ -111,7 +111,7 @@ describe('Desktop Close Tool (p1_desktop_app) E2E', () => {
 
     // View to get windowId
     const viewResult = await harness.executeTool(
-      'p1_desktop_window',
+      'p1_desktop',
       { action: 'view', appId: 'com.apple.TextEdit' },
       agentId,
       { sessionId }
@@ -125,7 +125,7 @@ describe('Desktop Close Tool (p1_desktop_app) E2E', () => {
 
     console.log(`   Closing window ${windowId}...`);
     const closeResult = await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       {
         action: 'close',
         appId: 'com.apple.TextEdit',
@@ -146,7 +146,7 @@ describe('Desktop Close Tool (p1_desktop_app) E2E', () => {
 
     // Open app
     await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       { appId: 'com.apple.TextEdit' },
       agentId,
       { sessionId }

@@ -80,13 +80,13 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
           systemPrompt:
             'Specialist for validating FreeCAD workflows via generic desktop automation tools.',
           toolIds: [
-            'p1_desktop_app',
-            'p1_desktop_window',
-            'p1_desktop_input',
-            'p1_desktop_input',
+            'p1_desktop',
+            'p1_desktop',
+            'p1_desktop',
+            'p1_desktop',
             'p1_app_accessibility_tree',
-            'p1_desktop_window',
-            'p1_desktop_input',
+            'p1_desktop',
+            'p1_desktop',
             'p1_terminal_session',
             'p1_terminal_session',
             'p1_terminal_file_write',
@@ -107,7 +107,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_app',
+        toolName: 'p1_desktop',
         args: {
           action: 'open',
           appId: freecadBundleId,
@@ -126,7 +126,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: { action: 'view', appId: freecadBundleId, format: 'png' },
       });
 
@@ -142,7 +142,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: {
           action: 'select_menu',
           appId: freecadBundleId,
@@ -158,7 +158,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_input',
+        toolName: 'p1_desktop',
         args: {
           action: 'type',
           appId: freecadBundleId,
@@ -192,7 +192,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: { action: 'view', appId: freecadBundleId, format: 'png' },
       });
 

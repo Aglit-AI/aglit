@@ -112,7 +112,7 @@ describe('First-party tool schema coverage', () => {
       'p1_file_update',
       'p1_file_delete',
       'p1_file_search',
-      'p1_file_image_analyze',
+      'p1_file',
 
       // Legacy asset tool - replaced by p1_file_session with action: annotate
       'p1_asset_annotate_asset',
@@ -130,7 +130,7 @@ describe('First-party tool schema coverage', () => {
       'p1_browser_open_tab',
       'p1_browser_select_file',
       'p1_browser_switch_tab',
-      'p1_browser_view_logs',
+      'p1_browser',
 
       // Legacy individual desktop tools - replaced by p1_desktop_app/p1_desktop_input/p1_desktop_window
       'p1_desktop_click',
@@ -139,11 +139,11 @@ describe('First-party tool schema coverage', () => {
       'p1_desktop_focus_window',
       'p1_desktop_get_cursor_position',
       'p1_desktop_get_displays',
-      'p1_desktop_list_open_applications',
-      'p1_desktop_menu_structure',
+      'p1_desktop',
+      'p1_desktop',
       'p1_desktop_move_cursor',
       'p1_desktop_open',
-      'p1_desktop_screenshot',
+      'p1_desktop',
       'p1_desktop_scroll',
       'p1_desktop_select_menu',
       'p1_desktop_set_bounds',
@@ -171,7 +171,7 @@ describe('First-party tool schema coverage', () => {
       'p1_system_list_tool_names',
       'p1_system_execute_tools',
       'p1_system_get_system_prompt',
-      'p1_system_finalize_message',
+      'p1_system',
       'p1_system_speak',
       'p1_system_wait',
       'p1_system_view_live_streams',
