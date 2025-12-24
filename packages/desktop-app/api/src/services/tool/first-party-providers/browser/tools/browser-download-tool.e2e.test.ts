@@ -44,7 +44,7 @@ describe('Browser download file E2E', () => {
         {
           action: 'navigate',
           url: 'https://example.com',
-          reason: 'Create a browser window for download test',
+          
         },
         agent.id,
         { sessionId, timeout: 90000 }
@@ -69,7 +69,7 @@ describe('Browser download file E2E', () => {
           windowId,
           url,
           file_name: `test-download-${Date.now()}.png`,
-          reason: 'Download a test image file',
+          
         },
         agent.id,
         { sessionId, timeout: 90000 }

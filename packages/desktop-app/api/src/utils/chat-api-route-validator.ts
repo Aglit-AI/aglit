@@ -2,38 +2,23 @@
  * Chat API Route Validator
  *
  * Validates that registered Express routes match the Chat API OpenAPI schema.
+ * Uses generated route lists from chat-api-types.ts for efficient validation.
+ *
  * Provides both:
  * 1. Startup validation - fails if router has undocumented routes
  * 2. Runtime middleware - rejects requests to undocumented routes
  *
  * Schema Hierarchy:
- * - Chat API (core) - shared across desktop, user remote, public
- * - User Remote = Chat API + routes with x-user-remote-only
- * - Public = Chat API minus x-user-remote-only routes, plus x-public-only routes
+ * - Base (Desktop): Core chat routes
+ * - User Remote: Base + user-only routes (OAuth + 2FA)
+ * - Public: Subset of base routes (API key)
  */
 
-import * as fs from 'fs';
-import * as path from 'path';
 import type { Application, Router, Request, Response, NextFunction } from 'express';
-import yaml from 'yaml';
-
-interface OpenApiOperation {
-  operationId: string;
-  'x-user-remote-only'?: boolean;
-  'x-public-only'?: boolean;
-}
-
-interface OpenApiPath {
-  get?: OpenApiOperation;
-  post?: OpenApiOperation;
-  put?: OpenApiOperation;
-  patch?: OpenApiOperation;
-  delete?: OpenApiOperation;
-}
-
-interface OpenApiSpec {
-  paths: Record<string, OpenApiPath>;
-}
+import {
+  USER_ROUTES,
+  PUBLIC_ROUTES,
+} from '@aglit-ai/types/generated/chat-api-types';
 
 interface RouteInfo {
   method: string;
@@ -106,57 +91,20 @@ function normalizePathPattern(path: string): string {
 }
 
 /**
- * Load and parse the Chat API OpenAPI schema.
+ * Get allowed routes for a given context from generated types.
  */
-function loadChatApiSchema(): OpenApiSpec {
-  // Try multiple possible locations for the schema
-  const possiblePaths = [
-    path.resolve(__dirname, '../../../../types/schema/chat-api.openapi.yaml'),
-    path.resolve(__dirname, '../../../../../packages/types/schema/chat-api.openapi.yaml'),
-  ];
-
-  for (const schemaPath of possiblePaths) {
-    if (fs.existsSync(schemaPath)) {
-      const content = fs.readFileSync(schemaPath, 'utf-8');
-      return yaml.parse(content) as OpenApiSpec;
-    }
-  }
-
-  throw new Error(
-    `Chat API OpenAPI schema not found. Tried:\n${possiblePaths.join('\n')}`
-  );
+function getAllowedRoutes(context: Context): Set<string> {
+  const routes = context === 'user' ? USER_ROUTES : PUBLIC_ROUTES;
+  return new Set(routes.map(r => `${r.method} ${r.path}`));
 }
 
 /**
- * Get allowed routes for a given context from the OpenAPI schema.
+ * Get all path patterns for pattern matching.
  */
-function getAllowedRoutes(spec: OpenApiSpec, context: Context): Set<string> {
-  const routes = new Set<string>();
-
-  for (const [pathPattern, methods] of Object.entries(spec.paths)) {
-    for (const [method, operation] of Object.entries(methods)) {
-      if (!operation || typeof operation !== 'object') continue;
-
-      const op = operation as OpenApiOperation;
-
-      // Check if this route is allowed for the context
-      if (context === 'user') {
-        // User context: allow all routes EXCEPT public-only routes
-        if (!op['x-public-only']) {
-          routes.add(`${method.toUpperCase()} ${pathPattern}`);
-        }
-      } else {
-        // Public context: allow routes that are:
-        // - public-only, OR
-        // - not user-remote-only (shared routes)
-        if (op['x-public-only'] || !op['x-user-remote-only']) {
-          routes.add(`${method.toUpperCase()} ${pathPattern}`);
-        }
-      }
-    }
-  }
-
-  return routes;
+function getAllPathPatterns(context: Context): string[] {
+  const routes = context === 'user' ? USER_ROUTES : PUBLIC_ROUTES;
+  const uniquePaths = new Set(routes.map(r => r.path));
+  return Array.from(uniquePaths);
 }
 
 /**
@@ -168,8 +116,7 @@ export function validateChatApiRoutes(
   context: Context,
   routePrefix: string
 ): void {
-  const spec = loadChatApiSchema();
-  const allowedRoutes = getAllowedRoutes(spec, context);
+  const allowedRoutes = getAllowedRoutes(context);
 
   // Extract routes from the Express router
   const registeredRoutes = extractRoutes(router);
@@ -199,15 +146,16 @@ export function validateChatApiRoutes(
 
   if (undocumentedRoutes.length > 0) {
     const contextName = context === 'user' ? 'User Remote' : 'Public';
+    const schemaName = context === 'user' ? 'remote-user-api.openapi.yaml' : 'remote-public-api.openapi.yaml';
     throw new Error(
       `\n` +
-      `❌ [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
+      `\u274C [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
       `\n` +
-      `Routes in router but NOT in chat-api.openapi.yaml:\n` +
+      `Routes in router but NOT in ${schemaName}:\n` +
       undocumentedRoutes.map(r => `  - ${r}`).join('\n') +
       `\n\n` +
       `To fix:\n` +
-      `  1. Add the route to packages/types/schema/chat-api.openapi.yaml\n` +
+      `  1. Add the route to packages/types/schema/${schemaName}\n` +
       `  2. Run: node scripts/sync-chat-api.js\n` +
       `  3. Or remove the route if it shouldn't be exposed\n` +
       `\n` +
@@ -217,7 +165,7 @@ export function validateChatApiRoutes(
   }
 
   console.log(
-    `✅ [ChatApiRouteValidator] ${context} routes validated (${registeredRoutes.length} routes match schema)`
+    `\u2705 [ChatApiRouteValidator] ${context} routes validated (${registeredRoutes.length} routes match schema)`
   );
 }
 
@@ -230,8 +178,7 @@ export function validateAppRoutes(
   routePrefix: string,
   context: Context
 ): void {
-  const spec = loadChatApiSchema();
-  const allowedRoutes = getAllowedRoutes(spec, context);
+  const allowedRoutes = getAllowedRoutes(context);
 
   // Extract all routes from the app
   const allRoutes = extractRoutesFromApp(app);
@@ -264,22 +211,23 @@ export function validateAppRoutes(
 
   if (undocumentedRoutes.length > 0) {
     const contextName = context === 'user' ? 'User Remote' : 'Public';
+    const schemaName = context === 'user' ? 'remote-user-api.openapi.yaml' : 'remote-public-api.openapi.yaml';
     throw new Error(
       `\n` +
-      `❌ [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
+      `\u274C [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
       `\n` +
-      `Routes registered but NOT in chat-api.openapi.yaml:\n` +
+      `Routes registered but NOT in ${schemaName}:\n` +
       undocumentedRoutes.map(r => `  - ${r}`).join('\n') +
       `\n\n` +
       `To fix:\n` +
-      `  1. Add the route to packages/types/schema/chat-api.openapi.yaml\n` +
+      `  1. Add the route to packages/types/schema/${schemaName}\n` +
       `  2. Run: node scripts/sync-chat-api.js\n` +
       `  3. Or remove the route if it shouldn't be exposed\n`
     );
   }
 
   console.log(
-    `✅ [ChatApiRouteValidator] ${routePrefix} routes validated (${prefixRoutes.length} routes match schema)`
+    `\u2705 [ChatApiRouteValidator] ${routePrefix} routes validated (${prefixRoutes.length} routes match schema)`
   );
 }
 
@@ -326,17 +274,20 @@ function extractRoutesFromApp(app: Application): RouteInfo[] {
 // Cache the allowed routes per context for runtime validation
 let cachedUserRoutes: Set<string> | null = null;
 let cachedPublicRoutes: Set<string> | null = null;
+let cachedUserPatterns: string[] | null = null;
+let cachedPublicPatterns: string[] | null = null;
 
 /**
  * Initialize the route cache at startup.
- * Call this once after loading the schema.
+ * Uses generated types instead of parsing YAML.
  */
 export function initializeRouteCache(): void {
-  const spec = loadChatApiSchema();
-  cachedUserRoutes = getAllowedRoutes(spec, 'user');
-  cachedPublicRoutes = getAllowedRoutes(spec, 'public');
+  cachedUserRoutes = getAllowedRoutes('user');
+  cachedPublicRoutes = getAllowedRoutes('public');
+  cachedUserPatterns = getAllPathPatterns('user');
+  cachedPublicPatterns = getAllPathPatterns('public');
   console.log(
-    `✅ [ChatApiRouteValidator] Route cache initialized: ` +
+    `\u2705 [ChatApiRouteValidator] Route cache initialized: ` +
     `${cachedUserRoutes.size} user routes, ${cachedPublicRoutes.size} public routes`
   );
 }
@@ -345,14 +296,14 @@ export function initializeRouteCache(): void {
  * Convert request path to OpenAPI path pattern.
  * e.g., /chats/abc123 -> /chats/{sessionId}
  */
-function requestPathToPattern(path: string, spec: OpenApiSpec): string | null {
+function requestPathToPattern(path: string, patterns: string[]): string | null {
   // Try exact match first
-  if (spec.paths[path]) {
+  if (patterns.includes(path)) {
     return path;
   }
 
   // Try pattern matching for path parameters
-  for (const pattern of Object.keys(spec.paths)) {
+  for (const pattern of patterns) {
     const regex = patternToRegex(pattern);
     if (regex.test(path)) {
       return pattern;
@@ -382,15 +333,14 @@ function isRouteAllowed(
   context: Context
 ): boolean {
   const routes = context === 'user' ? cachedUserRoutes : cachedPublicRoutes;
+  const patterns = context === 'user' ? cachedUserPatterns : cachedPublicPatterns;
 
-  if (!routes) {
-    console.warn('⚠️ [ChatApiRouteValidator] Route cache not initialized');
+  if (!routes || !patterns) {
+    console.warn('\u26A0\uFE0F [ChatApiRouteValidator] Route cache not initialized');
     return true; // Fail open if cache not initialized
   }
 
-  // Load spec for pattern matching
-  const spec = loadChatApiSchema();
-  const pattern = requestPathToPattern(path, spec);
+  const pattern = requestPathToPattern(path, patterns);
 
   if (!pattern) {
     return false; // No matching pattern in schema
@@ -429,7 +379,7 @@ export function createRouteValidationMiddleware(
     if (!isRouteAllowed(method, path, context)) {
       const contextName = context === 'user' ? 'User Remote' : 'Public';
       console.warn(
-        `🚫 [ChatApiRouteValidator] Blocked undocumented route: ${method} ${path} (${contextName})`
+        `\uD83D\uDEAB [ChatApiRouteValidator] Blocked undocumented route: ${method} ${path} (${contextName})`
       );
       return res.status(404).json({
         error: 'Not Found',

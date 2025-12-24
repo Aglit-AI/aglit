@@ -54,7 +54,7 @@ test.describe('Terminal interactive typing', () => {
         args: {
           action: 'type',
           text: typedText,
-          submit_command: true,
+          submit_text: true,
           windowId: terminalSessionId,
           __userInitiated: true,
         },

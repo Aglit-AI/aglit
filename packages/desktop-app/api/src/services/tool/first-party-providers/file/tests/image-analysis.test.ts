@@ -345,6 +345,7 @@ describe('ImageAnalysisTool E2E Tests', () => {
       const result = await harness.executeTool(
         'p1_file',
         {
+          action: 'image_analyze',
           file_path: TEST_IMAGE_PATH,
           query: 'Describe this image briefly. What colors and shapes do you see?',
         },

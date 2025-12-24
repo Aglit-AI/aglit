@@ -36,12 +36,6 @@ describe('Security Compliance Tests', () => {
 
         const hasRequiredSecurity = requiredSecurity.some(security => {
           switch (security) {
-            case 'csrf':
-              return (
-                content.includes('csrfMiddleware') ||
-                content.includes('csrf') ||
-                content.includes('requireCSRF')
-              );
             case 'oauth':
               return (
                 content.includes('oauth') ||
@@ -62,10 +56,10 @@ describe('Security Compliance Tests', () => {
           }
         });
 
-        expect(hasRequiredSecurity).toBe(
-          true,
-          `${routerFile} should implement ${requiredSecurity.join(' or ')} protection`
-        );
+        if (!hasRequiredSecurity) {
+          throw new Error(`${routerFile} should implement ${requiredSecurity.join(' or ')} protection`);
+        }
+        expect(hasRequiredSecurity).toBe(true);
       });
     });
   });

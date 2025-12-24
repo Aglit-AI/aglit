@@ -51,7 +51,6 @@ describe('Desktop allow-list security', () => {
       {
         action: 'open',
         appId: 'com.apple.Notes',
-        waitForLaunch: false,
       },
       agentId,
       { sessionId }
@@ -63,7 +62,7 @@ describe('Desktop allow-list security', () => {
 
     const unauthorizedAppleTool = await harness.executeTool(
       'p1_app_notes',
-      {},
+      { action: 'list' },
       agentId,
       { sessionId }
     );

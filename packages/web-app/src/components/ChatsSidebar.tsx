@@ -4,10 +4,14 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useAuth } from '../hooks/useAuth';
+import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
 import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
+import { AnywhereAccessHint } from './AnywhereAccessHint';
+import { AnywhereAccessSetupDialog } from './AnywhereAccessSetupDialog';
 import {
   AlertCircle,
   AlertTriangle,
@@ -53,6 +57,7 @@ interface ChatsSidebarProps {
 const CHATS_PAGE_SIZE = 20;
 const SCROLL_THRESHOLD_PX = 160;
 const ROOT_AGENT_ID = 'root-agent';
+const DEVICE_SETUP_REQUIRED = 'device_setup_required';
 
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
 const stripPastedTags = (text: string): string => {
@@ -85,9 +90,11 @@ function ActiveIndicator() {
 }
 
 export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
+  const { user } = useAuth();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
   const [requestedLimit, setRequestedLimit] = useState(CHATS_PAGE_SIZE);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -154,7 +161,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         const message = error instanceof Error ? error.message : 'Failed to load conversations';
         const resolvedMessage =
           status === 401
-            ? 'Verify this device in Root Agent to continue.'
+            ? DEVICE_SETUP_REQUIRED
             : status === 404
               ? ''
               : message;
@@ -472,7 +479,11 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
           ) : error ? (
             <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-6 text-center">
               <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
-              <p className="text-red-400">{error}</p>
+              {error === DEVICE_SETUP_REQUIRED ? (
+                <AnywhereAccessHint onOpenDialog={() => setShowAnywhereAccessDialog(true)} />
+              ) : (
+                <p className="text-red-400">{error}</p>
+              )}
               <button
                 onClick={() => void loadConversations(requestedLimit)}
                 className="mt-4 px-4 py-2 bg-red-600 hover:bg-red-700 rounded-lg text-sm transition-colors"
@@ -554,6 +565,17 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
           )}
         </div>
       </div>
+
+      <AnywhereAccessSetupDialog
+        isOpen={showAnywhereAccessDialog}
+        onClose={() => setShowAnywhereAccessDialog(false)}
+        onComplete={() => {
+          setShowAnywhereAccessDialog(false);
+          void loadConversations(requestedLimit);
+        }}
+        userEmail={user?.email ?? null}
+        screenshotSrc={anywhereAccessScreenshot}
+      />
     </>
   );
 }

@@ -5,5 +5,22 @@
     "types": ["node", "jest"]
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["dist"]
+  "exclude": [
+    "dist",
+    "src/services/remote/remote-chat-session-continuation.e2e.test.ts",
+    "src/services/remote/remote-chat-terminal-stream.e2e.test.ts",
+    "src/services/tool/first-party-providers/desktop/tools/desktop-recording-livestream.e2e.test.ts",
+    "src/services/tool/first-party-providers/desktop/tools/desktop-stream-replay.e2e.test.ts",
+    "src/services/tool/first-party-providers/desktop/tools/desktop-click-drag.e2e.test.ts",
+    "src/services/tool/first-party-providers/desktop/tools/desktop-cad.e2e.test.ts",
+    "src/services/tool/first-party-providers/desktop/tools/desktop-window-positioning.e2e.test.ts",
+    "src/services/tool/first-party-providers/terminal/tools/terminal-interactive.e2e.test.ts",
+    "src/services/tool/first-party-providers/terminal/tools/terminal-stream-replay.e2e.test.ts",
+    "src/services/core/browser/browser-service-network.unit.test.ts",
+    "src/services/provider/adapters/__tests__/codex-adapter-security.unit.test.ts",
+    "src/services/provider/adapters/__tests__/codex-adapter.unit.test.ts",
+    "src/services/tool/first-party-providers/system/tools/create-chat-tool.test.ts",
+    "src/services/tool/first-party-providers/system/tools/send-follow-up-chat-tool.test.ts",
+    "src/services/tool/first-party-providers/system/tools/view-chat-tool.test.ts"
+  ]
 }

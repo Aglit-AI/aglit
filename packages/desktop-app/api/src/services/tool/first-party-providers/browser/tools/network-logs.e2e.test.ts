@@ -55,7 +55,7 @@ describe('Browser Network Logs (p1_browser navigate_with_network_logs) E2E', () 
 
     const navResult = await harness.executeTool(
       'p1_browser',
-      { action: 'navigate_with_network_logs', url: 'https://example.com' },
+      { action: 'navigate', url: 'https://example.com' },
       agentId,
       { sessionId, timeout: TEST_TIMEOUT_MS }
     );

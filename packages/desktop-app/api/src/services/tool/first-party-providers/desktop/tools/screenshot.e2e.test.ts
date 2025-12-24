@@ -77,7 +77,7 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
 
     const screenshotResult = await harness.executeTool(
       'p1_desktop',
-      { appId: TEXTEDIT_APP_ID, windowId },
+      { action: 'screenshot', appId: TEXTEDIT_APP_ID, windowId: Number(windowId) },
       agentId,
       { sessionId }
     );

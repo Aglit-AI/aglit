@@ -128,6 +128,9 @@ describe('Tool Template Tests', () => {
       createdToolIds.push(toolIdMatch);
     }
 
+    if (!toolPathMatch) {
+      throw new Error('Tool path not found in result');
+    }
     const toolPath = toolPathMatch;
     console.log(`   📁 Tool path: ${toolPath}`);
 
@@ -210,6 +213,9 @@ describe('Tool Template Tests', () => {
       createdToolIds.push(toolIdMatch);
     }
 
+    if (!toolPathMatch) {
+      throw new Error('Tool path not found in result');
+    }
     const toolPath = toolPathMatch;
 
     // Verify it's a simple bash tool (no TypeScript files)
@@ -282,8 +288,10 @@ describe('Tool Template Tests', () => {
       createdToolIds.push(toolIdMatch);
     }
 
+    if (!toolPathMatch) {
+      throw new Error('Tool path not found in result');
+    }
     const toolPath = toolPathMatch;
-    expect(toolPath).toBeTruthy();
 
     // Verify the script was written
     const mainSh = fs.readFileSync(path.join(toolPath, 'main.sh'), 'utf-8');
@@ -331,11 +339,10 @@ describe('Tool Template Tests', () => {
     expect(createResult.success).toBe(true);
 
     const toolId = extractToolId(createResult);
-    expect(toolId).toBeTruthy();
-
-    if (toolId) {
-      createdToolIds.push(toolId);
+    if (!toolId) {
+      throw new Error('Tool ID not found in result');
     }
+    createdToolIds.push(toolId);
 
     console.log(`   ✅ Tool created: ${toolId}`);
 

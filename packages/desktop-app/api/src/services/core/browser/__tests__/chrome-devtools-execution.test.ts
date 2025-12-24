@@ -294,7 +294,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       // Navigate to a test page
       console.log('🌐 Navigating to test page...');
       const navResult = await executeToolAPI('p1_browser', {
-        operation: 'navigate',
+        action: 'navigate',
         url: 'https://example.com',
         browserType: 'chrome',
         reason: 'Test navigation',
@@ -348,7 +348,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       const jsResult = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return 1 + 1',
           reason: 'Test simple math',
@@ -381,7 +381,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       const jsResult = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return document.querySelector("h1")?.textContent',
           reason: 'Test DOM query',
@@ -413,7 +413,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       const jsResult = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'throw new Error("Test error")',
           reason: 'Test error handling',
@@ -451,7 +451,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       const jsResult = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId: browserWindowId,
           code: `
             const links = Array.from(document.querySelectorAll('a'));
@@ -492,7 +492,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return "first"',
           reason: 'First execution',
@@ -506,7 +506,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       const secondResult = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return "second"',
           reason: 'Second execution',
@@ -540,7 +540,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
         executeToolAPI(
           'p1_browser_action',
           {
-            operation: 'execute_javascript',
+            action: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 1',
             reason: 'Rapid test 1',
@@ -550,7 +550,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
         executeToolAPI(
           'p1_browser_action',
           {
-            operation: 'execute_javascript',
+            action: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 2',
             reason: 'Rapid test 2',
@@ -560,7 +560,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
         executeToolAPI(
           'p1_browser_action',
           {
-            operation: 'execute_javascript',
+            action: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 3',
             reason: 'Rapid test 3',

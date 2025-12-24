@@ -51,7 +51,7 @@ describe('Session Recovery Mechanism', () => {
           agentId: 'test-agent',
           provider: 'mock',
           status: 'active',
-          startedAt: new Date().toISOString(),
+          startTime: Date.now(), // startedAt was: 0,
         },
         { persist: false }
       );
@@ -67,7 +67,7 @@ describe('Session Recovery Mechanism', () => {
           agentId: 'test-agent',
           provider: 'mock',
           status: 'active',
-          startedAt: new Date().toISOString(),
+          startTime: Date.now(), // startedAt was: 0,
         },
         { persist: false }
       );
@@ -125,7 +125,7 @@ describe('Session Recovery Mechanism', () => {
           agentId: 'test-agent',
           provider: 'mock',
           status: 'active',
-          startedAt: new Date().toISOString(),
+          startTime: Date.now(), // startedAt was: 0,
           pid: 12345,
         },
         { persist: false }
@@ -168,7 +168,7 @@ describe('Session Recovery Mechanism', () => {
           agentId: 'test-agent',
           provider: 'mock',
           status: 'active',
-          startedAt: new Date().toISOString(),
+          startTime: Date.now(), // startedAt was: 0,
           pid: 12346, // New PID
         },
         { persist: false }
@@ -189,7 +189,7 @@ describe('Session Recovery Mechanism', () => {
           agentId: 'test-agent',
           provider: 'mock',
           status: 'active',
-          startedAt: new Date().toISOString(),
+          startTime: Date.now(), // startedAt was: 0,
         },
         { persist: false }
       );
@@ -223,7 +223,7 @@ describe('Session Recovery Mechanism', () => {
           agentId: 'test-agent',
           provider: 'mock',
           status: 'active',
-          startedAt: new Date().toISOString(),
+          startTime: Date.now(), // startedAt was: 0,
         },
         { persist: false }
       );
@@ -257,7 +257,7 @@ describe('Session Recovery Mechanism', () => {
           agentId: 'test-agent',
           provider: 'mock',
           status: 'active',
-          startedAt: new Date().toISOString(),
+          startTime: Date.now(), // startedAt was: 0,
         },
         { persist: false }
       );

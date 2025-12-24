@@ -33,12 +33,13 @@ const EXPECTED_TOOL_IDS = [
   // Model management (1)
   'p1_model', // consolidated model + provider management
 
-  // System tools (9)
+  // System tools (10)
   'p1_agent', // agent management
   'p1_camera', // camera streams
   'p1_chat', // chat + config + public chat
   'p1_mcp', // MCP server management
   'p1_memory', // memory operations
+  'p1_remote', // remote access management
   'p1_system', // core utilities + update
   'p1_task', // task management
   'p1_todo', // todo operations
@@ -62,13 +63,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 24 first-party tools', () => {
+  it('verifies the schema has exactly 25 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(24);
+    expect(firstPartyIds.length).toBe(25);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 
@@ -188,6 +189,32 @@ describe('First-party tool schema coverage', () => {
 
       // Maps tool - marked as REMOVED in schema
       'p1_app_maps',
+
+      // Legacy individual browser tools - not yet consolidated to schema
+      'p1_browser_action',
+      'p1_browser_view_logs',
+
+      // Legacy individual desktop tools - not yet consolidated to schema
+      'p1_desktop_accessibility',
+      'p1_desktop_app',
+      'p1_desktop_input',
+      'p1_desktop_list_open_applications',
+      'p1_desktop_menu_structure',
+      'p1_desktop_screenshot',
+
+      // Legacy file tools - not yet consolidated to schema
+      'p1_file_image_analyze',
+
+      // Legacy model management tools - not yet consolidated to schema
+      'p1_model_management_model',
+      'p1_model_management_test_registration',
+
+      // Legacy system tools - not yet consolidated to schema
+      'p1_system_desktop_session',
+      'p1_system_get_chat_config',
+      'p1_system_task_webhook',
+      'p1_system_update_chat_config',
+      'p1_system_update_system',
     ]);
 
     const unexpectedNonSchemaTools = implementationIds

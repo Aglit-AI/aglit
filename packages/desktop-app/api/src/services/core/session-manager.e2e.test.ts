@@ -94,9 +94,9 @@ describe('Session Management E2E', () => {
       const result = await harness.executeTool(
         'p1_browser',
         {
-          operation: 'navigate',
+          action: 'navigate',
           url: 'https://example.com',
-          reason: 'Test: Open browser for session management test',
+          
         },
         testAgentId,
         { timeout: 30000 }
@@ -123,7 +123,7 @@ describe('Session Management E2E', () => {
 
       const result = await harness.executeTool(
         'p1_browser_profile',
-        { reason: 'Test: List browser sessions' },
+        { action: 'list_sessions' },
         testAgentId
       );
 
@@ -158,7 +158,7 @@ describe('Session Management E2E', () => {
 
       const result = await harness.executeTool(
         'p1_browser_profile',
-        { reason: 'Test: List browser profiles' },
+        { action: 'list' },
         testAgentId
       );
 
@@ -195,8 +195,8 @@ describe('Session Management E2E', () => {
       const result = await harness.executeTool(
         'p1_browser_profile',
         {
+          action: 'close_session',
           sessionId: createdSessionId,
-          reason: 'Test: Close browser session',
         },
         testAgentId
       );
@@ -219,8 +219,7 @@ describe('Session Management E2E', () => {
       const result = await harness.executeTool(
         'p1_terminal',
         {
-          command: 'echo "Session test" && sleep 1',
-          reason: 'Test: Create terminal session',
+          action: 'open',
         },
         testAgentId,
         { timeout: 30000 }
@@ -247,7 +246,7 @@ describe('Session Management E2E', () => {
 
       const result = await harness.executeTool(
         'p1_terminal_profile',
-        { reason: 'Test: List terminal sessions' },
+        { action: 'list_sessions' },
         testAgentId
       );
 
@@ -281,7 +280,7 @@ describe('Session Management E2E', () => {
 
       const result = await harness.executeTool(
         'p1_terminal_profile',
-        { reason: 'Test: List terminal profiles' },
+        { action: 'list' },
         testAgentId
       );
 
@@ -317,8 +316,8 @@ describe('Session Management E2E', () => {
       const result = await harness.executeTool(
         'p1_terminal_profile',
         {
+          action: 'close_session',
           sessionId: terminalSessionId,
-          reason: 'Test: Close terminal session',
         },
         testAgentId
       );
@@ -340,7 +339,7 @@ describe('Session Management E2E', () => {
         {
           action: 'open',
           appId: FINDER_APP_ID,
-          reason: 'Test: Open Finder for session tracking',
+          
         },
         testAgentId,
         { timeout: 15000 }
@@ -366,7 +365,7 @@ describe('Session Management E2E', () => {
         {
           action: 'open',
           appId: TEXTEDIT_APP_ID,
-          reason: 'Test: Open TextEdit for session tracking',
+          
         },
         testAgentId,
         { timeout: 15000 }
@@ -389,7 +388,7 @@ describe('Session Management E2E', () => {
 
       const result = await harness.executeTool(
         'p1_desktop',
-        { action: 'list', appId: 'all', reason: 'Test: List open applications' },
+        { action: 'list', appId: 'all'},
         testAgentId
       );
 
@@ -427,7 +426,7 @@ describe('Session Management E2E', () => {
         {
           action: 'close',
           appId: TEXTEDIT_APP_ID,
-          reason: 'Test: Close TextEdit',
+          
         },
         testAgentId
       );
@@ -447,7 +446,7 @@ describe('Session Management E2E', () => {
       // First get list of profiles
       const profilesResult = await harness.executeTool(
         'p1_browser_profile',
-        { reason: 'Test: Get profiles for session lookup' },
+        { action: 'list' },
         testAgentId
       );
 
@@ -468,8 +467,8 @@ describe('Session Management E2E', () => {
       const sessionsResult = await harness.executeTool(
         'p1_browser_profile',
         {
+          action: 'get_sessions',
           profileId: firstProfile.id,
-          reason: 'Test: Get sessions for profile',
         },
         testAgentId
       );
@@ -488,7 +487,7 @@ describe('Session Management E2E', () => {
       // Get profiles - check active sessions from usageStats
       const profilesResultBefore = await harness.executeTool(
         'p1_browser_profile',
-        { reason: 'Test: Get profiles before cleanup' },
+        { action: 'list' },
         testAgentId
       );
 
@@ -521,8 +520,8 @@ describe('Session Management E2E', () => {
       const closeResult = await harness.executeTool(
         'p1_browser_profile',
         {
+          action: 'close_resources',
           profileId: profileWithSessions.id,
-          reason: 'Test: Close all browser profile resources',
         },
         testAgentId
       );
@@ -541,7 +540,7 @@ describe('Session Management E2E', () => {
       // Verify active sessions decreased by checking profile stats again
       const profilesResultAfter = await harness.executeTool(
         'p1_browser_profile',
-        { reason: 'Test: Verify profile after cleanup' },
+        { action: 'list' },
         testAgentId
       );
 
@@ -571,7 +570,7 @@ describe('Session Management E2E', () => {
       // Get terminal profiles
       const profilesResult = await harness.executeTool(
         'p1_terminal_profile',
-        { reason: 'Test: Get terminal profiles for cleanup' },
+        { action: 'list' },
         testAgentId
       );
 
@@ -593,8 +592,8 @@ describe('Session Management E2E', () => {
       const beforeSessionsResult = await harness.executeTool(
         'p1_terminal_profile',
         {
+          action: 'list_sessions',
           profileId: firstProfile.id,
-          reason: 'Test: Get terminal sessions before close',
         },
         testAgentId
       );
@@ -617,8 +616,8 @@ describe('Session Management E2E', () => {
       const closeResult = await harness.executeTool(
         'p1_terminal_profile',
         {
+          action: 'close_resources',
           profileId: firstProfile.id,
-          reason: 'Test: Close all terminal profile resources',
         },
         testAgentId
       );
@@ -634,8 +633,8 @@ describe('Session Management E2E', () => {
       const afterSessionsResult = await harness.executeTool(
         'p1_terminal_profile',
         {
+          action: 'list_sessions',
           profileId: firstProfile.id,
-          reason: 'Test: Verify terminal sessions after close',
         },
         testAgentId
       );

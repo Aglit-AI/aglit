@@ -6,7 +6,7 @@ import { Provider } from '@aglit-ai/types';
 import { Plug, Server, Terminal } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import { typedApi } from '../../../../api/typed-api';
+import { typedApi } from '../../../../api/desktop-api';
 import { executeTool } from '../../../../hooks/useToolsAPI';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';

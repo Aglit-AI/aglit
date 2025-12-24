@@ -559,6 +559,41 @@ export class PathManager {
     return [this.getScreenCaptureHelperPath()];
   }
 
+  static getVirtualDisplayHelperPath(): string {
+    if (this.isDevMode()) {
+      const workspaceRoot = this.findWorkspaceRoot();
+      if (!workspaceRoot) {
+        throw new Error('Cannot find workspace root for dev virtual-display-helper');
+      }
+      return path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'native',
+        'virtual-display-helper',
+        '.build',
+        'debug',
+        'virtual-display-helper'
+      );
+    }
+
+    if (!process.resourcesPath) {
+      throw new Error('process.resourcesPath not available for prod virtual-display-helper');
+    }
+    return path.join(
+      process.resourcesPath,
+      'app.asar.unpacked',
+      'dist-electron',
+      'desktop-app',
+      'bin',
+      'virtual-display-helper'
+    );
+  }
+
+  static getVirtualDisplayHelperCandidates(): string[] {
+    return [this.getVirtualDisplayHelperPath()];
+  }
+
   static getCameraCaptureHelperPath(): string {
     if (this.isDevMode()) {
       // Dev: use locally built helper from native source

@@ -476,7 +476,7 @@ describe('Consolidated System Tools E2E Tests', () => {
       it('should list MCP servers via mcp_list action', async () => {
         if (!serverAvailable || !testAgentId) return;
 
-        const result = await harness.executeTool(
+        const result = await harness.executeCustomTool(
           'p1_tool',
           {
             action: 'mcp_list',
@@ -493,7 +493,7 @@ describe('Consolidated System Tools E2E Tests', () => {
       it('should get MCP status summary via mcp_status_summary action', async () => {
         if (!serverAvailable || !testAgentId) return;
 
-        const result = await harness.executeTool(
+        const result = await harness.executeCustomTool(
           'p1_tool',
           {
             action: 'mcp_status_summary',
@@ -509,7 +509,7 @@ describe('Consolidated System Tools E2E Tests', () => {
       it('should search MCP servers via mcp_search action', async () => {
         if (!serverAvailable || !testAgentId) return;
 
-        const result = await harness.executeTool(
+        const result = await harness.executeCustomTool(
           'p1_tool',
           {
             action: 'mcp_search',
@@ -537,7 +537,7 @@ describe('Consolidated System Tools E2E Tests', () => {
         {
           action: 'wait',
           seconds: 1,
-          reason: 'Test wait',
+          
         },
         testAgentId
       );

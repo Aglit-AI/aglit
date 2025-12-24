@@ -61,6 +61,38 @@ export const getRemoteSessionToken = (): string | null => {
   return null;
 };
 
+export const setRemoteSessionId = (value: string): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(REMOTE_SESSION_ID_STORAGE_KEY, trimmed);
+    (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
+  } catch (error) {
+    console.warn('[RemoteSession] Failed to store session id:', error);
+  }
+};
+
+export const setRemoteSessionToken = (value: string): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(REMOTE_SESSION_TOKEN_STORAGE_KEY, trimmed);
+    (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
+  } catch (error) {
+    console.warn('[RemoteSession] Failed to store session token:', error);
+  }
+};
+
 type RemoteSessionRequestOptions<TBody> = {
   method?: string;
   body?: TBody;

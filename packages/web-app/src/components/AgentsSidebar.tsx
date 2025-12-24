@@ -3,9 +3,13 @@
  */
 import { useEffect, useState } from 'react';
 
+import { useAuth } from '../hooks/useAuth';
+import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
 import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
+import { AnywhereAccessHint } from './AnywhereAccessHint';
+import { AnywhereAccessSetupDialog } from './AnywhereAccessSetupDialog';
 import { AlertCircle, Bot as BotIcon, Loader2, X } from './icons';
 
 interface Agent {
@@ -27,6 +31,7 @@ interface AgentsSidebarProps {
 }
 
 const ROOT_AGENT_ID = 'root-agent';
+const DEVICE_SETUP_REQUIRED = 'device_setup_required';
 const ROOT_AGENT_FALLBACK: Agent = {
   id: ROOT_AGENT_ID,
   name: 'Root Agent',
@@ -35,9 +40,11 @@ const ROOT_AGENT_FALLBACK: Agent = {
 };
 
 export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
+  const { user } = useAuth();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -66,7 +73,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       const status = (error as any)?.status;
       const message = error instanceof Error ? error.message : 'Failed to load agents';
       if (status === 401) {
-        setError('Verify this device in Root Agent to continue.');
+        setError(DEVICE_SETUP_REQUIRED);
       } else if (status === 404) {
         setError(null);
       } else {
@@ -133,7 +140,11 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
           ) : error ? (
             <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-6 text-center">
               <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
-              <p className="text-red-400">{error}</p>
+              {error === DEVICE_SETUP_REQUIRED ? (
+                <AnywhereAccessHint onOpenDialog={() => setShowAnywhereAccessDialog(true)} />
+              ) : (
+                <p className="text-red-400">{error}</p>
+              )}
               <button
                 onClick={loadAgents}
                 className="mt-4 px-4 py-2 bg-red-600 hover:bg-red-700 rounded-lg text-sm transition-colors"
@@ -208,6 +219,17 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
           )}
         </div>
       </div>
+
+      <AnywhereAccessSetupDialog
+        isOpen={showAnywhereAccessDialog}
+        onClose={() => setShowAnywhereAccessDialog(false)}
+        onComplete={() => {
+          setShowAnywhereAccessDialog(false);
+          void loadAgents();
+        }}
+        userEmail={user?.email ?? null}
+        screenshotSrc={anywhereAccessScreenshot}
+      />
     </>
   );
 }

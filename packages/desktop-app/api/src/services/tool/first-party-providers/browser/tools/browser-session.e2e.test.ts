@@ -678,7 +678,7 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
         throw new Error('Server not available. Start with "pnpm run dev".');
       }
 
-      const result = await harness.executeTool(
+      const result = await harness.executeCustomTool(
         'p1_browser',
         {
           action: 'invalid_action_that_does_not_exist',

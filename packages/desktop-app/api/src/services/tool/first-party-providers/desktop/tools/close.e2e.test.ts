@@ -129,7 +129,7 @@ describe('Desktop Close Tool (p1_desktop_app) E2E', () => {
       {
         action: 'close',
         appId: 'com.apple.TextEdit',
-        windowId,
+        windowId: Number(windowId),
       },
       agentId,
       { sessionId }
@@ -147,7 +147,7 @@ describe('Desktop Close Tool (p1_desktop_app) E2E', () => {
     // Open app
     await harness.executeTool(
       'p1_desktop',
-      { appId: 'com.apple.TextEdit' },
+      { action: 'open', appId: 'com.apple.TextEdit' },
       agentId,
       { sessionId }
     );

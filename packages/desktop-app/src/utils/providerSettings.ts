@@ -6,7 +6,7 @@ import {
   getVisionModels,
   getDefaultVisionModel,
 } from '@aglit-ai/types';
-import { typedApi } from '../api/typed-api';
+import { typedApi } from '../api/desktop-api';
 
 type ProviderSettings = ProviderModelSettings & {
   chatProvider: Provider;

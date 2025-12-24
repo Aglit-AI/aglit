@@ -31,10 +31,12 @@ import {
   RecordingState,
   RunningApplicationInfo,
 } from '../tool/first-party-providers/desktop/types';
+import type { EnumeratedWindow } from './window/window-management-interface';
 import { WindowRecordingService } from './window/window-recording-service';
 import { FileStorageManager } from './file-storage-manager';
 import { WindowManagementService } from './window';
 import { SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE } from './screen-capture-kit-worker';
+import { VirtualDisplayService, type VirtualDisplayInfo } from './virtual-display-service';
 
 const execAsync = promisify(exec);
 
@@ -246,6 +248,7 @@ export class DesktopService {
   private liveStreamStateService: StreamStateRepository | null = null;
   private readonly liveStreamControllerService: LiveStreamController | null;
   private readonly windowManagementService: WindowManagementService | null;
+  private readonly virtualDisplayService: VirtualDisplayService | null;
   private displayInfoCache: { displays: DisplayInfo[]; expiresAt: number } | null = null;
   private readonly streamErrorCounts = new Map<string, number>();
   constructor(
@@ -273,12 +276,15 @@ export class DesktopService {
       (container.isRegistered(WindowManagementService)
         ? container.resolve(WindowManagementService)
         : null);
+    this.virtualDisplayService =
+      process.platform === 'darwin' ? new VirtualDisplayService() : null;
     // Factory pattern: create platform-specific automation implementation
     this.automation = this.createPlatformAutomation();
     verboseLog(
       `🖥️  [DesktopService] Initialized with ${this.automation.getAutomationMethod()} automation`
     );
     this.startAutomationPrewarm();
+    void this.virtualDisplayService?.ensureStarted();
   }
 
   private async getCachedDisplays(): Promise<DisplayInfo[]> {
@@ -286,6 +292,23 @@ export class DesktopService {
     if (!this.displayInfoCache || now >= this.displayInfoCache.expiresAt) {
       try {
         const displays = await this.automation.getDisplays();
+        const virtualDisplay = this.virtualDisplayService?.getDisplayInfo() ?? null;
+        if (
+          virtualDisplay &&
+          !displays.some(display => String(display.id) === String(virtualDisplay.displayId))
+        ) {
+          displays.push({
+            id: String(virtualDisplay.displayId),
+            resolution: `${Math.round(virtualDisplay.bounds.width)}x${Math.round(virtualDisplay.bounds.height)}`,
+            primary: false,
+            bounds: {
+              x: Math.round(virtualDisplay.bounds.x),
+              y: Math.round(virtualDisplay.bounds.y),
+              width: Math.round(virtualDisplay.bounds.width),
+              height: Math.round(virtualDisplay.bounds.height),
+            },
+          });
+        }
         this.displayInfoCache = { displays, expiresAt: now + 5000 };
       } catch (error) {
         console.warn('⚠️ [DesktopService] Failed to refresh display cache:', error);
@@ -2087,7 +2110,99 @@ export class DesktopService {
    * Get all connected displays information
    */
   async getDisplays(): Promise<DisplayInfo[]> {
-    return await this.automation.getDisplays();
+    const displays = await this.automation.getDisplays();
+    const virtualDisplay = await this.virtualDisplayService?.ensureStarted();
+    if (virtualDisplay && !displays.some(display => String(display.id) === String(virtualDisplay.displayId))) {
+      displays.push({
+        id: String(virtualDisplay.displayId),
+        resolution: `${Math.round(virtualDisplay.bounds.width)}x${Math.round(virtualDisplay.bounds.height)}`,
+        primary: false,
+        bounds: {
+          x: Math.round(virtualDisplay.bounds.x),
+          y: Math.round(virtualDisplay.bounds.y),
+          width: Math.round(virtualDisplay.bounds.width),
+          height: Math.round(virtualDisplay.bounds.height),
+        },
+      });
+    }
+    return displays;
+  }
+
+  getVirtualDisplayInfo(): VirtualDisplayInfo | null {
+    return this.virtualDisplayService?.getDisplayInfo() ?? null;
+  }
+
+  async moveWindowToVirtualDisplay(options: {
+    windowId: number | string;
+    appId?: string | null;
+  }): Promise<boolean> {
+    const virtualDisplay = await this.virtualDisplayService?.ensureStarted();
+    if (!virtualDisplay) {
+      return false;
+    }
+
+    const providedAppId = options.appId ?? null;
+    let windowInfo: DesktopWindow | EnumeratedWindow | null = null;
+    let resolvedWindowId: number | null =
+      typeof options.windowId === 'string' ? Number.parseInt(options.windowId, 10) : options.windowId;
+    if (!Number.isFinite(resolvedWindowId)) {
+      resolvedWindowId = null;
+    }
+
+    if (this.windowManagementService) {
+      windowInfo = await this.windowManagementService.getWindowById(options.windowId, {
+        includeOffScreen: true,
+      });
+    }
+
+    let appId =
+      providedAppId ||
+      windowInfo?.appId ||
+      (this.windowManagementService
+        ? (await this.windowManagementService.getWindowIdentity(options.windowId, {
+            includeOffScreen: true,
+          }))?.appId
+        : null) ||
+      null;
+
+    if (appId && (!windowInfo || !resolvedWindowId)) {
+      try {
+        const windows = await this.getWindows(appId);
+        const fallbackWindow =
+          (resolvedWindowId
+            ? windows.find(window => window.id === resolvedWindowId)
+            : null) ?? windows[0] ?? null;
+        if (fallbackWindow) {
+          windowInfo = windowInfo ?? fallbackWindow;
+          resolvedWindowId = resolvedWindowId ?? fallbackWindow.id ?? null;
+        }
+      } catch {
+        // Ignore lookup failures
+      }
+    }
+
+    if (!appId || !resolvedWindowId || !Number.isFinite(resolvedWindowId)) {
+      return false;
+    }
+
+    const padding = 20;
+    const currentBounds = windowInfo?.bounds ?? {
+      x: virtualDisplay.bounds.x,
+      y: virtualDisplay.bounds.y,
+      width: Math.min(1200, virtualDisplay.bounds.width),
+      height: Math.min(800, virtualDisplay.bounds.height),
+    };
+
+    const maxWidth = Math.max(200, virtualDisplay.bounds.width - padding * 2);
+    const maxHeight = Math.max(200, virtualDisplay.bounds.height - padding * 2);
+    const targetBounds = {
+      x: virtualDisplay.bounds.x + padding,
+      y: virtualDisplay.bounds.y + padding,
+      width: Math.min(currentBounds.width, maxWidth),
+      height: Math.min(currentBounds.height, maxHeight),
+    };
+
+    return await this.setWindowBounds(resolvedWindowId, appId, targetBounds, false);
   }
 
   /**

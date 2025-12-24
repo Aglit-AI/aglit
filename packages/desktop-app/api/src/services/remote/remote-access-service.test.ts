@@ -10,8 +10,8 @@ import * as path from 'path';
 import { RemoteAccessService } from './remote-access-service';
 
 // Simple mock for StorageManager
-const createMockStorageManager = tempDir => {
-  const databases = new Map();
+const createMockStorageManager = (tempDir: string) => {
+  const databases = new Map<string, Record<string, unknown>>();
 
   return {
     getRemoteAccessPath: () => path.join(tempDir, 'remote-access-mappings.json'),
@@ -31,25 +31,25 @@ const createMockStorageManager = tempDir => {
     generatePath: () => tempDir,
     ensureDirectoryExists: () => {},
     getPath: () => tempDir,
-    async get(database, key) {
+    async get(database: string, key: string) {
       const db = databases.get(database);
       if (!db) {
         return null;
       }
       return db[key] ?? null;
     },
-    async put(database, key, value) {
+    async put(database: string, key: string, value: unknown) {
       const db = databases.get(database) ?? {};
       db[key] = value;
       databases.set(database, db);
     },
-    async delete(database, key) {
+    async delete(database: string, key: string) {
       const db = databases.get(database);
       if (db && key in db) {
         delete db[key];
       }
     },
-    async list(database) {
+    async list(database: string) {
       const db = databases.get(database);
       return db ? Object.keys(db) : [];
     },
@@ -81,9 +81,9 @@ class HeartbeatTestUtils {
    */
   static createTestServices() {
     const storageManager = this.createTestStorageManager();
-    const remoteAccessService = new RemoteAccessService(storageManager);
+    const remoteAccessService = new RemoteAccessService(storageManager as any);
     (remoteAccessService as any).agentTunnelProvisioningAllowed = true;
-    (remoteAccessService as any).registerAgentRouting = jest.fn().mockResolvedValue(true);
+    (remoteAccessService as any).registerAgentRouting = jest.fn<() => Promise<boolean>>().mockResolvedValue(true);
 
     // Mock tunnel creation to avoid actual cloudflared processes
     const mockTunnelUrls = new Map<string, string>();

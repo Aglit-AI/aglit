@@ -1,12 +1,9 @@
 # =============================================================================
-# Chat API OpenAPI Schema
+# Chat API - Base Schema
 # =============================================================================
-# Defines the unified Chat API for session management, messaging, and streaming.
-#
-# Contexts:
-# - Desktop: Direct IPC/REST (no auth required)
-# - User Remote: OAuth + 2FA + Request Signing + E2E Encryption
-# - Public: API Key (subset of endpoints)
+# Core chat operations shared across Desktop, User Remote, and Public contexts.
+# This is the base schema - see remote-user-api.yaml and remote-public-api.yaml
+# for context-specific extensions.
 #
 # To regenerate types:
 #   node scripts/sync-chat-api.js
@@ -14,26 +11,15 @@
 
 openapi: 3.1.0
 info:
-  title: Aglit Chat API
+  title: Aglit Chat API (Base)
   version: 1.0.0
   description: |
-    Unified API for chat operations across desktop and remote contexts.
+    Core API for chat operations. This base schema defines shared routes
+    available across all contexts (Desktop, User Remote, Public).
 
-    ## Contexts
-
-    | Context | Auth | Encryption | Endpoints |
-    |---------|------|------------|-----------|
-    | Desktop | None (local) | None | Full |
-    | User Remote | OAuth + 2FA | E2E + Signing | Full |
-    | Public | API Key | None | Subset |
-
-    ## Security
-
-    User Remote requests require:
-    - OAuth token (Authorization header)
-    - 2FA session token (X-Aglit-Remote-Session header)
-    - Request signing (X-Aglit-Request-Nonce, X-Aglit-Request-Signature)
-    - Optional E2E encryption (X-Aglit-Encrypted header)
+    For context-specific routes, see:
+    - remote-user-api.yaml - Adds management, agent listing (OAuth + 2FA)
+    - remote-public-api.yaml - Subset for public access (API key)
 
 servers:
   - url: http://127.0.0.1:{port}
@@ -41,16 +27,6 @@ servers:
     variables:
       port:
         default: '49117'
-  - url: http://127.0.0.1:{port}/remote-access/user/api
-    description: User Remote Access
-    variables:
-      port:
-        default: '49218'
-  - url: http://127.0.0.1:{port}/remote-access/public/api
-    description: Public Chat (API Key)
-    variables:
-      port:
-        default: '49218'
 
 tags:
   - name: Session
@@ -59,15 +35,13 @@ tags:
     description: Sending and receiving messages
   - name: Streaming
     description: SSE streams for real-time updates
-  - name: Management
-    description: List, search, delete chats (User Remote only)
   - name: Agents
-    description: Agent listing and metadata (User Remote only)
+    description: Agent configuration
   - name: Auth
-    description: Authentication and 2FA
+    description: Authentication
 
 # =============================================================================
-# Security Schemes
+# Components (Shared across all schemas)
 # =============================================================================
 
 components:
@@ -93,17 +67,11 @@ components:
       type: apiKey
       in: header
       name: X-Aglit-Request-Signature
-      description: |
-        HMAC signature of request body. Requires:
-        - X-Aglit-Request-Nonce: Unique nonce
-        - X-Aglit-Request-Signature: HMAC-SHA256(sessionKey, nonce + body)
+      description: HMAC signature for request integrity
 
-  # ===========================================================================
-  # Schemas
-  # ===========================================================================
   schemas:
     # -------------------------------------------------------------------------
-    # Common
+    # Common Types
     # -------------------------------------------------------------------------
     AgentId:
       type: string
@@ -127,7 +95,7 @@ components:
       required: [error]
 
     # -------------------------------------------------------------------------
-    # Session
+    # Session Types
     # -------------------------------------------------------------------------
     InitSessionRequest:
       type: object
@@ -233,7 +201,7 @@ components:
       required: [sessionId]
 
     # -------------------------------------------------------------------------
-    # Agents (User Remote only)
+    # Agent Types
     # -------------------------------------------------------------------------
     Agent:
       type: object
@@ -256,26 +224,6 @@ components:
           type: boolean
       required: [id, name]
 
-    ListAgentsResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-        agents:
-          type: array
-          items:
-            $ref: '#/components/schemas/Agent'
-      required: [success, agents]
-
-    GetAgentResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-        agent:
-          $ref: '#/components/schemas/Agent'
-      required: [success]
-
     AgentChatConfig:
       type: object
       properties:
@@ -289,36 +237,7 @@ components:
             type: string
 
     # -------------------------------------------------------------------------
-    # Management (User Remote only)
-    # -------------------------------------------------------------------------
-    ListChatsResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-        sessions:
-          type: array
-          items:
-            $ref: '#/components/schemas/Chat'
-        total:
-          type: integer
-      required: [success, sessions]
-
-    SearchChatsRequest:
-      type: object
-      properties:
-        query:
-          type: string
-        limit:
-          type: integer
-          default: 20
-        offset:
-          type: integer
-          default: 0
-      required: [query]
-
-    # -------------------------------------------------------------------------
-    # Streaming Events
+    # Streaming Types
     # -------------------------------------------------------------------------
     SessionEvent:
       type: object
@@ -360,7 +279,7 @@ components:
           type: object
 
 # =============================================================================
-# Paths
+# Paths - Core routes available in all contexts
 # =============================================================================
 
 paths:
@@ -422,28 +341,6 @@ paths:
         '404':
           description: Session not found
 
-    delete:
-      operationId: deleteChat
-      summary: Delete a chat session
-      tags: [Management]
-      x-user-remote-only: true
-      parameters:
-        - name: sessionId
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/SessionId'
-      responses:
-        '200':
-          description: Chat deleted
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-
   /chats/{sessionId}/stop:
     post:
       operationId: stopChat
@@ -465,31 +362,6 @@ paths:
                 properties:
                   success:
                     type: boolean
-
-  /chats/{sessionId}/title:
-    put:
-      operationId: updateChatTitle
-      summary: Update chat title
-      tags: [Management]
-      x-user-remote-only: true
-      parameters:
-        - name: sessionId
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/SessionId'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                title:
-                  type: string
-              required: [title]
-      responses:
-        '200':
-          description: Title updated
 
   # ---------------------------------------------------------------------------
   # Messaging
@@ -528,27 +400,6 @@ paths:
                     type: boolean
                   sessionId:
                     $ref: '#/components/schemas/SessionId'
-
-  /chats/send:
-    post:
-      operationId: sendMessagePublic
-      summary: Send message (public chat - agentId from subdomain)
-      tags: [Messaging]
-      x-public-only: true
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                message:
-                  type: string
-                sessionId:
-                  $ref: '#/components/schemas/SessionId'
-              required: [message]
-      responses:
-        '200':
-          description: Message sent
 
   # ---------------------------------------------------------------------------
   # Streaming (SSE)
@@ -594,125 +445,9 @@ paths:
               schema:
                 type: object
 
-  /chats/current/stream:
-    get:
-      operationId: providerStreamPublic
-      summary: Provider stream (public - agentId from subdomain)
-      tags: [Streaming]
-      x-public-only: true
-      responses:
-        '200':
-          description: SSE stream
-
-  /chats/active/stream:
-    get:
-      operationId: activeChatsStream
-      summary: SSE stream for active session updates
-      tags: [Streaming]
-      x-user-remote-only: true
-      responses:
-        '200':
-          description: SSE stream
-
   # ---------------------------------------------------------------------------
-  # Management (User Remote only)
+  # Agent Configuration
   # ---------------------------------------------------------------------------
-  /chats:
-    get:
-      operationId: listChats
-      summary: List all chats
-      tags: [Management]
-      x-user-remote-only: true
-      parameters:
-        - name: agentId
-          in: query
-          schema:
-            $ref: '#/components/schemas/AgentId'
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 50
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            default: 0
-      responses:
-        '200':
-          description: List of chats
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListChatsResponse'
-
-  /chats/search:
-    get:
-      operationId: searchChats
-      summary: Search chats
-      tags: [Management]
-      x-user-remote-only: true
-      parameters:
-        - name: query
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: limit
-          in: query
-          schema:
-            type: integer
-        - name: offset
-          in: query
-          schema:
-            type: integer
-      responses:
-        '200':
-          description: Search results
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListChatsResponse'
-
-  # ---------------------------------------------------------------------------
-  # Agents (User Remote only)
-  # ---------------------------------------------------------------------------
-  /agents:
-    get:
-      operationId: listAgents
-      summary: List available agents
-      tags: [Agents]
-      x-user-remote-only: true
-      responses:
-        '200':
-          description: List of agents
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListAgentsResponse'
-
-  /agents/{agentId}:
-    get:
-      operationId: getAgent
-      summary: Get agent metadata
-      tags: [Agents]
-      x-user-remote-only: true
-      parameters:
-        - name: agentId
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/AgentId'
-      responses:
-        '200':
-          description: Agent details
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GetAgentResponse'
-        '404':
-          description: Agent not found
-
   /agents/{agentId}/chat-config:
     get:
       operationId: getAgentChatConfig

@@ -97,9 +97,10 @@ describe('Memory Services E2E Tests', () => {
 
         // Step 1: Create a memory for the test URL via finalize tool
         console.log(`   📝 Creating website memory for ${TEST_URL_KEY} via finalize tool...`);
-        const finalizeResult = await harness.executeTool(
+        const finalizeResult = await harness.executeCustomTool(
           'p1_system',
           {
+            action: 'finalize_message',
             summary: 'Creating website memory for testing',
             memories: 'Test memory', // Required field when memoryEnabled
             bugs: [],
@@ -121,7 +122,7 @@ describe('Memory Services E2E Tests', () => {
         console.log(`   🌐 Navigating to ${TEST_URL}...`);
         const navigateResult = await harness.executeTool(
           'p1_browser',
-          { operation: 'navigate', url: TEST_URL },
+          { action: 'navigate', url: TEST_URL },
           testAgentId,
           { timeout: 60000 }
         );
@@ -170,9 +171,10 @@ describe('Memory Services E2E Tests', () => {
 
         // Step 1: Create a memory for the test app via finalize tool
         console.log(`   📝 Creating app memory for ${TEST_APP_ID} via finalize tool...`);
-        const finalizeResult = await harness.executeTool(
+        const finalizeResult = await harness.executeCustomTool(
           'p1_system',
           {
+            action: 'finalize_message',
             summary: 'Creating app memory for testing',
             memories: 'Test memory', // Required field when memoryEnabled
             bugs: [],
@@ -240,9 +242,10 @@ describe('Memory Services E2E Tests', () => {
 
         // Create multiple memories in one finalize call
         console.log('   📝 Creating multiple memories via single finalize call...');
-        const finalizeResult = await harness.executeTool(
+        const finalizeResult = await harness.executeCustomTool(
           'p1_system',
           {
+            action: 'finalize_message',
             summary: 'Test multiple memories',
             memories: 'Test memory for multiple memory test', // Required field when memoryEnabled
             bugs: [],

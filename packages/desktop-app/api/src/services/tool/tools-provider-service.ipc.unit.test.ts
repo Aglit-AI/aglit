@@ -63,9 +63,10 @@ describe('Desktop IPC Harness - First-Party Tools', () => {
 
   it('executes every first-party tool through the test harness', async () => {
     for (const toolId of harness.manifest.toolIds) {
-      const result = await harness.toolsProviderService.executeTool(toolId, {}, {});
+      const result = await harness.toolsProviderService.executeTool(toolId, {}, {} as any);
       expect(result.isError).toBe(false);
-      const [first] = result.content ?? [];
+      const content = result.content as Array<{ type: string; text: string }>;
+      const [first] = content ?? [];
       expect(first).toBeDefined();
       expect(first.type).toBe('text');
       expect(first.text).toContain(toolId);

@@ -6,7 +6,7 @@
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
 import { RemoteAccessService } from './remote-access-service';
 import { MockCloudflareWorkersService } from './test/mock-cloudflare-workers-service';
-import type { StorageManager } from '@aglit-ai/types';
+import type { FileStorageManager } from '../core/file-storage-manager';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -65,7 +65,7 @@ class RemoteAccessTestUtils {
   /**
    * Create a test storage manager with temporary directory
    */
-  static createTestStorageManager(): StorageManager {
+  static createTestFileStorageManager(): FileStorageManager {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-access-test-'));
 
     return {
@@ -78,7 +78,7 @@ class RemoteAccessTestUtils {
           console.warn('Failed to cleanup test directory:', error);
         }
       }
-    } as StorageManager & { cleanup: () => void };
+    } as unknown as FileStorageManager & { cleanup: () => void };
   }
 
   /**
@@ -86,7 +86,7 @@ class RemoteAccessTestUtils {
    */
   static createTestServices() {
     const mockWorker = new MockCloudflareWorkersService();
-    const storageManager = this.createTestStorageManager();
+    const storageManager = this.createTestFileStorageManager();
 
     const remoteAccessService = new RemoteAccessService(storageManager);
 
@@ -102,7 +102,7 @@ class RemoteAccessTestUtils {
     return {
       remoteAccessService,
       mockWorker,
-      storageManager: storageManager as StorageManager & { cleanup: () => void }
+      storageManager: storageManager as FileStorageManager & { cleanup: () => void }
     };
   }
 }
@@ -137,7 +137,7 @@ describe('Remote Access Subdomain Integration Tests', () => {
       const result = await remoteAccessService.enableRemoteAccess(agentId);
 
       // Verify registration succeeded
-      expect(result.success).toBe(true);
+      expect(result.enabled).toBe(true);
       expect(result.domain).toMatch(/\.aglit\.ai$/);
       expect(result.subdomainHash).toBeDefined();
 
@@ -147,7 +147,7 @@ describe('Remote Access Subdomain Integration Tests', () => {
       expect(agentStatus?.subdomainHash).toBe(result.subdomainHash);
 
       // Verify mapping is stored
-      const mapping = remoteAccessService.getRemoteAccessMapping(agentId);
+      const mapping = await remoteAccessService.getRemoteAccessMapping(agentId);
       expect(mapping).toBeDefined();
       expect(mapping?.enabled).toBe(true);
       expect(mapping?.subdomainHash).toBe(result.subdomainHash);
@@ -165,14 +165,14 @@ describe('Remote Access Subdomain Integration Tests', () => {
 
       // First registration
       const result1 = await remoteAccessService.enableRemoteAccess(agentId);
-      expect(result1.success).toBe(true);
+      expect(result1.enabled).toBe(true);
 
       const initialRegistrations = mockWorker.getRegistrations();
       expect(initialRegistrations).toHaveLength(1);
 
       // Second registration with same agent (should update, not create new)
       const result2 = await remoteAccessService.enableRemoteAccess(agentId);
-      expect(result2.success).toBe(true);
+      expect(result2.enabled).toBe(true);
       expect(result2.subdomainHash).toBe(result1.subdomainHash);
 
       const finalRegistrations = mockWorker.getRegistrations();
@@ -208,7 +208,7 @@ describe('Remote Access Subdomain Integration Tests', () => {
 
       // Now register a new agent - this should update the existing registration
       const result = await remoteAccessService.enableRemoteAccess(agentId);
-      expect(result.success).toBe(true);
+      expect(result.enabled).toBe(true);
 
       // Verify the registration was updated, not duplicated
       registrations = mockWorker.getRegistrations();
@@ -231,7 +231,7 @@ describe('Remote Access Subdomain Integration Tests', () => {
 
       // Enable remote access
       const result = await remoteAccessService.enableRemoteAccess(agentId);
-      expect(result.success).toBe(true);
+      expect(result.enabled).toBe(true);
 
       // Verify heartbeat is running (check internal state)
       const agentTunnels = (remoteAccessService as any).agentTunnels;
@@ -262,7 +262,7 @@ describe('Remote Access Subdomain Integration Tests', () => {
 
       // Enable remote access
       const result = await remoteAccessService.enableRemoteAccess(agentId);
-      expect(result.success).toBe(true);
+      expect(result.enabled).toBe(true);
 
       // Verify agent is now tracked by status service
       const agentStatus = remoteAccessService.getAgentStatus(agentId);
@@ -284,7 +284,7 @@ describe('Remote Access Subdomain Integration Tests', () => {
 
       // Enable remote access
       const result = await remoteAccessService.enableRemoteAccess(agentId);
-      expect(result.success).toBe(true);
+      expect(result.enabled).toBe(true);
 
       // Create new services (simulating restart)
       const newRemoteAccessService = new RemoteAccessService(storageManager);

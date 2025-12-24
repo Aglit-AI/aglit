@@ -72,7 +72,7 @@ describe('Desktop metadata tools E2E', () => {
 
     const listResult = await harness.executeTool(
       'p1_desktop',
-      {},
+      { action: 'list' },
       agentId,
       { sessionId }
     );
@@ -87,7 +87,7 @@ describe('Desktop metadata tools E2E', () => {
 
     const menuResult = await harness.executeTool(
       'p1_desktop',
-      { appId: TEXTEDIT_APP_ID, maxDepth: 2 },
+      { action: 'get_menu', appId: TEXTEDIT_APP_ID, maxDepth: 2 },
       agentId,
       { sessionId }
     );

@@ -94,7 +94,7 @@ describe('Browser JavaScript execution E2E', () => {
           {
             action: 'navigate',
             url: TARGET_URL,
-            reason: 'Load aglit.ai homepage for JavaScript extraction',
+            
           },
           agentId
         );
@@ -130,7 +130,7 @@ describe('Browser JavaScript execution E2E', () => {
             action: 'execute_javascript',
             windowId,
             code: JS_EXTRACTION_CODE,
-            reason: 'List homepage image sources',
+            
           },
           agentId,
           { sessionId }

@@ -19,6 +19,7 @@ import { GlobalToolLock } from './utils/app-focus-lock';
 import { DesktopAppTool } from './tools/app';
 import { DesktopInputTool } from './tools/input';
 import { DesktopWindowTool } from './tools/window';
+import { DesktopAccessibilityTreeTool } from './tools/get-accessibility-tree';
 import { ScreenVisionService } from '../../../vision/screen-vision-service';
 
 /**
@@ -118,7 +119,7 @@ export class DesktopProvider {
     this.desktopService = desktopService;
 
     // Register desktop + app-level tools (single provider handles both)
-    this.registerTools([DesktopAppTool, DesktopWindowTool, DesktopInputTool]);
+    this.registerTools([DesktopAppTool, DesktopWindowTool, DesktopInputTool, DesktopAccessibilityTreeTool]);
 
     this.prewarmVisionWorker();
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);

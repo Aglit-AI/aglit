@@ -497,16 +497,15 @@ export class TestHarness {
     const timeoutId = setTimeout(() => controller.abort(), timeout);
 
     try {
+      // Cast to Record to allow adding reason property (not in schema types)
+      const argsWithReason = { ...(args as Record<string, unknown>), reason: `Test: ${toolName}` };
       const response = await fetch(`${this.serverUrl}/agents/${agentId}/tools/execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           params: {
             name: toolName,
-            arguments: {
-              ...args,
-              reason: `Test: ${toolName}`,
-            },
+            arguments: argsWithReason,
           },
           _meta: { sessionId },
         }),

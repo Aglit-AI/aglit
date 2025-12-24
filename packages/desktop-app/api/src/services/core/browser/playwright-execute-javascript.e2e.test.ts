@@ -63,11 +63,11 @@ async function checkServerHealth(): Promise<ServerHealthStatus> {
   try {
     const response = await fetch(`${SERVER_URL}/health`, { method: 'GET' });
     if (!response.ok) {
-      return { available: false, reason: `Health check returned ${response.status}` };
+      return { available: false, reason: `HTTP ${response.status}` };
     }
     return { available: true };
   } catch (error: any) {
-    return { available: false, reason: error.message || 'Connection failed' };
+    return { available: false, reason: error.message };
   }
 }
 
@@ -289,9 +289,9 @@ describe('Playwright JavaScript Execution', () => {
     // Navigate to test page to establish Playwright session
     console.log('🌐 Navigating to test page (this creates a Playwright session)...');
     const navResult = await executeToolAPI('p1_browser', {
-      operation: 'navigate',
+      action: 'navigate',
       url: 'https://example.com',
-      reason: 'Navigate to test page for Playwright JS execution',
+      
     });
 
     if (navResult.success) {
@@ -344,10 +344,10 @@ describe('Playwright JavaScript Execution', () => {
       const result = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'return 2 + 2',
-          reason: 'Test simple arithmetic in Playwright',
+          
         },
         sessionId
       );
@@ -367,10 +367,10 @@ describe('Playwright JavaScript Execution', () => {
       const result = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'return document.querySelector("h1")?.textContent',
-          reason: 'Test DOM query in Playwright',
+          
         },
         sessionId
       );
@@ -391,7 +391,7 @@ describe('Playwright JavaScript Execution', () => {
       const result = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: `
             return {
@@ -401,7 +401,7 @@ describe('Playwright JavaScript Execution', () => {
               hasH1: !!document.querySelector('h1')
             };
           `,
-          reason: 'Test complex object return in Playwright',
+          
         },
         sessionId
       );
@@ -420,14 +420,14 @@ describe('Playwright JavaScript Execution', () => {
       const result = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: `
             return await new Promise(resolve => {
               setTimeout(() => resolve({ delayed: true, timestamp: Date.now() }), 100);
             });
           `,
-          reason: 'Test async JavaScript in Playwright',
+          
         },
         sessionId
       );
@@ -445,10 +445,10 @@ describe('Playwright JavaScript Execution', () => {
       const result = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'throw new Error("Intentional test error from Playwright")',
-          reason: 'Test error handling in Playwright',
+          
         },
         sessionId
       );
@@ -469,10 +469,10 @@ describe('Playwright JavaScript Execution', () => {
       const undefinedResult = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'return undefined',
-          reason: 'Test undefined return in Playwright',
+          
         },
         sessionId
       );
@@ -481,10 +481,10 @@ describe('Playwright JavaScript Execution', () => {
       const nullResult = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'return null',
-          reason: 'Test null return in Playwright',
+          
         },
         sessionId
       );
@@ -497,7 +497,7 @@ describe('Playwright JavaScript Execution', () => {
       const result = await executeToolAPI(
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: `
             const links = Array.from(document.querySelectorAll('a'));
@@ -505,7 +505,7 @@ describe('Playwright JavaScript Execution', () => {
             const paragraphs = document.querySelectorAll('p').length;
             return { hrefs, paragraphs, linkCount: links.length };
           `,
-          reason: 'Test multi-statement JS in Playwright',
+          
         },
         sessionId
       );
@@ -535,8 +535,8 @@ describe('Playwright JavaScript Execution', () => {
       const result = await executeToolAPI(
         'p1_browser',
         {
-          operation: 'list',
-          reason: 'Verify Playwright session exists',
+          action: 'list',
+          
         },
         sessionId
       );

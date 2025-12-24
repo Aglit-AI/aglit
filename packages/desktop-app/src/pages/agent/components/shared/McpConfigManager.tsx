@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Database, Loader2, RefreshCcw, RotateCcw, ShieldOff } from 'lucide-react';
 
-import { typedApi } from '../../../../api/typed-api';
+import { typedApi } from '../../../../api/desktop-api';
 import { useToast } from '../../../../hooks/useToast';
 import { BackupRestoreButton } from './BackupRestoreButton';
 

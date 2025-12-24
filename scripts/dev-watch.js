@@ -255,6 +255,14 @@ async function main() {
       runCommand('node', ['scripts/rebuild-native.js'], ROOT_DIR, 'ELECTRON-REBUILD'),
     ]);
 
+    // Build the virtual display helper so dev runs can launch it on startup
+    await runCommand(
+      'pnpm',
+      ['--filter', '@aglit-ai/desktop-app', 'run', 'build:virtual-display-helper', '--', '--dev'],
+      ROOT_DIR,
+      'VIRTUAL-DISPLAY-HELPER'
+    );
+
     // Build API (depends on types)
     ensureApiEmitReadiness();
     await runCommand('pnpm', ['exec', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');

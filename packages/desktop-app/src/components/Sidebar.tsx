@@ -41,7 +41,7 @@ import {
 
 import { getApiUrl } from '../config/api';
 import { systemTools } from '../generated/tool-client';
-import { typedApi } from '../api/typed-api';
+import { typedApi } from '../api/desktop-api';
 import { useAutoUpdater } from '../hooks/useAutoUpdater';
 import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';

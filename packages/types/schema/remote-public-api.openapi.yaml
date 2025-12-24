@@ -1,0 +1,198 @@
+# =============================================================================
+# Remote Public API Schema
+# =============================================================================
+# Subset of chat-api.yaml for public access with API key authentication.
+# This schema is for third-party integrations and public chat widgets.
+#
+# Security: API Key only (no OAuth or 2FA required)
+#
+# To regenerate types:
+#   node scripts/sync-chat-api.js
+# =============================================================================
+
+openapi: 3.1.0
+info:
+  title: Aglit Remote Public API
+  version: 1.0.0
+  description: |
+    Public API for third-party integrations and public chat widgets.
+
+    This is a subset of the base Chat API with:
+    - API key authentication only
+    - No management operations (list/delete chats)
+    - No agent listing (fixed to single agent)
+    - Chat operations only
+
+    **Security Requirements:**
+    - API key (x-api-key header)
+
+servers:
+  - url: http://127.0.0.1:{port}/remote-access/public/api
+    description: Public Remote Access
+    variables:
+      port:
+        default: '49218'
+
+tags:
+  - name: Session
+    description: Chat session lifecycle
+  - name: Messaging
+    description: Sending and receiving messages
+  - name: Streaming
+    description: SSE streams for real-time updates
+  - name: Agents
+    description: Agent configuration
+  - name: Auth
+    description: Authentication
+
+security:
+  - apiKey: []
+
+# =============================================================================
+# Components - Reference base schema
+# =============================================================================
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: API key for public chat access
+
+  schemas:
+    # Reference base schemas
+    AgentId:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/AgentId'
+    SessionId:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/SessionId'
+    Error:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/Error'
+    Chat:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/Chat'
+    Message:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/Message'
+    AgentChatConfig:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/AgentChatConfig'
+    SessionEvent:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/SessionEvent'
+    InitSessionRequest:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/InitSessionRequest'
+    InitSessionResponse:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/InitSessionResponse'
+    GetChatResponse:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/GetChatResponse'
+
+# =============================================================================
+# Paths - Subset of base routes for public access
+# =============================================================================
+
+paths:
+  # ---------------------------------------------------------------------------
+  # Session Lifecycle (from base)
+  # ---------------------------------------------------------------------------
+  /chats/init:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1init'
+
+  /chats/{sessionId}:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D'
+
+  /chats/{sessionId}/stop:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1stop'
+
+  # ---------------------------------------------------------------------------
+  # Messaging (public-specific - agent determined by API key)
+  # ---------------------------------------------------------------------------
+  /chats/send:
+    post:
+      operationId: sendMessagePublic
+      summary: Send a message (agent determined by API key)
+      description: |
+        Send a message to the chat session. The target agent is determined
+        by the API key, not specified in the request. This prevents public
+        users from accessing arbitrary agents.
+      tags: [Messaging]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                sessionId:
+                  $ref: '#/components/schemas/SessionId'
+              required: [message]
+      responses:
+        '200':
+          description: Message sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  sessionId:
+                    $ref: '#/components/schemas/SessionId'
+
+  # ---------------------------------------------------------------------------
+  # Queue (pending messages/approvals)
+  # ---------------------------------------------------------------------------
+  /chats/{sessionId}/queue:
+    get:
+      operationId: getSessionQueue
+      summary: Get pending messages and approvals for a session
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      responses:
+        '200':
+          description: Queue state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pendingMessages:
+                    type: array
+                    items:
+                      type: object
+                  pendingApprovals:
+                    type: array
+                    items:
+                      type: object
+
+  # ---------------------------------------------------------------------------
+  # Streaming (from base)
+  # ---------------------------------------------------------------------------
+  /chats/{sessionId}/events/stream:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1events~1stream'
+
+  /chats/{agentId}/stream:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BagentId%7D~1stream'
+
+  # ---------------------------------------------------------------------------
+  # Agent Configuration (from base)
+  # ---------------------------------------------------------------------------
+  /agents/{agentId}/chat-config:
+    $ref: 'chat-api.openapi.yaml#/paths/~1agents~1%7BagentId%7D~1chat-config'
+
+  # ---------------------------------------------------------------------------
+  # Auth (from base)
+  # ---------------------------------------------------------------------------
+  /chats/auth:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1auth'
+
+  # ---------------------------------------------------------------------------
+  # Session Assets (from base)
+  # ---------------------------------------------------------------------------
+  /session-assets/{agentId}/{sessionId}/live-streams/state.json:
+    $ref: 'chat-api.openapi.yaml#/paths/~1session-assets~1%7BagentId%7D~1%7BsessionId%7D~1live-streams~1state.json'
+
+  /session-assets/{agentId}/{sessionId}/{assetPath}:
+    $ref: 'chat-api.openapi.yaml#/paths/~1session-assets~1%7BagentId%7D~1%7BsessionId%7D~1%7BassetPath%7D'

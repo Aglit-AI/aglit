@@ -11,7 +11,7 @@
  */
 import type { TypedToolId, ToolInput, ToolOutput, InferToolOutput } from '@aglit-ai/types';
 
-import { typedApi } from '../api/typed-api';
+import { typedApi } from '../api/desktop-api';
 
 // =============================================================================
 // Tool Execution Types

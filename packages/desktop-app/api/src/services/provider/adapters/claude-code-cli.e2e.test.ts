@@ -109,7 +109,7 @@ describe('Claude Code CLI Integration', () => {
 
               // Use node-fetch stream processing
               for await (const chunk of response.body) {
-                const text = decoder.decode(chunk, { stream: true });
+                const text = decoder.decode(chunk as BufferSource, { stream: true });
                 buffer += text;
 
                 // Process complete lines
