@@ -330,7 +330,7 @@ async function fetchChatMessages(agentId: string, sessionId: string): Promise<Ch
     throw new Error('Test harness unavailable');
   }
   const payload = await harnessInstance.getChat(sessionId, { agentId });
-  return payload?.conversation?.messages ?? [];
+  return (payload?.conversation?.messages ?? []) as unknown as ChatMessage[];
 }
 
 function flattenToolExecutions(messages: ChatMessage[]): ToolExecution[] {
@@ -752,7 +752,7 @@ async function createChatSession(
     payload.attachments = attachments;
   }
 
-  const result = await harnessInstance.executeTool(
+  const result = await harnessInstance.executeCustomTool(
     'p1_chat',
     { ...payload },
     agentId,

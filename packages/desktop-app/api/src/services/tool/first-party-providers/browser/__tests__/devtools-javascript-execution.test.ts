@@ -371,7 +371,7 @@ describe('DevTools JavaScript Execution', () => {
       // Navigate to test page
       console.log(`Navigating ${browser} to test page...`);
       const navResult = await executeToolAPI(config.testAgentId, 'p1_browser', {
-        operation: 'navigate',
+        action: 'navigate',
         url: 'https://example.com',
         browserType: browser,
         reason: `Test navigation for ${browser}`,
@@ -414,7 +414,7 @@ describe('DevTools JavaScript Execution', () => {
         config.testAgentId,
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'return 1 + 1',
           reason: `Test simple math in ${browser}`,
@@ -449,7 +449,7 @@ describe('DevTools JavaScript Execution', () => {
         config.testAgentId,
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'return document.querySelector("h1")?.textContent',
           reason: `Test DOM query in ${browser}`,
@@ -484,7 +484,7 @@ describe('DevTools JavaScript Execution', () => {
         config.testAgentId,
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'throw new Error("Test error from ' + browser + '")',
           reason: `Test error handling in ${browser}`,
@@ -525,7 +525,7 @@ describe('DevTools JavaScript Execution', () => {
         config.testAgentId,
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'return "first"',
           reason: `First execution in ${browser}`,
@@ -540,7 +540,7 @@ describe('DevTools JavaScript Execution', () => {
         config.testAgentId,
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'return "second"',
           reason: `Second execution in ${browser}`,
@@ -575,7 +575,7 @@ describe('DevTools JavaScript Execution', () => {
         config.testAgentId,
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: `
             const links = Array.from(document.querySelectorAll('a'));
@@ -617,7 +617,7 @@ describe('DevTools JavaScript Execution', () => {
         config.testAgentId,
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'return undefined',
           reason: `Test undefined in ${browser}`,
@@ -632,7 +632,7 @@ describe('DevTools JavaScript Execution', () => {
         config.testAgentId,
         'p1_browser_action',
         {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'return null',
           reason: `Test null in ${browser}`,

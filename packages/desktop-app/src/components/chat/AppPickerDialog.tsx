@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, useCallback } from 'react';
 import { Dialog } from '../Dialog';
-import { typedApi } from '../../api/typed-api';
+import { typedApi } from '../../api/desktop-api';
 import { Loader2, Monitor, AppWindow, RefreshCw, Camera, ChevronDown } from 'lucide-react';
 
 interface WindowInfo {

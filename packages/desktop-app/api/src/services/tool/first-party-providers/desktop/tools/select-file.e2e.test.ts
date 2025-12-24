@@ -117,7 +117,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       await sleep(2000);
 
       console.log('   Step 2: Navigating to upload test page...');
-      const navResult = await harness.executeTool(
+      const navResult = await harness.executeCustomTool(
         'p1_browser',
         {
           action: 'navigate',
@@ -287,7 +287,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       const CHROME_BUNDLE_ID = 'com.google.Chrome';
 
       console.log('   Step 1: Navigating to upload test page...');
-      const navResult = await harness.executeTool(
+      const navResult = await harness.executeCustomTool(
         'p1_browser',
         {
           action: 'navigate',

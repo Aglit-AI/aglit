@@ -50,7 +50,7 @@ test.describe('Terminal stream replay', () => {
         args: {
           action: 'type',
           text: `printf '${TERMINAL_MARKER}\\n'`,
-          submit_command: true,
+          submit_text: true,
         },
       });
 

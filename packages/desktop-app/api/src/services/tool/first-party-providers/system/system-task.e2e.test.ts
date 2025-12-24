@@ -59,7 +59,7 @@ describe('System task tool (p1_task) E2E', () => {
         action: 'create',
         name: `E2E Task ${Date.now()}`,
         description: 'Created by system task e2e test',
-        status: 'enabled',
+        status: 'active',
       },
       agentId,
       { sessionId }

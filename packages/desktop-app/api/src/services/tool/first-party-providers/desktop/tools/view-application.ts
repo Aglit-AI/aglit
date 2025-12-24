@@ -39,8 +39,7 @@ interface AppViewResult {
   /** All available windows for this app (use windowId to target specific windows) */
   availableWindows: { id: string; title: string }[];
   failedWindows: { windowId: number; title: string; reason: string }[];
-  /** Accessibility tree for the frontmost window (if requested) */
-  accessibilityTree?: any;
+  // Note: accessibilityTree moved to separate p1_desktop_accessibility tool (was too slow: 3-10s)
   /** Scripting capabilities and automation hints */
   scriptingInfo?: AppScriptingInfo;
   /** App-specific memories (universal - available to all agents) */
@@ -315,20 +314,9 @@ export class DesktopViewTool extends BaseDesktopTool {
         });
       }
 
-      // Fetch accessibility tree for the frontmost window (in parallel with scripting info and memories)
+      // Fetch scripting info and memories (accessibility tree moved to separate tool - too slow)
       const frontmostCapture = captures[0];
-      const [accessibilityResult, scriptingInfo, appMemories] = await Promise.all([
-        this.desktopService
-          .getAccessibilityTree({
-            appId,
-            windowId: frontmostCapture.windowId,
-            maxDepth: 4,
-            includeAttributes: true,
-          })
-          .catch(err => {
-            console.warn(`⚠️ [DesktopView] Failed to get accessibility tree:`, err?.message || err);
-            return null;
-          }),
+      const [scriptingInfo, appMemories] = await Promise.all([
         getFullAppScriptingInfo(appId).catch(err => {
           console.warn(`⚠️ [DesktopView] Failed to get scripting info:`, err?.message || err);
           return null;
@@ -362,7 +350,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         // Include all available windows so agent knows what other windows exist
         availableWindows: allWindowIds,
         failedWindows: failures,
-        accessibilityTree: accessibilityResult?.success ? accessibilityResult.tree : undefined,
+        // Note: accessibilityTree removed - use p1_desktop_accessibility for accessibility tree (slow: 3-10s)
         scriptingInfo: scriptingInfo || undefined,
         memories: appMemories.length > 0 ? appMemories : undefined,
       };

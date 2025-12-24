@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import type { Plan, UserSubscriptionData } from '@aglit-ai/types';
 import { create } from 'zustand';
 
-import { typedApi } from '../api/typed-api';
+import { typedApi } from '../api/desktop-api';
 import { MCPTool } from '../types/toolTypes';
 import { executeTool } from './useToolsAPI';
 

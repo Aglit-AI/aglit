@@ -94,7 +94,7 @@ describe('Terminal Session Tool (p1_terminal_session) E2E', () => {
 
     await harness.executeTool(
       'p1_terminal',
-      { action: 'close', windowId, reason: 'cleanup' },
+      { action: 'close', windowId},
       agentId,
       { sessionId }
     );

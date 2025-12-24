@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 
 import { systemTools } from '../../generated/tool-client';
-import { typedApi } from '../../api/typed-api';
+import { typedApi } from '../../api/desktop-api';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
 import { Dialog } from '../Dialog';

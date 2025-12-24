@@ -75,7 +75,7 @@ const createTerminalSnapshot = async (
       action: 'type',
       windowId: terminalSessionId,
       text: `echo ${marker}`,
-      submit_command: true,
+      submit_text: true,
     },
     meta: {
       source: 'agent',

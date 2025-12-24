@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import { typedApi } from '../api/typed-api';
+import { typedApi } from '../api/desktop-api';
 import { executeTool } from '../hooks/useToolsAPI';
 
 type SetupStatus = 'idle' | 'running' | 'success' | 'error';

@@ -1,9 +1,11 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, singleton } from 'tsyringe';
+import { inject, singleton, container } from 'tsyringe';
 
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
+import { getBrowserBundleId } from '../../../../core/browser/desktop-automation-browser-provider';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 
 /**
  * Navigate with Network Logs tool - specifically for OSA browser sessions
@@ -148,6 +150,17 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
         typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
           ? navigationResult.windowId.trim()
           : windowId;
+      if (!windowId && resolvedBrowserId) {
+        try {
+          const desktopService = container.resolve(DesktopService);
+          await desktopService.moveWindowToVirtualDisplay({
+            windowId: resolvedBrowserId,
+            appId: getBrowserBundleId('chrome'),
+          });
+        } catch (error) {
+          console.warn('[NavigateWithNetworkLogs] Failed to move window to virtual display:', error);
+        }
+      }
       if (context && resolvedBrowserId) {
         (context as ToolExecutionContext).windowId = resolvedBrowserId;
       }

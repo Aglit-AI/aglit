@@ -21,13 +21,16 @@ const TEST_TIMEOUT_MS = 60000;
 // Default ports for dev mode
 const MAIN_SERVER_PORT = process.env.SERVER_PORT || '49217';
 const REMOTE_ACCESS_PORT = process.env.REMOTE_ACCESS_PORT || '49218';
+const WEB_APP_PORT = process.env.VITE_APP_PORT || '6173';
 
 const MAIN_SERVER_URL = `http://localhost:${MAIN_SERVER_PORT}`;
 const REMOTE_ACCESS_URL = `http://localhost:${REMOTE_ACCESS_PORT}`;
+const WEB_APP_URL = `http://localhost:${WEB_APP_PORT}`;
 
 describe('Remote Access E2E Tests', () => {
   let mainServerAvailable = false;
   let remoteAccessServerAvailable = false;
+  let webAppServerAvailable = false;
 
   beforeAll(async () => {
     jest.setTimeout(TEST_TIMEOUT_MS);
@@ -52,6 +55,17 @@ describe('Remote Access E2E Tests', () => {
       console.log(`   Remote access server (${REMOTE_ACCESS_URL}): ${remoteAccessServerAvailable ? '✅ available' : '❌ unavailable'}`);
     } catch (error) {
       console.log(`   Remote access server (${REMOTE_ACCESS_URL}): ❌ unavailable - ${error}`);
+    }
+
+    // Check if web app dev server is available
+    try {
+      const response = await fetch(`${WEB_APP_URL}/`, {
+        signal: AbortSignal.timeout(5000)
+      });
+      webAppServerAvailable = response.ok;
+      console.log(`   Web app (${WEB_APP_URL}): ${webAppServerAvailable ? '✅ available' : '❌ unavailable'}`);
+    } catch (error) {
+      console.log(`   Web app (${WEB_APP_URL}): ❌ unavailable - ${error}`);
     }
   }, 30000);
 
@@ -157,6 +171,7 @@ describe('Remote Access E2E Tests', () => {
       console.log(`   REMOTE_ACCESS_PORT env: ${process.env.REMOTE_ACCESS_PORT || '(not set, defaulting to 49218)'}`);
       console.log(`   Main server URL: ${MAIN_SERVER_URL}`);
       console.log(`   Remote access URL: ${REMOTE_ACCESS_URL}`);
+      console.log(`   Web app URL: ${WEB_APP_URL}`);
 
       // Verify ports are different (remote access proxies to main server)
       expect(MAIN_SERVER_PORT).not.toBe(REMOTE_ACCESS_PORT);
@@ -178,6 +193,30 @@ describe('Remote Access E2E Tests', () => {
 
       console.log(`   ✅ Main server reachable at ${MAIN_SERVER_URL}`);
     });
+  });
+
+  describe('Web app remote chat route', () => {
+    it('should load the root-agent chat page with examplePhraseFilter=hero', async () => {
+      if (!webAppServerAvailable) {
+        console.log('⏭️ Skipping - web app server not available');
+        return;
+      }
+
+      const response = await fetch(
+        `${WEB_APP_URL}/agents/root-agent/chats?examplePhraseFilter=hero`,
+        {
+          method: 'GET',
+          signal: AbortSignal.timeout(30000),
+        }
+      );
+
+      console.log(`   /agents/root-agent/chats response status: ${response.status}`);
+
+      expect(response.ok).toBe(true);
+
+      const contentType = response.headers.get('content-type') || '';
+      expect(contentType).toMatch(/text\/html|application\/json/);
+    }, TEST_TIMEOUT_MS);
   });
 
   describe('SDK tool execution via remote access', () => {

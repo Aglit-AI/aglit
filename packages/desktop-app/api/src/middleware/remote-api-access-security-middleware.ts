@@ -231,11 +231,22 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     const allowRemoteUser = mode === 'user-chat';
     const requireRemoteUser = mode === 'user-chat';
 
+    const requestPath = typeof req.path === 'string' ? req.path : req.originalUrl || '';
+    const userChatAgentOptionalPaths = new Set([
+      '/agents',
+      '/chats',
+      '/chats/search',
+      '/chats/active/stream',
+      '/chats/auth',
+    ]);
+    const allowUserChatWithoutAgent =
+      mode === 'user-chat' && userChatAgentOptionalPaths.has(requestPath);
+
     try {
       // Step 1: Resolve agent ID
       // For user-chat (Anywhere Access), accept agentId from query param (set by Cloudflare worker)
       // For MCP and public-chat, require subdomain resolution
-      let agentId: string;
+      let agentId: string | null = null;
 
       if (mode === 'user-chat') {
         // User chat: First try query param or route param (for Anywhere Access via Cloudflare worker)
@@ -245,6 +256,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           agentId = queryAgentId.trim();
         } else if (typeof paramAgentId === 'string' && paramAgentId.trim()) {
           agentId = paramAgentId.trim();
+        } else if (allowUserChatWithoutAgent) {
+          agentId = null;
         } else {
           // Fall back to subdomain resolution (for direct tunnel access)
           try {
@@ -286,9 +299,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       }
 
       // Step 2: Get agent config (with caching)
-      const agent = await getCachedAgentConfig(agentId);
+      const agent = agentId ? await getCachedAgentConfig(agentId) : null;
 
-      if (!agent) {
+      if (agentId && !agent) {
         console.warn(`⚠️ [RemoteAccessSec] [${requestId}] Agent not found: ${agentId}`);
         return res.status(404).json({
           error: 'Not Found',
@@ -301,6 +314,13 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       let isAuthorized = false;
 
       if (requiredType === 'mcp') {
+        if (!agent) {
+          return res.status(404).json({
+            error: 'Not Found',
+            message: 'Agent not found',
+            code: 'AGENT_NOT_FOUND',
+          });
+        }
         isAuthorized = agent.remoteMcpEnabled === true;
         if (!isAuthorized) {
           console.warn(
@@ -313,7 +333,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           });
         }
       } else if (requiredType === 'public-chat' || requiredType === 'user-chat') {
-        const hasPublicChat = agent.remotePublicChatEnabled === true;
+        const hasPublicChat = agent?.remotePublicChatEnabled === true;
         let hasUserChat = false;
 
         // For user-chat, check the system-level enableAnywhereAccess setting
@@ -494,6 +514,13 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             });
           }
         } else {
+          if (!agentId) {
+            return res.status(400).json({
+              error: 'Bad Request',
+              message: 'Agent context is required for API key validation.',
+              code: 'AGENT_RESOLUTION_FAILED',
+            });
+          }
           if (hasBearerToken && !allowBearerToken) {
             console.warn(
               `🚫 [RemoteAccessSec] [${requestId}] Bearer tokens are not permitted for agent: ${agentId}`
@@ -536,23 +563,29 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
 
         if (apiKey) {
-          const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
-          const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
-
-          if (!isValid) {
+          if (!agentId) {
             console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
+              `⚠️ [RemoteAccessSec] [${requestId}] API key provided without agent context`
             );
-            return res.status(401).json({
-              error: 'Unauthorized',
-              message: 'Invalid API key',
-              code: 'INVALID_API_KEY',
-            });
-          }
+          } else {
+            const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+            const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
 
-          console.log(
-            `✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${agentId}`
-          );
+            if (!isValid) {
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
+              );
+              return res.status(401).json({
+                error: 'Unauthorized',
+                message: 'Invalid API key',
+                code: 'INVALID_API_KEY',
+              });
+            }
+
+            console.log(
+              `✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${agentId}`
+            );
+          }
         }
       }
 
@@ -568,11 +601,13 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       }
 
       // Step 5: Attach agent info to request and proceed
-      req.agentId = agentId;
-      req.agent = agent;
-      // Also set resolvedAgent for handlers that expect it (like session-live-streams)
-      // Use agentId as subdomainHash since we resolved via query param not subdomain
-      req.resolvedAgent = { agentId, subdomainHash: agentId, isVerified: true };
+      if (agentId && agent) {
+        req.agentId = agentId;
+        req.agent = agent;
+        // Also set resolvedAgent for handlers that expect it (like session-live-streams)
+        // Use agentId as subdomainHash since we resolved via query param not subdomain
+        req.resolvedAgent = { agentId, subdomainHash: agentId, isVerified: true };
+      }
       next();
     } catch (error) {
       console.error(`❌ [RemoteAccessSec] [${requestId}] Security middleware error:`, error);

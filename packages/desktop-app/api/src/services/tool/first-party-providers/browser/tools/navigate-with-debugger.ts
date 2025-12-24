@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, singleton } from 'tsyringe';
+import { inject, singleton, container } from 'tsyringe';
 
 import {
   type BrowserSecurityOptions,
@@ -7,6 +7,8 @@ import {
 } from '../../../../core/browser/browser-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
+import { getBrowserBundleId } from '../../../../core/browser/desktop-automation-browser-provider';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 
 /**
  * Navigate with Debugger tool - enables JavaScript debugging via CDP
@@ -155,11 +157,27 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
       }
 
       const resolvedSessionId = navigationResult.sessionId || sessionId;
+      const resolvedBrowserId =
+        typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
+          ? navigationResult.windowId.trim()
+          : windowId;
+
+      if (!windowId && resolvedBrowserId) {
+        try {
+          const desktopService = container.resolve(DesktopService);
+          await desktopService.moveWindowToVirtualDisplay({
+            windowId: resolvedBrowserId,
+            appId: getBrowserBundleId('chrome'),
+          });
+        } catch (error) {
+          console.warn('[NavigateWithDebugger] Failed to move window to virtual display:', error);
+        }
+      }
 
       // Get the internal session ID for debugger management
       const internalSessionId = this.browserService.getInternalSessionId(
         resolvedSessionId,
-        windowId
+        resolvedBrowserId
       );
 
       if (!internalSessionId) {
@@ -179,8 +197,10 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
       const debuggerSession = await this.browserService.getDebuggerSession(internalSessionId, {
         agentId,
         sessionId: resolvedSessionId,
-        windowId,
+        windowId: resolvedBrowserId,
       });
+
+      const browserIdForMeta = resolvedBrowserId ?? windowId;
 
       if (!debuggerSession) {
         const result: CallToolResult = {
@@ -193,7 +213,7 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
           isError: false,
           _meta: {
             action: 'navigate_with_debugger',
-            windowId,
+            windowId: browserIdForMeta,
             url: navigationResult.url,
             title: navigationResult.title,
             debuggerEnabled: false,
@@ -227,7 +247,7 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
         `✅ Navigated to ${navigationResult.url || args.url}`,
         '',
         `Title: ${navigationResult.title || '(loading...)'}`,
-        `Browser ID: ${windowId}`,
+        `Browser ID: ${browserIdForMeta ?? '(pending)'}`,
         `Session: ${resolvedSessionId}`,
         '',
         '🐛 **JavaScript Debugging ENABLED**',
@@ -252,7 +272,7 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
         isError: false,
         _meta: {
           action: 'navigate_with_debugger',
-          windowId,
+          windowId: browserIdForMeta,
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,
@@ -262,7 +282,7 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
           internalSessionId,
         },
         metadata: {
-          windowId,
+          windowId: browserIdForMeta,
           url: navigationResult.url,
           title: navigationResult.title,
           toolReason,

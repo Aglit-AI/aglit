@@ -2,8 +2,11 @@ import { spawn } from 'child_process';
 import express from 'express';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import {
+  ListToolsRequestSchema,
+  CallToolRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
 import path from 'path';
-import { z } from 'zod';
 import type { Server as HttpServer } from 'http';
 
 import { TestHarness } from '../../testing/tool-test-harness';
@@ -28,22 +31,28 @@ describe('Model management + custom provider SPI', () => {
           { name: 'spi-test-mcp', version: '1.0.0' },
           { capabilities: { tools: {} } }
         );
-        mcpServerInstance.registerTool(
-          'p1_system_todo',
-          {
-            title: 'Todo Tool',
-            description: 'Test MCP todo tool',
-            inputSchema: z
-              .object({
-                action: z.string().optional(),
-                reason: z.string().optional(),
-              })
-              .passthrough(),
-          },
-          async () => ({
-            content: [{ type: 'text', text: 'ok' }],
-          })
-        );
+
+        // Register list tools handler
+        mcpServerInstance.setRequestHandler(ListToolsRequestSchema, async () => ({
+          tools: [
+            {
+              name: 'p1_system_todo',
+              description: 'Test MCP todo tool',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  action: { type: 'string' },
+                },
+              },
+            },
+          ],
+        }));
+
+        // Register call tool handler
+        mcpServerInstance.setRequestHandler(CallToolRequestSchema, async () => ({
+          content: [{ type: 'text', text: 'ok' }],
+        }));
+
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: undefined,
         });
@@ -115,14 +124,14 @@ describe('Model management + custom provider SPI', () => {
     const registerProvider = await harness.executeTool(
       'p1_model',
       {
-        action: 'register',
+        action: 'register_provider',
         providerId,
         displayName: 'SPI Test Provider',
         transport: {
           type: 'stdout',
           url: `http://localhost:${spiPort}/v1/createChat`,
         },
-        reason: 'Test: register SPI provider',
+        
       },
       'root-agent'
     );
@@ -131,13 +140,13 @@ describe('Model management + custom provider SPI', () => {
     const registerModel = await harness.executeTool(
       'p1_model',
       {
-        action: 'register',
+        action: 'register_provider',
         providerId,
         modelId,
         displayName: 'SPI Test Model',
         supportsVision: false,
         isDefault: true,
-        reason: 'Test: register SPI model',
+        
       },
       'root-agent'
     );
@@ -149,7 +158,7 @@ describe('Model management + custom provider SPI', () => {
       try {
         await harness.executeTool(
           'p1_model',
-          { action: 'delete', providerId },
+          { action: 'delete_provider', providerId },
           'root-agent'
         );
       } catch {
@@ -170,11 +179,11 @@ describe('Model management + custom provider SPI', () => {
     const testRegistration = await harness.executeTool(
       'p1_model',
       {
+        action: 'test',
         agentId: 'root-agent',
         providerId,
         modelId,
         prompt: 'Return a short thought.',
-        reason: 'Test: invoke SPI provider with MCP',
       },
       'root-agent'
     );
@@ -189,6 +198,7 @@ describe('Model management + custom provider SPI', () => {
     const testRegistration = await harness.executeTool(
       'p1_model',
       {
+        action: 'test',
         agentId: 'root-agent',
         providerId,
         modelId,
@@ -197,7 +207,6 @@ describe('Model management + custom provider SPI', () => {
           transport: 'streamable_http',
           url: `http://localhost:${mcpPort}/mcp`,
         },
-        reason: 'Test: invoke SPI provider with MCP URL',
       },
       'root-agent'
     );

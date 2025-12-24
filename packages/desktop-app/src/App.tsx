@@ -5,7 +5,7 @@ import { Copy } from 'lucide-react';
 
 // Load debug tools
 import analyticsService from './analytics';
-import { typedApi } from './api/typed-api';
+import { typedApi } from './api/desktop-api';
 import { ConfirmDialog, Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';

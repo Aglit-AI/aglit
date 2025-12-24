@@ -98,6 +98,11 @@ class TestFirstPartyToolsProviderService implements ToolProviderAdapter {
   getExecutionLog(): Array<{ toolId: string; provider: string }> {
     return [...this.executionLog];
   }
+
+  // Required by ToolsProviderService.ensureDependencyInjection
+  injectToolsProviderService(_service: ToolsProviderService): void {
+    // No-op for test harness - tools don't need the service reference
+  }
 }
 
 class EmptyToolProviderService implements ToolProviderAdapter {

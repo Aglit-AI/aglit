@@ -49,9 +49,10 @@ describe('System test tools (p1_system_test_agent, p1_system_test_tool)', () => 
       }
 
       const prompt = 'Hello from system test agent e2e';
-      const result = await harness.executeTool(
+      const result = await harness.executeCustomTool(
         'p1_agent',
         {
+          action: 'test',
           agentConfig: {
             id: 'source-agent-for-system-test',
             name: 'Source Agent for System Test',
@@ -117,11 +118,11 @@ describe('System test tools (p1_system_test_agent, p1_system_test_tool)', () => 
         makeExecutable: true,
       });
 
-      const result = await harness.executeTool(
+      const result = await harness.executeCustomTool(
         'p1_tool',
         {
           toolId,
-          action: '',
+          action: 'test',
           args: {},
           timeout: 10000,
         },

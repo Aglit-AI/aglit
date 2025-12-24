@@ -54,7 +54,7 @@ describe('System wait tool (p1_system wait) E2E', () => {
     const sessionId = `system-wait-${Date.now().toString(36)}`;
     const result = await harness.executeTool(
       'p1_system',
-      { action: 'wait', seconds: 1, reason: 'E2E wait check' },
+      { action: 'wait', seconds: 1},
       agentId,
       { sessionId }
     );

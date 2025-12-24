@@ -140,7 +140,7 @@ describe('Custom tool create + execute E2E', () => {
       });
 
       const message = `hello from e2e ${Date.now()}`;
-      const execResult = await harness.executeTool(toolId, { text: message }, agent.id, {
+      const execResult = await harness.executeCustomTool(toolId, { text: message }, agent.id, {
         timeout: 30000,
       });
 
@@ -174,13 +174,12 @@ describe('Custom tool create + execute E2E', () => {
           'After running the tool, respond with the tool output.',
       });
 
-      const createChatResult = await harness.executeTool(
+      const createChatResult = await harness.executeCustomTool(
         'p1_chat',
         {
           initial_text: 'say hello world',
           agent_id: agent.id,
           enable_agent_mode: true,
-          reason: 'Create chat and ask agent to invoke custom say tool',
         },
         'root-agent'
       );

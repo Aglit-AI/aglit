@@ -1,0 +1,409 @@
+# =============================================================================
+# Remote User API Schema
+# =============================================================================
+# Extends chat-api.yaml with user-only routes requiring OAuth + 2FA.
+# This schema includes all base chat routes PLUS management and agent listing.
+#
+# Security: OAuth + 2FA + Request Signing + E2E Encryption
+#
+# To regenerate types:
+#   node scripts/sync-chat-api.js
+# =============================================================================
+
+openapi: 3.1.0
+info:
+  title: Aglit Remote User API
+  version: 1.0.0
+  description: |
+    Remote User API for authenticated access to chat operations.
+
+    Extends the base Chat API with:
+    - Chat management (list, search, delete, update title)
+    - Agent listing and metadata
+    - Active chats stream
+
+    **Security Requirements:**
+    - OAuth token (Authorization header)
+    - 2FA session token (X-Aglit-Remote-Session header)
+    - Request signing (X-Aglit-Request-Signature header)
+    - Optional E2E encryption (X-Aglit-Encrypted header)
+
+servers:
+  - url: http://127.0.0.1:{port}/remote-access/user/api
+    description: User Remote Access
+    variables:
+      port:
+        default: '49218'
+
+tags:
+  - name: Session
+    description: Chat session lifecycle (from base)
+  - name: Messaging
+    description: Sending and receiving messages (from base)
+  - name: Streaming
+    description: SSE streams for real-time updates
+  - name: Management
+    description: Chat management (user-only)
+  - name: Agents
+    description: Agent listing and metadata (user-only)
+  - name: Auth
+    description: Authentication (from base)
+
+security:
+  - oauth: []
+    twoFactor: []
+
+# =============================================================================
+# Components - Reference base schema + add user-specific types
+# =============================================================================
+
+components:
+  securitySchemes:
+    oauth:
+      type: http
+      scheme: bearer
+      description: OAuth token from Cloudflare Access
+
+    twoFactor:
+      type: apiKey
+      in: header
+      name: X-Aglit-Remote-Session
+      description: 2FA session token
+
+    requestSigning:
+      type: apiKey
+      in: header
+      name: X-Aglit-Request-Signature
+      description: HMAC signature for request integrity
+
+  schemas:
+    # Reference base schemas
+    AgentId:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/AgentId'
+    SessionId:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/SessionId'
+    Error:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/Error'
+    Chat:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/Chat'
+    Message:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/Message'
+    Agent:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/Agent'
+    AgentChatConfig:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/AgentChatConfig'
+    SessionEvent:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/SessionEvent'
+    InitSessionRequest:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/InitSessionRequest'
+    InitSessionResponse:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/InitSessionResponse'
+    GetChatResponse:
+      $ref: 'chat-api.openapi.yaml#/components/schemas/GetChatResponse'
+
+    # User-specific response types
+    ListAgentsResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/Agent'
+      required: [success, agents]
+
+    GetAgentResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        agent:
+          $ref: '#/components/schemas/Agent'
+      required: [success]
+
+    ListChatsResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Chat'
+        total:
+          type: integer
+      required: [success, sessions]
+
+# =============================================================================
+# Paths - Base routes + User-only routes
+# =============================================================================
+
+paths:
+  # ---------------------------------------------------------------------------
+  # Base Routes (inherited from chat-api.yaml)
+  # ---------------------------------------------------------------------------
+  /chats/init:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1init'
+
+  /chats/{sessionId}:
+    get:
+      $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D/get'
+    delete:
+      operationId: deleteChat
+      summary: Delete a chat session
+      tags: [Management]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      responses:
+        '200':
+          description: Chat deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /chats/{sessionId}/stop:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1stop'
+
+  /agents/{agentId}/send:
+    $ref: 'chat-api.openapi.yaml#/paths/~1agents~1%7BagentId%7D~1send'
+
+  /chats/{sessionId}/events/stream:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1events~1stream'
+
+  /chats/{agentId}/stream:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BagentId%7D~1stream'
+
+  /agents/{agentId}/chat-config:
+    $ref: 'chat-api.openapi.yaml#/paths/~1agents~1%7BagentId%7D~1chat-config'
+
+  /chats/auth:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1auth'
+
+  /session-assets/{agentId}/{sessionId}/live-streams/state.json:
+    $ref: 'chat-api.openapi.yaml#/paths/~1session-assets~1%7BagentId%7D~1%7BsessionId%7D~1live-streams~1state.json'
+
+  /session-assets/{agentId}/{sessionId}/{assetPath}:
+    $ref: 'chat-api.openapi.yaml#/paths/~1session-assets~1%7BagentId%7D~1%7BsessionId%7D~1%7BassetPath%7D'
+
+  # ---------------------------------------------------------------------------
+  # Queue (pending messages/approvals)
+  # ---------------------------------------------------------------------------
+  /chats/{sessionId}/queue:
+    get:
+      operationId: getSessionQueueUser
+      summary: Get pending messages and approvals for a session
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      responses:
+        '200':
+          description: Queue state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pendingMessages:
+                    type: array
+                    items:
+                      type: object
+                  pendingApprovals:
+                    type: array
+                    items:
+                      type: object
+
+  # ---------------------------------------------------------------------------
+  # Desktop App Profiles (user-only)
+  # ---------------------------------------------------------------------------
+  /desktop-app-profiles:
+    get:
+      operationId: listDesktopAppProfiles
+      summary: List desktop app profiles
+      tags: [Management]
+      responses:
+        '200':
+          description: List of profiles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  profiles:
+                    type: array
+                    items:
+                      type: object
+
+  /desktop-app-profiles/{profileId}:
+    get:
+      operationId: getDesktopAppProfile
+      summary: Get a desktop app profile
+      tags: [Management]
+      parameters:
+        - name: profileId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Profile details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  profile:
+                    type: object
+
+  # ---------------------------------------------------------------------------
+  # User-Only Routes
+  # ---------------------------------------------------------------------------
+  /chats/{sessionId}/title:
+    put:
+      operationId: updateChatTitle
+      summary: Update chat title
+      tags: [Management]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+              required: [title]
+      responses:
+        '200':
+          description: Title updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /chats/active/stream:
+    get:
+      operationId: activeChatsStream
+      summary: SSE stream for active session updates
+      tags: [Streaming]
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: object
+
+  /chats:
+    get:
+      operationId: listChats
+      summary: List all chats
+      tags: [Management]
+      parameters:
+        - name: agentId
+          in: query
+          schema:
+            $ref: '#/components/schemas/AgentId'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: List of chats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListChatsResponse'
+
+  /chats/search:
+    get:
+      operationId: searchChats
+      summary: Search chats
+      tags: [Management]
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListChatsResponse'
+
+  /agents:
+    get:
+      operationId: listAgents
+      summary: List available agents
+      tags: [Agents]
+      responses:
+        '200':
+          description: List of agents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListAgentsResponse'
+
+  /agents/{agentId}:
+    get:
+      operationId: getAgent
+      summary: Get agent metadata
+      tags: [Agents]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      responses:
+        '200':
+          description: Agent details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetAgentResponse'
+        '404':
+          description: Agent not found

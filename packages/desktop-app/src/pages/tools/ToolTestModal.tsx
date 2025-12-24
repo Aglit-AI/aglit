@@ -10,7 +10,7 @@ import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '../../components/chat/dialog/types';
 import { systemTools } from '../../generated/tool-client';
 import { TabContent } from '../../components/layouts/TabContent';
-import { resolveUrl } from '../../api/typed-api';
+import { resolveUrl } from '../../api/desktop-api';
 import type { ApiAgent } from '../../types/api';
 import { MCPTool } from '../../types/toolTypes';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';

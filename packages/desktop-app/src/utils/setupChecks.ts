@@ -1,4 +1,4 @@
-import { typedApi } from '@/api/typed-api';
+import { typedApi } from '@/api/desktop-api';
 import type { Provider, ProviderModelSettings } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import {

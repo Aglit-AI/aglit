@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 
 import { History, Upload } from 'lucide-react';
 
-import { rawApiCall } from '../../../../api/typed-api';
+import { rawApiCall } from '../../../../api/desktop-api';
 
 interface BackupRestoreButtonProps {
   provider: 'claude-desktop' | 'claude-cli' | 'codex-cli';

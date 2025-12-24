@@ -379,8 +379,12 @@ export function deriveToolIcon(toolName?: string | null): string | null {
     return TOOL_ICON_APP;
   }
 
-  // System tools
-  if (normalized.startsWith('p1_system_')) {
+  // System tools (including p1_todo, p1_wait)
+  if (
+    normalized.startsWith('p1_system_') ||
+    normalized === 'p1_todo' ||
+    normalized === 'p1_wait'
+  ) {
     return TOOL_ICON_SYSTEM;
   }
 

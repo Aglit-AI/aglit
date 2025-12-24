@@ -139,7 +139,7 @@ describe('Google Account Switcher', () => {
           position: { x: rect.x + rect.width/2, y: rect.y + rect.height/2 }
         };
       }
-      return { clicked: false, reason: 'No profile button found' };
+      return { clicked: false};
     `;
 
     const clickResult = await harness.executeTool(
@@ -272,7 +272,7 @@ describe('Google Account Switcher', () => {
             position: { x: rect.x + rect.width/2, y: rect.y + rect.height/2 }
           };
         }
-        return { clicked: false, reason: 'Target element not clickable' };
+        return { clicked: false};
       `;
 
       const clickTargetResult = await harness.executeTool(
@@ -321,7 +321,7 @@ describe('Google Account Switcher', () => {
       const verifyData = verifyResult.rawResult?._meta?.structuredResponse?.result;
       console.log('Emails in current window:', JSON.stringify(verifyData, null, 2));
 
-      const switched = verifyData?.currentEmails?.some(function(e) { return e.indexOf(TARGET_EMAIL) >= 0; });
+      const switched = verifyData?.currentEmails?.some(function(e: string) { return e.indexOf(TARGET_EMAIL) >= 0; });
       console.log(`\n=== RESULT: Account switch ${switched ? 'SUCCEEDED' : 'FAILED'} ===`);
 
       if (!switched) {

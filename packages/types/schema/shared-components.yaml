@@ -1,0 +1,96 @@
+# =============================================================================
+# Shared Components
+# =============================================================================
+# Common types used across multiple API schemas (Chat API, Tool Schemas).
+# This is the single source of truth for shared types to avoid duplication.
+#
+# To regenerate types:
+#   node scripts/sync-chat-api.js
+# =============================================================================
+
+$defs:
+  # ---------------------------------------------------------------------------
+  # Common Identifiers
+  # ---------------------------------------------------------------------------
+  AgentId:
+    type: string
+    description: Agent identifier
+    example: "root-agent"
+
+  SessionId:
+    type: string
+    format: uuid
+    description: Chat session identifier
+
+  # ---------------------------------------------------------------------------
+  # Agent Types (Shared across Chat API and Tool Schemas)
+  # ---------------------------------------------------------------------------
+  AgentSummary:
+    type: object
+    description: Simplified agent info for listing and metadata endpoints
+    properties:
+      id:
+        $ref: '#/$defs/AgentId'
+      name:
+        type: string
+      shortDescription:
+        type: string
+      version:
+        type: integer
+      categories:
+        type: array
+        items:
+          type: string
+      isDefault:
+        type: boolean
+      hidden:
+        type: boolean
+      picture:
+        type: string
+        description: Agent picture URL
+    required: [id, name]
+
+  # ---------------------------------------------------------------------------
+  # Chat Configuration
+  # ---------------------------------------------------------------------------
+  AgentChatConfig:
+    type: object
+    description: Agent chat configuration for remote access
+    properties:
+      activeSessionId:
+        $ref: '#/$defs/SessionId'
+      welcomeMessage:
+        type: string
+      suggestedPrompts:
+        type: array
+        items:
+          type: string
+
+  # ---------------------------------------------------------------------------
+  # Error Type
+  # ---------------------------------------------------------------------------
+  Error:
+    type: object
+    properties:
+      error:
+        type: string
+      message:
+        type: string
+      code:
+        type: string
+    required: [error]
+
+  # ---------------------------------------------------------------------------
+  # Example Phrase (used by agents)
+  # ---------------------------------------------------------------------------
+  ExamplePhrase:
+    type: object
+    properties:
+      phrase:
+        type: string
+      tags:
+        type: array
+        items:
+          type: string
+        description: Optional tags used to categorize the example phrase
+    required: [phrase]

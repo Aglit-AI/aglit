@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { ApiAgent } from '../types/api';
 
-import { typedApi } from '../api/typed-api';
+import { typedApi } from '../api/desktop-api';
 import { executeTool } from '../hooks/useToolsAPI';
 import { type RemoteAccessResult, useDomainSetup } from '../hooks/useDomainSetup';
 import { useUserContext } from '../hooks/useUser';

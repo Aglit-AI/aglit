@@ -85,6 +85,7 @@ describe('Browser View Logs Tool (p1_browser_view_logs) E2E', () => {
     const logsResult = await harness.executeTool(
       'p1_browser',
       {
+        action: 'view_logs',
         windowId,
         search: marker,
         page: 1,

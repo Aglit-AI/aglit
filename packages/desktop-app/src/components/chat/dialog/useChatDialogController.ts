@@ -36,7 +36,7 @@ import {
 } from '@aglit-ai/types';
 import { chatAPI } from '../../../api/chat-api';
 import { systemTools } from '../../../generated/tool-client';
-import { typedApi } from '../../../api/typed-api';
+import { typedApi } from '../../../api/desktop-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';

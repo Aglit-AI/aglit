@@ -31,7 +31,7 @@ import {
   SearchListLayout,
 } from '../../components/layouts';
 import { getApiBaseUrl } from '../../config/api';
-import { typedApi } from '../../api/typed-api';
+import { typedApi } from '../../api/desktop-api';
 
 interface SessionListItem extends BaseListItem {
   session: RemoteClientSession;

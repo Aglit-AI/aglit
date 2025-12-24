@@ -65,7 +65,7 @@ describe('System metadata tools E2E', () => {
     expect(allTools.length).toBeGreaterThan(0);
     expect(allTools.some((tool: any) => tool?.name === 'p1_tool')).toBe(true);
 
-    const filtered = await harness.executeTool(
+    const filtered = await harness.executeCustomTool(
       'p1_tool',
       { action: 'list', provider: 'p1_browser' },
       agentId,

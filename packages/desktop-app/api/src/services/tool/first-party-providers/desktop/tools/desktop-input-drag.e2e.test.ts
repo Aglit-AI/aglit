@@ -115,9 +115,10 @@ describe('Click-drag tool functionality', () => {
 
       // The drag should succeed (coordinates are on desktop surface)
       expect(result.success).toBe(true);
-      if (result.data) {
-        expect(result.data.clickType).toBe('drag');
-        expect(result.data.released).toBe(true);
+      const data = result.rawResult?._meta?.result;
+      if (data) {
+        expect(data.clickType).toBe('drag');
+        expect(data.released).toBe(true);
       }
     });
   });
@@ -144,8 +145,9 @@ describe('Click-drag tool functionality', () => {
       );
 
       expect(result.success).toBe(true);
-      if (result.data) {
-        expect(result.data.released).toBe(true);
+      const data = result.rawResult?._meta?.result;
+      if (data) {
+        expect(data.released).toBe(true);
       }
     });
 
@@ -170,8 +172,9 @@ describe('Click-drag tool functionality', () => {
       );
 
       expect(result.success).toBe(true);
-      if (result.data) {
-        expect(result.data.released).toBe(true);
+      const data = result.rawResult?._meta?.result;
+      if (data) {
+        expect(data.released).toBe(true);
       }
     });
   });

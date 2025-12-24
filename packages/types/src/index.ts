@@ -53,23 +53,19 @@ export type {
   GetAgentResponse,
   AgentChatConfig,
   ListChatsResponse,
-  SearchChatsRequest,
   SessionEvent,
   LiveStreamEvent,
   // Note: ToolCall conflicts with tool-types.ts, use ChatApi.ToolCall if needed
   // Operation input/output types
   InitSessionInput,
-  InitSessionOutput,
   GetChatInput,
-  GetChatOutput,
   DeleteChatInput,
   DeleteChatOutput,
-  StopChatInput,
   StopChatOutput,
   UpdateChatTitleInput,
+  UpdateChatTitleOutput,
   SendMessageInput,
   SendMessageOutput,
-  SendMessagePublicInput,
   SessionEventsStreamInput,
   ProviderStreamInput,
   ListChatsInput,
@@ -90,8 +86,14 @@ export type {
   // Endpoint type
   ChatApiEndpointType,
 } from './generated/chat-api-types';
-// Endpoint constants (runtime values)
-export { ChatApiEndpoint, CHAT_API_ENDPOINTS } from './generated/chat-api-types';
+// Endpoint constants and route lists (runtime values)
+export {
+  ChatApiEndpoint,
+  CHAT_API_ENDPOINTS,
+  BASE_ROUTES,
+  USER_ROUTES,
+  PUBLIC_ROUTES,
+} from './generated/chat-api-types';
 // Re-export Chat API types under namespace for full access
 export * as ChatApi from './generated/chat-api-types';
 export * from './generated/tool-builder-input';

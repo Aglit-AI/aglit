@@ -34,7 +34,7 @@ import {
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import { systemTools } from '../../../generated/tool-client';
-import { rawApiCall } from '../../../api/typed-api';
+import { rawApiCall } from '../../../api/desktop-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';

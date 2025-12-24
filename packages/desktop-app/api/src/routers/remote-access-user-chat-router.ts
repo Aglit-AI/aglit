@@ -1288,14 +1288,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     requireTwoFactorSession,
     withMetrics('GET /chats/search', async (req: RemoteAccessRequest, res: Response) => {
       try {
-        const agentId = req.agentId;
-        if (!agentId) {
-          return res.status(400).json({
-            success: false,
-            error: 'Agent context is required',
-          });
-        }
-
         const query = typeof req.query?.q === 'string' ? req.query.q.trim() : '';
         if (!query || query.length === 0) {
           return res.status(400).json({
@@ -1312,10 +1304,14 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const searchService = container.resolve(ConversationSearchService);
         const allResults = await searchService.search(query, limit * 2); // Fetch more to filter
 
-        // Filter results to only include sessions belonging to the current agent
-        const filteredResults = allResults
-          .filter(result => result.agentId === agentId)
-          .slice(0, limit);
+        const queryAgentId =
+          typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
+            ? req.query.agentId.trim()
+            : null;
+        const agentId = queryAgentId ?? req.agentId ?? null;
+        const filteredResults = agentId
+          ? allResults.filter(result => result.agentId === agentId).slice(0, limit)
+          : allResults.slice(0, limit);
 
         res.json({
           success: true,
@@ -1601,21 +1597,14 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     requireTwoFactorSession,
     withMetrics('GET /chats', async (req: RemoteAccessRequest, res: Response) => {
       try {
-        const agentId = req.agentId;
-        if (!agentId) {
-          return res.status(400).json({
-            success: false,
-            error: 'Agent context is required',
-          });
-        }
-
         const requestedAgentId =
           typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
             ? req.query.agentId.trim()
             : null;
-        if (requestedAgentId && requestedAgentId !== agentId) {
+        const agentId = requestedAgentId ?? req.agentId ?? null;
+        if (req.agentId && agentId && requestedAgentId && req.agentId !== requestedAgentId) {
           console.warn(
-            `⚠️ [UserChat] Agent ID mismatch on chats request (requested=${requestedAgentId}, resolved=${agentId})`
+            `⚠️ [UserChat] Agent ID mismatch on chats request (requested=${requestedAgentId}, resolved=${req.agentId})`
           );
         }
 
@@ -1624,7 +1613,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50;
 
         const query: SessionHistoryQuery = {
-          agentId,
+          ...(agentId ? { agentId } : {}),
           limit,
           sortBy: 'lastActivity',
           sortOrder: 'desc',

@@ -14,6 +14,8 @@ import {
   providerDisplayLabel,
 } from '@aglit-ai/types';
 
+import { AnywhereAccessHint } from '../components/AnywhereAccessHint';
+import { AnywhereAccessSetupDialog } from '../components/AnywhereAccessSetupDialog';
 import { Footer } from '../components/Footer';
 import { LogoBadge } from '../components/LogoBadge';
 import {
@@ -43,6 +45,7 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
+import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
 import {
@@ -53,6 +56,7 @@ import {
 } from '../utils/rootAgentContext';
 
 const ROOT_AGENT_ID = 'root-agent';
+const DEVICE_SETUP_REQUIRED = 'device_setup_required';
 const ROOT_AGENT_FALLBACK: AgentSummary = {
   id: ROOT_AGENT_ID,
   name: 'Root Agent',
@@ -158,6 +162,7 @@ export function AppPortalHomePage() {
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
+  const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
 
   const builderContextIds = useMemo(
     () => ({
@@ -412,7 +417,7 @@ export function AppPortalHomePage() {
             : 'Unable to load recent chats. Please try again later.';
         const resolvedMessage =
           status === 401
-            ? 'Verify this device in Root Agent to continue.'
+            ? DEVICE_SETUP_REQUIRED
             : status >= 500
               ? formatDesktopUnreachableError()
               : message;
@@ -549,7 +554,7 @@ export function AppPortalHomePage() {
       const message =
         error instanceof Error ? error.message : 'Unable to load agents. Please try again later.';
       if (status === 401) {
-        setAgentsError('Verify this device in Root Agent to continue.');
+        setAgentsError(DEVICE_SETUP_REQUIRED);
       } else if (status === 404) {
         setAgentsError(null);
       } else if (status >= 500) {
@@ -625,6 +630,12 @@ export function AppPortalHomePage() {
       }
     };
   }, [showNavDrawer, showAccountDrawer]);
+
+  const handleAnywhereAccessComplete = useCallback(() => {
+    setShowAnywhereAccessDialog(false);
+    void loadAgentsRef.current();
+    void loadChatsRef.current(CHAT_FETCH_LIMIT, { reset: true });
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -1178,9 +1189,20 @@ export function AppPortalHomePage() {
                   <span className="text-sm">Loading conversations…</span>
                 </div>
               ) : chatsError ? (
-                <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-6 text-sm text-red-200">
-                  {chatsError}
-                </div>
+                chatsError === DEVICE_SETUP_REQUIRED ? (
+                  <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 px-4 py-6">
+                    <AnywhereAccessHint
+                      onOpenDialog={() => setShowAnywhereAccessDialog(true)}
+                      className="text-amber-100"
+                    >
+                      Anywhere Access isn’t set up for this device.
+                    </AnywhereAccessHint>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-6 text-sm text-red-200">
+                    {chatsError}
+                  </div>
+                )
               ) : chats.length === 0 ? (
                 <div className="rounded-2xl border border-slate-800/60 bg-slate-900/60 px-4 py-6 text-sm text-slate-400">
                   No conversations yet. Start chatting with an agent from the Build section to see
@@ -1904,9 +1926,20 @@ export function AppPortalHomePage() {
                       <span className="text-sm">Loading agents…</span>
                     </div>
                   ) : agentsError ? (
-                    <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-5 py-6 text-sm text-red-200">
-                      {agentsError}
-                    </div>
+                    agentsError === DEVICE_SETUP_REQUIRED ? (
+                      <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 px-5 py-6">
+                        <AnywhereAccessHint
+                          onOpenDialog={() => setShowAnywhereAccessDialog(true)}
+                          className="text-amber-100"
+                        >
+                          Anywhere Access isn’t set up for this device.
+                        </AnywhereAccessHint>
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-5 py-6 text-sm text-red-200">
+                        {agentsError}
+                      </div>
+                    )
                   ) : agents.length === 0 ? (
                     <div className="rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 text-sm text-slate-400">
                       <p className="font-medium text-slate-300">
@@ -1951,8 +1984,16 @@ export function AppPortalHomePage() {
           </div>
         </main>
 
-        <Footer/>
+        <Footer />
       </div>
+
+      <AnywhereAccessSetupDialog
+        isOpen={showAnywhereAccessDialog}
+        onClose={() => setShowAnywhereAccessDialog(false)}
+        onComplete={handleAnywhereAccessComplete}
+        userEmail={user?.email ?? null}
+        screenshotSrc={anywhereAccessScreenshot}
+      />
 
       {renderNavDrawer()}
       {renderAccountDrawer()}

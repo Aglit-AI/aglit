@@ -82,7 +82,7 @@ describe('Terminal Close Tool (p1_terminal_session) E2E', () => {
     console.log('   Closing terminal...');
     const closeResult = await harness.executeTool(
       'p1_terminal',
-      { action: 'close', windowId, reason: 'Test close' },
+      { action: 'close', windowId},
       agentId,
       { sessionId }
     );
@@ -121,13 +121,12 @@ describe('Terminal Close Tool (p1_terminal_session) E2E', () => {
 
     // Close all for session
     console.log('   Closing all terminals for session...');
-    const closeResult = await harness.executeTool(
+    const closeResult = await harness.executeCustomTool(
       'p1_terminal',
       {
         action: 'close',
         close_all_for_session: true,
         session_id: sessionId,
-        reason: 'Test close all',
       },
       agentId,
       { sessionId }

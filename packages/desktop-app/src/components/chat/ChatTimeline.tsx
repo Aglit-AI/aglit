@@ -1704,7 +1704,10 @@ const MessageItem = memo(
                       ? 'Approval Required - Click to review'
                       : streamTitle || displayName;
                     const normalizedToolIdLower = normalizedToolId.toLowerCase();
-                    const isSystemTool = normalizedToolIdLower.startsWith('p1_system_');
+                    const isSystemTool =
+                      normalizedToolIdLower.startsWith('p1_system_') ||
+                      normalizedToolIdLower === 'p1_todo' ||
+                      normalizedToolIdLower === 'p1_wait';
                     const isBrowserTool =
                       normalizedToolIdLower.startsWith('p1_browser_') ||
                       normalizedToolIdLower.includes('browser');

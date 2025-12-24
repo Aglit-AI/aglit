@@ -1,5 +1,5 @@
 import { CallToolResult, EntityMemory } from '@aglit-ai/types';
-import { inject, singleton } from 'tsyringe';
+import { inject, singleton, container } from 'tsyringe';
 
 import {
   type BrowserSecurityOptions,
@@ -12,6 +12,7 @@ import {
 } from '../../../../core/browser/desktop-automation-browser-provider';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 /**
  * Navigate tool - navigates to a URL and captures page data
  */
@@ -146,6 +147,21 @@ export class NavigateTool extends BaseBrowserTool {
         typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
           ? navigationResult.windowId.trim()
           : windowId;
+
+      const shouldRelocate = !windowId;
+      if (shouldRelocate && resolvedBrowserId) {
+        try {
+          const desktopService = container.resolve(DesktopService);
+          const browserType = (args.browserType as SupportedBrowserType) || 'chrome';
+          const appId = getBrowserBundleId(browserType);
+          await desktopService.moveWindowToVirtualDisplay({
+            windowId: resolvedBrowserId,
+            appId,
+          });
+        } catch (error) {
+          console.warn('[Navigate] Failed to move window to virtual display:', error);
+        }
+      }
 
       // If we reused an existing window, avoid forcing focus/activation
       const usedExistingWindow = Boolean(windowId);

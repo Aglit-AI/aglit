@@ -13,7 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 
-import { typedApi } from '../api/typed-api';
+import { typedApi } from '../api/desktop-api';
 import { useAuth } from '../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../hooks/useUser';
 import { Dialog } from './Dialog';
