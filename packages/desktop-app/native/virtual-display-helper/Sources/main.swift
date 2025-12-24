@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import Foundation
 import ObjectiveC.runtime
 
@@ -9,6 +10,7 @@ struct ReadyResponse: Encodable {
     let height: Int
     let x: Int
     let y: Int
+    let mirroredDisplayId: UInt32?
 }
 
 struct ErrorResponse: Encodable {
@@ -81,7 +83,29 @@ final class VirtualDisplayController {
 
         self.display = displayObj
         self.displayId = idNumber.uint32Value
-        self.bounds = VirtualDisplayController.resolveBounds(displayId: self.displayId) ?? CGRect(x: 0, y: 0, width: width, height: height)
+
+        VirtualDisplayController.disableMirroringIfNeeded(displayId: self.displayId)
+
+        let fallbackBounds = CGRect(x: 0, y: 0, width: width, height: height)
+        var resolvedBounds = VirtualDisplayController.waitForBounds(
+            displayId: self.displayId,
+            fallback: fallbackBounds,
+            timeoutSeconds: 2.0
+        )
+        resolvedBounds = VirtualDisplayController.resolveVirtualBounds(
+            displayId: self.displayId,
+            defaultBounds: resolvedBounds
+        )
+
+        if resolvedBounds.width < 800 || resolvedBounds.height < 600 {
+            logError("Virtual display bounds look too small (\(resolvedBounds.width)x\(resolvedBounds.height)); using fallback sizing.")
+            resolvedBounds = VirtualDisplayController.resolveVirtualBounds(
+                displayId: self.displayId,
+                defaultBounds: fallbackBounds
+            )
+        }
+
+        self.bounds = resolvedBounds
     }
 
     private static func resolveBounds(displayId: UInt32) -> CGRect? {
@@ -92,7 +116,99 @@ final class VirtualDisplayController {
                 return screen.frame
             }
         }
+        let cgBounds = CGDisplayBounds(CGDirectDisplayID(displayId))
+        if cgBounds.width > 0 && cgBounds.height > 0 {
+            return cgBounds
+        }
         return nil
+    }
+
+    private static func waitForBounds(displayId: UInt32, fallback: CGRect, timeoutSeconds: Double) -> CGRect {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if let bounds = resolveBounds(displayId: displayId) {
+                return bounds
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return fallback
+    }
+
+    private static func resolveVirtualBounds(displayId: UInt32, defaultBounds: CGRect) -> CGRect {
+        let maxDisplays = 16
+        var activeCount: UInt32 = 0
+        var displayList = [CGDirectDisplayID](repeating: 0, count: maxDisplays)
+        let status = CGGetActiveDisplayList(UInt32(maxDisplays), &displayList, &activeCount)
+        if status != .success {
+            return defaultBounds
+        }
+
+        let mainDisplayId = CGMainDisplayID()
+        let mainBounds = CGDisplayBounds(mainDisplayId)
+        let virtualBounds = CGDisplayBounds(CGDirectDisplayID(displayId))
+        logError("Main display bounds: \(mainBounds.origin.x),\(mainBounds.origin.y) \(mainBounds.size.width)x\(mainBounds.size.height)")
+        logError("Virtual display bounds (raw): \(virtualBounds.origin.x),\(virtualBounds.origin.y) \(virtualBounds.size.width)x\(virtualBounds.size.height)")
+
+        if virtualBounds.width <= 0 || virtualBounds.height <= 0 {
+            return defaultBounds
+        }
+
+        let hasSameOrigin =
+            virtualBounds.origin.x == mainBounds.origin.x &&
+            virtualBounds.origin.y == mainBounds.origin.y &&
+            virtualBounds.size.width == mainBounds.size.width &&
+            virtualBounds.size.height == mainBounds.size.height
+
+        if !hasSameOrigin {
+            return virtualBounds
+        }
+
+        var maxX = mainBounds.origin.x + mainBounds.size.width
+        for idx in 0..<Int(activeCount) {
+            let candidate = displayList[idx]
+            if candidate == displayId { continue }
+            let bounds = CGDisplayBounds(candidate)
+            maxX = max(maxX, bounds.origin.x + bounds.size.width)
+        }
+
+        let fallback = CGRect(
+            x: maxX,
+            y: mainBounds.origin.y,
+            width: virtualBounds.size.width,
+            height: virtualBounds.size.height
+        )
+        logError("Virtual display bounds overlapped primary; using fallback origin \(fallback.origin.x),\(fallback.origin.y)")
+        return fallback
+    }
+
+    private static func disableMirroringIfNeeded(displayId: UInt32) {
+        let mirrorTarget = CGDisplayMirrorsDisplay(CGDirectDisplayID(displayId))
+        if mirrorTarget == 0 {
+            return
+        }
+
+        logError("Virtual display is mirrored to display \(mirrorTarget); attempting to disable mirroring.")
+        var config: CGDisplayConfigRef? = nil
+        let beginStatus = CGBeginDisplayConfiguration(&config)
+        if beginStatus != .success {
+            logError("CGBeginDisplayConfiguration failed: \(beginStatus.rawValue)")
+            return
+        }
+
+        guard let config = config else {
+            logError("CGBeginDisplayConfiguration did not return config.")
+            return
+        }
+
+        let mirrorStatus = CGConfigureDisplayMirrorOfDisplay(config, CGDirectDisplayID(displayId), 0)
+        if mirrorStatus != .success {
+            logError("CGConfigureDisplayMirrorOfDisplay failed: \(mirrorStatus.rawValue)")
+        }
+
+        let completeStatus = CGCompleteDisplayConfiguration(config, .permanently)
+        if completeStatus != .success {
+            logError("CGCompleteDisplayConfiguration failed: \(completeStatus.rawValue)")
+        }
     }
 
     private static func sendMessageInitWithObject(receiver: AnyObject, selector: Selector, object: AnyObject) throws -> AnyObject {
@@ -257,7 +373,11 @@ writeJSON(ReadyResponse(
     width: Int(controller.bounds.width),
     height: Int(controller.bounds.height),
     x: Int(controller.bounds.origin.x),
-    y: Int(controller.bounds.origin.y)
+    y: Int(controller.bounds.origin.y),
+    mirroredDisplayId: {
+        let mirror = CGDisplayMirrorsDisplay(CGDirectDisplayID(controller.displayId))
+        return mirror == 0 ? nil : mirror
+    }()
 ))
 
 let stdin = FileHandle.standardInput

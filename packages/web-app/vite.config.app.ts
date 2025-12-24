@@ -46,13 +46,7 @@ export default defineConfig(({ mode }) => ({
         secure: false,
         cookieDomainRewrite: { '*': '' },
       },
-      // Proxy agent routes
-      '/agents': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
-        changeOrigin: true,
-        secure: false,
-        cookieDomainRewrite: { '*': '' },
-      },
+      // NOTE: Do not proxy /agents so the app router can render RemoteChatPage.
       // Note: /oauth/callback and /auth/apple/callback are frontend routes handled by React Router
       // They capture the OAuth code/token, then POST to /api/users/create-with-oauth (which IS proxied)
     },

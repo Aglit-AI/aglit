@@ -1,13 +1,13 @@
 /**
  * Agents Sidebar - Slide-out panel showing user's agents
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '../hooks/useAuth';
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
-import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
+import { fetchRemoteSessionJson, isRemoteSessionSetupRequiredError } from '../utils/remoteSessionApi';
 import { AnywhereAccessHint } from './AnywhereAccessHint';
 import { AnywhereAccessSetupDialog } from './AnywhereAccessSetupDialog';
 import { AlertCircle, Bot as BotIcon, Loader2, X } from './icons';
@@ -45,6 +45,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
+  const openedAnywhereAccessDialogRef = useRef(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -52,34 +53,43 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (error === DEVICE_SETUP_REQUIRED && !openedAnywhereAccessDialogRef.current) {
+      openedAnywhereAccessDialogRef.current = true;
+      setShowAnywhereAccessDialog(true);
+    }
+  }, [error]);
+
   const loadAgents = async () => {
     try {
       setIsLoading(true);
       setError(null);
       const data = await fetchRemoteSessionJson<{ success?: boolean; agents?: Agent[] }>(
-        '/users/me/agents',
+        '/me/agents',
         { method: 'GET' }
       );
       if (data.success) {
         const agentList = Array.isArray(data.agents) ? data.agents : [];
         // With user-level anywhere access, all agents are available
         const hasRoot = agentList.some(agent => agent.id === ROOT_AGENT_ID);
-        setAgents(hasRoot ? agentList : [ROOT_AGENT_FALLBACK, ...agentList]);
+        setAgents(hasRoot || agentList.length === 0 ? agentList : [ROOT_AGENT_FALLBACK, ...agentList]);
         return;
       }
-      setAgents([ROOT_AGENT_FALLBACK]);
+      setError(DEVICE_SETUP_REQUIRED);
+      setAgents([]);
     } catch (error) {
       console.error('Failed to load agents:', error);
       const status = (error as any)?.status;
+      const requiresSetup = isRemoteSessionSetupRequiredError(error);
       const message = error instanceof Error ? error.message : 'Failed to load agents';
-      if (status === 401) {
+      if (requiresSetup) {
         setError(DEVICE_SETUP_REQUIRED);
       } else if (status === 404) {
-        setError(null);
+        setError(DEVICE_SETUP_REQUIRED);
       } else {
         setError(message);
       }
-      setAgents([ROOT_AGENT_FALLBACK]);
+      setAgents([]);
     } finally {
       setIsLoading(false);
     }
@@ -141,7 +151,9 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
             <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-6 text-center">
               <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
               {error === DEVICE_SETUP_REQUIRED ? (
-                <AnywhereAccessHint onOpenDialog={() => setShowAnywhereAccessDialog(true)} />
+                <AnywhereAccessHint onOpenDialog={() => setShowAnywhereAccessDialog(true)}>
+                  Finish verification to enable Anywhere Access on this device.
+                </AnywhereAccessHint>
               ) : (
                 <p className="text-red-400">{error}</p>
               )}

@@ -1512,7 +1512,7 @@ const resolveAgentBaseUrl = async (
   c: HonoRequestContext,
   authenticatedUser: AuthenticatedUser,
   user: { id: string },
-  agentId: string,
+  agentId: string | null,
   nonce: string
 ): Promise<string | Response> => {
   const tunnelInfo = await getTunnelRegistration(c, user.id);
@@ -1545,6 +1545,10 @@ const resolveAgentBaseUrl = async (
       },
       nonce
     );
+  }
+
+  if (!agentId) {
+    return tunnelOrigin;
   }
 
   const cachedAgents = agentListCache.get(tunnelOrigin);
@@ -1912,6 +1916,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentId = agentIdFromQuery || agentIdFromCookie;
   const env = getRemoteEnv(c);
   const requestOrigin = c.req.header('Origin');
+  const agentOptionalPaths = new Set([
+    '/remote-access/user/api/agents',
+    '/remote-access/user/api/chats',
+    '/remote-access/user/api/chats/auth',
+    '/remote-access/user/api/chats/search',
+    '/remote-access/user/api/chats/active/stream',
+  ]);
+  const isAgentOptional = agentOptionalPaths.has(url.pathname);
 
   if (scopeInfo?.prefix) {
     const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
@@ -1940,7 +1952,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     console.log('[RemoteChatProxy] No Authorization header on request', url.pathname);
   }
 
-  if (!agentId) {
+  if (!agentId && !isAgentOptional) {
     return respondWithError(
       c,
       {

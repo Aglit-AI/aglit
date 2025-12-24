@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 
 import { AlertCircle, ArrowLeft, Loader2, LogOut, Menu, X } from '../components/icons';
+import { AnywhereAccessHint } from '../components/AnywhereAccessHint';
+import { AnywhereAccessSetupDialog } from '../components/AnywhereAccessSetupDialog';
+import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { APP_CHAT_BASE_URL } from '../config';
 import { redirectToLogin, useAuth } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
@@ -29,6 +32,7 @@ const USER_REMOTE_BASE_PATH = '/remote-access/user';
 
 type RemoteChatError =
   | { type: 'auth' }
+  | { type: 'device_setup_required' }
   | { type: 'agent_disabled' }
   | { type: 'tunnel_unreachable' }
   | { type: 'generic'; message: string };
@@ -111,6 +115,7 @@ const RemoteChatPage = () => {
   const [chatReady, setChatReady] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [showMobileSettings, setShowMobileSettings] = useState(false);
+  const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
   const isIOS = useMemo(
     () => typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent),
     []
@@ -152,6 +157,12 @@ const RemoteChatPage = () => {
   }, [chatReady]);
 
   useEffect(() => {
+    if (error?.type === 'agent_disabled' || error?.type === 'device_setup_required') {
+      setShowAnywhereAccessDialog(true);
+    }
+  }, [error?.type]);
+
+  useEffect(() => {
     if (!agentId) {
       setError({ type: 'generic', message: 'Agent ID is required to load the chat interface.' });
       setLoading(false);
@@ -186,26 +197,40 @@ const RemoteChatPage = () => {
 
           const contentType = response.headers.get('content-type') ?? '';
           let parsedMessage = '';
+          let parsedPayload: { message?: string; error?: string; reason?: string; requiresTwoFactor?: boolean } | null =
+            null;
           if (contentType.includes('application/json')) {
-            const payload = (await response.json().catch(() => null)) as {
+            parsedPayload = (await response.json().catch(() => null)) as {
               message?: string;
               error?: string;
+              reason?: string;
+              requiresTwoFactor?: boolean;
             } | null;
-            parsedMessage = payload?.message || payload?.error || '';
+            parsedMessage = parsedPayload?.message || parsedPayload?.error || '';
           } else {
             parsedMessage = await response.text().catch(() => '');
           }
           const normalizedMessage = parsedMessage.toLowerCase();
+          const requiresDeviceSetup =
+            parsedPayload?.requiresTwoFactor === true ||
+            (typeof parsedPayload?.reason === 'string' &&
+              ['challenge_required', 'signing_key_missing', 'signature_required', 'no_encryption_key', 'encryption_required', 'invalid_session'].includes(
+                parsedPayload.reason
+              ));
 
           if (response.status === 401) {
-            setError({ type: 'auth' });
-            redirectToLogin();
+            if (requiresDeviceSetup) {
+              setError({ type: 'device_setup_required' });
+            } else {
+              setError({ type: 'auth' });
+              redirectToLogin();
+            }
             setChatReady(true);
             return;
           }
 
           if (response.status === 403) {
-            setError({ type: 'agent_disabled' });
+            setError({ type: requiresDeviceSetup ? 'device_setup_required' : 'agent_disabled' });
             setChatReady(true);
             return;
           }
@@ -375,17 +400,19 @@ const RemoteChatPage = () => {
                 Sign in
               </button>
             </div>
-          ) : error.type === 'agent_disabled' ? (
+          ) : error.type === 'agent_disabled' || error.type === 'device_setup_required' ? (
             <div className="flex w-full flex-col items-center justify-center gap-4 px-6 text-center">
               <AlertCircle className="h-10 w-10 text-amber-400" />
               <div>
                 <p className="mb-1 text-sm font-semibold text-blue-100">
-                  Anywhere Access unavailable
+                  Anywhere Access setup required
                 </p>
                 <p className="text-xs text-blue-200/70">
-                  This agent is not currently available through Anywhere Access. Enable it from the
-                  desktop app and try again.
+                  Enable Anywhere Access in the desktop app, then complete 2FA here.
                 </p>
+                <div className="mt-3">
+                  <AnywhereAccessHint onOpenDialog={() => setShowAnywhereAccessDialog(true)} />
+                </div>
               </div>
               <div className="flex items-center gap-3">
                 {isMobileEmbed && (
@@ -477,6 +504,17 @@ const RemoteChatPage = () => {
           </div>
         )}
       </main>
+
+      <AnywhereAccessSetupDialog
+        isOpen={showAnywhereAccessDialog}
+        onClose={() => setShowAnywhereAccessDialog(false)}
+        onComplete={() => {
+          setShowAnywhereAccessDialog(false);
+          window.location.reload();
+        }}
+        userEmail={user?.email ?? null}
+        screenshotSrc={anywhereAccessScreenshot}
+      />
 
       {showMobileSettings ? (
         <div className="fixed inset-0 z-30 flex items-center justify-end bg-slate-950/80 px-4 pb-8 pt-16 text-blue-100 md:hidden">

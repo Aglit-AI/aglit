@@ -10,7 +10,7 @@ export function AnywhereAccessHint({ onOpenDialog, className, children }: Anywhe
   return (
     <div className={className}>
       <p className="text-sm text-red-200">
-        {children ?? 'Anywhere Access is not enabled yet.'}{' '}
+        {children ?? "Anywhere Access isn't set up for this device."}{' '}
         <button
           type="button"
           onClick={onOpenDialog}

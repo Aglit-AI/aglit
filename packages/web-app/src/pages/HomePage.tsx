@@ -324,7 +324,7 @@ function MarketingHomePage() {
       }
 
       try {
-        await fetchRemoteSessionJson('/users/me/agents', { method: 'GET' });
+        await fetchRemoteSessionJson('/me/agents', { method: 'GET' });
         setHasRemoteAccess(true);
       } catch (err) {
         setHasRemoteAccess(false);

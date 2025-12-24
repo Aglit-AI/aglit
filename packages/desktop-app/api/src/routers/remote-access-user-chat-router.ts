@@ -866,6 +866,46 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
         if (session) {
           remoteReq.remoteSession = session;
+          const hasSigningKey = await remoteSessionService.sessionHasSigningKey(session.sessionId);
+          let hasEncryptionKey = true;
+          if (!hasSigningKey) {
+            hasEncryptionKey = false;
+          } else {
+            try {
+              await remoteSessionService.getEncryptionContext(session.sessionId);
+            } catch {
+              hasEncryptionKey = false;
+            }
+          }
+
+          if (!hasSigningKey || !hasEncryptionKey) {
+            const clientInstanceId = getClientInstanceId(remoteReq);
+            const fingerprint = remoteSessionService.computeDeviceFingerprint(
+              remoteReq.remoteUser.email,
+              req.get('user-agent') ?? undefined,
+              clientInstanceId
+            );
+            const clientIp = getClientIpAddress(req as Request);
+            const pendingChallenge = await remoteSessionService.ensurePendingChallenge(
+              {
+                userEmail: remoteReq.remoteUser.email,
+                deviceFingerprint: fingerprint,
+                deviceLabel: getDeviceLabel(remoteReq),
+                userAgent: req.get('user-agent') ?? undefined,
+                ipAddress: clientIp,
+              },
+              { reset: true }
+            );
+
+            return response.json({
+              authenticated: false,
+              requiresTwoFactor: true,
+              reason: hasSigningKey ? 'no_encryption_key' : 'signing_key_missing',
+              sessionId: null,
+              challenge: buildChallengePayload(pendingChallenge),
+            });
+          }
+
           const serverPublicKey = await remoteSessionService.getServerEncryptionPublicKey(
             session.sessionId
           );
