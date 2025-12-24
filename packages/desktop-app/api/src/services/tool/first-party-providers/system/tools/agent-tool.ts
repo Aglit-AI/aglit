@@ -1237,7 +1237,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('agentId is required for create_api_key action');
     }
 
-    const keyName = args.name || `API Key ${new Date().toISOString().split('T')[0]}`;
+    const keyName = args.apiKeyName || args.name || `API Key ${new Date().toISOString().replace('T', ' ').replace('Z', '')}`;
 
     try {
       const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);

@@ -67,13 +67,10 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const agentStatus = useAgentStatusStore(state =>
     agentId ? state.getAgentStatus(agentId) : null
   );
-  const { remotePublicChatEnabled, remotePublicChatDomain, remotePublicChatUrl, tunnelUrl } =
-    agentStatus || {
-      remotePublicChatEnabled: false,
-      remotePublicChatDomain: null,
-      remotePublicChatUrl: null,
-      tunnelUrl: null,
-    };
+  const { remotePublicChatEnabled, remotePublicChatUrl } = agentStatus || {
+    remotePublicChatEnabled: false,
+    remotePublicChatUrl: null,
+  };
 
   const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
   const {
@@ -86,15 +83,10 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     error,
   } = useDomainSetup(agentId);
 
-  const publicChatUrl =
-    remotePublicChatUrl ??
-    (subscriptionTier !== 'free' && remotePublicChatDomain
-      ? `https://${remotePublicChatDomain}/chats`
-      : tunnelUrl
-        ? `https://${tunnelUrl}/chats`
-        : remotePublicChatDomain
-          ? `https://${remotePublicChatDomain}/chats`
-          : '');
+  // Use the publicChatUrl from the backend/store directly.
+  // Do not derive URLs with hardcoded protocols - the backend knows
+  // the correct protocol based on tunnel provider (local vs cloudflare).
+  const publicChatUrl = remotePublicChatUrl ?? '';
 
   const pollForTempUrl = useCallback(
     async (targetAgentId: string) => {
@@ -164,17 +156,14 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
             void pollForTempUrl(agentId);
           }
         } else if (remoteAccessResult && agentId) {
-          const derivedPublicUrl = remoteAccessResult.domain
-            ? `https://${remoteAccessResult.domain}/chats`
-            : remoteAccessResult.tunnel?.url
-              ? `https://${remoteAccessResult.tunnel.url}/chats`
-              : null;
+          // Use the publicChatUrl from the backend (which respects tunnel provider settings)
+          // instead of hardcoding https:// URLs
           setAgentRemoteAccess(
             agentId,
             true,
             remoteAccessResult.domain,
             remoteAccessResult.publicKey,
-            derivedPublicUrl
+            remoteAccessResult.publicChatUrl ?? null
           );
         }
       }, 1000);
@@ -209,7 +198,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       toolName: 'p1_chat',
       args: { action: 'get_config', agentId },
       reason: 'UI: Load chat config',
-      agentId,
     })
       .then(result => {
         if (!isSubscribed) return;
@@ -355,7 +343,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
               : {}),
           },
           reason: 'UI: Update chat config',
-          agentId,
         });
 
         if (result.success && result.data) {
@@ -459,7 +446,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
 
     try {
       const timestamp = new Date();
-      const formatted = timestamp.toISOString().replace('T', ' ').replace(/\..+$/, '');
+      const formatted = timestamp.toISOString().replace('T', ' ').replace('Z', '');
       const name = `Remote Chat ${formatted}`;
 
       const result = await executeTool({
@@ -470,19 +457,18 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
           apiKeyName: name,
         },
         reason: 'UI: Generate agent API key for remote chat',
-        agentId,
       });
 
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to generate API key');
       }
 
-      const data = result.data as { keyId: string; key: string; name: string; createdAt: string };
+      // result.data is typed as P1Agent_CreateApiKeyOutput via InferToolOutput
       setGeneratedApiKey({
-        id: data.keyId ?? '',
-        key: data.key ?? '',
-        name: data.name ?? '',
-        createdAt: data.createdAt ?? '',
+        id: result.data.keyId ?? '',
+        key: result.data.apiKey ?? '',
+        name: result.data.name ?? '',
+        createdAt: result.data.createdAt ?? '',
       });
     } catch (caughtError) {
       setGenerateError(

@@ -4,7 +4,6 @@ import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-route
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { HomePage } from './pages/HomePage';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
-import RemoteChatPage from './pages/RemoteChatPage';
 import SubscriptionCancelledPage from './pages/SubscriptionCancelledPage';
 import SubscriptionSuccessPage from './pages/SubscriptionSuccessPage';
 import { TermsOfServicePage } from './pages/TermsOfServicePage';
@@ -38,10 +37,7 @@ function App() {
           <Route path="/auth/apple/callback" element={<HomePage />} />
           <Route path="/subscription-success" element={<SubscriptionSuccessPage />} />
           <Route path="/subscription-cancelled" element={<SubscriptionCancelledPage />} />
-          <Route path="/agents/:agentId/chats" element={<RemoteChatPage />} />
-          <Route path="/agents/:agentId/chats/:sessionId" element={<RemoteChatPage />} />
-          <Route path="/remote-access/user" element={<RemoteChatPage />} />
-          <Route path="/remote-access/public" element={<RemoteChatPage />} />
+          {/* /agents/* and /remote-access/* routes are proxied to worker in dev, served by worker in prod */}
           <Route path="/privacy" element={<PrivacyPolicyPage />} />
           <Route path="/terms" element={<TermsOfServicePage />} />
         </Routes>

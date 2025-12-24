@@ -8,7 +8,7 @@ import type {
   SessionConversation,
   Provider as SessionProvider,
 } from '@aglit-ai/types';
-import type { components } from '@aglit-ai/types/generated/api-types';
+import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { BUILDER_SHORTCUT_COPY, normalizeExamplePhrase } from '@aglit-ai/types';
 import {
   BarChart3,

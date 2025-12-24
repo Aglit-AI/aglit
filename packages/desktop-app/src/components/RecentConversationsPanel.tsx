@@ -4,12 +4,10 @@ import {
   ConversationSearchResult,
   P1ChatConversationSummary,
   SessionContext,
-  SessionPausedAction,
 } from '@aglit-ai/types';
 import {
   AlertTriangle,
   Bot,
-  ClipboardCheck,
   FlaskConical,
   GitBranch,
   Globe,
@@ -17,18 +15,16 @@ import {
   Plug,
   Search,
   Sparkles,
-  StopCircle,
   X,
 } from 'lucide-react';
 
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
-import { useToast } from '../hooks/useToast';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { Dialog } from './Dialog';
 import { stripPastedTags } from './chat/PastedContentInput';
 
+/*
 // ActivePausedAction type for tool approvals
 interface ActivePausedAction {
   id: string;
@@ -45,6 +41,7 @@ interface ActivePausedAction {
   };
   message?: string;
 }
+*/
 
 const isSessionEntryActive = (session?: ActiveSessionEntry) =>
   (session?.status ?? 'active') === 'active';
@@ -70,12 +67,14 @@ interface CustomConversationEntry {
   context?: Partial<RecentConversationContext>;
 }
 
+/*
 interface PendingApprovalRow {
   sessionId: string;
   agentId: string;
   agentName: string;
   pausedAction: SessionPausedAction;
 }
+*/
 
 type ConversationChannel = 'remote-mcp' | 'public-chat' | 'local';
 
@@ -158,8 +157,9 @@ const renderChannelIcon = (channel: ConversationChannel, className: string): Rea
 };
 
 const RECENT_CONVERSATIONS_PAGE_SIZE = 20;
-const APPROVAL_PAGE_SIZE = 8;
+// const APPROVAL_PAGE_SIZE = 8;
 
+/*
 const normalizePausedAction = (
   input: ActivePausedAction | SessionPausedAction | null | undefined
 ): SessionPausedAction | null => {
@@ -199,6 +199,7 @@ const normalizePausedAction = (
     message: input.message,
   };
 };
+*/
 
 interface RecentConversationsPanelProps {
   onConversationClick?: (summary: P1ChatConversationSummary, context: RecentConversationContext) => void;
@@ -250,6 +251,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () => streamingSessionEntries.filter(([, session]) => isSessionEntryActive(session)),
     [streamingSessionEntries]
   );
+  /*
   const cancelProviderSession = React.useCallback(
     async (sessionId: string, agentId?: string | null) => {
       if (!sessionId) {
@@ -272,6 +274,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [isStoppingAll, setIsStoppingAll] = React.useState(false);
   const [showApprovalDialog, setShowApprovalDialog] = React.useState(false);
   const [approvalPage, setApprovalPage] = React.useState(0);
+  */
   const [isLoadingMoreHistory, setIsLoadingMoreHistory] = React.useState(false);
 
   // Search state
@@ -575,6 +578,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     totalCount,
   ]);
 
+  /*
   const pendingApprovals = React.useMemo<PendingApprovalRow[]>(() => {
     const rows: PendingApprovalRow[] = [];
     runningSessionEntries.forEach(([sessionId, entry]) => {
@@ -645,6 +649,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     showSuccess,
     streamingSessionEntries,
   ]);
+  */
 
   // Search functionality
   const handleSearchChange = React.useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -753,6 +758,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {!hideHeader && (
         <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
           <div className="text-xs font-semibold text-slate-400 mr-auto">{title}</div>
+          {/*
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -794,6 +800,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               ) : null}
             </button>
           </div>
+          */}
         </div>
       )}
 
@@ -1008,6 +1015,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-[18px] bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent dark:from-slate-900/45 dark:via-slate-900/18" />
       )}
 
+      {/*
       <Dialog
         isOpen={showStopConfirm}
         onClose={() => {
@@ -1019,9 +1027,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       >
         <div className="space-y-3 text-sm text-slate-200">
           <p>
-            This immediately cancels every running session, aborts in-flight tool executions, clears
-            pending approvals, and stops all live streams (browser/desktop/terminal captures). Are
-            you sure you want to continue?
+            This immediately cancels every running session, aborts in-flight tool executions,
+            clears pending approvals, and stops all live streams (browser/desktop/terminal
+            captures). Are you sure you want to continue?
           </p>
           <div className="flex justify-end gap-2 text-xs">
             <button
@@ -1059,10 +1067,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         showSuccess={showSuccess}
         showError={showError}
       />
+      */}
     </div>
   );
 });
 
+/*
 interface ApprovalDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -1335,3 +1345,4 @@ function ApprovalDialog({
     </Dialog>
   );
 }
+*/

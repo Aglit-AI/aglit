@@ -100,11 +100,16 @@ export function useActiveSessionsStream(
 
     try {
       const baseUrl = APP_CHAT_BASE_URL.replace(/\/$/, '');
-      const url = `${baseUrl}/remote-access/user/api/chats/active/stream?agentId=${encodeURIComponent(
+      const url = `${baseUrl}/remote-access/user/api/chats/active?agentId=${encodeURIComponent(
         agentId
       )}`;
       const remoteSessionId = getRemoteSessionId();
       const remoteSessionToken = getRemoteSessionToken();
+      if (!remoteSessionId || !remoteSessionToken) {
+        isConnectingRef.current = false;
+        setConnectionState('disconnected');
+        return;
+      }
       const headers: Record<string, string> = {
         Accept: 'text/event-stream',
       };
@@ -112,11 +117,14 @@ export function useActiveSessionsStream(
         headers['X-Aglit-Remote-Session'] = remoteSessionToken;
       }
       if (remoteSessionId) {
-        const signingHeaders = await getSigningHeaders(remoteSessionId, {});
-        if (signingHeaders) {
-          headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-          headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+        const signingHeaders = await getSigningHeaders({});
+        if (!signingHeaders) {
+          isConnectingRef.current = false;
+          setConnectionState('disconnected');
+          return;
         }
+        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
       }
 
       const response = await fetch(url, {

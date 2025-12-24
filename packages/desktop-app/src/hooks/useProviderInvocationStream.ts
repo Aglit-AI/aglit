@@ -2,6 +2,7 @@ import { chatAPI } from '../api/chat-api';
 import { getRemoteSessionId } from '../config/api';
 import {
   decryptPayloadForSession,
+  encryptPayloadForSession,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../utils/requestEncryption';
@@ -138,7 +139,14 @@ export async function streamProviderInvocation(
     // - 2FA session token (X-Aglit-Remote-Session)
     // - Public chat API key
     // - Request signing for mutations
-    const requestBody = { ...body, streamId };
+    let requestBody: any = { ...body, streamId };
+    const remoteSessionId = getRemoteSessionId();
+
+    // Encrypt request body for remote sessions (required by server middleware)
+    if (remoteSessionId) {
+      requestBody = await encryptPayloadForSession(remoteSessionId, requestBody);
+    }
+
     const headers = await chatAPI.getRequestHeaders('POST', requestBody, { agentId });
     headers['Accept'] = 'text/event-stream';
 
@@ -157,7 +165,6 @@ export async function streamProviderInvocation(
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    const remoteSessionId = getRemoteSessionId();
     const isEncryptedStream =
       response.headers.get('x-aglit-encrypted') === '1' && !!remoteSessionId;
 

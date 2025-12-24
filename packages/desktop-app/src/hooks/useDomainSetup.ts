@@ -9,6 +9,7 @@ export interface RemoteAccessResult {
   subdomain: string;
   domain: string;
   publicKey: string;
+  publicChatUrl?: string | null;
   tunnel?: {
     id: string;
     url: string;
@@ -86,7 +87,6 @@ export function useDomainSetup(agentId?: string) {
             toolName: 'p1_chat',
             args: { action: 'publish', agentId },
             reason: 'UI: Publish public chat',
-            agentId,
           });
 
           if (!result.success || !result.data) {
@@ -101,6 +101,8 @@ export function useDomainSetup(agentId?: string) {
             typeof result.data.domain === 'string' ? result.data.domain : undefined;
           const publicKey =
             typeof result.data.publicKey === 'string' ? result.data.publicKey : undefined;
+          const publicChatUrl =
+            typeof result.data.publicChatUrl === 'string' ? result.data.publicChatUrl : undefined;
 
           if (!subdomain || !publicKey) {
             throw new Error('Public chat configuration is missing required fields.');
@@ -117,6 +119,7 @@ export function useDomainSetup(agentId?: string) {
             publicKey,
             subdomain,
             domain: domain || `${subdomain}.aglit.ai`,
+            publicChatUrl,
             tunnel: tunnelUrl
               ? {
                   id: 'public-chat',
@@ -199,7 +202,6 @@ export function useDomainSetup(agentId?: string) {
           toolName: 'p1_chat',
           args: { action: 'unpublish', agentId },
           reason: 'UI: Unpublish public chat',
-          agentId,
         });
 
         if (!result.success) {

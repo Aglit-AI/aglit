@@ -1,4 +1,4 @@
-import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
+import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 
 // API Configuration
 const resolveDefaultBaseUrl = (): string => {
@@ -42,7 +42,7 @@ const sanitizePathPrefix = (value: string): string => {
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 };
 
-const REMOTE_USER_API_PREFIX = REMOTE_ACCESS_ROUTES.user.apiPrefix;
+const REMOTE_USER_API_PREFIX = REMOTE_ACCESS_PREFIXES.user;
 
 const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
   if (typeof window === 'undefined') {
@@ -61,10 +61,10 @@ const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
     // Handle both public and user chat modes
     const chatMode = (window as any).__CHAT_MODE__;
     if (chatMode === 'public') {
-      return REMOTE_ACCESS_ROUTES.public.apiPrefix;
+      return REMOTE_ACCESS_PREFIXES.public;
     }
     if (chatMode === 'user') {
-      return REMOTE_ACCESS_ROUTES.user.apiPrefix;
+      return REMOTE_ACCESS_PREFIXES.user;
     }
     return null;
   };

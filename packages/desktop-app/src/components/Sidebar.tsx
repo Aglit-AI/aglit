@@ -24,8 +24,8 @@ import {
   Bot,
   CalendarClock,
   CheckCircle,
-  ChevronLeft,
-  ChevronRight,
+  // ChevronLeft,
+  // ChevronRight,
   Container as ContainerIcon,
   Download,
   Earth,
@@ -840,6 +840,7 @@ export const Sidebar = memo(function Sidebar({
           className={`relative flex h-full flex-col ${collapsed ? 'rounded-[12px]' : 'rounded-[18px]'} bg-slate-950/85 text-slate-100 shadow-none backdrop-blur-[24px] transition-all duration-300`}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
+          {/*
           {onToggleCollapse && (
             <button
               onClick={onToggleCollapse}
@@ -849,6 +850,7 @@ export const Sidebar = memo(function Sidebar({
               {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={16} />}
             </button>
           )}
+          */}
 
           <nav className="space-y-1 px-1 pt-4">
             <SidebarNavButton

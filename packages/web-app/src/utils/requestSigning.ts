@@ -159,6 +159,33 @@ async function getPrivateKey(sessionId: string): Promise<CryptoKey | null> {
 }
 
 /**
+ * Get the first available signing key entry from IndexedDB.
+ * Used when we don't have a sessionId but know keys exist.
+ */
+async function getFirstKeyEntry(): Promise<StoredKeyEntry | null> {
+  const db = await openDatabase();
+
+  const entry = await new Promise<StoredKeyEntry | null>((resolve, reject) => {
+    const transaction = db.transaction([STORE_NAME], 'readonly');
+    const store = transaction.objectStore(STORE_NAME);
+    const request = store.openCursor();
+
+    request.onerror = () => reject(new Error('Failed to iterate signing keys'));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (cursor) {
+        resolve(cursor.value as StoredKeyEntry);
+      } else {
+        resolve(null);
+      }
+    };
+  });
+
+  db.close();
+  return entry;
+}
+
+/**
  * Check if a signing key exists for a session.
  */
 export async function hasSigningKey(sessionId: string): Promise<boolean> {
@@ -232,23 +259,22 @@ export async function signRequestWithKey(
 }
 
 /**
- * Generate request signing headers for a mutating request.
+ * Generate request signing headers for a request.
  *
- * @param sessionId - Session ID to use for signing
  * @param body - Request body to sign
  * @returns Headers object with nonce and signature, or null if no key
  */
 export async function getSigningHeaders(
-  sessionId: string,
   body: unknown
 ): Promise<{ 'x-aglit-request-nonce': string; 'x-aglit-request-signature': string } | null> {
-  const hasKey = await hasSigningKey(sessionId);
-  if (!hasKey) {
+  // Get the device's signing key (one key per device)
+  const firstEntry = await getFirstKeyEntry();
+  if (!firstEntry) {
     return null;
   }
 
   const nonce = crypto.randomUUID();
-  const signature = await signRequest(sessionId, body, nonce);
+  const signature = await signRequestWithKey(firstEntry.privateKey, body, nonce);
 
   return {
     'x-aglit-request-nonce': nonce,
@@ -298,6 +324,24 @@ export async function deleteAllSigningKeysForUser(userEmail: string): Promise<vo
         resolve();
       }
     };
+  });
+
+  db.close();
+}
+
+/**
+ * Clear all signing keys from the database.
+ * Called during logout to ensure complete cleanup.
+ */
+export async function clearAllSigningKeys(): Promise<void> {
+  const db = await openDatabase();
+
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction([STORE_NAME], 'readwrite');
+    const store = transaction.objectStore(STORE_NAME);
+    const request = store.clear();
+    request.onerror = () => reject(new Error('Failed to clear signing keys'));
+    request.onsuccess = () => resolve();
   });
 
   db.close();

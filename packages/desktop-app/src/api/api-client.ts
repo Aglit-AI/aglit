@@ -241,7 +241,7 @@ class ApiClient {
               : canonicalBody !== undefined
                 ? canonicalBody
                 : {};
-          const signingHeaders = await getSigningHeaders(remoteSessionId, signingTarget ?? {});
+          const signingHeaders = await getSigningHeaders(signingTarget ?? {});
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
             headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];

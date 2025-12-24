@@ -4,7 +4,7 @@ import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
   Provider,
   REMOTE_ACCESS_ERRORS,
-  REMOTE_ACCESS_ROUTES,
+  REMOTE_ACCESS_PREFIXES,
   SessionConversation,
 } from '@aglit-ai/types';
 import { Loader2, ShieldCheck } from 'lucide-react';
@@ -296,6 +296,7 @@ export function RemoteChatPage() {
   );
   const clientInstanceIdRef = useRef<string>(getRemoteSessionClientId());
   const deviceLabelRef = useRef(twoFactorDeviceLabel);
+  const requiresTwoFactorRef = useRef(requiresTwoFactor);
   const retryTimerRef = useRef<number | null>(null);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
@@ -501,8 +502,8 @@ export function RemoteChatPage() {
     const isPublicChatMode =
       typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
     const defaultApiBase = isPublicChatMode
-      ? REMOTE_ACCESS_ROUTES.public.apiPrefix
-      : REMOTE_ACCESS_ROUTES.user.apiPrefix;
+      ? REMOTE_ACCESS_PREFIXES.public
+      : REMOTE_ACCESS_PREFIXES.user;
     if (typeof window === 'undefined') {
       return defaultApiBase;
     }
@@ -526,6 +527,12 @@ export function RemoteChatPage() {
   const [requestingNewCode, setRequestingNewCode] = useState(false);
   const twoFactorCodeInputId = useId();
 
+  // Keep requiresTwoFactorRef in sync with state so the callback can read
+  // the latest value without needing requiresTwoFactor in the dependency array
+  useEffect(() => {
+    requiresTwoFactorRef.current = requiresTwoFactor;
+  }, [requiresTwoFactor]);
+
   const runSessionValidation = useCallback(
     async (options?: { silent?: boolean; forceChallengeReset?: boolean }) => {
       if (!options?.silent) {
@@ -544,7 +551,7 @@ export function RemoteChatPage() {
           headers['X-Aglit-Client-Instance'] = clientInstanceId;
         }
 
-        const effectiveLabel = (deviceLabelRef.current ?? twoFactorDeviceLabel)?.trim();
+        const effectiveLabel = deviceLabelRef.current?.trim();
         const resolvedLabel =
           effectiveLabel && effectiveLabel.length > 0 ? effectiveLabel : buildDefaultDeviceLabel();
         headers['X-Aglit-Device-Label'] = resolvedLabel;
@@ -557,7 +564,7 @@ export function RemoteChatPage() {
         const remoteSessionId = getRemoteSessionId();
         if (remoteSessionId) {
           try {
-            const signingHeaders = await getSigningHeaders(remoteSessionId, {});
+            const signingHeaders = await getSigningHeaders({});
             if (signingHeaders) {
               headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
               headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -845,7 +852,7 @@ export function RemoteChatPage() {
         };
 
         // On network error while on 2FA screen, stay on 2FA and show error + schedule retry
-        if (isNetworkError && requiresTwoFactor) {
+        if (isNetworkError && requiresTwoFactorRef.current) {
           console.log('[RemoteChat] Network error on 2FA screen, will auto-retry in 5s');
           setTwoFactorError(
             isTimeout ? 'Connection timed out. Retrying...' : 'Connection lost. Retrying...'
@@ -873,7 +880,7 @@ export function RemoteChatPage() {
         }
       }
     },
-    [remoteChatAuthPath, requiresTwoFactor, twoFactorDeviceLabel, isPublicChat]
+    [remoteChatAuthPath, isPublicChat]
   );
 
   useEffect(() => {
@@ -1214,7 +1221,9 @@ export function RemoteChatPage() {
     ]
   );
 
-  useActiveSessionsStream(isAuthenticated);
+  // Only subscribe to active sessions stream for user-remote context (not public chat)
+  // Public chat users should only see their own session, not all active sessions
+  useActiveSessionsStream(isAuthenticated && !isPublicChat);
 
   // Track connection state for reconnection indicator
   useActiveSessionsConnectionState();
@@ -1828,8 +1837,18 @@ export function RemoteChatPage() {
     );
   }
 
-  // Show error only if we have an error OR (no agent/agentId AND not showing login dialog AND not initializing)
-  if (error || ((!agent || !agentId) && !showLoginDialog && !isInitializing)) {
+  // Show error only if we have an error OR (no agent/agentId AND not in any loading/auth state)
+  // Don't show error if: initializing, showing login, showing 2FA, authenticated but loading agent, or waiting for signing keys
+  const isLoadingAgent = isAuthenticated && (!agent || !agentId);
+  if (
+    error ||
+    ((!agent || !agentId) &&
+      !showLoginDialog &&
+      !isInitializing &&
+      !requiresTwoFactor &&
+      !isLoadingAgent &&
+      signingKeysRestored)
+  ) {
     return (
       <div className="safe-area-container min-h-screen w-full flex items-center justify-center bg-slate-950">
         <div className="text-center space-y-4 max-w-md mx-auto px-4">

@@ -167,7 +167,7 @@ async function fetchWithSignedHeaders(
     if (sessionId) {
       try {
         // Sign with empty body for GET requests
-        const signingHeaders = await getSigningHeaders(sessionId, {});
+        const signingHeaders = await getSigningHeaders({});
         if (signingHeaders) {
           headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
           headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -382,7 +382,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   // Add signing headers if we have a session ID
   if (sessionId) {
     try {
-      const signingHeaders = await getSigningHeaders(sessionId, {});
+      const signingHeaders = await getSigningHeaders({});
       if (signingHeaders) {
         headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
         headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];

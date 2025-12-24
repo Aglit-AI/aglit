@@ -715,10 +715,29 @@ export class AgentManagementService {
     const packagedVersion = defaultRootAgent.version ?? 1;
 
     if (storedVersion < packagedVersion) {
-      this.userCreatedAgents.set(ROOT_AGENT_ID, defaultRootAgent);
+      // Preserve user overrides (remote access config, provider settings, etc.)
+      const preservedFields = {
+        remoteMcpEnabled: storedRootAgent.remoteMcpEnabled,
+        remotePublicChatEnabled: storedRootAgent.remotePublicChatEnabled,
+        remotePublicChatDomain: storedRootAgent.remotePublicChatDomain,
+        remotePublicChatUrl: storedRootAgent.remotePublicChatUrl,
+        remoteAccessPublicKey: storedRootAgent.remoteAccessPublicKey,
+        providerSettings: storedRootAgent.providerSettings,
+        toolTimeoutSeconds: storedRootAgent.toolTimeoutSeconds,
+      };
+
+      // Merge: use new defaults but preserve user overrides
+      const mergedAgent: AgentConfig = {
+        ...defaultRootAgent,
+        ...Object.fromEntries(
+          Object.entries(preservedFields).filter(([_, v]) => v !== undefined)
+        ),
+      };
+
+      this.userCreatedAgents.set(ROOT_AGENT_ID, mergedAgent);
       await this.saveAgentsToDisk();
       console.log(
-        `🪄 [AgentManagement] Refreshed root-agent from packaged defaults (v${storedVersion} -> v${packagedVersion})`
+        `🪄 [AgentManagement] Refreshed root-agent from packaged defaults (v${storedVersion} -> v${packagedVersion}), preserved user overrides`
       );
     }
   }

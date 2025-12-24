@@ -7,15 +7,17 @@ import {
 } from '../utils/requestEncryption';
 import {
   generateKeyPair,
+  getSigningKeyInfo,
   isEd25519Supported,
   storeKeyPair,
 } from '../utils/requestSigning';
 import {
+  getRemoteSessionId,
   getRemoteSessionToken,
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../utils/remoteSessionApi';
-import { Loader2, Sparkles, X } from './icons';
+import { Loader2, X, Wifi, WifiOff, Monitor, Shield } from './icons';
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -24,6 +26,8 @@ interface TwoFactorChallengePayload {
   createdAt: string;
   expiresAt: string;
 }
+
+type DialogStep = 'connecting' | 'unreachable' | 'two-factor';
 
 interface AnywhereAccessSetupDialogProps {
   isOpen: boolean;
@@ -115,13 +119,14 @@ export function AnywhereAccessSetupDialog({
   onClose,
   onComplete,
   userEmail,
-  screenshotSrc,
+  screenshotSrc: _screenshotSrc,
 }: AnywhereAccessSetupDialogProps) {
-  const [showTwoFactor, setShowTwoFactor] = useState(false);
+  const [step, setStep] = useState<DialogStep>('connecting');
   const [challenge, setChallenge] = useState<TwoFactorChallengePayload | null>(null);
   const [twoFactorCode, setTwoFactorCode] = useState('');
   const [twoFactorDeviceLabel, setTwoFactorDeviceLabel] = useState(buildDefaultDeviceLabel);
   const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isRequestingNewCode, setIsRequestingNewCode] = useState(false);
@@ -130,10 +135,11 @@ export function AnywhereAccessSetupDialog({
 
   useEffect(() => {
     if (!isOpen) {
-      setShowTwoFactor(false);
+      setStep('connecting');
       setChallenge(null);
       setTwoFactorCode('');
       setTwoFactorError(null);
+      setConnectionError(null);
       setIsLoading(false);
       setIsVerifying(false);
       setIsRequestingNewCode(false);
@@ -157,6 +163,8 @@ export function AnywhereAccessSetupDialog({
     try {
       setIsLoading(true);
       setTwoFactorError(null);
+      setConnectionError(null);
+      setStep('connecting');
 
       const headers: Record<string, string> = {
         'X-Requested-With': 'XMLHttpRequest',
@@ -181,9 +189,96 @@ export function AnywhereAccessSetupDialog({
         headers,
       });
 
+      // Check for connection errors (tunnel not available)
+      if (!response.ok && (response.status === 502 || response.status === 504 || response.status === 404)) {
+        const errorPayload = await response.json().catch(() => null);
+        console.warn('[AnywhereAccess] Desktop unreachable:', errorPayload);
+        setConnectionError(
+          errorPayload?.message ||
+            'Could not connect to your desktop app. Make sure the Aglit desktop app is running with Anywhere Access enabled.'
+        );
+        setStep('unreachable');
+        return;
+      }
+
       const payload = await response.json().catch(() => null);
+      console.log('[AnywhereAccess] Initial auth response:', payload);
 
       if (payload?.authenticated) {
+        // Before closing, verify we have both session credentials and signing keys locally
+        const serverSessionId = payload.sessionId;
+        const localSessionId = getRemoteSessionId();
+        const localSessionToken = getRemoteSessionToken();
+
+        console.log('[AnywhereAccess] Checking local credentials:', {
+          serverSessionId,
+          localSessionId,
+          hasLocalToken: !!localSessionToken,
+        });
+
+        // Check if we need to re-authenticate
+        const needsReauth =
+          !localSessionId || // No session ID in localStorage
+          !localSessionToken || // No session token in localStorage
+          (serverSessionId && serverSessionId !== localSessionId); // Session ID mismatch
+
+        if (needsReauth) {
+          console.warn('[AnywhereAccess] Session credentials missing or mismatched, forcing re-auth');
+          // Request a new challenge
+          const resetHeaders: Record<string, string> = {
+            ...headers,
+            'X-Aglit-Force-Challenge-Reset': '1',
+          };
+          // Remove existing token to get a fresh challenge
+          delete resetHeaders['X-Aglit-Remote-Session'];
+          console.log('[AnywhereAccess] Sending reset request with headers:', Object.keys(resetHeaders));
+          const resetResponse = await fetch(buildRemoteChatAuthUrl(), {
+            method: 'GET',
+            credentials: 'include',
+            headers: resetHeaders,
+          });
+          const resetPayload = await resetResponse.json().catch(() => null);
+          console.log('[AnywhereAccess] Reset response:', resetPayload);
+          if (resetPayload?.challenge) {
+            setChallenge(resetPayload.challenge as TwoFactorChallengePayload);
+            setTwoFactorError('Please verify this device to continue.');
+            setStep('two-factor');
+            return;
+          }
+          setConnectionError('Unable to start verification. Please try again.');
+          setStep('unreachable');
+          return;
+        }
+
+        // Check signing keys
+        const signingKeyInfo = await getSigningKeyInfo(localSessionId);
+        if (!signingKeyInfo) {
+          console.warn('[AnywhereAccess] Session valid but local signing keys missing, forcing re-auth');
+          const resetHeaders: Record<string, string> = {
+            ...headers,
+            'X-Aglit-Force-Challenge-Reset': '1',
+          };
+          // Remove existing token to get a fresh challenge
+          delete resetHeaders['X-Aglit-Remote-Session'];
+          console.log('[AnywhereAccess] Sending reset request with headers:', Object.keys(resetHeaders));
+          const resetResponse = await fetch(buildRemoteChatAuthUrl(), {
+            method: 'GET',
+            credentials: 'include',
+            headers: resetHeaders,
+          });
+          const resetPayload = await resetResponse.json().catch(() => null);
+          console.log('[AnywhereAccess] Reset response:', resetPayload);
+          if (resetPayload?.challenge) {
+            setChallenge(resetPayload.challenge as TwoFactorChallengePayload);
+            setTwoFactorError('Your signing keys need to be refreshed. Please verify again.');
+            setStep('two-factor');
+            return;
+          }
+          setConnectionError('Unable to refresh keys. Please try again.');
+          setStep('unreachable');
+          return;
+        }
+
         setChallenge(null);
         setTwoFactorError(null);
         onComplete();
@@ -193,6 +288,7 @@ export function AnywhereAccessSetupDialog({
 
       if (payload?.requiresTwoFactor && payload?.challenge) {
         setChallenge(payload.challenge as TwoFactorChallengePayload);
+        setStep('two-factor');
         if (payload.challenge?.deviceLabel) {
           setTwoFactorDeviceLabel(payload.challenge.deviceLabel);
           deviceLabelRef.current = payload.challenge.deviceLabel;
@@ -200,10 +296,13 @@ export function AnywhereAccessSetupDialog({
         return;
       }
 
-      setTwoFactorError('Unable to start verification. Please try again.');
+      // If we get here, something unexpected happened
+      setConnectionError('Unable to connect. Make sure your desktop app is running with Anywhere Access enabled.');
+      setStep('unreachable');
     } catch (error) {
       console.warn('[AnywhereAccess] Failed to request 2FA challenge:', error);
-      setTwoFactorError('Failed to connect. Check your desktop app and try again.');
+      setConnectionError('Failed to connect. Check your desktop app and try again.');
+      setStep('unreachable');
     } finally {
       setIsLoading(false);
     }
@@ -214,17 +313,6 @@ export function AnywhereAccessSetupDialog({
       void requestChallenge();
     }
   }, [isOpen, requestChallenge]);
-
-  const handleOpenTwoFactor = useCallback(() => {
-    if (!showTwoFactor) {
-      setShowTwoFactor(true);
-      void requestChallenge();
-      return;
-    }
-    if (!challenge) {
-      void requestChallenge();
-    }
-  }, [challenge, requestChallenge, showTwoFactor]);
 
   const handleTwoFactorCodeChange = useCallback((value: string) => {
     const digits = value.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
@@ -333,6 +421,16 @@ export function AnywhereAccessSetupDialog({
 
       setTwoFactorCode('');
       setTwoFactorError(null);
+
+      // Notify mobile WebView of completion (keys stay in IndexedDB, session token for auth)
+      if (typeof window !== 'undefined' && (window as any).ReactNativeWebView?.postMessage) {
+        (window as any).ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'anywhereAccessComplete',
+          sessionId,
+          sessionToken,
+        }));
+      }
+
       onComplete();
       onClose();
     } catch (error) {
@@ -347,162 +445,222 @@ export function AnywhereAccessSetupDialog({
     return null;
   }
 
-  return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm px-4 py-8"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div className="relative w-full max-w-4xl overflow-hidden rounded-3xl border border-slate-800/70 bg-slate-950 text-slate-100 shadow-[0_30px_80px_rgba(0,0,0,0.45)]">
-        <div className="flex items-center justify-between border-b border-slate-800/70 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <Sparkles className="h-4 w-4 text-sky-300" />
-            <div>
-              <h2 className="text-lg font-semibold">Enable Anywhere Access</h2>
-              <p className="text-xs text-slate-400">
-                Finish setup on your desktop, then verify this device.
-              </p>
+  // Dialog 1: Connecting / Desktop Unreachable
+  if (step === 'connecting' || step === 'unreachable') {
+    return (
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm px-4 py-8"
+        role="dialog"
+        aria-modal="true"
+      >
+        <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-slate-800/70 bg-slate-950 text-slate-100 shadow-[0_30px_80px_rgba(0,0,0,0.45)]">
+          <div className="flex items-center justify-between border-b border-slate-800/70 px-6 py-4">
+            <div className="flex items-center gap-3">
+              {step === 'connecting' ? (
+                <Wifi className="h-5 w-5 text-sky-400" />
+              ) : (
+                <WifiOff className="h-5 w-5 text-amber-400" />
+              )}
+              <h2 className="text-lg font-semibold">
+                {step === 'connecting' ? 'Connecting...' : 'Desktop Unreachable'}
+              </h2>
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full border border-slate-700/70 bg-slate-900/70 p-2 text-slate-400 transition hover:border-slate-500 hover:text-slate-200"
-            aria-label="Close dialog"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="grid gap-6 px-6 py-6 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-          <div className="space-y-4">
-            <p className="text-sm text-slate-300">
-              Open the desktop app, go to Settings → Anywhere Access, and enable the toggle.
-              Confirm that 2FA is required so web and mobile can authenticate securely.
-            </p>
-            <div>
-              <a
-                href="https://aglit.ai/download"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/20 px-4 py-2 text-xs font-semibold text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-500/30"
-              >
-                Download desktop app
-              </a>
-            </div>
-            {screenshotSrc ? (
-              <div className="overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-900/60">
-                <img
-                  src={screenshotSrc}
-                  alt="Anywhere Access settings"
-                  className="h-auto w-full"
-                />
-              </div>
-            ) : (
-              <div className="flex h-56 items-center justify-center rounded-2xl border border-dashed border-slate-800/80 bg-slate-900/40 text-xs text-slate-500">
-                Screenshot pending
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-4 rounded-2xl border border-slate-800/70 bg-slate-900/60 p-5">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.3em] text-slate-500">
-                Verify device
-              </p>
-              <p className="mt-2 text-sm text-slate-300">
-                Enter the 6-digit code shown in the desktop app once you enable Anywhere Access.
-              </p>
-            </div>
-
-            {showTwoFactor && (
-              <div className="space-y-4">
-                <div>
-                  <label className="text-xs font-semibold text-slate-300">
-                    Verification code
-                  </label>
-                  <input
-                    value={twoFactorCode}
-                    onChange={event => handleTwoFactorCodeChange(event.target.value)}
-                    placeholder="6-digit code"
-                    inputMode="numeric"
-                    className="mt-2 w-full rounded-xl border border-slate-700/70 bg-slate-950 px-4 py-2 text-sm text-slate-100 focus:border-sky-400/70 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-300">Device name</label>
-                  <input
-                    value={twoFactorDeviceLabel}
-                    onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
-                    placeholder="Friendly name for this device"
-                    className="mt-2 w-full rounded-xl border border-slate-700/70 bg-slate-950 px-4 py-2 text-sm text-slate-100 focus:border-sky-400/70 focus:outline-none"
-                  />
-                  <p className="mt-1 text-xs text-slate-500">
-                    This name appears in the desktop app when approving devices.
-                  </p>
-                </div>
-                {twoFactorError && (
-                  <p className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
-                    {twoFactorError}
-                  </p>
-                )}
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleSubmit}
-                    disabled={isVerifying || isLoading}
-                    className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/20 px-4 py-2 text-xs font-semibold text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {isVerifying ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-4 w-4" />
-                    )}
-                    Verify device
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleResend}
-                    disabled={isRequestingNewCode || isLoading}
-                    className="text-xs font-semibold text-slate-300 transition hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {isRequestingNewCode ? 'Resending...' : 'Resend code'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {!showTwoFactor && (
-              <p className="text-xs text-slate-500">
-                Click “Complete 2FA” to request a verification code.
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/70 bg-slate-950/80 px-6 py-4">
-          <p className="text-xs text-slate-500">
-            You can close this and reopen once the desktop app is ready.
-          </p>
-          <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full border border-slate-700/70 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
+              className="rounded-full border border-slate-700/70 bg-slate-900/70 p-2 text-slate-400 transition hover:border-slate-500 hover:text-slate-200"
+              aria-label="Close dialog"
             >
-              Close
-            </button>
-            <button
-              type="button"
-              onClick={handleOpenTwoFactor}
-              disabled={isLoading}
-              className="inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-4 py-2 text-xs font-semibold text-emerald-100 transition hover:border-emerald-300/60 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Complete 2FA
+              <X className="h-4 w-4" />
             </button>
           </div>
+
+          <div className="space-y-5 px-6 py-6">
+            {step === 'connecting' ? (
+              <div className="flex flex-col items-center gap-4 py-8">
+                <div className="relative">
+                  <Monitor className="h-16 w-16 text-slate-600" />
+                  <div className="absolute -bottom-1 -right-1 rounded-full bg-slate-950 p-1">
+                    <Loader2 className="h-5 w-5 animate-spin text-sky-400" />
+                  </div>
+                </div>
+                <p className="text-center text-sm text-slate-400">
+                  Looking for your desktop app...
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-col items-center gap-3 py-4">
+                  <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
+                    <Monitor className="h-12 w-12 text-amber-400" />
+                  </div>
+                </div>
+
+                {connectionError && (
+                  <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-center text-sm text-amber-200">
+                    {connectionError}
+                  </p>
+                )}
+
+                <div className="space-y-3 rounded-2xl border border-slate-800/70 bg-slate-900/60 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    To fix this:
+                  </p>
+                  <ol className="space-y-2 text-sm text-slate-300">
+                    <li className="flex items-start gap-2">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                        1
+                      </span>
+                      <span>Open the Aglit desktop app</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                        2
+                      </span>
+                      <span>Go to Settings → Anywhere Access</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                        3
+                      </span>
+                      <span>Enable "Anywhere Access" and ensure 2FA is on</span>
+                    </li>
+                  </ol>
+                </div>
+
+                <div className="flex flex-col gap-3">
+                  <button
+                    type="button"
+                    onClick={requestChallenge}
+                    disabled={isLoading}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/20 px-4 py-3 text-sm font-semibold text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Wifi className="h-4 w-4" />
+                    )}
+                    Try again
+                  </button>
+                  <a
+                    href="https://aglit.ai/download"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-3 text-sm font-semibold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
+                  >
+                    Download desktop app
+                  </a>
+                </div>
+              </>
+            )}
+          </div>
         </div>
+      </div>
+    );
+  }
+
+  // Dialog 2: Two-Factor Verification (styled to match RemoteTwoFactorPage)
+  return (
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black px-4 py-8"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="relative w-full max-w-md space-y-6 rounded-3xl border border-blue-500/30 bg-slate-900/75 p-8 text-blue-100 shadow-xl backdrop-blur-2xl">
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-4 top-4 rounded-full border border-blue-400/30 bg-slate-900/70 p-2 text-blue-200/60 transition hover:border-blue-400/60 hover:text-blue-100"
+          aria-label="Close dialog"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <div className="flex items-center gap-3">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-500/20 text-blue-200">
+            <Shield className="h-5 w-5" />
+          </span>
+          <div className="space-y-1">
+            <h1 className="text-xl font-semibold text-blue-50">Verify this device</h1>
+            <p className="text-xs text-blue-200/70">
+              Enter the one-time code shown on your desktop app.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-6">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
+                6-digit code
+              </label>
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={isRequestingNewCode || isLoading}
+                className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.2em] text-blue-200/80 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isRequestingNewCode ? 'Sending...' : 'Send new code'}
+              </button>
+            </div>
+            <input
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete="one-time-code"
+              placeholder="000000"
+              value={twoFactorCode}
+              onChange={event => handleTwoFactorCodeChange(event.target.value)}
+              maxLength={TWO_FACTOR_CODE_LENGTH}
+              disabled={isVerifying}
+              autoFocus
+              className="w-full rounded-2xl border border-blue-400/40 bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-blue-50 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
+              Device name
+            </label>
+            <input
+              type="text"
+              placeholder="Friendly name for this device"
+              value={twoFactorDeviceLabel}
+              onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
+              disabled={isVerifying}
+              className="w-full rounded-2xl border border-blue-400/30 bg-slate-950/60 px-4 py-2.5 text-sm text-blue-100 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60"
+            />
+            <p className="text-[11px] text-blue-200/60">
+              This name appears in the desktop app when approving remote devices.
+            </p>
+          </div>
+
+          {twoFactorError && (
+            <div className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs text-red-200">
+              {twoFactorError}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={isVerifying || twoFactorCode.length !== TWO_FACTOR_CODE_LENGTH}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 px-4 py-3 text-sm font-semibold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] transition hover:shadow-[0_0_60px_rgba(59,130,246,0.7)] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isVerifying ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Verifying...
+              </>
+            ) : (
+              'Verify & Connect'
+            )}
+          </button>
+        </div>
+
+        <p className="text-[11px] text-blue-200/60">
+          Need the code? Open the Aglit desktop app and look for the Anywhere Access approval dialog.
+        </p>
       </div>
     </div>
   );

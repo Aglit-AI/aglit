@@ -403,10 +403,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   /**
-   * GET /chats/active/stream
+   * GET /chats/active
    * SSE stream for active session updates
    */
-  const activeSessionsStreamHandler = createTypedHandler<'/chats/active/stream', 'get'>(
+  const activeSessionsStreamHandler = createTypedHandler<'/chats/active', 'get'>(
     async (req, res) => {
       // BaseRouter already applies and flushes SSE headers, so simply start streaming payloads.
       verboseLog('✅ [ActiveSessionsStream] Client connected');
@@ -779,7 +779,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   baseRouter.registerRoutes([
     // Active sessions stream (SSE)
     {
-      path: '/active/stream',
+      path: '/active',
       method: 'GET',
       handler: activeSessionsStreamHandler,
       streaming: true,

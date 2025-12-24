@@ -335,12 +335,40 @@ const buildEndpointEnum = (allOperations) => {
 };
 
 /**
- * Build route lists for each context (for runtime validation)
+ * Convert OpenAPI path (e.g., /chats/{sessionId}) to Express path (e.g., /chats/:sessionId)
  */
+const toExpressPath = (openApiPath) => {
+  return openApiPath.replace(/\{([^}]+)\}/g, ':$1');
+};
+
+/**
+ * Extract parameter names from OpenAPI path
+ */
+const extractParams = (path) => {
+  const matches = path.match(/\{([^}]+)\}/g) || [];
+  return matches.map(m => m.slice(1, -1));
+};
+
 const buildContextRoutes = (baseOps, userOps, publicOps) => {
   const lines = [];
 
   lines.push('');
+  lines.push('// =============================================================================');
+  lines.push('// Remote Access Prefixes');
+  lines.push('// =============================================================================');
+  lines.push('');
+  lines.push('/** Base path for all remote access routes */');
+  lines.push("export const REMOTE_ACCESS_BASE_PATH = '/remote-access';");
+  lines.push('');
+  lines.push('/** Prefixes for each remote access context */');
+  lines.push('export const REMOTE_ACCESS_PREFIXES = {');
+  lines.push("  user: '/remote-access/user/api',");
+  lines.push("  public: '/remote-access/public/api',");
+  lines.push('} as const;');
+  lines.push('');
+  lines.push('export type RemoteAccessContext = keyof typeof REMOTE_ACCESS_PREFIXES;');
+  lines.push('');
+
   lines.push('// =============================================================================');
   lines.push('// Context-Specific Routes (for runtime validation)');
   lines.push('// =============================================================================');
@@ -371,6 +399,180 @@ const buildContextRoutes = (baseOps, userOps, publicOps) => {
     lines.push(`  { method: '${op.method}', path: '${op.path}' },`);
   }
   lines.push('];');
+  lines.push('');
+
+  // Build route definitions with full path info
+  lines.push('// =============================================================================');
+  lines.push('// Route Definitions (with full path info)');
+  lines.push('// =============================================================================');
+  lines.push('');
+
+  // Create user ops map for checking availability
+  const userOpIds = new Set(userOps.map(o => o.operationId));
+  const publicOpIds = new Set(publicOps.map(o => o.operationId));
+
+  // Combine all unique operations
+  const uniqueOps = new Map();
+  for (const op of [...baseOps, ...userOps, ...publicOps]) {
+    if (!uniqueOps.has(op.operationId)) {
+      uniqueOps.set(op.operationId, op);
+    }
+  }
+
+  lines.push('export interface RouteDefinition {');
+  lines.push('  method: \'GET\' | \'POST\' | \'PUT\' | \'DELETE\' | \'PATCH\';');
+  lines.push('  /** OpenAPI path format: /chats/{sessionId} */');
+  lines.push('  openApiPath: string;');
+  lines.push('  /** Express path format: /chats/:sessionId */');
+  lines.push('  expressPath: string;');
+  lines.push('  /** Path parameter names */');
+  lines.push('  params: readonly string[];');
+  lines.push('  /** Full path for user remote access context */');
+  lines.push('  userPath: string | null;');
+  lines.push('  /** Full path for public remote access context */');
+  lines.push('  publicPath: string | null;');
+  lines.push('}');
+  lines.push('');
+
+  lines.push('/** Route definitions for all Chat API endpoints */');
+  lines.push('export const CHAT_API_ROUTE_DEFS: Record<ChatApiEndpointType, RouteDefinition> = {');
+
+  for (const [opId, op] of uniqueOps) {
+    const expressPath = toExpressPath(op.path);
+    const params = extractParams(op.path);
+    const inUser = userOpIds.has(opId);
+    const inPublic = publicOpIds.has(opId);
+
+    lines.push(`  ${opId}: {`);
+    lines.push(`    method: '${op.method}',`);
+    lines.push(`    openApiPath: '${op.path}',`);
+    lines.push(`    expressPath: '${expressPath}',`);
+    lines.push(`    params: [${params.map(p => `'${p}'`).join(', ')}] as const,`);
+    lines.push(`    userPath: ${inUser ? `REMOTE_ACCESS_PREFIXES.user + '${expressPath}'` : 'null'},`);
+    lines.push(`    publicPath: ${inPublic ? `REMOTE_ACCESS_PREFIXES.public + '${expressPath}'` : 'null'},`);
+    lines.push('  },');
+  }
+
+  lines.push('};');
+  lines.push('');
+
+  // Build route params type
+  lines.push('// =============================================================================');
+  lines.push('// Route Parameter Types');
+  lines.push('// =============================================================================');
+  lines.push('');
+  lines.push('/** Type-safe parameter requirements for each route */');
+  lines.push('export interface RouteParams {');
+
+  for (const [opId, op] of uniqueOps) {
+    const params = extractParams(op.path);
+    if (params.length === 0) {
+      lines.push(`  ${opId}: Record<string, never>;`);
+    } else {
+      const paramEntries = params.map(p => `${p}: string`).join('; ');
+      lines.push(`  ${opId}: { ${paramEntries} };`);
+    }
+  }
+
+  lines.push('}');
+  lines.push('');
+
+  // Build path helper function
+  lines.push('// =============================================================================');
+  lines.push('// Path Builder Helper');
+  lines.push('// =============================================================================');
+  lines.push('');
+  lines.push('/**');
+  lines.push(' * Build a path for a Chat API endpoint with type-safe parameters.');
+  lines.push(' * @param operationId - The operation ID from ChatApiEndpoint');
+  lines.push(' * @param params - Path parameters (type-checked per operation)');
+  lines.push(' * @param context - Optional context for remote access paths');
+  lines.push(' * @returns The built path with parameters substituted');
+  lines.push(' */');
+  lines.push('export function buildChatApiPath<K extends ChatApiEndpointType>(');
+  lines.push('  operationId: K,');
+  lines.push('  params: RouteParams[K],');
+  lines.push('  context?: RemoteAccessContext');
+  lines.push('): string {');
+  lines.push('  const def = CHAT_API_ROUTE_DEFS[operationId];');
+  lines.push('  let path = def.expressPath;');
+  lines.push('');
+  lines.push('  // Substitute parameters');
+  lines.push('  for (const [key, value] of Object.entries(params)) {');
+  lines.push('    path = path.replace(`:${key}`, encodeURIComponent(String(value)));');
+  lines.push('  }');
+  lines.push('');
+  lines.push('  // Add prefix for remote contexts');
+  lines.push('  if (context) {');
+  lines.push('    return REMOTE_ACCESS_PREFIXES[context] + path;');
+  lines.push('  }');
+  lines.push('');
+  lines.push('  return path;');
+  lines.push('}');
+  lines.push('');
+
+  // Add route matching helper
+  lines.push('/**');
+  lines.push(' * Check if a path matches a route pattern.');
+  lines.push(' * Returns the matched params if successful, null otherwise.');
+  lines.push(' */');
+  lines.push('export function matchRoute(');
+  lines.push('  method: string,');
+  lines.push('  path: string,');
+  lines.push('  context?: RemoteAccessContext');
+  lines.push('): { operationId: ChatApiEndpointType; params: Record<string, string> } | null {');
+  lines.push('  const prefix = context ? REMOTE_ACCESS_PREFIXES[context] : \'\';');
+  lines.push('  const pathWithoutPrefix = prefix && path.startsWith(prefix)');
+  lines.push('    ? path.slice(prefix.length)');
+  lines.push('    : path;');
+  lines.push('');
+  lines.push('  for (const [opId, def] of Object.entries(CHAT_API_ROUTE_DEFS)) {');
+  lines.push('    if (def.method !== method.toUpperCase()) continue;');
+  lines.push('');
+  lines.push('    // Build regex from express path');
+  lines.push('    const regexStr = def.expressPath');
+  lines.push('      .replace(/:[^/]+/g, \'([^/]+)\')');
+  lines.push('      .replace(/\\//g, \'\\\\/\');');
+  lines.push('    const regex = new RegExp(`^${regexStr}$`);');
+  lines.push('    const match = pathWithoutPrefix.match(regex);');
+  lines.push('');
+  lines.push('    if (match) {');
+  lines.push('      const params: Record<string, string> = {};');
+  lines.push('      def.params.forEach((param, i) => {');
+  lines.push('        params[param] = decodeURIComponent(match[i + 1]);');
+  lines.push('      });');
+  lines.push('      return { operationId: opId as ChatApiEndpointType, params };');
+  lines.push('    }');
+  lines.push('  }');
+  lines.push('');
+  lines.push('  return null;');
+  lines.push('}');
+  lines.push('');
+
+  // Add helper to get routes for a context
+  lines.push('/**');
+  lines.push(' * Get all routes available for a given context.');
+  lines.push(' */');
+  lines.push('export function getRoutesForContext(');
+  lines.push('  context: \'base\' | RemoteAccessContext');
+  lines.push('): Array<{ operationId: ChatApiEndpointType; method: string; path: string }> {');
+  lines.push('  if (context === \'base\') {');
+  lines.push('    return BASE_ROUTES.map(r => {');
+  lines.push('      const op = Object.entries(CHAT_API_ROUTE_DEFS).find(');
+  lines.push('        ([_, def]) => def.method === r.method && def.openApiPath === r.path');
+  lines.push('      );');
+  lines.push('      return op ? { operationId: op[0] as ChatApiEndpointType, ...r } : null;');
+  lines.push('    }).filter((r): r is NonNullable<typeof r> => r !== null);');
+  lines.push('  }');
+  lines.push('');
+  lines.push('  const routes = context === \'user\' ? USER_ROUTES : PUBLIC_ROUTES;');
+  lines.push('  return routes.map(r => {');
+  lines.push('    const op = Object.entries(CHAT_API_ROUTE_DEFS).find(');
+  lines.push('      ([_, def]) => def.method === r.method && def.openApiPath === r.path');
+  lines.push('    );');
+  lines.push('    return op ? { operationId: op[0] as ChatApiEndpointType, ...r } : null;');
+  lines.push('  }).filter((r): r is NonNullable<typeof r> => r !== null);');
+  lines.push('}');
 
   return lines.join('\n');
 };

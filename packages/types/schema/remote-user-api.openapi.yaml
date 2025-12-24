@@ -176,11 +176,59 @@ paths:
   /agents/{agentId}/send:
     $ref: 'chat-api.openapi.yaml#/paths/~1agents~1%7BagentId%7D~1send'
 
+  /agents/{agentId}/tools/execute:
+    post:
+      operationId: executeAgentTool
+      summary: Execute a tool for an agent (MCP-compliant)
+      description: |
+        Execute a tool using MCP (Model Context Protocol) format.
+        The request body follows the MCP CallToolRequest structure.
+        User-only: not available for public chat.
+      tags: [Agents]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                method:
+                  type: string
+                  enum: [tools/call]
+                params:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    arguments:
+                      type: object
+                  required: [name]
+              required: [method, params]
+      responses:
+        '200':
+          description: Tool execution result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content:
+                    type: array
+                    items:
+                      type: object
+                  isError:
+                    type: boolean
+
   /chats/{sessionId}/events/stream:
     $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1events~1stream'
 
-  /chats/{agentId}/stream:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BagentId%7D~1stream'
+  # NOTE: /chats/{agentId}/stream was removed - use /chats/{sessionId}/events/stream instead
 
   /agents/{agentId}/chat-config:
     $ref: 'chat-api.openapi.yaml#/paths/~1agents~1%7BagentId%7D~1chat-config'
@@ -193,6 +241,226 @@ paths:
 
   /session-assets/{agentId}/{sessionId}/{assetPath}:
     $ref: 'chat-api.openapi.yaml#/paths/~1session-assets~1%7BagentId%7D~1%7BsessionId%7D~1%7BassetPath%7D'
+
+  # Terminal and browser asset paths with nested directories
+  /session-assets/{agentId}/{sessionId}/terminal-assets/{filename}:
+    get:
+      operationId: getTerminalAsset
+      summary: Get terminal output asset file (.ansi)
+      tags: [Session]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Terminal asset file
+          content:
+            text/plain:
+              schema:
+                type: string
+        '404':
+          description: Asset not found
+
+  /session-assets/{agentId}/{sessionId}/browser-assets/{filename}:
+    get:
+      operationId: getBrowserAsset
+      summary: Get browser screenshot or recording asset
+      tags: [Session]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Browser asset file
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Asset not found
+
+  # ---------------------------------------------------------------------------
+  # Session Live Streams (real-time session stream data)
+  # ---------------------------------------------------------------------------
+  /session-live-streams/{agentId}/{sessionId}:
+    get:
+      operationId: getSessionLiveStreams
+      summary: Get real-time session stream data (terminal, browser, desktop)
+      tags: [Session]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      responses:
+        '200':
+          description: Session live stream data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                  snapshots:
+                    type: object
+        '400':
+          description: Missing required parameters
+        '500':
+          description: Server error
+
+  # ---------------------------------------------------------------------------
+  # Terminal Sessions (SSE streams for terminal output)
+  # ---------------------------------------------------------------------------
+  /terminal/sessions/{windowId}/stream:
+    get:
+      operationId: getTerminalSessionStream
+      summary: SSE stream for terminal session output
+      tags: [Streaming]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Terminal window/session ID
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: sessionId
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Terminal output SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '404':
+          description: Terminal session not found
+
+  /terminal/sessions/{windowId}/history:
+    get:
+      operationId: getTerminalSessionHistory
+      summary: Get terminal session output history
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Terminal output history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  output:
+                    type: string
+                  windowId:
+                    type: string
+
+  /terminal/sessions/{windowId}/input:
+    post:
+      operationId: sendTerminalInput
+      summary: Send input to terminal session
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                input:
+                  type: string
+              required:
+                - input
+      responses:
+        '200':
+          description: Input sent successfully
+        '404':
+          description: Terminal session not found
+
+  /terminal/sessions/{windowId}/resize:
+    post:
+      operationId: resizeTerminalSession
+      summary: Resize terminal session
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cols:
+                  type: integer
+                rows:
+                  type: integer
+              required:
+                - cols
+                - rows
+      responses:
+        '200':
+          description: Terminal resized successfully
+        '404':
+          description: Terminal session not found
 
   # ---------------------------------------------------------------------------
   # Queue (pending messages/approvals)
@@ -306,7 +574,35 @@ paths:
                   success:
                     type: boolean
 
-  /chats/active/stream:
+  /chats/stream:
+    post:
+      operationId: providerStream
+      summary: SSE stream for LLM provider responses
+      description: |
+        Server-Sent Events stream for LLM provider responses.
+        Used for streaming chat completions from the provider.
+      tags: [Streaming]
+      parameters:
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Agent ID to stream for
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: object
+
+  /chats/active:
     get:
       operationId: activeChatsStream
       summary: SSE stream for active session updates

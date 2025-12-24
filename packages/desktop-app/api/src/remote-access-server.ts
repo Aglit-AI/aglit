@@ -35,7 +35,11 @@ import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-s
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router.js';
 import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
-import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE, REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
+import {
+  REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
+  REMOTE_ACCESS_PREFIXES,
+  buildChatApiPath,
+} from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import { ChatHistoryService } from './services/chat/chat-history-service.js';
@@ -565,17 +569,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const isChatConfig = req.originalUrl.endsWith('/chat-config');
-      // Use centralized route definitions to determine target path
+      // Use type-safe path builder from generated OpenAPI types
       const isPublicRoute = req.originalUrl.includes('/remote-access/public/');
-      const routes = isPublicRoute ? REMOTE_ACCESS_ROUTES.public : REMOTE_ACCESS_ROUTES.user;
+      const context = isPublicRoute ? 'public' : 'user';
       const targetPath = isChatConfig
-        ? `${routes.apiPrefix}/agents/${agentId}/chat-config`
-        : `${routes.apiPrefix}/agents/${agentId}`;
+        ? buildChatApiPath('getAgentChatConfig', { agentId }, context)
+        : buildChatApiPath('getAgent', { agentId }, context);
 
       const originalQueryIndex = req.originalUrl.indexOf('?');
       const querySuffix =
         originalQueryIndex !== -1 ? req.originalUrl.slice(originalQueryIndex) : '';
-      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${querySuffix}`;
+      const targetUrl = `${getMainServerUrl()}${targetPath}${querySuffix}`;
 
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
@@ -645,36 +649,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  app.all(
-    '/remote-access/user/api/agents/:agentId',
-    ensureAnywhereAccessEnabled,
-    proxyAgentRoutesToMainServer
-  );
-  app.all(
-    '/remote-access/public/api/agents/:agentId/chat-config',
-    requireApiKey,
-    async (req, res) => {
-      try {
-        const { agentId } = req.params;
-        const { chatConfig, fullAgentConfig } =
-          await RemoteAccessChatPageService.loadChatResources(agentId);
-        res.json({
-          success: true,
-          agentId,
-          chatConfig: chatConfig ?? null,
-          agent: fullAgentConfig ?? null,
-        });
-      } catch (error) {
-        console.error('❌ [RemoteAccess] Failed to load public chat-config:', error);
-        res.status(502).json({
-          success: false,
-          error: 'chat_config_unavailable',
-          message: error instanceof Error ? error.message : 'Failed to load chat configuration',
-        });
-      }
-    }
-  );
-  app.all('/remote-access/public/api/agents/:agentId', requireApiKey, proxyAgentRoutesToMainServer);
+  // NOTE: /remote-access/public/api/agents/:agentId and /agents/:agentId/chat-config
+  // are now handled by remote-access-public-chat-router.ts
 
   // Provider settings endpoints for remote access
   const getSystemSettingsService = (): SystemSettingsService | null => {
@@ -871,38 +847,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
   app.get('/chats', servePublicChatPage);
 
-  // Prefer local handling but fall back to main server for critical user chat APIs to avoid tunnel 502s.
-  app.get(
-    '/remote-access/user/api/agents/:agentId/chat-config',
-    ensureAnywhereAccessEnabled,
-    async (req, res) => {
-      try {
-        const { agentId } = req.params;
-        const { chatConfig, fullAgentConfig } =
-          await RemoteAccessChatPageService.loadChatResources(agentId);
-        const hydrated = chatConfig
-          ? { ...chatConfig, requireApiKey: false }
-          : { requireApiKey: false };
-        res.json({
-          success: true,
-          agentId,
-          chatConfig: hydrated,
-          agent: fullAgentConfig ?? null,
-        });
-      } catch (error) {
-        console.warn(
-          '⚠️ [RemoteAccess] Local chat-config load failed, proxying to main server:',
-          error
-        );
-        res.status(200).json({
-          success: true,
-          agentId: req.params.agentId,
-          chatConfig: { requireApiKey: false },
-          agent: null,
-        });
-      }
-    }
-  );
+  // NOTE: /remote-access/user/api/agents/:agentId and /agents/:agentId/chat-config
+  // are now handled by remote-access-user-chat-router.ts
 
   // Prefer local router, but never fail hard on history/queue so the remote UI doesn't wipe state
   // Note: /chats/:sessionId is the new unified endpoint (migrated from /sessions/:sessionId/history)
@@ -943,7 +889,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const { sessionId } = req.params;
       const query = new URLSearchParams(req.query as any);
-      const targetUrl = `${MAIN_SERVER_URL}/api/chats/${encodeURIComponent(sessionId)}?${query.toString()}`;
+      const targetUrl = `${getMainServerUrl()}/api/chats/${encodeURIComponent(sessionId)}?${query.toString()}`;
       try {
         const response = await fetch(targetUrl, {
           method: 'GET',
@@ -1094,8 +1040,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const shouldProxyToVite = (path: string): boolean => {
         if (!path.startsWith('/remote-access/')) return false;
-        if (path.startsWith(REMOTE_ACCESS_ROUTES.user.apiPrefix)) return false;
-        if (path.startsWith(REMOTE_ACCESS_ROUTES.public.apiPrefix)) return false;
+        // Don't proxy API routes (handled by Express routers)
+        if (path.startsWith(REMOTE_ACCESS_PREFIXES.user)) return false;
+        if (path.startsWith(REMOTE_ACCESS_PREFIXES.public)) return false;
+        // Don't proxy static assets - they're served by express.static from dist/assets
+        if (path.startsWith('/remote-access/public/assets/')) return false;
+        if (path.startsWith('/remote-access/user/assets/')) return false;
         return path.startsWith('/remote-access/user') || path.startsWith('/remote-access/public');
       };
 
@@ -1120,12 +1070,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy agent session and provider invocation endpoints to main server for published chat agents
   // These endpoints are required before the unified router so API routes short-circuit correctly
-  const MAIN_SERVER_PORT = process.env.SERVER_PORT || process.env.PORT || '49117';
-  const MAIN_SERVER_URL = `http://localhost:${MAIN_SERVER_PORT}`;
+  // NOTE: Use getter functions to read port at runtime, not at module load time.
+  // SERVER_PORT is set dynamically in dev mode after modules are imported.
+  const getMainServerPort = () => process.env.SERVER_PORT || process.env.PORT || '49117';
+  const getMainServerUrl = () => `http://localhost:${getMainServerPort()}`;
 
   const CHAT_API_PREFIXES = [
-    REMOTE_ACCESS_ROUTES.public.apiPrefix,
-    REMOTE_ACCESS_ROUTES.user.apiPrefix,
+    REMOTE_ACCESS_PREFIXES.public,
+    REMOTE_ACCESS_PREFIXES.user,
   ];
   const withChatApiPrefixes = (register: (prefix: string) => void) => {
     CHAT_API_PREFIXES.forEach(register);
@@ -1152,10 +1104,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     handler: (req: any, res: any) => Promise<void> | void
   ) => {
     // Public chat - API key or public access
-    app[method](`${REMOTE_ACCESS_ROUTES.public.apiPrefix}${routePath}`, requireApiKey, handler);
+    app[method](`${REMOTE_ACCESS_PREFIXES.public}${routePath}`, requireApiKey, handler);
     // User chat - OAuth/remote session validation + 2FA
     app[method](
-      `${REMOTE_ACCESS_ROUTES.user.apiPrefix}${routePath}`,
+      `${REMOTE_ACCESS_PREFIXES.user}${routePath}`,
       userChatSecurity,
       requireTwoFactorSession,
       handler
@@ -1164,7 +1116,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const proxyRequestToMainServer = async (req: any, res: any) => {
     try {
-      const targetUrl = `${MAIN_SERVER_URL}${req.originalUrl}`;
+      const targetUrl = `${getMainServerUrl()}${req.originalUrl}`;
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
         ...(req.headers['x-aglit-authorization']
@@ -1232,71 +1184,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
   };
-
-  // Proxy /public/* endpoints to the main server (used by mobile app and other clients)
-  // The main server has routes like /agents, /chats, etc. - we strip the /public prefix
-  app.use('/public', async (req: any, res: any) => {
-    if (req.method === 'OPTIONS') {
-      res.status(200).end();
-      return;
-    }
-
-    try {
-      // Use req.path (not req.originalUrl) to strip the /public prefix
-      // e.g., /public/agents -> /agents
-      const targetPath = req.path || '/';
-      const queryString = req.originalUrl.includes('?')
-        ? req.originalUrl.substring(req.originalUrl.indexOf('?'))
-        : '';
-      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${queryString}`;
-
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/plain, */*',
-      };
-      if (req.headers.authorization) {
-        headers.Authorization = req.headers.authorization;
-      }
-      const cloudflareEmailHeader =
-        (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-        (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-      if (cloudflareEmailHeader) {
-        headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
-      }
-
-      console.log(
-        `🔀 [RemoteAccess] Proxying /public request: ${req.method} ${req.originalUrl} -> ${targetUrl}`
-      );
-
-      const response = await fetch(targetUrl, {
-        method: req.method,
-        headers,
-        body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : JSON.stringify(req.body),
-      });
-
-      res.status(response.status);
-      response.headers.forEach((value: string, key: string) => {
-        if (!['content-encoding', 'transfer-encoding'].includes(key.toLowerCase())) {
-          res.setHeader(key, value);
-        }
-      });
-
-      const contentType = response.headers.get('content-type') ?? '';
-      if (contentType.includes('application/json')) {
-        const data = await response.json();
-        res.json(data);
-      } else {
-        const buffer = await response.arrayBuffer();
-        res.end(Buffer.from(buffer));
-      }
-    } catch (error) {
-      console.error('❌ [RemoteAccess] /public proxy error:', error);
-      res.status(502).json({
-        error: 'Bad Gateway',
-        message: error instanceof Error ? error.message : 'Failed to proxy /public request',
-      });
-    }
-  });
 
   // Proxy API requests needed by remote chat UI back to the main desktop API
   app.use('/api', async (req: any, res: any) => {
@@ -1423,7 +1310,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       }
 
-      const targetUrl = `${MAIN_SERVER_URL}/session-assets${normalizedPath}${
+      const targetUrl = `${getMainServerUrl()}/session-assets${normalizedPath}${
         queryParams.size > 0 ? `?${queryParams.toString()}` : ''
       }`;
       const response = await fetch(targetUrl, {
@@ -1596,7 +1483,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       }
 
-      const targetUrl = `${MAIN_SERVER_URL}/session-assets${normalizedPath}${
+      const targetUrl = `${getMainServerUrl()}/session-assets${normalizedPath}${
         queryParams.size > 0 ? `?${queryParams.toString()}` : ''
       }`;
       const response = await fetch(targetUrl, {
@@ -1650,12 +1537,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
   // Register session-assets routes with proper middleware for each scope
   app.use(
-    `${REMOTE_ACCESS_ROUTES.public.apiPrefix}/session-assets`,
+    `${REMOTE_ACCESS_PREFIXES.public}/session-assets`,
     requireApiKey,
     sessionAssetsHandler
   );
   app.use(
-    `${REMOTE_ACCESS_ROUTES.user.apiPrefix}/session-assets`,
+    `${REMOTE_ACCESS_PREFIXES.user}/session-assets`,
     userChatSecurity,
     requireTwoFactorSession,
     sessionAssetsHandler
@@ -1693,7 +1580,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
 
       const targetPath = `/session-live-streams${normalizedPath}`;
-      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
+      const targetUrl = `${getMainServerUrl()}${targetPath}${
         queryParams.size > 0 ? `?${queryParams.toString()}` : ''
       }`;
 
@@ -1783,26 +1670,26 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Some clients attach custom headers (signing / remote auth) which triggers preflight.
   // Note: Using {*splat} syntax for path-to-regexp v8+ compatibility (/* is no longer valid)
   app.options(
-    `${REMOTE_ACCESS_ROUTES.public.apiPrefix}/session-live-streams{/*splat}`,
+    `${REMOTE_ACCESS_PREFIXES.public}/session-live-streams{/*splat}`,
     (req: any, res: any) => {
       applyBrowserCorsHeaders(req, res);
       res.sendStatus(200);
     }
   );
   app.options(
-    `${REMOTE_ACCESS_ROUTES.user.apiPrefix}/session-live-streams{/*splat}`,
+    `${REMOTE_ACCESS_PREFIXES.user}/session-live-streams{/*splat}`,
     (req: any, res: any) => {
       applyBrowserCorsHeaders(req, res);
       res.sendStatus(200);
     }
   );
   app.use(
-    `${REMOTE_ACCESS_ROUTES.public.apiPrefix}/session-live-streams`,
+    `${REMOTE_ACCESS_PREFIXES.public}/session-live-streams`,
     requireApiKey,
     sessionLiveStreamsHandler
   );
   app.use(
-    `${REMOTE_ACCESS_ROUTES.user.apiPrefix}/session-live-streams`,
+    `${REMOTE_ACCESS_PREFIXES.user}/session-live-streams`,
     userChatSecurity,
     requireTwoFactorSession,
     sessionLiveStreamsHandler
@@ -1827,7 +1714,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
 
       const targetPath = `/terminal${normalizedPath}`;
-      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${
+      const targetUrl = `${getMainServerUrl()}${targetPath}${
         queryParams.size > 0 ? `?${queryParams.toString()}` : ''
       }`;
 
@@ -1918,9 +1805,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
   // Register terminal routes with proper middleware for each scope
-  app.use(`${REMOTE_ACCESS_ROUTES.public.apiPrefix}/terminal`, requireApiKey, terminalProxyHandler);
+  app.use(`${REMOTE_ACCESS_PREFIXES.public}/terminal`, requireApiKey, terminalProxyHandler);
   app.use(
-    `${REMOTE_ACCESS_ROUTES.user.apiPrefix}/terminal`,
+    `${REMOTE_ACCESS_PREFIXES.user}/terminal`,
     userChatSecurity,
     requireTwoFactorSession,
     terminalProxyHandler
@@ -1959,7 +1846,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       );
 
       try {
-        const url = `${MAIN_SERVER_URL}${fullPath}`;
+        const url = `${getMainServerUrl()}${fullPath}`;
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
           ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
@@ -2076,7 +1963,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     // Register both /chats and /provider-invocations (for backward compatibility)
     // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
-    const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    const isPublicPrefix = prefix === REMOTE_ACCESS_PREFIXES.public;
     const middlewares: any[] = isPublicPrefix
       ? [requireApiKey]
       : [userChatSecurity, requireTwoFactorSession];
@@ -2151,7 +2038,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           contentTypeValue.toLowerCase().includes('audio/') ||
           contentTypeValue.toLowerCase().includes('video/')));
 
-    const url = `${MAIN_SERVER_URL}${fullPath}`;
+    const url = `${getMainServerUrl()}${fullPath}`;
     const forwardHeaders: Record<string, string> = {
       ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
       ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
@@ -2285,7 +2172,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Proxy /chats/* endpoints (agent ID derived from subdomain)
   // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
   withChatApiPrefixes(prefix => {
-    const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    const isPublicPrefix = prefix === REMOTE_ACCESS_PREFIXES.public;
     app.use(`${prefix}/chats`, (req: any, res: any, next: NextFunction) => {
       const rawPath = req.path || '/';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
@@ -2355,7 +2242,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     };
 
     try {
-      const url = `${MAIN_SERVER_URL}/agents/${encodeURIComponent(agentId)}/tools/execute`;
+      const url = `${getMainServerUrl()}/agents/${encodeURIComponent(agentId)}/tools/execute`;
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -2379,7 +2266,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Tool approval routes - public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
   withChatApiPrefixes(prefix => {
-    const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    const isPublicPrefix = prefix === REMOTE_ACCESS_PREFIXES.public;
     const middlewares: any[] = isPublicPrefix
       ? [requireApiKey]
       : [userChatSecurity, requireTwoFactorSession];
@@ -2393,7 +2280,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   });
 
   withChatApiPrefixes(prefix => {
-    const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    const isPublicPrefix = prefix === REMOTE_ACCESS_PREFIXES.public;
     const middlewares: any[] = isPublicPrefix
       ? [requireApiKey]
       : [userChatSecurity, requireTwoFactorSession];
@@ -2415,67 +2302,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Route pattern:
   // - /agents/:agentId/tools/execute - explicit agent ID (validated against subdomain)
 
-  const handleToolExecutionProxy = async (req: any, res: any, agentId: string) => {
-    const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
-    console.log(`🔄 [RemoteAccess] Proxying tool execution for ${agentId}: POST ${targetPath}`);
-    console.log(`🔄 [RemoteAccess] Tool execution body:`, JSON.stringify(req.body, null, 2));
-
-    try {
-      const url = `${MAIN_SERVER_URL}${targetPath}`;
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-      };
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(req.body ?? {}),
-      });
-
-      const contentType = response.headers.get('content-type');
-      response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
-      });
-
-      res.status(response.status);
-
-      if (contentType?.includes('application/json')) {
-        const data = await response.json();
-        res.json(data);
-      } else {
-        const text = await response.text();
-        res.send(text);
-      }
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Tool execution proxy error:', error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy tool execution request',
-      });
-    }
-  };
-
-  // /agents/:agentId/tools/execute - explicit agent ID (validated against subdomain)
-  registerChatRoute('post', '/agents/:agentId/tools/execute', async (req: any, res: any) => {
-    const { agentId } = req.params;
-    const resolvedAgentId = req.resolvedAgent?.agentId;
-
-    // Security: Verify agent ID in request matches subdomain agent
-    // This prevents cross-agent tool execution attacks
-    if (!resolvedAgentId || agentId !== resolvedAgentId) {
-      console.warn(
-        `🚫 [RemoteAccess] Tool execution agent mismatch: requested=${agentId}, resolved=${resolvedAgentId}`
-      );
-      return res.status(403).json({
-        error: 'Forbidden',
-        message: 'Agent ID mismatch for tool execution request',
-      });
-    }
-
-    await handleToolExecutionProxy(req, res, agentId);
-  });
+  // NOTE: /agents/:agentId/tools/execute is now handled by the dedicated routers:
+  // - User: remote-access-user-chat-router.ts (POST /agents/:agentId/tools/execute)
+  // - Public: remote-access-public-chat-router.ts (POST /tools/execute - no agentId)
 
   // Proxy agent-mode (auto-approve) toggle to main server
   registerChatRoute('patch', '/chats/:sessionId/agent-mode', async (req: any, res: any) => {
@@ -2493,7 +2322,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     console.log(`🔄 [RemoteAccess] Proxying agent-mode toggle: PATCH ${targetPath}`);
 
     try {
-      const url = `${MAIN_SERVER_URL}${targetPath}`;
+      const url = `${getMainServerUrl()}${targetPath}`;
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
@@ -2519,7 +2348,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Proxy session hydration endpoint with agent context
   // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
   withChatApiPrefixes(prefix => {
-    const isPublicPrefix = prefix === REMOTE_ACCESS_ROUTES.public.apiPrefix;
+    const isPublicPrefix = prefix === REMOTE_ACCESS_PREFIXES.public;
     const middlewares: any[] = isPublicPrefix
       ? [requireApiKey]
       : [userChatSecurity, requireTwoFactorSession];
@@ -2540,7 +2369,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       console.log(`🔄 [RemoteAccess] Proxying chat hydration for ${agentId}: GET ${targetPath}`);
 
       try {
-        const url = `${MAIN_SERVER_URL}${targetPath}`;
+        const url = `${getMainServerUrl()}${targetPath}`;
         const headers: Record<string, string> = {
           ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
           ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),

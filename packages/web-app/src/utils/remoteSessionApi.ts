@@ -1,4 +1,4 @@
-import { API_BASE_URL } from '../config';
+import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from './requestSigning';
 import {
   decryptPayloadForSession,
@@ -15,6 +15,7 @@ const REMOTE_SESSION_SETUP_REASONS = new Set([
   'signing_key_missing',
   'signature_required',
   'invalid_session',
+  'missing_session',
   'no_encryption_key',
   'encryption_required',
 ]);
@@ -168,22 +169,17 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
 
   const isMutating =
     method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && method !== 'TRACE';
-  const shouldDefaultBody =
-    isMutating && remoteSessionId && (options.body === undefined || options.body === null);
+  const shouldDefaultBody = isMutating && (options.body === undefined || options.body === null);
   const canonicalBody: unknown = shouldDefaultBody ? {} : options.body;
   let payloadToSend: unknown = canonicalBody;
 
-  if (remoteSessionId && payloadToSend !== undefined) {
+  // Try to encrypt payload if we have one - encryptPayloadForSession will use first available key
+  if (payloadToSend !== undefined) {
     try {
       payloadToSend = await encryptPayloadForSession(remoteSessionId, payloadToSend);
     } catch (error) {
-      console.warn('[RemoteSession] Missing encryption key material:', error);
-      clearRemoteSession();
-      throw buildRemoteSessionError(
-        'Encryption key missing for this device. Complete 2FA to continue.',
-        401,
-        'no_encryption_key'
-      );
+      // If encryption fails, just send unencrypted - keys may not exist yet
+      console.warn('[RemoteSession] Encryption skipped:', error);
     }
   }
 
@@ -195,22 +191,15 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
     headers['X-Aglit-Encrypted'] = '1';
   }
 
-  if (remoteSessionId) {
-    const signingTarget =
-      payloadToSend !== undefined
-        ? payloadToSend
-        : canonicalBody !== undefined
-          ? canonicalBody
-          : {};
-    const signingHeaders = await getSigningHeaders(remoteSessionId, signingTarget ?? {});
-    if (!signingHeaders) {
-      clearRemoteSession();
-      throw buildRemoteSessionError(
-        'Signing key missing for this device. Complete 2FA to continue.',
-        401,
-        'signing_key_missing'
-      );
-    }
+  // Always try to add signing headers (one key per device)
+  const signingTarget =
+    payloadToSend !== undefined
+      ? payloadToSend
+      : canonicalBody !== undefined
+        ? canonicalBody
+        : {};
+  const signingHeaders = await getSigningHeaders(signingTarget ?? {});
+  if (signingHeaders) {
     headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
     headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
   }
@@ -223,7 +212,7 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
     body = JSON.stringify(payloadToSend);
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`${APP_CHAT_BASE_URL}${path}`, {
     method,
     headers,
     body,

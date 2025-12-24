@@ -103,9 +103,32 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     const page = session?.page;
 
     try {
-      const savedFile = page
-        ? await this.processPlaywrightDownload(page, args.url, streamId, expectedFileName)
-        : await this.downloadViaBrowserFetch(windowId, streamId, args.url, expectedFileName);
+      let savedFile: { filePath: string; fileName: string; size: number } | null = null;
+
+      if (page) {
+        savedFile = await this.processPlaywrightDownload(page, args.url, streamId, expectedFileName);
+      } else {
+        // Try browser fetch first (preserves cookies/auth), fall back for CORS-blocked resources
+        try {
+          savedFile = await this.downloadViaBrowserFetch(windowId, streamId, args.url, expectedFileName);
+        } catch (browserError) {
+          const errorMsg = browserError instanceof Error ? browserError.message : String(browserError);
+          // CORS errors manifest as "Failed to load" or "Failed to execute 'send'"
+          if (errorMsg.includes('Failed to load') || errorMsg.includes("Failed to execute 'send'")) {
+            console.log(`[BrowserDownload] Browser fetch blocked by CORS, trying Node.js: ${args.url}`);
+            try {
+              savedFile = await this.downloadViaNodeFetch(streamId, args.url, expectedFileName);
+            } catch (nodeError) {
+              // Node.js failed (likely needs auth cookies), try native download as last resort
+              const nodeErrorMsg = nodeError instanceof Error ? nodeError.message : String(nodeError);
+              console.log(`[BrowserDownload] Node.js fetch failed (${nodeErrorMsg}), trying native download link`);
+              savedFile = await this.downloadViaNativeLink(windowId, streamId, args.url, expectedFileName);
+            }
+          } else {
+            throw browserError;
+          }
+        }
+      }
 
       if (!savedFile) {
         throw new Error(
@@ -440,5 +463,178 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       // Ignore HEAD failures; progress will fall back to size-only reporting
     }
     return null;
+  }
+
+  /**
+   * Final fallback: trigger a native browser download using <a download> click.
+   * This preserves cookies/auth but downloads to the user's Downloads folder.
+   * We then attempt to find and move the file to our session folder.
+   */
+  private async downloadViaNativeLink(
+    windowId: string,
+    streamId: string,
+    url: string,
+    expectedFileName: string
+  ): Promise<{ filePath: string; fileName: string; size: number }> {
+    const downloadsDir = path.join(process.env.HOME || '', 'Downloads');
+
+    // Get list of files before download
+    const filesBefore = new Set(await fs.promises.readdir(downloadsDir).catch(() => []));
+
+    // Inject JavaScript to create and click a download link
+    const script = `
+      (function() {
+        try {
+          var a = document.createElement('a');
+          a.href = ${JSON.stringify(url)};
+          a.download = ${JSON.stringify(expectedFileName)};
+          a.style.display = 'none';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          return { ok: true, message: 'Download triggered' };
+        } catch (error) {
+          return { ok: false, error: error.message || String(error) };
+        }
+      })();
+    `;
+
+    const jsResult = await this.browserService.executeJavaScript(windowId, script);
+    if (!jsResult.success) {
+      throw new Error(`Failed to trigger native download: ${jsResult.error || 'Unknown error'}`);
+    }
+
+    // Wait for the file to appear in Downloads (poll for up to 30 seconds)
+    const maxWaitMs = 30000;
+    const pollIntervalMs = 500;
+    const startTime = Date.now();
+    let newFile: string | null = null;
+
+    while (Date.now() - startTime < maxWaitMs) {
+      await new Promise(r => setTimeout(r, pollIntervalMs));
+
+      const filesAfter = await fs.promises.readdir(downloadsDir).catch(() => []);
+      const newFiles = filesAfter.filter(f => !filesBefore.has(f) && !f.endsWith('.crdownload') && !f.endsWith('.download'));
+
+      // Look for a file matching our expected name or the URL's filename
+      const urlFileName = new URL(url).pathname.split('/').filter(Boolean).pop() || '';
+      for (const f of newFiles) {
+        if (f === expectedFileName || f.startsWith(expectedFileName.split('.')[0]) ||
+            f === urlFileName || f.startsWith(urlFileName.split('.')[0])) {
+          newFile = f;
+          break;
+        }
+      }
+
+      // If no exact match, take any new file (best effort)
+      if (!newFile && newFiles.length > 0) {
+        newFile = newFiles[0];
+      }
+
+      if (newFile) break;
+    }
+
+    if (!newFile) {
+      throw new Error('Native download triggered but file not found in Downloads folder after 30s');
+    }
+
+    const downloadedPath = path.join(downloadsDir, newFile);
+    const stats = await fs.promises.stat(downloadedPath);
+
+    // Move file to our session folder
+    const sessionPath = this.downloadManager.prepareSessionFilePath(streamId, newFile);
+    await fs.promises.mkdir(path.dirname(sessionPath), { recursive: true });
+    await fs.promises.rename(downloadedPath, sessionPath);
+
+    return {
+      filePath: sessionPath,
+      fileName: path.basename(sessionPath),
+      size: stats.size,
+    };
+  }
+
+  /**
+   * Fallback download using Node.js https/http directly.
+   * Used when browser fetch fails due to CORS restrictions (e.g., CDN resources).
+   * Note: This won't have browser cookies/auth, but works for public CDN resources.
+   */
+  private async downloadViaNodeFetch(
+    streamId: string,
+    url: string,
+    expectedFileName: string
+  ): Promise<{ filePath: string; fileName: string; size: number }> {
+    const parsedUrl = new URL(url);
+    const client = parsedUrl.protocol === 'https:' ? https : http;
+
+    return new Promise((resolve, reject) => {
+      const req = client.request(
+        url,
+        {
+          method: 'GET',
+          timeout: 60000,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+            Accept: 'image/*,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+            Referer: `${parsedUrl.protocol}//${parsedUrl.host}/`,
+          },
+        },
+        res => {
+          // Handle redirects
+          if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+            this.downloadViaNodeFetch(streamId, res.headers.location, expectedFileName)
+              .then(resolve)
+              .catch(reject);
+            return;
+          }
+
+          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+            reject(new Error(`HTTP ${res.statusCode} while downloading file`));
+            return;
+          }
+
+          const chunks: Buffer[] = [];
+          res.on('data', chunk => chunks.push(chunk));
+          res.on('end', async () => {
+            try {
+              const buffer = Buffer.concat(chunks);
+              const headers: Record<string, string> = {};
+              for (const [key, value] of Object.entries(res.headers)) {
+                if (typeof value === 'string') {
+                  headers[key.toLowerCase()] = value;
+                }
+              }
+
+              const resolvedFileName = this.deriveFileNameFromHeadersAndUrl(
+                headers,
+                res.headers.location || url,
+                expectedFileName
+              );
+
+              const sessionPath = this.downloadManager.prepareSessionFilePath(streamId, resolvedFileName);
+              await fs.promises.mkdir(path.dirname(sessionPath), { recursive: true });
+              await fs.promises.writeFile(sessionPath, buffer);
+
+              resolve({
+                filePath: sessionPath,
+                fileName: path.basename(sessionPath),
+                size: buffer.length,
+              });
+            } catch (err) {
+              reject(err);
+            }
+          });
+          res.on('error', reject);
+        }
+      );
+
+      req.on('error', reject);
+      req.on('timeout', () => {
+        req.destroy();
+        reject(new Error('Download request timed out'));
+      });
+      req.end();
+    });
   }
 }

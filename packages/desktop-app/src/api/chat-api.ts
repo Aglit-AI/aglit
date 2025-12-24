@@ -35,7 +35,7 @@
  * -----------
  * - Direct calls to getApiUrl() with manual path construction
  * - Direct calls to ensureRemoteAgentContext() in consuming code
- * - Hardcoded URL paths like '/chats/active/stream'
+ * - Hardcoded URL paths like '/chats/active'
  *
  * These patterns will BREAK in remote contexts where paths need prefixing.
  *
@@ -57,12 +57,33 @@
 
 import {
   Chat,
-  REMOTE_ACCESS_USER_API_PREFIX,
-  REMOTE_ACCESS_PUBLIC_API_PREFIX,
-  ChatEndpoint,
-  type ChatEndpointType,
-  getChatRoutePattern,
+  REMOTE_ACCESS_PREFIXES,
+  ChatApiEndpoint,
+  type ChatApiEndpointType,
+  CHAT_API_ROUTE_DEFS,
 } from '@aglit-ai/types';
+
+// Helper to get route pattern (without prefix) for an endpoint and context
+function getChatRoutePattern(
+  endpoint: ChatApiEndpointType,
+  context: 'desktop' | 'user-remote' | 'public-remote'
+): string | null {
+  const def = CHAT_API_ROUTE_DEFS[endpoint];
+  if (!def) return null;
+
+  if (context === 'desktop') {
+    return def.expressPath;
+  }
+  if (context === 'user-remote') {
+    // Check if available for user context
+    return def.userPath ? def.expressPath : null;
+  }
+  if (context === 'public-remote') {
+    // Check if available for public context
+    return def.publicPath ? def.expressPath : null;
+  }
+  return null;
+}
 
 import {
   getApiBaseUrl,
@@ -144,18 +165,20 @@ const detectContext = (): ChatContext => {
     return 'desktop';
   }
 
-  // Check for Electron IPC - if present, we're in the desktop app
-  if ((window as any).electronAPI && typeof (window as any).electronAPI === 'object') {
-    return 'desktop';
-  }
-
-  // Check for __CHAT_MODE__ which indicates the remote chat type: 'public' or 'user'
+  // Check for __CHAT_MODE__ FIRST - this is explicitly set by the server when
+  // serving remote chat pages, and takes priority over electronAPI (which is
+  // still present in Electron-based public/user remote chat pages)
   const chatMode = (window as any).__CHAT_MODE__;
   if (chatMode === 'public') {
     return 'public-remote';
   }
   if (chatMode === 'user') {
     return 'user-remote';
+  }
+
+  // Check for Electron IPC - if present (and no __CHAT_MODE__), we're in the desktop app
+  if ((window as any).electronAPI && typeof (window as any).electronAPI === 'object') {
+    return 'desktop';
   }
 
   // Check for explicit remote chat indicators (set by mobile WebView)
@@ -215,7 +238,7 @@ const prefixPathForContext = (context: ChatContext, path: string): string => {
 
   // Add appropriate prefix based on context
   const prefix =
-    context === 'public-remote' ? REMOTE_ACCESS_PUBLIC_API_PREFIX : REMOTE_ACCESS_USER_API_PREFIX;
+    context === 'public-remote' ? REMOTE_ACCESS_PREFIXES.public : REMOTE_ACCESS_PREFIXES.user;
 
   return `${prefix}${normalizedPath}`;
 };
@@ -309,7 +332,7 @@ const buildHeaders = async (
     try {
       // Use {} for empty body to match Express's json() middleware behavior
       // Express sets req.body = {} when no body is provided, so we must sign {}
-      const signingHeaders = await getSigningHeaders(remoteSessionId, body ?? {});
+      const signingHeaders = await getSigningHeaders(body ?? {});
       if (signingHeaders) {
         headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
         headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
@@ -423,7 +446,7 @@ export class ChatAPI {
    * @returns The route path with parameters substituted
    * @throws Error if endpoint is not available for this context
    */
-  private getRoutePath(endpoint: ChatEndpointType, params?: Record<string, string>): string {
+  private getRoutePath(endpoint: ChatApiEndpointType, params?: Record<string, string>): string {
     // Map ChatContext to the route pattern context
     const routeContext =
       this.context === 'public-remote'
@@ -508,7 +531,7 @@ export class ChatAPI {
     const normalizedAgentId = agentId.trim();
 
     // Use consolidated route - all contexts use /chats/init
-    const basePath = this.getRoutePath(ChatEndpoint.INIT_SESSION);
+    const basePath = this.getRoutePath(ChatApiEndpoint.INIT_SESSION);
     const path = `${basePath}?agentId=${encodeURIComponent(normalizedAgentId)}`;
 
     const body: Record<string, any> = {};
@@ -546,8 +569,10 @@ export class ChatAPI {
     const targetAgentId = agentId ?? this.agentId;
 
     // Use consolidated route with endpoint enum
-    let path = this.getRoutePath(ChatEndpoint.GET_CHAT, { sessionId: targetSessionId });
-    if (targetAgentId) {
+    let path = this.getRoutePath(ChatApiEndpoint.GET_CHAT, { sessionId: targetSessionId });
+
+    // Only add agentId for non-public contexts (public chat uses API key to identify agent)
+    if (this.context !== 'public-remote' && targetAgentId) {
       path = `${path}?agentId=${encodeURIComponent(targetAgentId)}`;
     }
 
@@ -558,7 +583,7 @@ export class ChatAPI {
    * List all chats.
    */
   async listChats(): Promise<{ chats: Chat[] }> {
-    const basePath = this.getRoutePath(ChatEndpoint.LIST_CHATS);
+    const basePath = this.getRoutePath(ChatApiEndpoint.LIST_CHATS);
     const path = this.appendAgentIdParam(basePath);
     return makeRequest<{ chats: Chat[] }>(this.context, 'GET', path);
   }
@@ -567,7 +592,7 @@ export class ChatAPI {
    * Search chats.
    */
   async searchChats(params: ChatSearchParams): Promise<{ chats: Chat[] }> {
-    const basePath = this.getRoutePath(ChatEndpoint.SEARCH_CHATS);
+    const basePath = this.getRoutePath(ChatApiEndpoint.SEARCH_CHATS);
     const queryParams = new URLSearchParams();
     queryParams.set('query', params.query);
     if (params.limit) queryParams.set('limit', params.limit.toString());
@@ -586,7 +611,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = this.getRoutePath(ChatEndpoint.DELETE_CHAT, { sessionId: targetSessionId });
+    const path = this.getRoutePath(ChatApiEndpoint.DELETE_CHAT, { sessionId: targetSessionId });
     return makeRequest<{ success: boolean }>(this.context, 'DELETE', path);
   }
 
@@ -599,7 +624,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = this.getRoutePath(ChatEndpoint.UPDATE_CHAT_TITLE, { sessionId: targetSessionId });
+    const path = this.getRoutePath(ChatApiEndpoint.UPDATE_CHAT_TITLE, { sessionId: targetSessionId });
     return makeRequest<{ success: boolean }>(this.context, 'PUT', path, { title });
   }
 
@@ -616,7 +641,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = this.getRoutePath(ChatEndpoint.STOP_CHAT, { sessionId: targetSessionId });
+    const path = this.getRoutePath(ChatApiEndpoint.STOP_CHAT, { sessionId: targetSessionId });
     return makeRequest<StopChatResponse>(this.context, 'POST', path);
   }
 
@@ -627,20 +652,33 @@ export class ChatAPI {
   /**
    * Get live stream state for a session.
    * Returns the persisted state.json with all live stream metadata.
+   *
+   * Context-aware routing:
+   * - Public chat: uses GET_LIVE_STREAM_STATE_PUBLIC (no agentId in path)
+   * - Desktop/User: uses GET_LIVE_STREAM_STATE (agentId in path)
    */
   async getLiveStreamState(
     sessionId: string,
     agentId?: string
   ): Promise<Record<string, any> | null> {
-    const targetAgentId = agentId ?? this.agentId;
-    if (!targetAgentId) {
-      throw new Error('Agent ID is required');
-    }
+    let path: string;
 
-    const path = this.getRoutePath(ChatEndpoint.GET_LIVE_STREAM_STATE, {
-      agentId: targetAgentId,
-      sessionId,
-    });
+    if (this.context === 'public-remote') {
+      // Public chat: agent determined by API key, no agentId in path
+      path = this.getRoutePath(ChatApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
+        sessionId,
+      });
+    } else {
+      // Desktop/User: agentId required in path
+      const targetAgentId = agentId ?? this.agentId;
+      if (!targetAgentId) {
+        throw new Error('Agent ID is required');
+      }
+      path = this.getRoutePath(ChatApiEndpoint.GET_LIVE_STREAM_STATE, {
+        agentId: targetAgentId,
+        sessionId,
+      });
+    }
 
     try {
       const response = await this.fetchRaw('GET', path);
@@ -650,6 +688,61 @@ export class ChatAPI {
       return response.json();
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Get live stream snapshots/events for a session.
+   * Used for hydrating live stream state when loading a session.
+   *
+   * Context-aware routing:
+   * - Public chat: uses GET_LIVE_STREAM_STATE_PUBLIC (no agentId, returns state.json)
+   * - Desktop/User: uses GET_SESSION_LIVE_STREAMS (agentId in path, returns events/snapshots)
+   *
+   * @returns { events: LiveStream[], snapshots: Record<string, LiveStream> } or null
+   */
+  async getLiveStreamSnapshots(
+    sessionId: string,
+    agentId?: string
+  ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
+    if (this.context === 'public-remote') {
+      // Public chat: use state.json endpoint (agent determined by API key)
+      const path = this.getRoutePath(ChatApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
+        sessionId,
+      });
+
+      try {
+        const response = await this.fetchRaw('GET', path);
+        if (!response.ok) {
+          return null;
+        }
+        // state.json format - convert to snapshots format
+        const state = await response.json();
+        return { events: [], snapshots: state };
+      } catch {
+        return null;
+      }
+    } else {
+      // Desktop/User: use full snapshots endpoint (agentId in path)
+      const targetAgentId = agentId ?? this.agentId;
+      if (!targetAgentId) {
+        throw new Error('Agent ID is required');
+      }
+
+      const path = this.getRoutePath(ChatApiEndpoint.GET_SESSION_LIVE_STREAMS, {
+        agentId: targetAgentId,
+        sessionId,
+      });
+
+      try {
+        const response = await this.fetchRaw('GET', path);
+        if (!response.ok) {
+          return null;
+        }
+        return response.json();
+      } catch {
+        return null;
+      }
     }
   }
 
@@ -669,7 +762,7 @@ export class ChatAPI {
 
     // Normalize asset path - remove leading slash if present
     const normalizedAssetPath = assetPath.startsWith('/') ? assetPath.slice(1) : assetPath;
-    const path = this.getRoutePath(ChatEndpoint.GET_SESSION_ASSET, {
+    const path = this.getRoutePath(ChatApiEndpoint.GET_SESSION_ASSET, {
       agentId: targetAgentId,
       sessionId,
       assetPath: normalizedAssetPath,
@@ -694,7 +787,7 @@ export class ChatAPI {
    * Check authentication status.
    */
   async checkAuth(): Promise<AuthCheckResponse> {
-    const basePath = this.getRoutePath(ChatEndpoint.CHECK_AUTH);
+    const basePath = this.getRoutePath(ChatApiEndpoint.CHECK_AUTH);
     const path = this.appendAgentIdParam(basePath);
     try {
       return await makeRequest<AuthCheckResponse>(this.context, 'GET', path);
@@ -717,7 +810,7 @@ export class ChatAPI {
       throw new Error('API key authentication is only available in public chat mode');
     }
 
-    const basePath = this.getRoutePath(ChatEndpoint.AUTH_WITH_API_KEY);
+    const basePath = this.getRoutePath(ChatApiEndpoint.AUTHENTICATE);
     const path = this.appendAgentIdParam(basePath);
     return makeRequest<AuthCheckResponse>(this.context, 'POST', path, { apiKey });
   }
@@ -729,8 +822,16 @@ export class ChatAPI {
   /**
    * Append agentId query parameter to path if available.
    * Used for remote contexts where agentId identifies the target agent.
+   *
+   * NOTE: For public-remote context, agentId is determined by the API key
+   * on the server side, so we do NOT include it in the URL.
    */
   private appendAgentIdParam(path: string): string {
+    // Public chat: agent is determined by API key, don't include in URL
+    if (this.context === 'public-remote') {
+      return path;
+    }
+
     const agentId = this.agentId ?? getAgentIdFromWindow();
     if (!agentId) {
       return path;
@@ -744,7 +845,7 @@ export class ChatAPI {
    * Used by sseSubscriptionManager to subscribe to session updates.
    */
   getActiveSessionsStreamUrl(): string {
-    const basePath = this.getRoutePath(ChatEndpoint.ACTIVE_CHATS_STREAM);
+    const basePath = this.getRoutePath(ChatApiEndpoint.ACTIVE_CHATS_STREAM);
     const path = this.appendAgentIdParam(basePath);
     return buildUrlForContext(this.context, path);
   }
@@ -754,7 +855,7 @@ export class ChatAPI {
    * Used by sessionEventsManager to subscribe to individual session events.
    */
   getSessionEventsStreamUrl(sessionId: string): string {
-    const basePath = this.getRoutePath(ChatEndpoint.SESSION_EVENTS_STREAM, { sessionId });
+    const basePath = this.getRoutePath(ChatApiEndpoint.SESSION_EVENTS_STREAM, { sessionId });
     const path = this.appendAgentIdParam(basePath);
     return buildUrlForContext(this.context, path);
   }
@@ -763,22 +864,20 @@ export class ChatAPI {
    * Get the URL for provider invocation streaming.
    * Used by useProviderInvocationStream for chat responses.
    *
-   * @param agentId - The agent ID (required for desktop/user-remote contexts)
+   * @param agentId - The agent ID (required for desktop/user-remote contexts, ignored for public-remote)
    */
   getProviderStreamUrl(agentId?: string | null): string {
-    // Public-remote uses /chats/current/stream (no agentId in path - derived from subdomain)
-    // Desktop/user-remote uses /chats/:agentId/stream (requires agentId)
-    let basePath: string;
-    if (this.context === 'public-remote') {
-      basePath = this.getRoutePath(ChatEndpoint.PROVIDER_STREAM);
-    } else {
-      if (!agentId) {
-        throw new Error('Agent ID is required for provider stream URL in non-public context');
-      }
-      basePath = this.getRoutePath(ChatEndpoint.PROVIDER_STREAM, { agentId });
+    // Provider invocation stream: /chats/stream
+    // For public-remote: agent determined by API key, no agentId in URL
+    // For desktop/user-remote: agentId required in query param
+    const basePath = '/chats/stream';
+    let path = basePath;
+
+    // Only add agentId for non-public contexts
+    if (this.context !== 'public-remote' && agentId) {
+      path = `${basePath}?agentId=${encodeURIComponent(agentId)}`;
     }
 
-    const path = this.appendAgentIdParam(basePath);
     return buildUrlForContext(this.context, path);
   }
 
@@ -841,12 +940,12 @@ export class ChatAPI {
     // Desktop/user-remote uses /agents/:agentId/send (requires agentId)
     let path: string;
     if (this.context === 'public-remote') {
-      path = this.getRoutePath(ChatEndpoint.SEND_MESSAGE);
+      path = this.getRoutePath(ChatApiEndpoint.SEND_MESSAGE);
     } else {
       if (!targetAgentId) {
         throw new Error('Agent ID is required for sending messages in non-public context');
       }
-      path = this.getRoutePath(ChatEndpoint.SEND_MESSAGE, { agentId: targetAgentId });
+      path = this.getRoutePath(ChatApiEndpoint.SEND_MESSAGE, { agentId: targetAgentId });
     }
 
     const body: Record<string, any> = {
@@ -877,13 +976,37 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = this.getRoutePath(ChatEndpoint.GET_QUEUE, { sessionId: targetSessionId });
+    const path = this.getRoutePath(ChatApiEndpoint.GET_SESSION_QUEUE_USER, { sessionId: targetSessionId });
     return makeRequest<{ position: number; total: number }>(this.context, 'GET', path);
   }
 
   // ---------------------------------------------------------------------------
   // Generic Fetch
   // ---------------------------------------------------------------------------
+
+  /**
+   * Execute a tool via MCP format.
+   *
+   * This handles the context-specific routing:
+   * - Public chat: POST /tools/execute (agent determined by API key)
+   * - User remote / Desktop: POST /agents/{agentId}/tools/execute
+   *
+   * @param request - MCP tool execution request
+   * @param agentId - Agent ID (used for non-public contexts)
+   * @returns Tool execution response
+   */
+  async executeTool<T = any>(request: any, agentId?: string): Promise<T> {
+    const resolvedAgentId = agentId || this.agentId || 'root-agent';
+
+    // In public-remote context, use /tools/execute (agent determined by API key)
+    // In other contexts, use /agents/{agentId}/tools/execute
+    const path =
+      this.context === 'public-remote'
+        ? '/tools/execute'
+        : `/agents/${encodeURIComponent(resolvedAgentId)}/tools/execute`;
+
+    return this.fetchJson<T>('POST', path, request);
+  }
 
   /**
    * Make a signed HTTP request to any path.
@@ -1025,6 +1148,13 @@ export const chatAPI = {
     return getChatAPI().getLiveStreamState(sessionId, agentId);
   },
 
+  getLiveStreamSnapshots(
+    sessionId: string,
+    agentId?: string
+  ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
+    return getChatAPI().getLiveStreamSnapshots(sessionId, agentId);
+  },
+
   getSessionAsset(
     sessionId: string,
     assetPath: string,
@@ -1040,6 +1170,20 @@ export const chatAPI = {
 
   fetchRaw(method: string, path: string, body?: any): Promise<Response> {
     return getChatAPI().fetchRaw(method, path, body);
+  },
+
+  // Session management methods
+  initSession(params: InitSessionParams): Promise<InitSessionResponse> {
+    return getChatAPI().initSession(params);
+  },
+
+  stopChat(sessionId?: string): Promise<StopChatResponse> {
+    return getChatAPI().stopChat(sessionId);
+  },
+
+  // Tool execution
+  executeTool<T = any>(request: any, agentId?: string): Promise<T> {
+    return getChatAPI().executeTool<T>(request, agentId);
   },
 };
 

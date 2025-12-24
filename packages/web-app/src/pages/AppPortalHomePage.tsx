@@ -41,7 +41,6 @@ import {
   consumeOAuthState,
   ensureHostSessionCookies,
   getOAuthRedirectUri,
-  redirectToLogin,
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
@@ -374,24 +373,28 @@ export function AppPortalHomePage() {
       }
 
       try {
-        const data = await fetchRemoteSessionJson<{ conversations?: ConversationSummary[] }>(
-          `/me/chats?limit=${effectiveLimit}`,
-          { method: 'GET' }
-        );
+        const data = await fetchRemoteSessionJson<{
+          conversations?: ConversationSummary[];
+          totalCount?: number;
+        }>(`/remote-access/user/api/chats?limit=${effectiveLimit}`, { method: 'GET' });
 
-        const summaries: ConversationSummary[] = Array.isArray(data?.conversations)
-          ? data.conversations.map((conversation: any) => ({
-              id: conversation.id,
-              agentId: conversation.agentId,
-              agentName: conversation.agentName,
-            title:
-              stripPastedTags(conversation.title ?? '') ||
-              conversation.agentName ||
-              'Untitled chat',
-              preview: conversation.preview ?? null,
-              lastActivity: conversation.lastActivity ?? new Date().toISOString(),
-            }))
-          : [];
+        const rawList = Array.isArray(data?.conversations)
+          ? data.conversations
+          : Array.isArray((data as any)?.summaries)
+            ? (data as any).summaries
+            : [];
+
+        const summaries: ConversationSummary[] = rawList.map((conversation: any) => ({
+          id: conversation.id,
+          agentId: conversation.agentId,
+          agentName: conversation.agentName,
+          title:
+            stripPastedTags(conversation.title ?? '') ||
+            conversation.agentName ||
+            'Untitled chat',
+          preview: conversation.preview ?? null,
+          lastActivity: conversation.lastActivity ?? new Date().toISOString(),
+        }));
 
         // Sort by lastActivity descending (most recent first) to match desktop behavior
         summaries.sort((a, b) => {
@@ -403,9 +406,7 @@ export function AppPortalHomePage() {
         const totalCount =
           typeof data?.totalCount === 'number'
             ? data.totalCount
-            : Array.isArray(data?.conversations)
-              ? data.conversations.length
-              : 0;
+            : rawList.length;
 
         setChats(summaries);
         setTotalChatCount(totalCount);
@@ -533,10 +534,11 @@ export function AppPortalHomePage() {
     try {
       setAgentsLoading(true);
       setAgentsError(null);
-      const data = await fetchRemoteSessionJson<{ agents?: AgentSummary[] }>(
-        '/me/agents',
-        { method: 'GET' }
-      );
+      const data = await fetchRemoteSessionJson<{
+        agents?: AgentSummary[];
+        publishedAgents?: AgentSummary[];
+        availableAgents?: AgentSummary[];
+      }>('/remote-access/user/api/agents', { method: 'GET' });
       if (data && (data as any).success === false) {
         setAgentsError(DEVICE_SETUP_REQUIRED);
         setAgents([]);
@@ -650,10 +652,24 @@ export function AppPortalHomePage() {
     }
   }, [agentsError, chatsError]);
 
+  // Check for mobile WebView requesting setup dialog via query param
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('showSetupDialog') === 'true' && !openedAnywhereAccessDialogRef.current) {
+      openedAnywhereAccessDialogRef.current = true;
+      setShowAnywhereAccessDialog(true);
+    }
+  }, []);
+
   const handleAnywhereAccessComplete = useCallback(() => {
     setShowAnywhereAccessDialog(false);
     void loadAgentsRef.current();
     void loadChatsRef.current(CHAT_FETCH_LIMIT, { reset: true });
+    // Notify mobile WebView of completion
+    if (typeof window !== 'undefined' && (window as any).ReactNativeWebView?.postMessage) {
+      (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'anywhereAccessComplete' }));
+    }
   }, []);
 
   useEffect(() => {
@@ -864,7 +880,7 @@ export function AppPortalHomePage() {
 
     const verifyRemoteAccess = async () => {
       try {
-        await fetchRemoteSessionJson('/me/agents', { method: 'GET' });
+        await fetchRemoteSessionJson('/remote-access/user/api/agents', { method: 'GET' });
         setHasRemoteAccess(true);
       } catch (error) {
         console.warn('Remote access check failed:', error);
@@ -1366,25 +1382,13 @@ export function AppPortalHomePage() {
                 </p>
               )}
             </div>
-            <div className="flex items-center gap-2">
-              {user && (
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="rounded-lg border border-red-500/30 bg-red-500/10 p-1.5 text-red-400 transition hover:border-red-400/50 hover:bg-red-500/20 hover:text-red-300"
-                  title="Sign out"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowAccountDrawer(false)}
-                className="rounded-lg border border-slate-700/60 bg-slate-900/80 p-1.5 text-slate-400 transition hover:border-slate-600 hover:text-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowAccountDrawer(false)}
+              className="rounded-lg border border-slate-700/60 bg-slate-900/80 p-1.5 text-slate-400 transition hover:border-slate-600 hover:text-slate-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
           <div className="flex-1 overflow-y-auto px-4 pb-12 pt-4">
@@ -1616,6 +1620,7 @@ export function AppPortalHomePage() {
                     {isDeletingAccount ? 'Deleting account…' : 'Delete Account'}
                   </button>
                 </div>
+
               </div>
             ) : (
               <div className="space-y-3">
@@ -1679,6 +1684,20 @@ export function AppPortalHomePage() {
               </div>
             )}
           </div>
+
+          {/* Fixed Footer with Sign Out */}
+          {user && (
+            <div className="border-t border-slate-700/40 bg-slate-950/95 px-4 py-4">
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-sky-400/30 bg-sky-500/10 px-4 py-3 text-sm font-semibold text-sky-200 transition hover:border-sky-400/50 hover:bg-sky-500/20 hover:text-sky-100"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            </div>
+          )}
         </div>
       </>
     );

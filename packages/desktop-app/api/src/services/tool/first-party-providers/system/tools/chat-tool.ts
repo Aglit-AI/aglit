@@ -7,7 +7,8 @@ import { AgentConfig, CallToolResult, P1ChatInput, Provider } from '@aglit-ai/ty
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
 type ViewInput = Extract<P1ChatInput, { action: 'view' }>;
 
-// All valid actions for p1_system_chat
+// All valid actions handled by ChatTool
+// Note: get_config, update_config, publish, unpublish are routed at SystemToolsProvider level
 type ChatAction = 'send_message' | 'view' | 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors' | 'set_agent_mode';
 
 // History actions delegated to ChatHistoryTool

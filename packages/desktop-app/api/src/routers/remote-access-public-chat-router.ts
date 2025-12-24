@@ -873,9 +873,367 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
     }
   );
 
-  // NOTE: /agents/:agentId and /agents/:agentId/chat-config routes are registered
-  // directly on the remote-access-server app (not in this router) to avoid duplicate
-  // route registration. See remote-access-server.ts lines 1314-1368.
+  // Get agent chat configuration - local resolution to avoid tunnel 502s
+  apiRouter.get(
+    '/agents/:agentId/chat-config',
+    remoteChatSecurity,
+    withMetrics('GET /agents/:agentId/chat-config', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const { agentId } = req.params ?? {};
+        if (!agentId) {
+          return res.status(400).json({ success: false, error: 'agentId is required' });
+        }
+        const { chatConfig, fullAgentConfig } =
+          await RemoteAccessChatPageService.loadChatResources(agentId);
+        res.json({
+          success: true,
+          agentId,
+          chatConfig: chatConfig ?? null,
+          agent: fullAgentConfig ?? null,
+        });
+      } catch (error) {
+        console.error('❌ [PublicChat] Failed to load chat-config:', error);
+        res.status(502).json({
+          success: false,
+          error: 'chat_config_unavailable',
+          message: error instanceof Error ? error.message : 'Failed to load chat configuration',
+        });
+      }
+    })
+  );
+
+  // Get agent metadata - local resolution for public chat
+  apiRouter.get(
+    '/agents/:agentId',
+    remoteChatSecurity,
+    withMetrics('GET /agents/:agentId', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const { agentId } = req.params ?? {};
+        if (!agentId) {
+          return res.status(400).json({ success: false, error: 'agentId is required' });
+        }
+        const { fullAgentConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+        if (!fullAgentConfig) {
+          return res.status(404).json({
+            success: false,
+            error: 'agent_not_found',
+            message: `Agent ${agentId} not found`,
+          });
+        }
+        res.json({
+          success: true,
+          agentId,
+          agent: fullAgentConfig,
+        });
+      } catch (error) {
+        console.error('❌ [PublicChat] Failed to load agent metadata:', error);
+        res.status(404).json({
+          success: false,
+          error: 'agent_not_found',
+          message: error instanceof Error ? error.message : 'Failed to load agent',
+        });
+      }
+    })
+  );
+
+  // Proxy tool execution to main server - needed for live stream interact mode
+  // Public version: agent determined by subdomain, not path parameter
+  apiRouter.post(
+    '/tools/execute',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    withMetrics('POST /tools/execute', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const agentId = req.agentId;
+
+        if (!agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'Agent ID could not be determined from subdomain',
+          });
+        }
+
+        // Validate API key if required
+        const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+        const requireApiKey = chatConfig?.requireApiKey !== false;
+
+        if (requireApiKey) {
+          const { apiKey, sessionId: cookieSessionId } = await resolveSessionApiKey(req, res);
+          if (!apiKey) {
+            return res.status(401).json({
+              success: false,
+              error: 'Authentication required',
+            });
+          }
+
+          const apiKeyService = getApiKeyService();
+          const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+          if (!isValid) {
+            const host = req.get('Host') ?? undefined;
+            if (cookieSessionId) {
+              getRemoteAccessService().revokePublicChatSession(agentId, cookieSessionId);
+              RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+            }
+            return res.status(401).json({
+              success: false,
+              error: 'Invalid API key',
+            });
+          }
+        }
+
+        const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+        const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
+        const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+
+        console.log(`🔄 [PublicChat] Proxying tool execution to: ${targetUrl}`);
+
+        const response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(req.body ?? {}),
+        });
+
+        const contentType = response.headers.get('content-type') ?? '';
+
+        // Forward all response headers
+        response.headers.forEach((value, key) => {
+          res.setHeader(key, value);
+        });
+
+        res.status(response.status);
+
+        if (contentType.includes('application/json')) {
+          const data = await response.json().catch(() => ({}));
+          res.json(data);
+        } else {
+          const text = await response.text().catch(() => '');
+          res.send(text);
+        }
+      } catch (error: any) {
+        console.error('❌ [PublicChat] Failed to proxy tool execution:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to execute tool',
+        });
+      }
+    })
+  );
+
+  // Provider invocation stream proxy - needed for streaming AI responses
+  // Public version: agent determined by subdomain, not query parameter
+  apiRouter.post(
+    '/chats/stream',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const agentId = req.agentId;
+
+      if (!agentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'Agent ID could not be determined from subdomain',
+        });
+      }
+
+      // Validate API key if required
+      const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+      const requireApiKey = chatConfig?.requireApiKey !== false;
+
+      if (requireApiKey) {
+        const { apiKey, sessionId: cookieSessionId } = await resolveSessionApiKey(req, res);
+        if (!apiKey) {
+          return res.status(401).json({
+            success: false,
+            error: 'Authentication required',
+          });
+        }
+
+        const apiKeyService = getApiKeyService();
+        const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+        if (!isValid) {
+          const host = req.get('Host') ?? undefined;
+          if (cookieSessionId) {
+            getRemoteAccessService().revokePublicChatSession(agentId, cookieSessionId);
+            RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+          }
+          return res.status(401).json({
+            success: false,
+            error: 'Invalid API key',
+          });
+        }
+      }
+
+      const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+      const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(agentId)}/stream`;
+
+      console.log(`🔄 [PublicChat] Proxying provider stream to: ${targetUrl}`);
+
+      try {
+        const response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+          },
+          body: JSON.stringify(req.body ?? {}),
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text().catch(() => 'Unknown error');
+          console.error(
+            `❌ [PublicChat] Provider stream upstream error: ${response.status} - ${errorText}`
+          );
+          return res.status(response.status).json({ success: false, error: errorText });
+        }
+
+        // Set SSE headers
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders?.();
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+          return res.status(502).json({ success: false, error: 'No response body' });
+        }
+
+        const decoder = new TextDecoder();
+        const pump = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) {
+                res.end();
+                break;
+              }
+              if (value) {
+                res.write(decoder.decode(value, { stream: true }));
+              }
+            }
+          } catch (error) {
+            console.error('❌ [PublicChat] Provider stream proxy error:', error);
+            try {
+              res.end();
+            } catch {
+              /* ignore */
+            }
+          }
+        };
+
+        void pump();
+      } catch (error: any) {
+        console.error('❌ [PublicChat] Failed to proxy provider stream:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to proxy provider stream',
+        });
+      }
+    }
+  );
+
+  // Session live stream state - proxies to main server for live stream snapshots
+  // Public version: agent determined by subdomain, sessionId from path
+  apiRouter.get(
+    '/session-assets/:sessionId/live-streams/state.json',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    withMetrics(
+      'GET /session-assets/:sessionId/live-streams/state.json',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId;
+          const { sessionId } = req.params ?? {};
+
+          if (!agentId) {
+            return res.status(400).json({
+              success: false,
+              error: 'Agent ID could not be determined from subdomain',
+            });
+          }
+
+          if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+            return res.status(400).json({
+              success: false,
+              error: 'sessionId parameter is required',
+            });
+          }
+
+          const trimmedSessionId = sessionId.trim();
+
+          // Validate API key if required
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const requireApiKey = chatConfig?.requireApiKey !== false;
+
+          if (requireApiKey) {
+            const { apiKey, sessionId: cookieSessionId } = await resolveSessionApiKey(req, res);
+            if (!apiKey) {
+              return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+              });
+            }
+
+            const apiKeyService = getApiKeyService();
+            const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+            if (!isValid) {
+              const host = req.get('Host') ?? undefined;
+              if (cookieSessionId) {
+                getRemoteAccessService().revokePublicChatSession(agentId, cookieSessionId);
+                RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+              }
+              return res.status(401).json({
+                success: false,
+                error: 'Invalid API key',
+              });
+            }
+          }
+
+          const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+          const targetPath = `/session-live-streams/${encodeURIComponent(agentId)}/${encodeURIComponent(trimmedSessionId)}`;
+          const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+
+          console.log(`🔄 [PublicChat] Proxying live stream state to: ${targetUrl}`);
+
+          const response = await fetch(targetUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+            },
+          });
+
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { error: text || 'Unexpected response format' };
+          }
+
+          if (!response.ok) {
+            console.error(
+              `❌ [PublicChat] Live stream state proxy failed: ${response.status} ${response.statusText}`,
+              data
+            );
+            return res.status(response.status).json(data);
+          }
+
+          // Return just the snapshots for the state.json format
+          res.json(data?.snapshots ?? {});
+        } catch (error: any) {
+          console.error('❌ [PublicChat] Failed to proxy live stream state:', error);
+          res.status(500).json({
+            success: false,
+            error: error?.message || 'Failed to fetch live stream state',
+          });
+        }
+      }
+    )
+  );
 
   return { staticRouter, apiRouter };
 }

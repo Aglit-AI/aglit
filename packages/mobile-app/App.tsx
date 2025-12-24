@@ -70,11 +70,27 @@ import {
   LogOut,
   MessageSquare,
   Settings,
+  ShieldCheck,
   Sparkles as SparklesIcon,
   UserCircle2,
+  WifiOff,
   Wrench,
   X,
 } from 'lucide-react-native';
+
+import {
+  generateEd25519KeyPair,
+  generateECDHKeyPair,
+  signRequest as signRequestWithKey,
+  deriveAESKey,
+  encryptPayload,
+  decryptPayload,
+  isEncryptedEnvelope,
+  generateNonce,
+  arrayBufferToBase64,
+  type Ed25519KeyPair,
+  type ECDHKeyPair,
+} from './crypto';
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
@@ -216,7 +232,6 @@ const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://app.aglit.
 const CHAT_HOST_URL = process.env.EXPO_PUBLIC_CHAT_HOST_URL || 'https://app.aglit.ai';
 // Remote access API uses a different path prefix that routes to the desktop app's API server
 const REMOTE_ACCESS_API_URL = `${CHAT_HOST_URL}/remote-access/user/api`;
-const WEBVIEW_ONLY = true;
 
 const getMobileWebAppUrl = (): string => {
   const base = CHAT_HOST_URL.replace(/\/$/, '');
@@ -225,6 +240,39 @@ const getMobileWebAppUrl = (): string => {
   url.searchParams.set('client', 'mobile');
   return url.toString();
 };
+
+// Anywhere Access setup detection
+const DEVICE_SETUP_REQUIRED = 'device_setup_required';
+const DESKTOP_UNREACHABLE = 'desktop_unreachable';
+const REMOTE_SESSION_SETUP_REASONS = new Set([
+  'challenge_required',
+  'signing_key_missing',
+  'signature_required',
+  'invalid_signature', // Server rejected signature - keys are corrupt/mismatched
+  'invalid_session',
+  'missing_session',
+  'no_encryption_key',
+  'encryption_required',
+]);
+
+const isRemoteSessionSetupRequiredError = (error: unknown): boolean => {
+  const reason =
+    (error as any)?.code ||
+    (error as any)?.body?.reason ||
+    (error as any)?.body?.error ||
+    (error as any)?.body?.message;
+  if (typeof reason === 'string' && REMOTE_SESSION_SETUP_REASONS.has(reason)) {
+    return true;
+  }
+  const status = (error as any)?.status;
+  return status === 401;
+};
+
+const isDesktopUnreachableError = (error: unknown): boolean => {
+  const status = (error as any)?.status;
+  return status >= 500 || status === 502 || status === 503 || status === 504;
+};
+
 const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
@@ -252,7 +300,10 @@ const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
 const OAUTH_PROVIDER_STORAGE_KEY = 'aglit_oauth_provider';
 const CSRF_TOKEN_STORAGE_KEY = 'aglit_csrf_token';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
+const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
+const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
+const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
@@ -917,57 +968,7 @@ const LogoBadge = ({ variant = 'hero' }: { variant?: LogoBadgeVariant }) => (
   </View>
 );
 
-const WebViewOnlyShell = () => {
-  const [webViewKey, setWebViewKey] = useState(0);
-  const webAppUrl = useMemo(() => getMobileWebAppUrl(), []);
-
-  const handleReload = useCallback(() => {
-    setWebViewKey(prev => prev + 1);
-  }, []);
-
-  return (
-    <SafeAreaView style={styles.webViewOnlySafeArea}>
-      <StatusBar style="light" />
-      <WebView
-        key={`mobile-webview-${webViewKey}`}
-        source={{ uri: webAppUrl }}
-        startInLoadingState
-        javaScriptEnabled
-        domStorageEnabled
-        sharedCookiesEnabled
-        style={styles.webViewOnly}
-        originWhitelist={['https://*', 'http://*']}
-        onError={handleReload}
-        onHttpError={handleReload}
-        onShouldStartLoadWithRequest={request => {
-          const url = request?.url ?? '';
-          if (!url) {
-            return true;
-          }
-          if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
-            return false;
-          }
-          if (Platform.OS === 'android' && url.startsWith('intent://')) {
-            return false;
-          }
-          if (url.startsWith('about:blank')) {
-            return true;
-          }
-          if (!/^https?:/i.test(url)) {
-            return true;
-          }
-          return true;
-        }}
-      />
-    </SafeAreaView>
-  );
-};
-
 export default function App(): JSX.Element {
-  if (WEBVIEW_ONLY) {
-    return <WebViewOnlyShell />;
-  }
-
   const renderCount = useRef(0);
   const accessTokenRef = useRef<string | null>(null);
   const [accessTokenVersion, setAccessTokenVersion] = useState(0);
@@ -1008,6 +1009,34 @@ export default function App(): JSX.Element {
   const [isLoadingMoreChats, setIsLoadingMoreChats] = useState(false);
   const chatFetchInFlightRef = useRef(false);
   const [chatPage, setChatPage] = useState(0);
+
+  // Anywhere Access setup dialog state (native 2FA)
+  const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
+  const openedAnywhereAccessDialogRef = useRef(false);
+  const remoteSessionTokenRef = useRef<string | null>(null);
+  const remoteSessionIdRef = useRef<string | null>(null);
+  // Track when corrupt keys were detected - forces fresh 2FA even if server says "authenticated"
+  const forceNewChallengeRef = useRef(false);
+  // Native 2FA form state
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<{
+    challengeId: string;
+    deviceLabel: string;
+    expiresAt: string;
+  } | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const pinInputRefs = useRef<Array<TextInput | null>>([null, null, null, null, null, null]);
+  const [twoFactorDeviceLabel, setTwoFactorDeviceLabel] = useState(() => {
+    // Auto-populate device label with device info (iPhone, iPad, etc.)
+    const brand = Device.brand || '';
+    const model = Device.modelName || Device.modelId || '';
+    const os = Platform.OS === 'ios' ? 'iOS' : 'Android';
+    const parts = [brand, model, os].filter(p => p && p.trim().length > 0);
+    return parts.length > 0 ? parts.join(' ') : 'Mobile Device';
+  });
+  const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
+  const [isTwoFactorLoading, setIsTwoFactorLoading] = useState(false);
+  const [isTwoFactorVerifying, setIsTwoFactorVerifying] = useState(false);
+  const clientInstanceIdRef = useRef<string | null>(null);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -1056,14 +1085,20 @@ export default function App(): JSX.Element {
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
   const chatWebViewRef = useRef<any>(null);
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // 2FA remote session token received from WebView after successful verification
-  const remoteSessionTokenRef = useRef<string | null>(null);
-  // Signing keys received from WebView after successful 2FA for cross-reinstall persistence
+  // Signing and encryption keys for request authentication (native crypto)
   const signingKeysRef = useRef<{
     sessionId: string;
     privateKeyBase64: string;
     publicKeyBase64: string;
   } | null>(null);
+  const encryptionKeysRef = useRef<{
+    sessionId: string;
+    privateKeyBase64: string;
+    publicKeyBase64: string;
+    serverPublicKeyBase64: string;
+  } | null>(null);
+  // Cached derived AES key for encryption (computed from ECDH)
+  const derivedAesKeyRef = useRef<Uint8Array | null>(null);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const loaderGridPatternId = useMemo(
@@ -1745,12 +1780,6 @@ export default function App(): JSX.Element {
                     </Text>
                   </View>
                 </View>
-                <TouchableOpacity
-                  style={styles.signOutButtonCompact}
-                  onPress={handleAccountSignOut}
-                >
-                  <LogOut size={16} color="#f87171" strokeWidth={2.2} />
-                </TouchableOpacity>
               </View>
 
               {/* Provider API Settings */}
@@ -2001,6 +2030,14 @@ export default function App(): JSX.Element {
               </View>
             </View>
           </ScrollView>
+
+          {/* Fixed Footer with Sign Out */}
+          <View style={styles.accountDrawerFooter}>
+            <TouchableOpacity style={styles.signOutButton} onPress={handleAccountSignOut}>
+              <LogOut size={18} color="#38bdf8" strokeWidth={2.2} />
+              <Text style={styles.signOutButtonLabel}>Sign Out</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </SlideOver>
     );
@@ -2122,10 +2159,11 @@ export default function App(): JSX.Element {
     [scheduleWebViewReload]
   );
 
-  const buildAuthHeaders = useCallback((): Record<string, string> => {
+  const buildAuthHeaders = useCallback((body?: unknown): Record<string, string> => {
     const token = accessTokenRef.current;
     const csrfToken = csrfTokenRef.current;
     const remoteSessionToken = remoteSessionTokenRef.current;
+    const signingKeys = signingKeysRef.current;
 
     console.log('[buildAuthHeaders] Token:', token ? 'present' : 'missing');
     console.log('[buildAuthHeaders] CSRF token:', csrfToken ? csrfToken : 'missing');
@@ -2133,6 +2171,7 @@ export default function App(): JSX.Element {
       '[buildAuthHeaders] Remote session token:',
       remoteSessionToken ? 'present' : 'missing'
     );
+    console.log('[buildAuthHeaders] Signing keys:', signingKeys ? 'present' : 'missing');
 
     if (!token || token.length === 0) {
       return {};
@@ -2158,8 +2197,144 @@ export default function App(): JSX.Element {
       console.log('[buildAuthHeaders] Added X-Aglit-Remote-Session header');
     }
 
+    // Add request signing headers if signing keys are available
+    if (signingKeys?.privateKeyBase64) {
+      try {
+        const nonce = generateNonce();
+        const signature = signRequestWithKey(signingKeys.privateKeyBase64, body ?? {}, nonce);
+        headers['x-aglit-request-nonce'] = nonce;
+        headers['x-aglit-request-signature'] = signature;
+        console.log('[buildAuthHeaders] Added signing headers');
+      } catch (error) {
+        console.warn('[buildAuthHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:', error);
+        // Auto-clear corrupt keys so fresh 2FA can be triggered
+        signingKeysRef.current = null;
+        encryptionKeysRef.current = null;
+        derivedAesKeyRef.current = null;
+        forceNewChallengeRef.current = true;
+        void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+        void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+      }
+    }
+
     return headers;
   }, []);
+
+  /**
+   * Get signing headers for a mutating request.
+   * Returns headers with nonce and signature if signing keys are available.
+   */
+  const getSigningHeaders = useCallback(
+    (body: unknown): Record<string, string> => {
+      const signingKeys = signingKeysRef.current;
+      if (!signingKeys?.privateKeyBase64) {
+        console.log('[getSigningHeaders] No signing keys available');
+        return {};
+      }
+
+      try {
+        const nonce = generateNonce();
+        const signature = signRequestWithKey(signingKeys.privateKeyBase64, body, nonce);
+        console.log('[getSigningHeaders] Generated signature for request');
+        return {
+          'x-aglit-request-nonce': nonce,
+          'x-aglit-request-signature': signature,
+        };
+      } catch (error) {
+        console.warn('[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:', error);
+        // Auto-clear corrupt keys so fresh 2FA can be triggered
+        signingKeysRef.current = null;
+        encryptionKeysRef.current = null;
+        derivedAesKeyRef.current = null;
+        forceNewChallengeRef.current = true;
+        void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+        void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+        return {};
+      }
+    },
+    []
+  );
+
+  /**
+   * Encrypt a request body for secure transmission.
+   * Returns the encrypted envelope if encryption keys are available.
+   */
+  const encryptRequestBody = useCallback(
+    (body: unknown): unknown => {
+      const encKeys = encryptionKeysRef.current;
+      if (!encKeys?.privateKeyBase64 || !encKeys?.serverPublicKeyBase64) {
+        console.log('[encryptRequestBody] No encryption keys available');
+        return body;
+      }
+
+      try {
+        // Get or derive the AES key
+        let aesKey = derivedAesKeyRef.current;
+        if (!aesKey) {
+          aesKey = deriveAESKey(encKeys.privateKeyBase64, encKeys.serverPublicKeyBase64);
+          derivedAesKeyRef.current = aesKey;
+        }
+
+        const encrypted = encryptPayload(aesKey, body);
+        console.log('[encryptRequestBody] Encrypted request body');
+        return encrypted;
+      } catch (error) {
+        console.warn('[encryptRequestBody] Failed to encrypt body:', error);
+        return body;
+      }
+    },
+    []
+  );
+
+  /**
+   * Decrypt response data if it's an encrypted envelope.
+   * Returns the decrypted data or the original data if not encrypted.
+   */
+  const decryptResponseData = useCallback(
+    <T,>(data: unknown): T => {
+      if (!isEncryptedEnvelope(data)) {
+        return data as T;
+      }
+
+      if (!derivedAesKeyRef.current) {
+        console.warn('[decryptResponseData] Encrypted response but no AES key available');
+        throw new Error('Encrypted response received but no decryption key available');
+      }
+
+      try {
+        return decryptPayload(derivedAesKeyRef.current, data) as T;
+      } catch (err) {
+        console.error('[decryptResponseData] Decryption failed:', err);
+        throw err;
+      }
+    },
+    []
+  );
+
+  /**
+   * Build a complete signed and optionally encrypted request.
+   * Use for mutating requests to remote access endpoints.
+   */
+  const buildSignedRequest = useCallback(
+    (
+      method: 'POST' | 'PUT' | 'DELETE' | 'PATCH',
+      body: unknown,
+      options?: { encrypt?: boolean }
+    ): { headers: Record<string, string>; body: string } => {
+      const finalBody = options?.encrypt ? encryptRequestBody(body) : body;
+      const signingHeaders = getSigningHeaders(finalBody);
+
+      return {
+        headers: {
+          'Content-Type': 'application/json',
+          ...buildAuthHeaders(),
+          ...signingHeaders,
+        },
+        body: JSON.stringify(finalBody),
+      };
+    },
+    [buildAuthHeaders, getSigningHeaders, encryptRequestBody]
+  );
 
   const refreshAccessTokenSafely = useCallback(async () => {
     const refreshFn = refreshAccessTokenRef.current;
@@ -2280,6 +2455,13 @@ export default function App(): JSX.Element {
   // Get signing keys for restoration in WebView
   const signingKeysToRestore = signingKeysRef.current;
 
+  // Get encryption key material for WebView
+  // The WebView needs this to encrypt/decrypt API payloads
+  const encryptionKeysToRestore = encryptionKeysRef.current;
+  const derivedAesKeyBase64 = derivedAesKeyRef.current
+    ? arrayBufferToBase64(derivedAesKeyRef.current)
+    : null;
+
   const webViewBridgeScript = useMemo(() => {
     // Inject the access token as a cookie so <img> tags can authenticate
     // The security middleware checks for 'aglit_access_token' cookie
@@ -2311,6 +2493,22 @@ export default function App(): JSX.Element {
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-signing-keys-error', error);
+    }
+
+    // Inject encryption keys for end-to-end encrypted API payloads
+    // The WebView uses these to encrypt requests and decrypt responses
+    try {
+      var encryptionKeys = ${JSON.stringify(encryptionKeysToRestore)};
+      var aesKeyBase64 = ${JSON.stringify(derivedAesKeyBase64)};
+      if (encryptionKeys && encryptionKeys.sessionId && aesKeyBase64) {
+        window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
+          sessionId: encryptionKeys.sessionId,
+          aesKeyBase64: aesKeyBase64
+        };
+        console.log('[aglit-mobile] Injected encryption keys for session:', encryptionKeys.sessionId.slice(0, 8));
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-encryption-keys-error', error);
     }
 
     // Set access token cookie for image authentication
@@ -2516,7 +2714,7 @@ export default function App(): JSX.Element {
 })();
 true;
       `;
-  }, [currentAccessToken, signingKeysToRestore]);
+  }, [currentAccessToken, signingKeysToRestore, encryptionKeysToRestore, derivedAesKeyBase64]);
 
   const closeChatModal = useCallback(() => {
     setActiveChat(null);
@@ -2891,10 +3089,15 @@ true;
       await SecureStore.deleteItemAsync(OAUTH_PROVIDER_STORAGE_KEY);
       await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
       await SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
       await SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
       oauthProviderRef.current = 'google';
       remoteSessionTokenRef.current = null;
+      remoteSessionIdRef.current = null;
       signingKeysRef.current = null;
+      encryptionKeysRef.current = null;
+      derivedAesKeyRef.current = null;
       updateAccessToken(null);
     },
     [cancelPendingChatSchedule, clearRefreshTimer, closeChatModal, updateAccessToken]
@@ -3126,6 +3329,38 @@ true;
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored signing keys:', parseError);
           }
+        }
+        // Load encryption keys for e2e encryption
+        const storedEncryptionKeys = await SecureStore.getItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
+        if (storedEncryptionKeys) {
+          try {
+            const parsed = JSON.parse(storedEncryptionKeys);
+            if (
+              parsed.sessionId &&
+              parsed.privateKeyBase64 &&
+              parsed.publicKeyBase64 &&
+              parsed.serverPublicKeyBase64
+            ) {
+              encryptionKeysRef.current = parsed;
+              // Pre-derive AES key for faster encryption
+              derivedAesKeyRef.current = deriveAESKey(
+                parsed.privateKeyBase64,
+                parsed.serverPublicKeyBase64
+              );
+              console.log(
+                '[auth] Restored encryption keys from storage for session:',
+                parsed.sessionId.slice(0, 8)
+              );
+            }
+          } catch (parseError) {
+            console.warn('[auth] Failed to parse stored encryption keys:', parseError);
+          }
+        }
+        // Load remote session ID
+        const storedRemoteSessionId = await SecureStore.getItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
+        if (storedRemoteSessionId) {
+          remoteSessionIdRef.current = storedRemoteSessionId;
+          console.log('[auth] Restored remote session ID from storage');
         }
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
@@ -3594,13 +3829,27 @@ true;
         }
         if (response.status >= 500) {
           setAgents([]);
-          setAgentsError(formatDesktopUnreachableError());
+          setAgentsError(DESKTOP_UNREACHABLE);
           return;
         }
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        // Parse error body to detect 2FA/signing requirements
+        let errorBody: any = null;
+        try {
+          errorBody = await response.json();
+        } catch {
+          // Ignore JSON parse errors
+        }
+        const error = new Error(
+          errorBody?.message || errorBody?.error || `HTTP ${response.status}: ${response.statusText}`
+        ) as Error & { status: number; body: any };
+        error.status = response.status;
+        error.body = errorBody;
+        throw error;
       }
 
-      const data = await response.json();
+      const rawData = await response.json();
+      const data = decryptResponseData(rawData);
+
       const listCandidates =
         (Array.isArray(data?.agents) && (data.agents as AgentSummary[])) ||
         (Array.isArray(data?.publishedAgents) && (data.publishedAgents as AgentSummary[])) ||
@@ -3619,9 +3868,25 @@ true;
       setAgentsPage(0);
     } catch (error) {
       console.error('Failed to load agents', error);
-      setAgentsError(
-        error instanceof Error ? error.message : 'Unable to load agents. Please try again.'
-      );
+      const requiresSetup = isRemoteSessionSetupRequiredError(error);
+      // Check for invalid_signature which means keys are corrupt/mismatched
+      const reason = (error as any)?.body?.reason;
+      if (reason === 'invalid_signature') {
+        console.warn('[loadAgents] Invalid signature detected, clearing corrupt keys and forcing fresh 2FA');
+        signingKeysRef.current = null;
+        encryptionKeysRef.current = null;
+        derivedAesKeyRef.current = null;
+        forceNewChallengeRef.current = true; // Force fresh 2FA even if server says "authenticated"
+        void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+        void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+      }
+      if (requiresSetup) {
+        setAgentsError(DEVICE_SETUP_REQUIRED);
+      } else {
+        setAgentsError(
+          error instanceof Error ? error.message : 'Unable to load agents. Please try again.'
+        );
+      }
       setAgents([]);
     } finally {
       setAgentsLoading(false);
@@ -3696,17 +3961,33 @@ true;
             if (!incremental) {
               setChats([]);
               setTotalChatCount(0);
-              setChatsError(formatDesktopUnreachableError());
+              setChatsError(DESKTOP_UNREACHABLE);
             }
             return;
           }
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          // Parse error body to detect 2FA/signing requirements
+          let errorBody: any = null;
+          try {
+            errorBody = await response.json();
+          } catch {
+            // Ignore JSON parse errors
+          }
+          const error = new Error(
+            errorBody?.message || errorBody?.error || `HTTP ${response.status}: ${response.statusText}`
+          ) as Error & { status: number; body: any };
+          error.status = response.status;
+          error.body = errorBody;
+          throw error;
         }
 
-        const data = await response.json();
+        const rawData = await response.json();
+        const data = decryptResponseData(rawData);
+
         const list = Array.isArray(data?.conversations)
           ? (data.conversations as ConversationSummary[])
-          : [];
+          : Array.isArray(data?.summaries)
+            ? (data.summaries as ConversationSummary[])
+            : [];
 
         // Sort by lastActivity descending (most recent first) to match desktop behavior
         list.sort((a, b) => {
@@ -3725,8 +4006,23 @@ true;
         setChats(list);
       } catch (error) {
         console.error('Failed to load chats', error);
-        const message =
-          error instanceof Error ? error.message : 'Unable to load chats. Please try again.';
+        const requiresSetup = isRemoteSessionSetupRequiredError(error);
+        // Check for invalid_signature which means keys are corrupt/mismatched
+        const reason = (error as any)?.body?.reason;
+        if (reason === 'invalid_signature') {
+          console.warn('[loadChats] Invalid signature detected, clearing corrupt keys and forcing fresh 2FA');
+          signingKeysRef.current = null;
+          encryptionKeysRef.current = null;
+          derivedAesKeyRef.current = null;
+          forceNewChallengeRef.current = true; // Force fresh 2FA even if server says "authenticated"
+          void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+          void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+        }
+        const message = requiresSetup
+          ? DEVICE_SETUP_REQUIRED
+          : error instanceof Error
+            ? error.message
+            : 'Unable to load chats. Please try again.';
         if (!incremental) {
           setChatsError(message);
           setChats([]);
@@ -3936,7 +4232,7 @@ true;
 
     try {
       const query = `agentId=${encodeURIComponent(agentId)}`;
-      const response = await fetch(`${REMOTE_ACCESS_API_URL}/chats/active/stream?${query}`, {
+      const response = await fetch(`${REMOTE_ACCESS_API_URL}/chats/active?${query}`, {
         signal: controller.signal,
         headers: {
           Accept: 'text/event-stream',
@@ -4163,6 +4459,338 @@ true;
       setChatPage(0);
     }
   }, [hasSession, loadAgents, loadChats]);
+
+  // Show Anywhere Access setup dialog when device setup is required or desktop is unreachable
+  const needsSetupDialog =
+    agentsError === DEVICE_SETUP_REQUIRED ||
+    agentsError === DESKTOP_UNREACHABLE ||
+    chatsError === DEVICE_SETUP_REQUIRED ||
+    chatsError === DESKTOP_UNREACHABLE;
+
+  useEffect(() => {
+    if (needsSetupDialog && !openedAnywhereAccessDialogRef.current) {
+      openedAnywhereAccessDialogRef.current = true;
+      setShowAnywhereAccessDialog(true);
+    }
+  }, [needsSetupDialog]);
+
+  // Proactively show 2FA dialog if user has session but no signing keys
+  useEffect(() => {
+    if (
+      hasSession &&
+      !isRestoringSession &&
+      !openedAnywhereAccessDialogRef.current &&
+      !signingKeysRef.current &&
+      !encryptionKeysRef.current
+    ) {
+      // Check if we actually need keys (i.e., remote access is enabled on desktop)
+      // We'll detect this when API calls fail, so only show proactively if we have
+      // a remote session token but no keys
+      if (remoteSessionTokenRef.current && !signingKeysRef.current) {
+        console.log('[2FA] Have session token but no signing keys - showing setup dialog');
+        openedAnywhereAccessDialogRef.current = true;
+        setShowAnywhereAccessDialog(true);
+      }
+    }
+  }, [hasSession, isRestoringSession]);
+
+  // Get or create a stable client instance ID for 2FA
+  const getClientInstanceId = useCallback(async (): Promise<string> => {
+    if (clientInstanceIdRef.current) {
+      return clientInstanceIdRef.current;
+    }
+    try {
+      const stored = await SecureStore.getItemAsync(CLIENT_INSTANCE_STORAGE_KEY);
+      if (stored && stored.trim().length > 0) {
+        clientInstanceIdRef.current = stored.trim();
+        return stored.trim();
+      }
+    } catch {
+      // ignore
+    }
+    const newId = generateNonce();
+    clientInstanceIdRef.current = newId;
+    void SecureStore.setItemAsync(CLIENT_INSTANCE_STORAGE_KEY, newId).catch(() => {});
+    return newId;
+  }, []);
+
+  // Build default device label for 2FA
+  const buildDefaultDeviceLabel = useCallback((): string => {
+    const brand = Device.brand || '';
+    const model = Device.modelName || Device.modelId || '';
+    const os = Platform.OS === 'ios' ? 'iOS' : 'Android';
+    const parts = [brand, model, os].filter(p => p && p.trim().length > 0);
+    return parts.length > 0 ? parts.join(' ') : 'Mobile Device';
+  }, []);
+
+  // Request 2FA challenge from desktop
+  const requestTwoFactorChallenge = useCallback(async () => {
+    setIsTwoFactorLoading(true);
+    setTwoFactorError(null);
+    setTwoFactorChallenge(null);
+
+    try {
+      const clientInstanceId = await getClientInstanceId();
+      const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
+
+      const headers: Record<string, string> = {
+        'X-Requested-With': 'XMLHttpRequest',
+        'Cache-Control': 'no-cache',
+        'X-Aglit-Client-Instance': clientInstanceId,
+        'X-Aglit-Device-Label': deviceLabel,
+      };
+
+      // Add OAuth token
+      const token = accessTokenRef.current;
+      if (token) {
+        headers.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      }
+
+      // Add existing session token if available
+      const existingToken = remoteSessionTokenRef.current;
+      if (existingToken) {
+        headers['X-Aglit-Remote-Session'] = existingToken;
+      }
+
+      const authUrl = `${REMOTE_ACCESS_API_URL}/chats/auth`;
+      console.log('[2FA] Requesting challenge from:', authUrl);
+
+      const response = await fetch(authUrl, {
+        method: 'GET',
+        headers,
+      });
+
+      const payload = await response.json().catch(() => null);
+      console.log('[2FA] Auth response:', payload);
+
+      if (payload?.authenticated) {
+        // Already authenticated - check if we have valid keys
+        const serverSessionId = payload.sessionId;
+        const localSessionId = remoteSessionIdRef.current;
+
+        // Skip "already authenticated" shortcut if we detected corrupt keys
+        if (forceNewChallengeRef.current) {
+          console.log('[2FA] Force new challenge flag set - corrupt keys were detected, requesting fresh 2FA');
+          forceNewChallengeRef.current = false; // Reset flag
+        } else if (
+          signingKeysRef.current?.sessionId === serverSessionId &&
+          encryptionKeysRef.current?.sessionId === serverSessionId
+        ) {
+          // Valid session and keys - complete
+          console.log('[2FA] Already authenticated with valid keys');
+          handleAnywhereAccessComplete();
+          return;
+        }
+
+        // Keys missing, session mismatch, or forced fresh 2FA - request new challenge
+        console.log('[2FA] Requesting new challenge (keys missing, mismatched, or corrupt)');
+        const resetHeaders = {
+          ...headers,
+          'X-Aglit-Force-Challenge-Reset': '1',
+        };
+        delete (resetHeaders as any)['X-Aglit-Remote-Session'];
+
+        const resetResponse = await fetch(authUrl, {
+          method: 'GET',
+          headers: resetHeaders,
+        });
+
+        const resetPayload = await resetResponse.json().catch(() => null);
+        if (resetPayload?.challenge) {
+          setTwoFactorChallenge(resetPayload.challenge);
+          if (!twoFactorDeviceLabel) {
+            setTwoFactorDeviceLabel(resetPayload.challenge.deviceLabel || buildDefaultDeviceLabel());
+          }
+          return;
+        }
+        setTwoFactorError('Unable to start verification. Please try again.');
+        return;
+      }
+
+      if (payload?.requiresTwoFactor && payload?.challenge) {
+        setTwoFactorChallenge(payload.challenge);
+        if (!twoFactorDeviceLabel) {
+          setTwoFactorDeviceLabel(payload.challenge.deviceLabel || buildDefaultDeviceLabel());
+        }
+        return;
+      }
+
+      setTwoFactorError('Unable to connect to desktop. Make sure Anywhere Access is enabled.');
+    } catch (error) {
+      console.warn('[2FA] Failed to request challenge:', error);
+      setTwoFactorError('Failed to connect. Check your desktop app and try again.');
+    } finally {
+      setIsTwoFactorLoading(false);
+    }
+  }, [getClientInstanceId, buildDefaultDeviceLabel, twoFactorDeviceLabel]);
+
+  // Verify 2FA code and register mobile keys
+  const verifyTwoFactorCode = useCallback(async () => {
+    if (!twoFactorChallenge?.challengeId) {
+      setTwoFactorError('Request a verification code first.');
+      return;
+    }
+    if (twoFactorCode.trim().length !== 6) {
+      setTwoFactorError('Enter the 6-digit code shown on your desktop.');
+      return;
+    }
+
+    setIsTwoFactorVerifying(true);
+    setTwoFactorError(null);
+
+    try {
+      const clientInstanceId = await getClientInstanceId();
+      const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
+
+      // Generate native Ed25519 and ECDH keys
+      console.log('[2FA] Generating native crypto keys...');
+      const signingKeys = generateEd25519KeyPair();
+      const encryptionKeys = generateECDHKeyPair();
+      console.log('[2FA] Keys generated:', {
+        signingPrivateKeyLength: signingKeys.privateKeyBase64.length,
+        signingPublicKeyLength: signingKeys.publicKeyBase64.length,
+        encryptionPrivateKeyLength: encryptionKeys.privateKeyBase64.length,
+        encryptionPublicKeyLength: encryptionKeys.publicKeyBase64.length,
+      });
+
+      const authUrl = `${REMOTE_ACCESS_API_URL}/chats/auth`;
+      const body = {
+        challengeId: twoFactorChallenge.challengeId,
+        code: twoFactorCode.trim(),
+        deviceLabel,
+        clientInstanceId,
+        signingPublicKey: signingKeys.publicKeyBase64,
+        encryptionPublicKey: encryptionKeys.publicKeyBase64,
+      };
+
+      console.log('[2FA] Verifying code...');
+      const response = await fetch(authUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          Authorization: accessTokenRef.current
+            ? accessTokenRef.current.startsWith('Bearer ')
+              ? accessTokenRef.current
+              : `Bearer ${accessTokenRef.current}`
+            : '',
+        },
+        body: JSON.stringify(body),
+      });
+
+      const payload = await response.json().catch(() => null);
+
+      if (!payload?.authenticated || !payload?.sessionId || !payload?.sessionToken) {
+        const errorMessage =
+          payload?.message || payload?.error || 'Unable to verify the code. Please try again.';
+        setTwoFactorError(errorMessage);
+        return;
+      }
+
+      if (!payload.serverEncryptionPublicKey) {
+        setTwoFactorError('Server did not provide encryption key material.');
+        return;
+      }
+
+      const sessionId = String(payload.sessionId);
+      const sessionToken = String(payload.sessionToken);
+      const serverPublicKey = String(payload.serverEncryptionPublicKey);
+
+      console.log('[2FA] Verification successful, storing keys...');
+
+      // Store session info
+      remoteSessionIdRef.current = sessionId;
+      remoteSessionTokenRef.current = sessionToken;
+
+      // Store signing keys
+      signingKeysRef.current = {
+        sessionId,
+        privateKeyBase64: signingKeys.privateKeyBase64,
+        publicKeyBase64: signingKeys.publicKeyBase64,
+      };
+
+      // Store encryption keys with server public key
+      encryptionKeysRef.current = {
+        sessionId,
+        privateKeyBase64: encryptionKeys.privateKeyBase64,
+        publicKeyBase64: encryptionKeys.publicKeyBase64,
+        serverPublicKeyBase64: serverPublicKey,
+      };
+
+      // Derive and cache AES key for encryption
+      console.log('[2FA] Deriving AES key:', {
+        privateKeyLength: encryptionKeys.privateKeyBase64.length,
+        serverPublicKeyLength: serverPublicKey.length,
+      });
+      derivedAesKeyRef.current = deriveAESKey(
+        encryptionKeys.privateKeyBase64,
+        serverPublicKey
+      );
+      console.log('[2FA] AES key derived successfully');
+      console.log('[2FA] Stored new session:', {
+        sessionId: sessionId.slice(0, 8),
+        hasSessionToken: !!sessionToken,
+        hasSigningKeys: !!signingKeysRef.current,
+        hasEncryptionKeys: !!encryptionKeysRef.current,
+      });
+
+      // Persist to SecureStore
+      await Promise.all([
+        SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId),
+        SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, sessionToken),
+        SecureStore.setItemAsync(
+          SIGNING_KEYS_STORAGE_KEY,
+          JSON.stringify(signingKeysRef.current)
+        ),
+        SecureStore.setItemAsync(
+          ENCRYPTION_KEYS_STORAGE_KEY,
+          JSON.stringify(encryptionKeysRef.current)
+        ),
+      ]).catch(err => console.warn('[2FA] Failed to persist keys:', err));
+
+      console.log('[2FA] Setup complete');
+
+      // Reset 2FA state
+      setTwoFactorCode('');
+      setTwoFactorChallenge(null);
+      setTwoFactorError(null);
+
+      // Complete setup
+      handleAnywhereAccessComplete();
+    } catch (error) {
+      console.warn('[2FA] Verification failed:', error);
+      setTwoFactorError('Unable to verify the code. Check your connection and try again.');
+    } finally {
+      setIsTwoFactorVerifying(false);
+    }
+  }, [
+    twoFactorChallenge,
+    twoFactorCode,
+    twoFactorDeviceLabel,
+    getClientInstanceId,
+    buildDefaultDeviceLabel,
+  ]);
+
+  // Handle Anywhere Access setup completion
+  const handleAnywhereAccessComplete = useCallback(() => {
+    setShowAnywhereAccessDialog(false);
+    setAgentsError(null);
+    setChatsError(null);
+    openedAnywhereAccessDialogRef.current = false;
+    forceNewChallengeRef.current = false; // Reset force challenge flag on successful completion
+    setTwoFactorChallenge(null);
+    setTwoFactorCode('');
+    setTwoFactorError(null);
+    void loadAgents();
+    void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+  }, [loadAgents, loadChats]);
+
+  // Request challenge when dialog opens
+  useEffect(() => {
+    if (showAnywhereAccessDialog && !twoFactorChallenge && !isTwoFactorLoading) {
+      void requestTwoFactorChallenge();
+    }
+  }, [showAnywhereAccessDialog, twoFactorChallenge, isTwoFactorLoading, requestTwoFactorChallenge]);
 
   // Reset loading states when returning from chat modal to fix stuck indicators
   const prevActiveChatRef = useRef(activeChat);
@@ -4941,6 +5569,252 @@ true;
     );
   };
 
+  // Native 2FA dialog for Anywhere Access setup
+  // Generates Ed25519 and ECDH keys locally and registers them with the server
+  const renderAnywhereAccessDialog = () => {
+    const handleClose = () => {
+      setShowAnywhereAccessDialog(false);
+      openedAnywhereAccessDialogRef.current = false;
+      setTwoFactorChallenge(null);
+      setTwoFactorCode('');
+      setTwoFactorError(null);
+    };
+
+    const handleRetry = () => {
+      // Clear the error states and challenge (to get a fresh one) before retrying
+      setAgentsError(null);
+      setChatsError(null);
+      setTwoFactorChallenge(null);
+      setTwoFactorCode('');
+      setTwoFactorError(null);
+      setShowAnywhereAccessDialog(false);
+      openedAnywhereAccessDialogRef.current = false;
+      // Trigger a reload
+      loadAgents();
+      loadChats();
+    };
+
+    // Check if this is a desktop unreachable error (vs device setup required)
+    const isDesktopUnreachable =
+      agentsError === DESKTOP_UNREACHABLE || chatsError === DESKTOP_UNREACHABLE;
+
+    return (
+      <Modal
+        visible={showAnywhereAccessDialog}
+        transparent
+        animationType="fade"
+        onRequestClose={handleClose}
+      >
+        <View style={styles.anywhereAccessOverlay}>
+          <View style={styles.anywhereAccessContainer}>
+            <View style={[styles.anywhereAccessHeader, !isDesktopUnreachable && styles.anywhereAccessHeaderBlue]}>
+              <View style={styles.anywhereAccessHeaderContent}>
+                {isDesktopUnreachable ? (
+                  <WifiOff size={16} color="#f59e0b" strokeWidth={2.2} />
+                ) : (
+                  <View style={styles.shieldIconContainer}>
+                    <ShieldCheck size={20} color="#93c5fd" strokeWidth={2} />
+                  </View>
+                )}
+                <View style={styles.anywhereAccessHeaderText}>
+                  <Text style={[styles.anywhereAccessTitle, !isDesktopUnreachable && styles.anywhereAccessTitleBlue]}>
+                    {isDesktopUnreachable ? 'Desktop Unreachable' : 'Verify this device'}
+                  </Text>
+                  <Text style={[styles.anywhereAccessSubtitle, !isDesktopUnreachable && styles.anywhereAccessSubtitleBlue]}>
+                    {isDesktopUnreachable
+                      ? 'Enable Anywhere Access on your desktop'
+                      : 'Enter the one-time code from your desktop app'}
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity style={styles.menuCloseButton} onPress={handleClose}>
+                <X size={20} color={isDesktopUnreachable ? '#94a3b8' : '#93c5fd'} strokeWidth={2.2} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={styles.twoFactorScrollView}
+              contentContainerStyle={styles.twoFactorContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {isDesktopUnreachable ? (
+                <>
+                  <Text style={styles.twoFactorInstructions}>
+                    Your desktop app is not reachable. To use Anywhere Access:
+                  </Text>
+                  <View style={styles.setupStepsList}>
+                    <View style={styles.setupStep}>
+                      <Text style={styles.setupStepNumber}>1</Text>
+                      <Text style={styles.setupStepText}>
+                        Open the Aglit AI desktop app on your computer
+                      </Text>
+                    </View>
+                    <View style={styles.setupStep}>
+                      <Text style={styles.setupStepNumber}>2</Text>
+                      <Text style={styles.setupStepText}>
+                        Login with the same account you use on mobile
+                      </Text>
+                    </View>
+                    <View style={styles.setupStep}>
+                      <Text style={styles.setupStepNumber}>3</Text>
+                      <Text style={styles.setupStepText}>
+                        Go to Settings (gear icon in sidebar)
+                      </Text>
+                    </View>
+                    <View style={styles.setupStep}>
+                      <Text style={styles.setupStepNumber}>4</Text>
+                      <Text style={styles.setupStepText}>
+                        Find "Anywhere Access" and enable the toggle
+                      </Text>
+                    </View>
+                    <View style={styles.setupStep}>
+                      <Text style={styles.setupStepNumber}>5</Text>
+                      <Text style={styles.setupStepText}>
+                        Keep the desktop app running while using mobile
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.screenshotContainer}>
+                    <Image
+                      source={require('./assets/anywhere-access-setup.png')}
+                      style={styles.screenshotImage}
+                      resizeMode="contain"
+                    />
+                  </View>
+                  <View style={styles.twoFactorButtonRow}>
+                    <TouchableOpacity style={styles.twoFactorVerifyButton} onPress={handleRetry}>
+                      <SparklesIcon size={14} color="#fff" strokeWidth={2.2} />
+                      <Text style={styles.twoFactorVerifyButtonText}>Try Again</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : (
+                <>
+                  {isTwoFactorLoading && !twoFactorChallenge ? (
+                    <View style={styles.twoFactorLoadingContainer}>
+                      <ActivityIndicator size="small" color="#60a5fa" />
+                      <Text style={styles.twoFactorLoadingText}>Connecting to desktop...</Text>
+                    </View>
+                  ) : (
+                    <>
+                      <View style={styles.twoFactorInputGroup}>
+                        <View style={styles.twoFactorLabelRow}>
+                          <Text style={styles.twoFactorLabelBlue}>6-DIGIT CODE</Text>
+                          <TouchableOpacity
+                            onPress={requestTwoFactorChallenge}
+                            disabled={isTwoFactorLoading}
+                          >
+                            <Text
+                              style={[
+                                styles.twoFactorResendLink,
+                                isTwoFactorLoading && styles.twoFactorResendButtonTextDisabled,
+                              ]}
+                            >
+                              {isTwoFactorLoading ? 'SENDING...' : 'SEND NEW CODE'}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                        <TextInput
+                          ref={ref => {
+                            pinInputRefs.current[0] = ref;
+                          }}
+                          style={styles.twoFactorCodeInput}
+                          value={twoFactorCode}
+                          onChangeText={text => {
+                            const digits = text.replace(/\D/g, '').slice(0, 6);
+                            setTwoFactorCode(digits);
+                            setTwoFactorError(null);
+                          }}
+                          keyboardType="number-pad"
+                          maxLength={6}
+                          autoFocus
+                          autoCorrect={false}
+                          autoCapitalize="none"
+                          textContentType="oneTimeCode"
+                          placeholder="000000"
+                          placeholderTextColor="rgba(96, 165, 250, 0.3)"
+                        />
+                      </View>
+
+                      <View style={styles.twoFactorInputGroup}>
+                        <Text style={styles.twoFactorLabelBlue}>DEVICE NAME</Text>
+                        <TextInput
+                          style={styles.twoFactorDeviceInput}
+                          value={twoFactorDeviceLabel}
+                          onChangeText={setTwoFactorDeviceLabel}
+                          placeholder="Friendly name for this device"
+                          placeholderTextColor="#64748b"
+                        />
+                        <Text style={styles.twoFactorHintBlue}>
+                          This name appears in the desktop app when approving remote devices.
+                        </Text>
+                      </View>
+
+                      {twoFactorError && (
+                        <View style={styles.twoFactorErrorContainer}>
+                          <Text style={styles.twoFactorErrorText}>{twoFactorError}</Text>
+                        </View>
+                      )}
+
+                      <TouchableOpacity
+                        style={[
+                          styles.twoFactorGradientButton,
+                          (isTwoFactorVerifying || isTwoFactorLoading || twoFactorCode.length !== 6) &&
+                            styles.twoFactorButtonDisabled,
+                        ]}
+                        onPress={verifyTwoFactorCode}
+                        disabled={isTwoFactorVerifying || isTwoFactorLoading || twoFactorCode.length !== 6}
+                        activeOpacity={0.8}
+                      >
+                        <LinearGradient
+                          colors={['#2563eb', '#0ea5e9', '#06b6d4']}
+                          start={{ x: 0, y: 0 }}
+                          end={{ x: 1, y: 0 }}
+                          style={styles.twoFactorGradientInner}
+                        >
+                          {isTwoFactorVerifying ? (
+                            <>
+                              <ActivityIndicator size="small" color="#fff" />
+                              <Text style={styles.twoFactorGradientButtonText}>Verifying...</Text>
+                            </>
+                          ) : (
+                            <Text style={styles.twoFactorGradientButtonText}>Verify & Connect</Text>
+                          )}
+                        </LinearGradient>
+                      </TouchableOpacity>
+
+                      <Text style={styles.twoFactorFooterHint}>
+                        Need the code? Open the Aglit desktop app and look for the Anywhere Access approval dialog.
+                      </Text>
+
+                      <TouchableOpacity
+                        style={styles.twoFactorRetryButton}
+                        onPress={() => {
+                          setTwoFactorError(null);
+                          setTwoFactorCode('');
+                          setTwoFactorChallenge(null);
+                          void requestTwoFactorChallenge();
+                        }}
+                        disabled={isTwoFactorLoading}
+                      >
+                        <Text style={[
+                          styles.twoFactorRetryButtonText,
+                          isTwoFactorLoading && styles.twoFactorResendButtonTextDisabled,
+                        ]}>
+                          {isTwoFactorLoading ? 'Retrying...' : 'Try Again'}
+                        </Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    );
+  };
+
   // Render chat as overlay instead of Modal to avoid iOS orientation issues
   const renderChatOverlay = () => {
     if (!activeChat || !chatSource) {
@@ -5497,6 +6371,7 @@ true;
       {renderInfoModal()}
       {renderStopAllConfirmDialog()}
       {renderApprovalDialog()}
+      {renderAnywhereAccessDialog()}
     </>
   );
 
@@ -5883,20 +6758,33 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(248,113,113,0.1)',
   },
   signOutButton: {
-    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 999,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(248,113,113,0.3)',
+    borderColor: 'rgba(56,189,248,0.3)',
+    backgroundColor: 'rgba(56,189,248,0.1)',
+  },
+  signOutButtonLabel: {
+    color: '#38bdf8',
+    fontWeight: '600',
+    fontSize: 14,
   },
   signOutLabel: {
     color: '#fca5a5',
     fontWeight: '600',
     fontSize: 13,
+  },
+  accountDrawerFooter: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(71,85,105,0.4)',
+    backgroundColor: 'rgba(2,6,23,0.95)',
+    paddingHorizontal: 16,
+    paddingVertical: 16,
   },
   dataSection: {
     marginTop: 16,
@@ -7173,5 +8061,328 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: 20,
     paddingVertical: 12,
+  },
+  // Anywhere Access Setup Dialog
+  anywhereAccessOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+  },
+  anywhereAccessContainer: {
+    backgroundColor: '#0f172a',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.2)',
+    width: '100%',
+    maxWidth: 480,
+    height: '80%',
+    maxHeight: 600,
+    overflow: 'hidden',
+  },
+  anywhereAccessHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(71, 85, 105, 0.4)',
+  },
+  anywhereAccessHeaderContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  anywhereAccessHeaderText: {
+    flex: 1,
+  },
+  anywhereAccessTitle: {
+    color: '#f8fafc',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  anywhereAccessSubtitle: {
+    color: '#94a3b8',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  twoFactorScrollView: {
+    flex: 1,
+  },
+  twoFactorContent: {
+    padding: 20,
+    gap: 16,
+  },
+  twoFactorInstructions: {
+    color: '#cbd5e1',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  screenshotContainer: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.4)',
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    overflow: 'hidden',
+  },
+  screenshotImage: {
+    width: '100%',
+    height: 180,
+  },
+  desktopUnreachableIconContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 16,
+  },
+  setupStepsList: {
+    gap: 12,
+    marginTop: 4,
+  },
+  setupStep: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  setupStepNumber: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.4)',
+    color: '#f59e0b',
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+    lineHeight: 22,
+    overflow: 'hidden',
+  },
+  setupStepText: {
+    flex: 1,
+    color: '#cbd5e1',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  twoFactorLoadingContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 24,
+  },
+  twoFactorLoadingText: {
+    color: '#94a3b8',
+    fontSize: 13,
+  },
+  twoFactorInputGroup: {
+    gap: 8,
+  },
+  pinInputContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  pinInputBox: {
+    width: 44,
+    height: 52,
+    backgroundColor: '#020617',
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.5)',
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinInputDigit: {
+    color: '#f8fafc',
+    fontSize: 24,
+    fontWeight: '600',
+  },
+  hiddenPinInput: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    opacity: 0,
+    zIndex: 1,
+  },
+  twoFactorLabel: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  twoFactorInput: {
+    backgroundColor: '#020617',
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.5)',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    color: '#f8fafc',
+    fontSize: 14,
+  },
+  twoFactorHint: {
+    color: '#64748b',
+    fontSize: 11,
+    marginTop: 4,
+  },
+  twoFactorErrorContainer: {
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.4)',
+    borderRadius: 12,
+    padding: 12,
+  },
+  twoFactorErrorText: {
+    color: '#fca5a5',
+    fontSize: 13,
+  },
+  twoFactorButtonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 8,
+  },
+  twoFactorVerifyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(14, 165, 233, 0.25)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.5)',
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    minWidth: 120,
+  },
+  twoFactorVerifyButtonText: {
+    color: '#e0f2fe',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  twoFactorButtonDisabled: {
+    opacity: 0.6,
+  },
+  twoFactorResendButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  twoFactorResendButtonText: {
+    color: '#cbd5e1',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  twoFactorResendButtonTextDisabled: {
+    opacity: 0.6,
+  },
+  // New sleeker 2FA styles (matching RemoteTwoFactorPage)
+  anywhereAccessHeaderBlue: {
+    borderBottomColor: 'rgba(96, 165, 250, 0.3)',
+  },
+  anywhereAccessTitleBlue: {
+    color: '#e0f2fe',
+  },
+  anywhereAccessSubtitleBlue: {
+    color: 'rgba(147, 197, 253, 0.7)',
+  },
+  shieldIconContainer: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(59, 130, 246, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  twoFactorLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  twoFactorLabelBlue: {
+    color: 'rgba(147, 197, 253, 0.7)',
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 1.5,
+  },
+  twoFactorResendLink: {
+    color: 'rgba(147, 197, 253, 0.8)',
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 2,
+  },
+  twoFactorCodeInput: {
+    backgroundColor: 'rgba(2, 6, 23, 0.8)',
+    borderWidth: 1,
+    borderColor: 'rgba(96, 165, 250, 0.4)',
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    color: '#e0f2fe',
+    fontSize: 24,
+    fontWeight: '600',
+    textAlign: 'center',
+    letterSpacing: 12,
+  },
+  twoFactorDeviceInput: {
+    backgroundColor: 'rgba(2, 6, 23, 0.6)',
+    borderWidth: 1,
+    borderColor: 'rgba(96, 165, 250, 0.3)',
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    color: '#bfdbfe',
+    fontSize: 14,
+  },
+  twoFactorHintBlue: {
+    color: 'rgba(147, 197, 253, 0.6)',
+    fontSize: 11,
+    marginTop: 6,
+  },
+  twoFactorGradientButton: {
+    borderRadius: 16,
+    overflow: 'hidden',
+    marginTop: 8,
+    shadowColor: '#3b82f6',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.4,
+    shadowRadius: 20,
+    elevation: 8,
+  },
+  twoFactorGradientInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+  },
+  twoFactorGradientButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  twoFactorFooterHint: {
+    color: 'rgba(147, 197, 253, 0.6)',
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 8,
+  },
+  twoFactorRetryButton: {
+    marginTop: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  twoFactorRetryButtonText: {
+    color: '#60a5fa',
+    fontSize: 14,
+    fontWeight: '500',
+    textDecorationLine: 'underline',
   },
 });

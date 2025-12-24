@@ -101,6 +101,15 @@ export async function setServerEncryptionPublicKey(
   sessionId: string,
   serverPublicKeyBase64: string
 ): Promise<void> {
+  // Check for injected keys from mobile app WebView
+  // When running in mobile WebView with injected keys, we don't need to persist
+  // server keys to IndexedDB since the AES key is already derived
+  const injected = typeof window !== 'undefined' && (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
+  if (injected && typeof injected.sessionId === 'string' && typeof injected.aesKeyBase64 === 'string') {
+    // Using injected keys, no need to update IndexedDB
+    return;
+  }
+
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([STORE_NAME], 'readwrite');
@@ -169,15 +178,115 @@ async function getStoredEntry(sessionId: string): Promise<LoadedEncryptionEntry 
   return entry ?? null;
 }
 
-async function getDerivedAesKey(sessionId: string): Promise<CryptoKey> {
-  const cached = derivedKeyCache.get(sessionId);
-  if (cached) {
-    return cached;
+/**
+ * Get the first available encryption key entry from IndexedDB.
+ * Used when we don't have a sessionId but know keys exist.
+ */
+async function getFirstEntry(): Promise<LoadedEncryptionEntry | null> {
+  const db = await openDatabase();
+  const entry = await new Promise<StoredEncryptionEntry | null>((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME], 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.openCursor();
+    request.onerror = () => reject(request.error ?? new Error('Failed to iterate encryption keys'));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (cursor) {
+        resolve(cursor.value as StoredEncryptionEntry);
+      } else {
+        resolve(null);
+      }
+    };
+  });
+  return entry;
+}
+
+/**
+ * Check for injected encryption keys from mobile app WebView.
+ * The mobile app injects these via window.__AGLIT_RESTORED_ENCRYPTION_KEYS__
+ * when loading chat pages in a WebView.
+ */
+interface InjectedEncryptionKeys {
+  sessionId: string;
+  aesKeyBase64: string;
+}
+
+function getInjectedEncryptionKeys(): InjectedEncryptionKeys | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const injected = (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
+  if (
+    injected &&
+    typeof injected.sessionId === 'string' &&
+    typeof injected.aesKeyBase64 === 'string'
+  ) {
+    return injected as InjectedEncryptionKeys;
+  }
+  return null;
+}
+
+async function getDerivedAesKey(sessionIdOrNull: string | null | undefined): Promise<CryptoKey> {
+  // Try cache first if sessionId provided
+  if (sessionIdOrNull) {
+    const cached = derivedKeyCache.get(sessionIdOrNull);
+    if (cached) {
+      return cached;
+    }
   }
 
-  const entry = await getStoredEntry(sessionId);
+  // Check for injected keys from mobile app WebView
+  // The mobile app injects the pre-derived AES key to avoid IndexedDB lookups
+  const injectedKeys = getInjectedEncryptionKeys();
+  if (injectedKeys) {
+    // Check if we have this injected key cached
+    const cachedInjected = derivedKeyCache.get(injectedKeys.sessionId);
+    if (cachedInjected) {
+      return cachedInjected;
+    }
+
+    // Import the raw AES key from base64
+    try {
+      const keyBuffer = base64ToArrayBuffer(injectedKeys.aesKeyBase64);
+      const aesKey = await crypto.subtle.importKey(
+        'raw',
+        keyBuffer,
+        { name: 'AES-GCM' },
+        false,
+        ['encrypt', 'decrypt']
+      );
+      derivedKeyCache.set(injectedKeys.sessionId, aesKey);
+      console.log('[requestEncryption] Using injected AES key from mobile app');
+      return aesKey;
+    } catch (error) {
+      console.warn('[requestEncryption] Failed to import injected AES key:', error);
+      // Fall through to IndexedDB lookup
+    }
+  }
+
+  // Try to get entry by sessionId, or fallback to first available
+  let entry: LoadedEncryptionEntry | null = null;
+  let cacheKey: string | null = null;
+
+  if (sessionIdOrNull) {
+    entry = await getStoredEntry(sessionIdOrNull);
+    cacheKey = sessionIdOrNull;
+  }
+
+  if (!entry) {
+    entry = await getFirstEntry();
+    if (entry) {
+      cacheKey = entry.sessionId;
+      // Check cache for this session
+      const cached = derivedKeyCache.get(cacheKey);
+      if (cached) {
+        return cached;
+      }
+    }
+  }
+
   if (!entry?.privateKey || !entry.serverPublicKeyBase64) {
-    throw new Error(`Encryption key material missing for session ${sessionId}`);
+    throw new Error(`Encryption key material missing`);
   }
 
   const serverPublicKey = await crypto.subtle.importKey(
@@ -209,7 +318,9 @@ async function getDerivedAesKey(sessionId: string): Promise<CryptoKey> {
     ['encrypt', 'decrypt']
   );
 
-  derivedKeyCache.set(sessionId, aesKey);
+  if (cacheKey) {
+    derivedKeyCache.set(cacheKey, aesKey);
+  }
   return aesKey;
 }
 
@@ -221,10 +332,10 @@ export interface EncryptedPayloadEnvelope {
 }
 
 export async function encryptPayloadForSession(
-  sessionId: string,
+  sessionIdOrNull: string | null | undefined,
   payload: unknown
 ): Promise<EncryptedPayloadEnvelope> {
-  const key = await getDerivedAesKey(sessionId);
+  const key = await getDerivedAesKey(sessionIdOrNull);
   const ivBytes = crypto.getRandomValues(new Uint8Array(AES_GCM_NONCE_LENGTH));
   const ivBuffer = ensureArrayBuffer(ivBytes);
   const plaintext = new TextEncoder().encode(JSON.stringify(payload ?? {}));
@@ -246,10 +357,10 @@ export async function encryptPayloadForSession(
 }
 
 export async function decryptPayloadForSession(
-  sessionId: string,
+  sessionIdOrNull: string | null | undefined,
   envelope: EncryptedPayloadEnvelope
 ): Promise<any> {
-  const key = await getDerivedAesKey(sessionId);
+  const key = await getDerivedAesKey(sessionIdOrNull);
   const ivBuffer = base64ToArrayBuffer(envelope.nonce);
   const ciphertext = base64ToArrayBuffer(envelope.ciphertext);
   const plaintext = await crypto.subtle.decrypt(
@@ -270,4 +381,38 @@ export function isEncryptedEnvelope(payload: unknown): payload is EncryptedPaylo
   }
   const envelope = payload as Partial<EncryptedPayloadEnvelope>;
   return envelope._aglitEncrypted === true && envelope.algorithm === ENCRYPTED_PAYLOAD_ALGORITHM;
+}
+
+/**
+ * Delete encryption key for a specific session.
+ * Called during logout to clean up cryptographic material.
+ */
+export async function deleteEncryptionKey(sessionId: string): Promise<void> {
+  const db = await openDatabase();
+  derivedKeyCache.delete(sessionId);
+
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME], 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.delete(sessionId);
+    request.onerror = () => reject(request.error ?? new Error('Failed to delete encryption key'));
+    request.onsuccess = () => resolve();
+  });
+}
+
+/**
+ * Clear all encryption keys from the database.
+ * Called during logout to ensure complete cleanup.
+ */
+export async function clearAllEncryptionKeys(): Promise<void> {
+  const db = await openDatabase();
+  derivedKeyCache.clear();
+
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME], 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.clear();
+    request.onerror = () => reject(request.error ?? new Error('Failed to clear encryption keys'));
+    request.onsuccess = () => resolve();
+  });
 }

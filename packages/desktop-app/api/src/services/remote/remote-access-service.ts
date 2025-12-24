@@ -5656,6 +5656,19 @@ export class RemoteAccessService extends EventEmitter {
     if (this.tunnelProvider?.id === 'local') {
       tunnelUrl = `http://localhost:${remoteAccessPort}`;
       this.log(`✅ Local dev mode: using direct URL ${tunnelUrl} for user remote access`);
+
+      // Set up synthetic tunnel entry so getUserRemoteAccessInfo() returns the URL
+      this.userRemoteAccessTunnel = {
+        process: null,
+        info: {
+          targetType: 'user',
+          userId,
+          url: tunnelUrl,
+          localPort: remoteAccessPort,
+          startedAt: new Date().toISOString(),
+          status: 'active',
+        },
+      };
     } else {
       let tunnelInfo: TunnelInfo;
       try {

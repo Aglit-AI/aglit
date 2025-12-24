@@ -11,6 +11,7 @@
  */
 import type { TypedToolId, ToolInput, ToolOutput, InferToolOutput } from '@aglit-ai/types';
 
+import { getChatAPI } from '../api/chat-api';
 import { typedApi } from '../api/desktop-api';
 
 // =============================================================================
@@ -211,11 +212,15 @@ export async function executeTool<
   };
 
   try {
-    const response = (await typedApi.post(
-      '/agents/{agentId}/tools/execute',
-      request as any,
-      { params: { agentId } }
-    )) as unknown as ToolExecutionResponse<ToolOutput<TToolId>>;
+    // Use ChatAPI for remote contexts (handles encryption, signing, correct paths)
+    // Use typedApi for desktop context (direct IPC, no encryption needed)
+    const response = isRemoteChatMode
+      ? ((await getChatAPI().executeTool(request, agentId)) as ToolExecutionResponse<
+          ToolOutput<TToolId>
+        >)
+      : ((await typedApi.post('/agents/{agentId}/tools/execute', request as any, {
+          params: { agentId },
+        })) as unknown as ToolExecutionResponse<ToolOutput<TToolId>>);
 
     if (response.error) {
       return {

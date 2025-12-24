@@ -3546,7 +3546,7 @@ async function initializeServices() {
                 throw new Error('streamId is required');
               }
 
-              const routePath = '/chats/active/stream';
+              const routePath = '/chats/active';
               const registry = RouteRegistry.getInstance();
               const routeMatch = registry.getRouteWithParams('GET', routePath);
 

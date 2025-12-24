@@ -41,7 +41,7 @@ const debugWarn = (...args: unknown[]): void => {
 
 /**
  * ActiveSession represents a session managed by the backend.
- * This data comes from the backend SSE stream at /chats/active/stream
+ * This data comes from the backend SSE stream at /chats/active
  */
 export interface ActiveSession {
   streamId: string;
@@ -679,7 +679,9 @@ class SSESubscriptionManager {
         agentId: snapshot.agentId,
         sessionId: snapshot.sessionId,
         startTime: snapshot.startTime,
-        status: normalizedStatus ?? 'active',
+        // Don't default to 'active' - only set as active if explicitly marked.
+        // This prevents flash of stop button when loading sessions with undefined status.
+        status: normalizedStatus,
         lastActivity: snapshot.lastActivity ?? Date.now(),
         agentName: snapshot.agentName,
         title: snapshot.title,

@@ -142,7 +142,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
           success?: boolean;
           conversations?: ConversationSummary[];
           totalCount?: number;
-        }>(`/me/chats?limit=${effectiveLimit}`, { method: 'GET' });
+        }>(`/remote-access/user/api/chats?limit=${effectiveLimit}`, { method: 'GET' });
 
         if (data.success === false) {
           if (!incremental) {
@@ -152,7 +152,11 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
           return;
         }
 
-        const list = Array.isArray(data.conversations) ? data.conversations : [];
+        const list = Array.isArray(data.conversations)
+          ? data.conversations
+          : Array.isArray((data as any).summaries)
+            ? (data as any).summaries
+            : [];
         setConversations(list);
         setRequestedLimit(prev => (prev === effectiveLimit ? prev : effectiveLimit));
         setTotalCount(typeof data.totalCount === 'number' ? data.totalCount : list.length);
@@ -213,7 +217,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
     setIsSearching(true);
     try {
       const data = await fetchRemoteSessionJson<{ success?: boolean; results?: SearchResult[] }>(
-        `/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
+        `/remote-access/user/api/chats/search?q=${encodeURIComponent(query)}&limit=20`,
         { method: 'GET' }
       );
       if (data.success && Array.isArray(data.results)) {
