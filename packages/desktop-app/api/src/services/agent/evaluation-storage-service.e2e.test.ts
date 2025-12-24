@@ -62,7 +62,7 @@ async function createTestEvaluationData() {
       type: 'tool',
       isHiddenFromUser: true,
       content: JSON.stringify({
-        toolName: 'p1_system_finalize_message',
+        toolName: 'p1_system',
         result: {
           structuredContent: {
             summary: 'Policy analysis for OpenAI generated imagery usage',
@@ -141,7 +141,7 @@ async function createTestEvaluationData() {
       type: 'tool',
       isHiddenFromUser: true,
       content: JSON.stringify({
-        toolName: 'p1_system_finalize_message',
+        toolName: 'p1_system',
         result: {
           structuredContent: {
             summary: 'Medical image annotation completed',
@@ -215,7 +215,7 @@ async function createTestEvaluationData() {
       type: 'tool',
       isHiddenFromUser: true,
       content: JSON.stringify({
-        toolName: 'p1_system_finalize_message',
+        toolName: 'p1_system',
         result: {
           structuredContent: {
             summary: 'Basic arithmetic calculation completed',

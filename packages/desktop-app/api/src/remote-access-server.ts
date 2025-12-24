@@ -46,6 +46,11 @@ import {
 import { RemoteSessionService } from './services/remote/remote-session-service.js';
 import { SystemSettingsService } from './services/system-settings-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
+import {
+  validateChatApiRoutes,
+  createRouteValidationMiddleware,
+  initializeRouteCache,
+} from './utils/chat-api-route-validator.js';
 
 let cachedChatHistoryService: ChatHistoryService | null = null;
 let sessionsServiceResolutionLogged = false;
@@ -839,7 +844,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return headers;
   };
 
-  app.use('/remote-access/public/api', requireApiKey, publicChatApiRouter);
+  // Initialize route validation cache at startup
+  initializeRouteCache();
+
+  // Public Chat API - with runtime route validation
+  app.use(
+    '/remote-access/public/api',
+    requireApiKey,
+    createRouteValidationMiddleware('public'),
+    publicChatApiRouter
+  );
   // Static chat pages must render even before an API key is provided so the user can submit one.
   app.use('/remote-access/public', publicChatStaticRouter);
   app.use(createRemoteAccessWebhookRouter());
@@ -1003,7 +1017,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   );
 
-  app.use('/remote-access/user/api', ensureAnywhereAccessEnabled, userChatApiRouter);
+  // User Chat API - with runtime route validation
+  app.use(
+    '/remote-access/user/api',
+    ensureAnywhereAccessEnabled,
+    createRouteValidationMiddleware('user'),
+    userChatApiRouter
+  );
   app.use('/remote-access/user', ensureAnywhereAccessEnabled, userChatStaticRouter);
 
   // Route chat pages to the appropriate scope
@@ -2615,6 +2635,22 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       index: false,
     })
   );
+
+  // Validate that all registered routes are documented in the OpenAPI schema
+  // This fails at startup if there are undocumented routes
+  try {
+    validateChatApiRoutes(userChatApiRouter, 'user', '/remote-access/user/api');
+    validateChatApiRoutes(publicChatApiRouter, 'public', '/remote-access/public/api');
+  } catch (error) {
+    // In production, fail hard. In development, log a warning.
+    const isDev = process.env.NODE_ENV !== 'production';
+    if (isDev) {
+      console.warn('⚠️ [RemoteAccess] Route validation warning (dev mode):');
+      console.warn(error instanceof Error ? error.message : error);
+    } else {
+      throw error;
+    }
+  }
 
   // 404 handler for unknown routes
   app.use((req, res) => {

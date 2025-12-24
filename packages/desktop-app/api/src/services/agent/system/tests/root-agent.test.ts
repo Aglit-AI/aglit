@@ -58,7 +58,7 @@ describe('Root Agent hero example phrases', () => {
         }
 
         const result = await executeToolAPI(
-          'p1_system_create_chat',
+          'p1_chat',
           {
             initial_text: heroPhrase.phrase,
             enable_agent_mode: true,

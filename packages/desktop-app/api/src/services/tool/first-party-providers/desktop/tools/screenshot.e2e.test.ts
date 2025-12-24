@@ -37,7 +37,7 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
         name: 'Desktop Screenshot Test Agent',
         shortDescription: 'Test agent for desktop screenshot tool',
         provider: 'claude',
-        toolIds: ['p1_desktop_app', 'p1_desktop_window', 'p1_desktop_screenshot'],
+        toolIds: ['p1_desktop', 'p1_desktop', 'p1_desktop'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -58,7 +58,7 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
     const sessionId = `desktop-screenshot-${Date.now().toString(36)}`;
 
     await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       { action: 'open', appId: TEXTEDIT_APP_ID },
       agentId,
       { sessionId }
@@ -67,7 +67,7 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
     await sleep(1500);
 
     const viewResult = await harness.executeTool(
-      'p1_desktop_window',
+      'p1_desktop',
       { action: 'view', appId: TEXTEDIT_APP_ID },
       agentId,
       { sessionId }
@@ -76,7 +76,7 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
     expect(windowId).toBeTruthy();
 
     const screenshotResult = await harness.executeTool(
-      'p1_desktop_screenshot',
+      'p1_desktop',
       { appId: TEXTEDIT_APP_ID, windowId },
       agentId,
       { sessionId }
@@ -85,7 +85,7 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
     expect(screenshotResult.response).toContain('Captured');
 
     await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       { action: 'close', appId: TEXTEDIT_APP_ID },
       agentId,
       { sessionId }

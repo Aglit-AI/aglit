@@ -216,6 +216,15 @@ const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://app.aglit.
 const CHAT_HOST_URL = process.env.EXPO_PUBLIC_CHAT_HOST_URL || 'https://app.aglit.ai';
 // Remote access API uses a different path prefix that routes to the desktop app's API server
 const REMOTE_ACCESS_API_URL = `${CHAT_HOST_URL}/remote-access/user/api`;
+const WEBVIEW_ONLY = true;
+
+const getMobileWebAppUrl = (): string => {
+  const base = CHAT_HOST_URL.replace(/\/$/, '');
+  const url = new URL(`${base}/`);
+  url.searchParams.set('embed', 'mobile');
+  url.searchParams.set('client', 'mobile');
+  return url.toString();
+};
 const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
@@ -908,7 +917,57 @@ const LogoBadge = ({ variant = 'hero' }: { variant?: LogoBadgeVariant }) => (
   </View>
 );
 
+const WebViewOnlyShell = () => {
+  const [webViewKey, setWebViewKey] = useState(0);
+  const webAppUrl = useMemo(() => getMobileWebAppUrl(), []);
+
+  const handleReload = useCallback(() => {
+    setWebViewKey(prev => prev + 1);
+  }, []);
+
+  return (
+    <SafeAreaView style={styles.webViewOnlySafeArea}>
+      <StatusBar style="light" />
+      <WebView
+        key={`mobile-webview-${webViewKey}`}
+        source={{ uri: webAppUrl }}
+        startInLoadingState
+        javaScriptEnabled
+        domStorageEnabled
+        sharedCookiesEnabled
+        style={styles.webViewOnly}
+        originWhitelist={['https://*', 'http://*']}
+        onError={handleReload}
+        onHttpError={handleReload}
+        onShouldStartLoadWithRequest={request => {
+          const url = request?.url ?? '';
+          if (!url) {
+            return true;
+          }
+          if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
+            return false;
+          }
+          if (Platform.OS === 'android' && url.startsWith('intent://')) {
+            return false;
+          }
+          if (url.startsWith('about:blank')) {
+            return true;
+          }
+          if (!/^https?:/i.test(url)) {
+            return true;
+          }
+          return true;
+        }}
+      />
+    </SafeAreaView>
+  );
+};
+
 export default function App(): JSX.Element {
+  if (WEBVIEW_ONLY) {
+    return <WebViewOnlyShell />;
+  }
+
   const renderCount = useRef(0);
   const accessTokenRef = useRef<string | null>(null);
   const [accessTokenVersion, setAccessTokenVersion] = useState(0);
@@ -5451,6 +5510,14 @@ true;
 }
 
 const styles = StyleSheet.create({
+  webViewOnlySafeArea: {
+    flex: 1,
+    backgroundColor: '#0a1628',
+  },
+  webViewOnly: {
+    flex: 1,
+    backgroundColor: '#0a1628',
+  },
   safeArea: {
     flex: 1,
     backgroundColor: '#0a1628',

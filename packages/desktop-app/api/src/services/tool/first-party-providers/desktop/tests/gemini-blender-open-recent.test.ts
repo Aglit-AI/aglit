@@ -44,21 +44,21 @@ if (shouldSkipForProviderFilter) {
 const describeGemini = shouldSkipForProviderFilter ? describe.skip : describe;
 
 const REQUIRED_TOOL_SEQUENCE = [
-  'p1_desktop_app',
-  'p1_desktop_window',
-  'p1_desktop_input',
-  'p1_desktop_window',
-  'p1_desktop_input',
-  'p1_system_finalize_message',
+  'p1_desktop',
+  'p1_desktop',
+  'p1_desktop',
+  'p1_desktop',
+  'p1_desktop',
+  'p1_system',
 ] as const;
 
 const DESKTOP_TOOLS = [
-  'p1_system_create_chat',
-  'p1_desktop_app',
-  'p1_desktop_input',
-  'p1_desktop_window',
-  'p1_desktop_window',
-  'p1_system_finalize_message',
+  'p1_chat',
+  'p1_desktop',
+  'p1_desktop',
+  'p1_desktop',
+  'p1_desktop',
+  'p1_system',
 ] as const;
 
 const OPEN_RECENT_INSTRUCTIONS = [
@@ -422,7 +422,7 @@ describeGemini('Gemini Blender Recent File Workflow', () => {
       }
 
       console.log('🧠 Starting Gemini session via p1_system_create_chat...');
-      const createResult = await executeToolAPI('p1_system_create_chat', {
+      const createResult = await executeToolAPI('p1_chat', {
         initial_text: OPEN_RECENT_INSTRUCTIONS,
         enable_agent_mode: true,
         __userInitiated: true,
@@ -473,7 +473,7 @@ describeGemini('Gemini Blender Recent File Workflow', () => {
         `🔧 Tool execution order: ${toolExecutions.map(exec => exec.toolName).join(' → ')}`
       );
 
-      const openCall = toolExecutions.find(exec => exec.toolName === 'p1_desktop_app');
+      const openCall = toolExecutions.find(exec => exec.toolName === 'p1_desktop');
       expect(openCall).toBeTruthy();
       if (openCall) {
         const bundleId = (openCall.arguments?.bundleId ||
@@ -508,7 +508,7 @@ describeGemini('Gemini Blender Recent File Workflow', () => {
 
       expect(orderSatisfied).toBe(true);
 
-      const viewLog = loadToolResultFromConversation(conversationPath, 'p1_desktop_window');
+      const viewLog = loadToolResultFromConversation(conversationPath, 'p1_desktop');
       expect(viewLog).toBeTruthy();
       expect(viewLog?.json).toBeTruthy();
       const firstWindow = viewLog?.json?.windows?.[0];

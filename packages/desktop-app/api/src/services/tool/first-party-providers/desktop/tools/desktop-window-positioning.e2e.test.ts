@@ -67,10 +67,10 @@ test.describe('Desktop window positioning and menu selection', () => {
           systemPrompt:
             'Specialist for testing desktop window positioning and menu automation tools.',
           toolIds: [
-            'p1_desktop_app',
-            'p1_desktop_window',
-            'p1_desktop_input',
-            'p1_desktop_window',
+            'p1_desktop',
+            'p1_desktop',
+            'p1_desktop',
+            'p1_desktop',
           ],
         }),
       });
@@ -86,7 +86,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_app',
+        toolName: 'p1_desktop',
         args: {
           action: 'open',
           appId: freecadBundleId,
@@ -108,7 +108,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: { action: 'view', appId: freecadBundleId, format: 'png' },
       });
 
@@ -134,7 +134,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: {
           action: 'update_bounds',
           appId: freecadBundleId,
@@ -163,7 +163,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: { action: 'view', appId: freecadBundleId, format: 'png' },
       });
 
@@ -182,7 +182,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_input',
+        toolName: 'p1_desktop',
         args: {
           action: 'click',
           appId: freecadBundleId,
@@ -206,7 +206,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: {
           action: 'get_menu',
           appId: freecadBundleId,
@@ -224,7 +224,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: {
           action: 'select_menu',
           appId: freecadBundleId,
@@ -292,8 +292,8 @@ test.describe('Desktop window positioning and menu selection', () => {
           name: testAgentName,
           systemPrompt: 'Specialist for testing window resizing.',
           toolIds: [
-            'p1_desktop_app',
-            'p1_desktop_window',
+            'p1_desktop',
+            'p1_desktop',
           ],
         }),
       });
@@ -307,7 +307,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_app',
+        toolName: 'p1_desktop',
         args: {
           action: 'open',
           appId: freecadBundleId,
@@ -323,7 +323,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: { action: 'view', appId: freecadBundleId },
       });
 
@@ -340,7 +340,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: {
           action: 'update_bounds',
           appId: freecadBundleId,
@@ -366,7 +366,7 @@ test.describe('Desktop window positioning and menu selection', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: { action: 'view', appId: freecadBundleId },
       });
 

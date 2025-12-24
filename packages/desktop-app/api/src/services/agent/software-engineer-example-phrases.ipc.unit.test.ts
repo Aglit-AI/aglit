@@ -89,9 +89,9 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
       'p1_terminal_session',
       'p1_terminal_file_write',
       'p1_terminal_file_update',
-      'p1_browser_session',
+      'p1_browser',
       'p1_browser_action',
-      'p1_desktop_window',
+      'p1_desktop',
     ];
 
     const availableTools = expectedTools.filter((tool: string) => {
@@ -114,8 +114,8 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_desktop_app',
-      'p1_desktop_window',
+      'p1_desktop',
+      'p1_desktop',
       'p1_terminal_session',
       'p1_terminal_file_write',
       'p1_terminal_file_update',
@@ -140,7 +140,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_desktop_app',
+      'p1_desktop',
       'p1_terminal_session',
       'p1_terminal_file_write',
       'p1_terminal_file_update',
@@ -165,12 +165,12 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent).toBeDefined();
 
     const expectedTools = [
-      'p1_desktop_app',
-      'p1_desktop_window',
-      'p1_desktop_input',
-      'p1_desktop_input',
-      'p1_browser_session',
-      'p1_desktop_input',
+      'p1_desktop',
+      'p1_desktop',
+      'p1_desktop',
+      'p1_desktop',
+      'p1_browser',
+      'p1_desktop',
       'p1_browser_action',
     ];
 
@@ -190,9 +190,9 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
       'p1_terminal_session',
-      'p1_browser_session',
+      'p1_browser',
       'p1_browser_action',
-      'p1_desktop_window',
+      'p1_desktop',
     ];
 
     console.log('\n🥔 Executing tools for potato website:');
@@ -208,8 +208,8 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for FreeCad 3D rendering example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_desktop_app',
-      'p1_desktop_window',
+      'p1_desktop',
+      'p1_desktop',
       'p1_terminal_session',
     ];
 
@@ -226,7 +226,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for Unity game example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_desktop_app',
+      'p1_desktop',
       'p1_terminal_session',
     ];
 
@@ -243,10 +243,10 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
   it('should execute tools for Aglit AI app automation example', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
-      'p1_desktop_app',
-      'p1_desktop_window',
-      'p1_desktop_input',
-      'p1_desktop_input',
+      'p1_desktop',
+      'p1_desktop',
+      'p1_desktop',
+      'p1_desktop',
       'p1_browser_action',
     ];
 

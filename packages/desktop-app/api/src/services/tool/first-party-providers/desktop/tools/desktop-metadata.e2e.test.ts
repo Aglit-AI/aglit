@@ -38,9 +38,9 @@ describe('Desktop metadata tools E2E', () => {
         shortDescription: 'Test agent for desktop metadata tools',
         provider: 'claude',
         toolIds: [
-          'p1_desktop_app',
-          'p1_desktop_list_open_applications',
-          'p1_desktop_menu_structure',
+          'p1_desktop',
+          'p1_desktop',
+          'p1_desktop',
         ],
         systemPrompt: 'You are a test agent.',
       });
@@ -62,7 +62,7 @@ describe('Desktop metadata tools E2E', () => {
     const sessionId = `desktop-metadata-${Date.now().toString(36)}`;
 
     await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       { action: 'open', appId: TEXTEDIT_APP_ID },
       agentId,
       { sessionId }
@@ -71,7 +71,7 @@ describe('Desktop metadata tools E2E', () => {
     await sleep(1500);
 
     const listResult = await harness.executeTool(
-      'p1_desktop_list_open_applications',
+      'p1_desktop',
       {},
       agentId,
       { sessionId }
@@ -86,7 +86,7 @@ describe('Desktop metadata tools E2E', () => {
     expect(hasTextEdit).toBe(true);
 
     const menuResult = await harness.executeTool(
-      'p1_desktop_menu_structure',
+      'p1_desktop',
       { appId: TEXTEDIT_APP_ID, maxDepth: 2 },
       agentId,
       { sessionId }
@@ -97,7 +97,7 @@ describe('Desktop metadata tools E2E', () => {
     expect(menu.length).toBeGreaterThan(0);
 
     await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       { action: 'close', appId: TEXTEDIT_APP_ID },
       agentId,
       { sessionId }

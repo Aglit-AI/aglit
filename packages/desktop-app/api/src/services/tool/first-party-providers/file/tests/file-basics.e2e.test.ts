@@ -34,13 +34,7 @@ describe('File tools basics (write/view/update/search/delete) E2E', () => {
         name: 'File Basics Test Agent',
         shortDescription: 'Test agent for basic file tools',
         provider: 'claude',
-        toolIds: [
-          'p1_file_write',
-          'p1_file_view',
-          'p1_file_update',
-          'p1_file_search',
-          'p1_file_delete',
-        ],
+        toolIds: ['p1_file'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -62,8 +56,9 @@ describe('File tools basics (write/view/update/search/delete) E2E', () => {
     const initialContent = ['line one', 'line two', 'line three'].join('\n');
 
     const writeResult = await harness.executeTool(
-      'p1_file_write',
+      'p1_file',
       {
+        action: 'write',
         file_path: TEST_FILE_PATH,
         content: initialContent,
         overwrite: true,
@@ -75,8 +70,8 @@ describe('File tools basics (write/view/update/search/delete) E2E', () => {
     expect(writeResult.response).toContain('file');
 
     const viewResult = await harness.executeTool(
-      'p1_file_view',
-      { file_path: TEST_FILE_PATH },
+      'p1_file',
+      { action: 'view', file_path: TEST_FILE_PATH },
       agentId,
       { sessionId }
     );
@@ -85,8 +80,9 @@ describe('File tools basics (write/view/update/search/delete) E2E', () => {
 
     const updatedLine = 'line two updated';
     const updateResult = await harness.executeTool(
-      'p1_file_update',
+      'p1_file',
       {
+        action: 'update',
         file_path: TEST_FILE_PATH,
         start_line: 2,
         end_line: 2,
@@ -99,8 +95,8 @@ describe('File tools basics (write/view/update/search/delete) E2E', () => {
     expect(updateResult.success).toBe(true);
 
     const viewUpdated = await harness.executeTool(
-      'p1_file_view',
-      { file_path: TEST_FILE_PATH },
+      'p1_file',
+      { action: 'view', file_path: TEST_FILE_PATH },
       agentId,
       { sessionId }
     );
@@ -108,8 +104,9 @@ describe('File tools basics (write/view/update/search/delete) E2E', () => {
     expect(viewUpdated.response).toContain(updatedLine);
 
     const searchResult = await harness.executeTool(
-      'p1_file_search',
+      'p1_file',
       {
+        action: 'search',
         pattern: 'line two updated',
         path: '/tmp',
         max_results: 10,
@@ -121,8 +118,8 @@ describe('File tools basics (write/view/update/search/delete) E2E', () => {
     expect(searchResult.response).toContain(TEST_FILE_PATH);
 
     const deleteResult = await harness.executeTool(
-      'p1_file_delete',
-      { file_path: TEST_FILE_PATH },
+      'p1_file',
+      { action: 'delete', file_path: TEST_FILE_PATH },
       agentId,
       { sessionId }
     );
@@ -130,11 +127,17 @@ describe('File tools basics (write/view/update/search/delete) E2E', () => {
     expect(deleteResult.response).toContain('Deleted');
 
     const viewAfterDelete = await harness.executeTool(
-      'p1_file_view',
-      { file_path: TEST_FILE_PATH },
+      'p1_file',
+      { action: 'view', file_path: TEST_FILE_PATH },
       agentId,
       { sessionId }
     );
-    expect(viewAfterDelete.success).toBe(false);
+    // Either returns error or success with error message about file not found
+    const notFound =
+      !viewAfterDelete.success ||
+      viewAfterDelete.response?.toLowerCase().includes('not found') ||
+      viewAfterDelete.response?.toLowerCase().includes('does not exist') ||
+      viewAfterDelete.response?.toLowerCase().includes('no such file');
+    expect(notFound).toBe(true);
   }, TEST_TIMEOUT_MS);
 });

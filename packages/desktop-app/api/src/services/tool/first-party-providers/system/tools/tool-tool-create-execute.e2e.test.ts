@@ -175,7 +175,7 @@ describe('Custom tool create + execute E2E', () => {
       });
 
       const createChatResult = await harness.executeTool(
-        'p1_system_create_chat',
+        'p1_chat',
         {
           initial_text: 'say hello world',
           agent_id: agent.id,

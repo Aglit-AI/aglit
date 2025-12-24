@@ -60,6 +60,18 @@ const ROOT_AGENT_FALLBACK: AgentSummary = {
   description: '',
 };
 
+const detectMobileEmbed = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const bridge = (window as any).ReactNativeWebView;
+  if (bridge && typeof bridge.postMessage === 'function') {
+    return true;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.get('embed') === 'mobile';
+};
+
 type AgentSummary = {
   id: string;
   name: string;
@@ -224,6 +236,8 @@ export function AppPortalHomePage() {
   // Only wait for auth to complete before showing the page
   // Agents and chats sections have their own loading indicators
   useStartupSplash(!authLoading);
+
+  const isMobileEmbed = useMemo(() => detectMobileEmbed(), []);
 
   const userInitials =
     user?.email && user.email.length > 0
@@ -1647,44 +1661,50 @@ export function AppPortalHomePage() {
 
       <div className="relative z-10 flex h-screen min-h-screen flex-col overflow-hidden">
         <div className="flex flex-col flex-shrink-0">
-          <div className="relative z-20 border-b border-sky-400/20 bg-sky-500/10">
-            <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-sky-100 sm:px-6">
-              <div className="flex items-center gap-3 text-sm">
-                <Sparkles className="h-4 w-4 text-sky-300" />
-                <span>Install the desktop app to build agents and the mobile app to use anywhere</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleDesktopDownload}
-                  className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
-                >
-                  <Download className="h-4 w-4" />
-                  Mac Download
-                </button>
-                <a
-                  href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
-                >
-                  <Download className="h-4 w-4" />
-                  iOS Download
-                </a>
+          {!isMobileEmbed && (
+            <div className="relative z-20 border-b border-sky-400/20 bg-sky-500/10">
+              <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-sky-100 sm:px-6">
+                <div className="flex items-center gap-3 text-sm">
+                  <Sparkles className="h-4 w-4 text-sky-300" />
+                  <span>
+                    Install the desktop app to build agents and the mobile app to use anywhere
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDesktopDownload}
+                    className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                  >
+                    <Download className="h-4 w-4" />
+                    Mac Download
+                  </button>
+                  <a
+                    href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                  >
+                    <Download className="h-4 w-4" />
+                    iOS Download
+                  </a>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
-          <header className="relative z-20 border-b border-slate-800/60 bg-slate-950/85 backdrop-blur-lg">
-            <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
+          {isMobileEmbed ? (
+            <div
+              className="fixed inset-x-0 top-0 z-30 flex items-start justify-between px-4"
+              style={{ paddingTop: 'max(1rem, env(safe-area-inset-top))' }}
+            >
               <button
                 type="button"
                 onClick={() => setShowNavDrawer(true)}
-                className="relative flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-200 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-sky-100"
+                className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-sky-400/30 bg-slate-950/80 text-sky-200 shadow-lg shadow-slate-950/40 backdrop-blur"
                 aria-label="Open navigation menu"
               >
                 <MessageSquare className="h-5 w-5" />
-                {/* Session status indicator */}
                 {sessionIndicatorStatus === 'error' && (
                   <span className="absolute -top-1 -right-1 flex h-3 w-3">
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
@@ -1715,31 +1735,10 @@ export function AppPortalHomePage() {
                 )}
               </button>
 
-              <LogoBadge className="hover:scale-105 transition-transform duration-500" />
-
-              {user ? (
-                <button
-                  type="button"
-                  onClick={() => setShowAccountDrawer(true)}
-                  className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
-                >
-                  <span className="max-w-[180px] truncate">{user.email}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowAccountDrawer(true)}
-                  className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
-                >
-                  <LogIn className="h-4 w-4" />
-                  Sign in
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={() => setShowAccountDrawer(true)}
-                className="flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:hidden"
+                className="flex h-11 w-11 items-center justify-center rounded-2xl border border-sky-400/30 bg-slate-950/80 text-sky-100 shadow-lg shadow-slate-950/40 backdrop-blur"
                 aria-label={user ? 'Open account settings' : 'Sign in'}
               >
                 {user ? (
@@ -1749,7 +1748,83 @@ export function AppPortalHomePage() {
                 )}
               </button>
             </div>
-          </header>
+          ) : (
+            <header className="relative z-20 border-b border-slate-800/60 bg-slate-950/85 backdrop-blur-lg">
+              <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
+                <button
+                  type="button"
+                  onClick={() => setShowNavDrawer(true)}
+                  className="relative flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-200 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-sky-100"
+                  aria-label="Open navigation menu"
+                >
+                  <MessageSquare className="h-5 w-5" />
+                  {/* Session status indicator */}
+                  {sessionIndicatorStatus === 'error' && (
+                    <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
+                      <span className="relative inline-flex h-3 w-3 rounded-full bg-red-400" />
+                    </span>
+                  )}
+                  {sessionIndicatorStatus === 'needs-attention' && (
+                    <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                      <span className="relative inline-flex h-3 w-3 rounded-full bg-amber-400" />
+                    </span>
+                  )}
+                  {sessionIndicatorStatus === 'active' && (
+                    <span className="absolute -top-1 -right-1 flex h-3.5 items-center justify-center gap-0.5">
+                      <span
+                        className="h-1 w-1 animate-bounce rounded-full bg-emerald-400"
+                        style={{ animationDelay: '0ms' }}
+                      />
+                      <span
+                        className="h-1 w-1 animate-bounce rounded-full bg-emerald-400"
+                        style={{ animationDelay: '150ms' }}
+                      />
+                      <span
+                        className="h-1 w-1 animate-bounce rounded-full bg-emerald-400"
+                        style={{ animationDelay: '300ms' }}
+                      />
+                    </span>
+                  )}
+                </button>
+
+                <LogoBadge className="hover:scale-105 transition-transform duration-500" />
+
+                {user ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAccountDrawer(true)}
+                    className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
+                  >
+                    <span className="max-w-[180px] truncate">{user.email}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowAccountDrawer(true)}
+                    className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    Sign in
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowAccountDrawer(true)}
+                  className="flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:hidden"
+                  aria-label={user ? 'Open account settings' : 'Sign in'}
+                >
+                  {user ? (
+                    <span className="text-xs font-semibold uppercase">{userInitials}</span>
+                  ) : (
+                    <LogIn className="h-5 w-5" />
+                  )}
+                </button>
+              </div>
+            </header>
+          )}
 
           {authError && (
             <div className="relative z-20 border-b border-amber-400/30 bg-amber-500/10">
@@ -1763,7 +1838,9 @@ export function AppPortalHomePage() {
           )}
         </div>
 
-        <main className="relative z-10 flex flex-1 flex-col justify-center overflow-y-auto px-6 sm:px-10 lg:px-16 py-8">
+        <main
+          className={`relative z-10 flex flex-1 flex-col justify-center overflow-y-auto px-6 sm:px-10 lg:px-16 ${isMobileEmbed ? 'pt-20 pb-8' : 'py-8'}`}
+        >
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
             {user && (
               <section className="space-y-8">

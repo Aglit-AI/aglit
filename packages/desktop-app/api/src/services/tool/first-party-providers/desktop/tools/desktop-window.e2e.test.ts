@@ -37,7 +37,7 @@ describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
         name: 'Desktop Window Test Agent',
         shortDescription: 'Test agent for desktop window tool',
         provider: 'claude',
-        toolIds: ['p1_desktop_app', 'p1_desktop_window'],
+        toolIds: ['p1_desktop', 'p1_desktop'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -58,7 +58,7 @@ describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
     const sessionId = `desktop-window-${Date.now().toString(36)}`;
 
     await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       { action: 'open', appId: TEXTEDIT_APP_ID },
       agentId,
       { sessionId }
@@ -67,7 +67,7 @@ describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
     await sleep(1500);
 
     const listResult = await harness.executeTool(
-      'p1_desktop_window',
+      'p1_desktop',
       { action: 'list', appId: TEXTEDIT_APP_ID },
       agentId,
       { sessionId }
@@ -78,7 +78,7 @@ describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
     expect(windows.length).toBeGreaterThan(0);
 
     const displaysResult = await harness.executeTool(
-      'p1_desktop_window',
+      'p1_desktop',
       { action: 'get_displays', appId: 'desktop' },
       agentId,
       { sessionId }
@@ -88,7 +88,7 @@ describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
     expect(Array.isArray(displays)).toBe(true);
 
     await harness.executeTool(
-      'p1_desktop_app',
+      'p1_desktop',
       { action: 'close', appId: TEXTEDIT_APP_ID },
       agentId,
       { sessionId }

@@ -41,7 +41,7 @@ const SANDBOXED_BROWSER_PROFILE = {
   },
 };
 
-const BROWSER_TOOL_IDS = ['p1_browser_session', 'p1_browser_action'] as const;
+const BROWSER_TOOL_IDS = ['p1_browser', 'p1_browser_action'] as const;
 
 interface ToolResult {
   success: boolean;
@@ -288,7 +288,7 @@ describe('Playwright JavaScript Execution', () => {
 
     // Navigate to test page to establish Playwright session
     console.log('🌐 Navigating to test page (this creates a Playwright session)...');
-    const navResult = await executeToolAPI('p1_browser_session', {
+    const navResult = await executeToolAPI('p1_browser', {
       operation: 'navigate',
       url: 'https://example.com',
       reason: 'Navigate to test page for Playwright JS execution',
@@ -533,7 +533,7 @@ describe('Playwright JavaScript Execution', () => {
       requireServerAndSession();
 
       const result = await executeToolAPI(
-        'p1_browser_session',
+        'p1_browser',
         {
           operation: 'list',
           reason: 'Verify Playwright session exists',

@@ -113,7 +113,7 @@ describe('Model management + custom provider SPI', () => {
     await startMcpHttpServer();
 
     const registerProvider = await harness.executeTool(
-      'p1_model_management_provider',
+      'p1_model',
       {
         action: 'register',
         providerId,
@@ -129,7 +129,7 @@ describe('Model management + custom provider SPI', () => {
     expect(registerProvider.success).toBe(true);
 
     const registerModel = await harness.executeTool(
-      'p1_model_management_model',
+      'p1_model',
       {
         action: 'register',
         providerId,
@@ -148,7 +148,7 @@ describe('Model management + custom provider SPI', () => {
     if (serverAvailable) {
       try {
         await harness.executeTool(
-          'p1_model_management_provider',
+          'p1_model',
           { action: 'delete', providerId },
           'root-agent'
         );
@@ -168,7 +168,7 @@ describe('Model management + custom provider SPI', () => {
     }
 
     const testRegistration = await harness.executeTool(
-      'p1_model_management_test_registration',
+      'p1_model',
       {
         agentId: 'root-agent',
         providerId,
@@ -187,7 +187,7 @@ describe('Model management + custom provider SPI', () => {
     }
 
     const testRegistration = await harness.executeTool(
-      'p1_model_management_test_registration',
+      'p1_model',
       {
         agentId: 'root-agent',
         providerId,

@@ -54,7 +54,7 @@ const TERMINAL_TOOL_IDS = [
 ] as const;
 
 const CHAT_TOOL_IDS = [
-  'p1_system_create_chat',
+  'p1_chat',
   'p1_system_send_follow_up_chat',
   'p1_system_view_chat',
 ] as const;
@@ -434,7 +434,7 @@ describe('CreateChatTool E2E Tests', () => {
       console.log(`\n🧪 Testing create chat via ${agentId} (${provider})...`);
 
       const result = await executeToolAPI(
-        'p1_system_create_chat',
+        'p1_chat',
         {
           initial_text:
             'Review the attached launch checklist and point out risks or missing communication steps.',
@@ -570,7 +570,7 @@ describe('CreateChatTool E2E Tests', () => {
     );
 
     const result = await executeToolAPI(
-      'p1_system_create_chat',
+      'p1_chat',
       {
         initial_text: SIMPLE_TERMINAL_INSTRUCTIONS,
         enable_agent_mode: true,
@@ -626,7 +626,7 @@ describe('CreateChatTool E2E Tests', () => {
 
     const agentId = getTestAgentId('claude');
     const result = await executeToolAPI(
-      'p1_system_create_chat',
+      'p1_chat',
       {
         initial_text: '   ',
         enable_agent_mode: true,
@@ -653,7 +653,7 @@ describe('CreateChatTool E2E Tests', () => {
 
     const agentId = getTestAgentId('claude');
     const result = await executeToolAPI(
-      'p1_system_create_chat',
+      'p1_chat',
       {
         initial_text: 'Try to summarize the oversized attachment.',
         attachments: [

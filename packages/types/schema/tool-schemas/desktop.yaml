@@ -18,7 +18,7 @@ p1_desktop:
     - open: Launch an application by bundle ID
     - close: Close an application or window
     - focus: Focus an application or window
-    - view: Capture screenshot and UI metadata (recommended for live streaming)
+    - view: Capture screenshot and creates an LLM readable index.json file. Useful for browsers too
     - screenshot: Take a screenshot
     - update_bounds: Move or resize a window
     - get_menu: Get application menu structure

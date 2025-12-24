@@ -28,7 +28,7 @@ describe('System test tools (p1_system_test_agent, p1_system_test_tool)', () => 
 
     const executorAgent = await harness.createTestAgent({
       name: 'System Test Tool Executor',
-      toolIds: ['p1_system_test_agent', 'p1_system_test_tool', 'p1_system_view_chat'],
+      toolIds: ['p1_agent', 'p1_tool', 'p1_system_view_chat'],
       systemPrompt: 'Executor agent for system test tools.',
     });
     executorAgentId = executorAgent.id;
@@ -50,7 +50,7 @@ describe('System test tools (p1_system_test_agent, p1_system_test_tool)', () => 
 
       const prompt = 'Hello from system test agent e2e';
       const result = await harness.executeTool(
-        'p1_system_test_agent',
+        'p1_agent',
         {
           agentConfig: {
             id: 'source-agent-for-system-test',
@@ -118,7 +118,7 @@ describe('System test tools (p1_system_test_agent, p1_system_test_tool)', () => 
       });
 
       const result = await harness.executeTool(
-        'p1_system_test_tool',
+        'p1_tool',
         {
           toolId,
           action: '',

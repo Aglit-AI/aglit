@@ -23,10 +23,10 @@ const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const TEST_AGENT_ID = 'test-chrome-devtools';
 
 const BROWSER_TOOLS = [
-  'p1_browser_session',
+  'p1_browser',
   'p1_browser_action',
-  'p1_desktop_window',
-  'p1_system_finalize_message',
+  'p1_desktop',
+  'p1_system',
 ] as const;
 
 interface ToolResult {
@@ -293,7 +293,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
 
       // Navigate to a test page
       console.log('🌐 Navigating to test page...');
-      const navResult = await executeToolAPI('p1_browser_session', {
+      const navResult = await executeToolAPI('p1_browser', {
         operation: 'navigate',
         url: 'https://example.com',
         browserType: 'chrome',

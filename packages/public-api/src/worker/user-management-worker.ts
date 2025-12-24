@@ -481,6 +481,32 @@ type ProxyAttemptResult =
   | { ok: true; status: number; data: unknown }
   | { ok: false; reason: 'missing' | 'disabled' | 'invalid' | 'network'; details: string };
 
+type ProxyAttemptRawResult =
+  | { ok: true; response: Response }
+  | { ok: false; reason: 'missing' | 'disabled' | 'invalid' | 'network'; details: string };
+
+const forwardRemoteSessionHeaders = (c: WorkerContext, headers: Record<string, string>): void => {
+  const remoteSession =
+    c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session');
+  const nonce = c.req.header('x-aglit-request-nonce') ?? c.req.header('X-Aglit-Request-Nonce');
+  const signature =
+    c.req.header('x-aglit-request-signature') ?? c.req.header('X-Aglit-Request-Signature');
+  const encrypted = c.req.header('x-aglit-encrypted') ?? c.req.header('X-Aglit-Encrypted');
+
+  if (remoteSession) {
+    headers['x-aglit-remote-session'] = remoteSession;
+  }
+  if (nonce) {
+    headers['x-aglit-request-nonce'] = nonce;
+  }
+  if (signature) {
+    headers['x-aglit-request-signature'] = signature;
+  }
+  if (encrypted) {
+    headers['x-aglit-encrypted'] = encrypted;
+  }
+};
+
 type AgentArchiveMetadata = {
   contentType?: string;
   uploadedAt: string;
@@ -559,6 +585,91 @@ const proxyDesktopWithRetries = async (
     } catch (error: any) {
       console.error(
         `❌ [Proxy] Tunnel fetch failed for user ${userId} on attempt ${attempt}:`,
+        error
+      );
+
+      if (attempt === MAX_TUNNEL_PROXY_ATTEMPTS) {
+        return {
+          ok: false,
+          reason: 'network',
+          details: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+
+    await sleep(TUNNEL_PROXY_RETRY_DELAY_MS * attempt);
+
+    const latestTunnelData = await loadUserTunnelRecord(c, userId);
+    if (!latestTunnelData) {
+      return {
+        ok: false,
+        reason: 'missing',
+        details: 'Tunnel mapping removed during retry',
+      };
+    }
+
+    if (!latestTunnelData.enabled) {
+      return {
+        ok: false,
+        reason: 'disabled',
+        details: 'Tunnel disabled during retry',
+      };
+    }
+
+    if (
+      latestTunnelData.tunnelUrl !== tunnelData.tunnelUrl ||
+      latestTunnelData.lastUpdated !== tunnelData.lastUpdated
+    ) {
+      console.log(
+        `🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestTunnelData.tunnelUrl}`
+      );
+    }
+
+    tunnelData = latestTunnelData;
+  }
+
+  return {
+    ok: false,
+    reason: 'invalid',
+    details: 'Unable to obtain valid response from desktop tunnel',
+  };
+};
+
+const proxyDesktopWithRetriesRaw = async (
+  c: WorkerContext,
+  userId: string,
+  initialTunnelData: UserTunnelRecord,
+  requestFactory: ProxyRequestFactory
+): Promise<ProxyAttemptRawResult> => {
+  let tunnelData: UserTunnelRecord | null = initialTunnelData;
+
+  for (let attempt = 1; attempt <= MAX_TUNNEL_PROXY_ATTEMPTS; attempt++) {
+    if (!tunnelData) {
+      return {
+        ok: false,
+        reason: 'missing',
+        details: 'Tunnel mapping is unavailable',
+      };
+    }
+
+    const { url, init } = requestFactory(tunnelData.tunnelUrl);
+    console.log(
+      `🔁 [Proxy] Raw attempt ${attempt}/${MAX_TUNNEL_PROXY_ATTEMPTS} for user ${userId} to ${url}`
+    );
+
+    try {
+      const response = await fetch(url, {
+        ...init,
+        headers: { ...(init.headers || {}) },
+      });
+
+      return {
+        ok: true,
+        response,
+      };
+    } catch (error: any) {
+      console.error(
+        `❌ [Proxy] Raw tunnel fetch failed for user ${userId} on attempt ${attempt}:`,
         error
       );
 
@@ -2893,15 +3004,16 @@ app.get('/me/agents', requireAuth, async c => {
       );
     }
 
-    const baseHeaders = {
+    const baseHeaders: Record<string, string> = {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
     };
+    forwardRemoteSessionHeaders(c, baseHeaders);
 
-    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, '/public/agents'),
+    const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
+      url: buildTunnelPath(tunnelUrl, '/remote-access/user/api/agents'),
       init: {
         method: 'GET',
         headers: baseHeaders,
@@ -2945,7 +3057,12 @@ app.get('/me/agents', requireAuth, async c => {
       );
     }
 
-    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
+    const proxiedResponse = proxyResult.response;
+    const headers = new Headers(proxiedResponse.headers);
+    return new Response(proxiedResponse.body, {
+      status: proxiedResponse.status,
+      headers,
+    });
   } catch (error) {
     console.error('Agents proxy error:', error);
     return c.json(
@@ -3014,15 +3131,16 @@ app.get('/me/chats', requireAuth, async c => {
     // Forward query parameters
     const queryParams = c.req.query();
     const queryString = new URLSearchParams(queryParams).toString();
-    const relativePath = `/public/chats${queryString ? `?${queryString}` : ''}`;
-    const baseHeaders = {
+    const relativePath = `/remote-access/user/api/chats${queryString ? `?${queryString}` : ''}`;
+    const baseHeaders: Record<string, string> = {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
     };
+    forwardRemoteSessionHeaders(c, baseHeaders);
 
-    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
+    const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
       url: buildTunnelPath(tunnelUrl, relativePath),
       init: {
         method: 'GET',
@@ -3067,7 +3185,12 @@ app.get('/me/chats', requireAuth, async c => {
       );
     }
 
-    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
+    const proxiedResponse = proxyResult.response;
+    const headers = new Headers(proxiedResponse.headers);
+    return new Response(proxiedResponse.body, {
+      status: proxiedResponse.status,
+      headers,
+    });
   } catch (error) {
     console.error('Chats proxy error:', error);
     return c.json(
@@ -3126,15 +3249,16 @@ app.get('/me/chats/search', requireAuth, async c => {
     // Forward query parameters (q, limit)
     const queryParams = c.req.query();
     const queryString = new URLSearchParams(queryParams).toString();
-    const relativePath = `/public/chats/search${queryString ? `?${queryString}` : ''}`;
-    const baseHeaders = {
+    const relativePath = `/remote-access/user/api/chats/search${queryString ? `?${queryString}` : ''}`;
+    const baseHeaders: Record<string, string> = {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
     };
+    forwardRemoteSessionHeaders(c, baseHeaders);
 
-    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
+    const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
       url: buildTunnelPath(tunnelUrl, relativePath),
       init: {
         method: 'GET',
@@ -3179,7 +3303,12 @@ app.get('/me/chats/search', requireAuth, async c => {
       );
     }
 
-    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
+    const proxiedResponse = proxyResult.response;
+    const headers = new Headers(proxiedResponse.headers);
+    return new Response(proxiedResponse.body, {
+      status: proxiedResponse.status,
+      headers,
+    });
   } catch (error) {
     console.error('Chat search proxy error:', error);
     return c.json(
@@ -3245,15 +3374,16 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
     // Forward query parameters
     const queryParams = c.req.query();
     const queryString = new URLSearchParams(queryParams).toString();
-    const relativePath = `/public/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
-    const baseHeaders = {
+    const relativePath = `/remote-access/user/api/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
+    const baseHeaders: Record<string, string> = {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
     };
+    forwardRemoteSessionHeaders(c, baseHeaders);
 
-    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
+    const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
       url: buildTunnelPath(tunnelUrl, relativePath),
       init: {
         method: 'GET',
@@ -3298,7 +3428,12 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
       );
     }
 
-    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
+    const proxiedResponse = proxyResult.response;
+    const headers = new Headers(proxiedResponse.headers);
+    return new Response(proxiedResponse.body, {
+      status: proxiedResponse.status,
+      headers,
+    });
   } catch (error) {
     console.error('Chat details proxy error:', error);
     return c.json(

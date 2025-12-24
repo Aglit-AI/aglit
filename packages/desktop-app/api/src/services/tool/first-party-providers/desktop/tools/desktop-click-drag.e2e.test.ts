@@ -44,9 +44,9 @@ test.describe('Desktop click-drag functionality', () => {
           systemPrompt:
             'Specialist for testing desktop click-drag automation tools.',
           toolIds: [
-            'p1_desktop_app',
-            'p1_desktop_window',
-            'p1_desktop_input',
+            'p1_desktop',
+            'p1_desktop',
+            'p1_desktop',
           ],
         }),
       });
@@ -62,7 +62,7 @@ test.describe('Desktop click-drag functionality', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_app',
+        toolName: 'p1_desktop',
         args: {
           action: 'open',
           appId: TEXTEDIT_BUNDLE_ID,
@@ -84,7 +84,7 @@ test.describe('Desktop click-drag functionality', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_window',
+        toolName: 'p1_desktop',
         args: { action: 'view', appId: TEXTEDIT_BUNDLE_ID, format: 'png' },
       });
 
@@ -107,7 +107,7 @@ test.describe('Desktop click-drag functionality', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_input',
+        toolName: 'p1_desktop',
         args: {
           action: 'type',
           appId: TEXTEDIT_BUNDLE_ID,
@@ -135,7 +135,7 @@ test.describe('Desktop click-drag functionality', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_input',
+        toolName: 'p1_desktop',
         args: {
           action: 'click',
           appId: TEXTEDIT_BUNDLE_ID,
@@ -209,7 +209,7 @@ test.describe('Desktop click-drag functionality', () => {
           id: testAgentId,
           name: testAgentName,
           systemPrompt: 'Specialist for testing drag validation.',
-          toolIds: ['p1_desktop_app', 'p1_desktop_input'],
+          toolIds: ['p1_desktop', 'p1_desktop'],
         }),
       });
 
@@ -222,7 +222,7 @@ test.describe('Desktop click-drag functionality', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: 'p1_desktop_app',
+        toolName: 'p1_desktop',
         args: {
           action: 'open',
           appId: TEXTEDIT_BUNDLE_ID,
@@ -241,7 +241,7 @@ test.describe('Desktop click-drag functionality', () => {
           jsonrpc: '2.0',
           id: `validation-test-${Date.now()}`,
           params: {
-            name: 'p1_desktop_input',
+            name: 'p1_desktop',
             arguments: {
               action: 'click',
               appId: TEXTEDIT_BUNDLE_ID,

@@ -30,7 +30,7 @@ describe('Click-drag tool functionality', () => {
       }
 
       const result = await harness.executeTool(
-        'p1_desktop_input',
+        'p1_desktop',
         {
           action: 'click',
           appId: 'desktop',
@@ -52,7 +52,7 @@ describe('Click-drag tool functionality', () => {
       }
 
       const result = await harness.executeTool(
-        'p1_desktop_input',
+        'p1_desktop',
         {
           action: 'click',
           appId: 'desktop',
@@ -74,7 +74,7 @@ describe('Click-drag tool functionality', () => {
       }
 
       const result = await harness.executeTool(
-        'p1_desktop_input',
+        'p1_desktop',
         {
           action: 'click',
           appId: 'desktop',
@@ -100,7 +100,7 @@ describe('Click-drag tool functionality', () => {
       // This test performs an actual drag on the desktop
       // Using coordinates that should be safe (not clicking on anything important)
       const result = await harness.executeTool(
-        'p1_desktop_input',
+        'p1_desktop',
         {
           action: 'click',
           appId: 'desktop',
@@ -130,7 +130,7 @@ describe('Click-drag tool functionality', () => {
       }
 
       const result = await harness.executeTool(
-        'p1_desktop_input',
+        'p1_desktop',
         {
           action: 'click',
           appId: 'desktop',
@@ -156,7 +156,7 @@ describe('Click-drag tool functionality', () => {
       }
 
       const result = await harness.executeTool(
-        'p1_desktop_input',
+        'p1_desktop',
         {
           action: 'click',
           appId: 'desktop',

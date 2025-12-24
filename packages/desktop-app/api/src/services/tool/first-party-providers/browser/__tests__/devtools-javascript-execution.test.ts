@@ -84,10 +84,10 @@ const BROWSER_CONFIGS: Record<SupportedBrowser, BrowserConfig> = {
 };
 
 const BROWSER_TOOLS = [
-  'p1_browser_session',
+  'p1_browser',
   'p1_browser_action',
-  'p1_desktop_window',
-  'p1_system_finalize_message',
+  'p1_desktop',
+  'p1_system',
 ] as const;
 
 interface ToolResult {
@@ -370,7 +370,7 @@ describe('DevTools JavaScript Execution', () => {
 
       // Navigate to test page
       console.log(`Navigating ${browser} to test page...`);
-      const navResult = await executeToolAPI(config.testAgentId, 'p1_browser_session', {
+      const navResult = await executeToolAPI(config.testAgentId, 'p1_browser', {
         operation: 'navigate',
         url: 'https://example.com',
         browserType: browser,
