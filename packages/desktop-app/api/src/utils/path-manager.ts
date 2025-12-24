@@ -321,37 +321,22 @@ export class PathManager {
 
   /**
    * Resolve the MCP standalone server JS file.
-   * - Dev: packages/desktop-app/dist-electron/desktop-app/standalone/mcp-stdio-server.js in workspace.
+   * - Dev: dist-electron/desktop-app/standalone/mcp-stdio-server.js in workspace.
    * - Prod: dist-electron/... or app.asar.unpacked/dist-electron/... under resources.
    */
   static getMCPStandalonePath(): string {
-    // Dev: look relative to workspace root (built by scripts/build-mcp-stdio-server.js)
+    // Dev: look relative to workspace root
     if (!process.resourcesPath && process.env.NODE_ENV === 'development') {
       const workspaceRoot = this.findWorkspaceRoot() ?? process.cwd();
-      const devCandidates = [
-        // Primary location: packages/desktop-app/dist-electron (where build script outputs)
-        path.join(
-          workspaceRoot,
-          'packages',
-          'desktop-app',
-          'dist-electron',
-          'desktop-app',
-          'standalone',
-          'mcp-stdio-server.js'
-        ),
-        // Legacy location (in case someone has a different build setup)
-        path.join(
-          workspaceRoot,
-          'dist-electron',
-          'desktop-app',
-          'standalone',
-          'mcp-stdio-server.js'
-        ),
-      ];
-      for (const devCandidate of devCandidates) {
-        if (fs.existsSync(devCandidate)) {
-          return path.resolve(devCandidate);
-        }
+      const devCandidate = path.join(
+        workspaceRoot,
+        'dist-electron',
+        'desktop-app',
+        'standalone',
+        'mcp-stdio-server.js'
+      );
+      if (fs.existsSync(devCandidate)) {
+        return path.resolve(devCandidate);
       }
     }
 
@@ -557,41 +542,6 @@ export class PathManager {
   static getScreenCaptureHelperCandidates(): string[] {
     // Single path, no fallbacks
     return [this.getScreenCaptureHelperPath()];
-  }
-
-  static getVirtualDisplayHelperPath(): string {
-    if (this.isDevMode()) {
-      const workspaceRoot = this.findWorkspaceRoot();
-      if (!workspaceRoot) {
-        throw new Error('Cannot find workspace root for dev virtual-display-helper');
-      }
-      return path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'native',
-        'virtual-display-helper',
-        '.build',
-        'debug',
-        'virtual-display-helper'
-      );
-    }
-
-    if (!process.resourcesPath) {
-      throw new Error('process.resourcesPath not available for prod virtual-display-helper');
-    }
-    return path.join(
-      process.resourcesPath,
-      'app.asar.unpacked',
-      'dist-electron',
-      'desktop-app',
-      'bin',
-      'virtual-display-helper'
-    );
-  }
-
-  static getVirtualDisplayHelperCandidates(): string[] {
-    return [this.getVirtualDisplayHelperPath()];
   }
 
   static getCameraCaptureHelperPath(): string {

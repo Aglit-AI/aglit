@@ -95,10 +95,6 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       if (automationResult?.success) {
         resolvedBundleId = automationResult.appId ?? resolvedBundleId;
         resolvedAppName = automationResult.appName ?? resolvedAppName;
-        const cachedWindows = await this.tryMoveAppToVirtualDisplay(
-          resolvedBundleId,
-          resolvedAppName
-        );
         const responseStart = Date.now();
         const result = await this.buildSuccessResponse({
           appId: resolvedBundleId,
@@ -108,7 +104,6 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
           frontmost: automationResult.frontmost ?? null,
           message: automationResult.message ?? undefined,
           context,
-          cachedWindows,
         });
         console.log(
           `[PERF] open_app: buildSuccessResponse completed in ${Date.now() - responseStart}ms`
@@ -243,10 +238,6 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       );
     }
 
-    const cachedWindowsAfterMove = await this.tryMoveAppToVirtualDisplay(
-      resolvedBundleId,
-      resolvedAppName ?? identifier
-    );
     const responseStart = Date.now();
     const result = await this.buildSuccessResponse({
       appId: resolvedBundleId,
@@ -257,7 +248,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       context,
       message:
         automationMessage ?? (pollResult.timedOut ? 'Application launch timed out' : undefined),
-      cachedWindows: cachedWindowsAfterMove ?? cachedWindows,
+      cachedWindows,
     });
     console.log(
       `[PERF] open_app: buildSuccessResponse (fallback path) took ${Date.now() - responseStart}ms`
@@ -518,32 +509,6 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         memories: appMemories.length > 0 ? appMemories : undefined,
       },
     };
-  }
-
-  private async tryMoveAppToVirtualDisplay(
-    appId: string | null,
-    appName: string | null
-  ): Promise<DesktopWindow[] | null> {
-    if (!appId) {
-      return null;
-    }
-    try {
-      const windows = await this.desktopService.getWindows(appId);
-      if (!windows.length) {
-        return null;
-      }
-      await this.desktopService.moveWindowToVirtualDisplay({
-        windowId: windows[0].id,
-        appId,
-      });
-      return windows;
-    } catch (error) {
-      console.warn(
-        `[DesktopOpenApplicationTool] Failed to move ${appName || appId} to virtual display:`,
-        error
-      );
-      return null;
-    }
   }
 
   private async pollForApplicationWindows(options: {

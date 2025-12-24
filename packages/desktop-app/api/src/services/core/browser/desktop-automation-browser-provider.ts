@@ -25,7 +25,6 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { container, singleton } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
-import { DesktopService } from '../desktop-automation-service';
 import type { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import type { StreamStateRepository } from '../../live-stream/stream-state-repository';
 import {
@@ -1187,80 +1186,17 @@ exit(1)
       const result = await this.runSwiftScript(swiftScript, 10000);
       if (result.startsWith('ERROR:')) {
         console.warn(`[DesktopAutomationBrowserProvider] Swift error: ${result}`);
-        // Fall through to screen-capture-helper fallback below
-      } else {
-        const cgWindowId = parseInt(result, 10);
-        if (!isNaN(cgWindowId) && cgWindowId > 0) {
-          return String(cgWindowId);
-        }
+        return null;
+      }
+      const cgWindowId = parseInt(result, 10);
+      if (!isNaN(cgWindowId) && cgWindowId > 0) {
+        return String(cgWindowId);
       }
     } catch (error) {
       console.warn(`[DesktopAutomationBrowserProvider] Swift script failed:`, error);
-      // Fall through to screen-capture-helper fallback below
     }
 
-    // Fallback: Use screen-capture-helper to find the window by matching bounds
-    // This is more reliable than the inline Swift script since the helper is already compiled
-    return this.findCGWindowIdViaScreenCaptureKit(bundleId, targetX, targetY, targetWidth, targetHeight);
-  }
-
-  /**
-   * Fallback method to find CGWindowID using screen-capture-helper's listWindows.
-   * This is used when the inline Swift script fails (compilation timeout, permission issues, etc.)
-   */
-  private async findCGWindowIdViaScreenCaptureKit(
-    bundleId: string,
-    targetX: number,
-    targetY: number,
-    targetWidth: number,
-    targetHeight: number,
-    tolerance: number = 5
-  ): Promise<string | null> {
-    try {
-      const windowRecordingService = this.desktopCapturer;
-      if (!windowRecordingService) {
-        console.warn('[DesktopAutomationBrowserProvider] WindowRecordingService not available for SCK fallback');
-        return null;
-      }
-
-      const sckResult = await windowRecordingService.listWindowsViaScreenCaptureKit({ includeOffScreen: true });
-      if (!sckResult?.windows?.length) {
-        console.warn('[DesktopAutomationBrowserProvider] No windows returned from SCK listWindows');
-        return null;
-      }
-
-      // Find windows matching the bundle ID and bounds
-      for (const win of sckResult.windows) {
-        if (win.appBundleId !== bundleId) {
-          continue;
-        }
-        if (!win.bounds) {
-          continue;
-        }
-
-        // Check if bounds match within tolerance
-        const xMatch = Math.abs(win.bounds.x - targetX) <= tolerance;
-        const yMatch = Math.abs(win.bounds.y - targetY) <= tolerance;
-        const wMatch = Math.abs(win.bounds.width - targetWidth) <= tolerance;
-        const hMatch = Math.abs(win.bounds.height - targetHeight) <= tolerance;
-
-        if (xMatch && yMatch && wMatch && hMatch) {
-          console.log(
-            `🍎 [DesktopAutomationBrowserProvider] Found CGWindowID via SCK fallback: ${win.windowNumber}`
-          );
-          return String(win.windowNumber);
-        }
-      }
-
-      console.warn(
-        `[DesktopAutomationBrowserProvider] No matching window found via SCK fallback. ` +
-        `Looking for bounds (${targetX}, ${targetY}, ${targetWidth}x${targetHeight}) in ${bundleId}`
-      );
-      return null;
-    } catch (error) {
-      console.warn('[DesktopAutomationBrowserProvider] SCK fallback failed:', error);
-      return null;
-    }
+    return null;
   }
 
   private getAppNameFromBundleId(bundleId: string): string {
@@ -1433,16 +1369,6 @@ exit(1)
     console.log(
       `🍎 [DesktopAutomationBrowserProvider] Created session ${sessionId} with window ${windowId} (CGWindowNumber: ${browserIdentity}) for ${browserType}`
     );
-
-    try {
-      const desktopService = container.resolve(DesktopService);
-      await desktopService.moveWindowToVirtualDisplay({
-        windowId,
-        appId: bundleId,
-      });
-    } catch (error) {
-      console.warn('[DesktopAutomationBrowserProvider] Failed to move new window to virtual display:', error);
-    }
 
     return { session, windowId };
   }
