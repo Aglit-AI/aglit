@@ -239,6 +239,24 @@ export async function hasSigningKey(sessionId: string): Promise<boolean> {
 }
 
 /**
+ * Get the device's signing key (one key per device).
+ */
+async function getDeviceSigningKey(): Promise<CryptoKey | null> {
+  try {
+    const db = await openDatabase();
+    const entry = await new Promise<StoredKeyEntry | null>((resolve, reject) => {
+      const tx = db.transaction([STORE_NAME], 'readonly');
+      const req = tx.objectStore(STORE_NAME).openCursor();
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => resolve(req.result?.value ?? null);
+    });
+    return entry?.privateKey ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Sign a request body with the stored private key.
  *
  * @param sessionId - Session ID to use for signing
@@ -304,18 +322,16 @@ export async function signRequestWithKey(
 }
 
 /**
- * Generate request signing headers for a mutating request.
+ * Generate request signing headers for a request.
  *
- * @param sessionId - Session ID to use for signing
  * @param body - Request body to sign
  * @returns Headers object with nonce and signature, or null if no key
  */
 export async function getSigningHeaders(
-  sessionId: string,
   body: unknown
 ): Promise<{ 'x-aglit-request-nonce': string; 'x-aglit-request-signature': string } | null> {
-  // Get the private key directly (uses cache after first lookup)
-  const privateKey = await getPrivateKey(sessionId);
+  // Get the device's signing key (one per device)
+  const privateKey = await getDeviceSigningKey();
   if (!privateKey) {
     return null;
   }
@@ -412,12 +428,25 @@ export async function getSigningKeyInfo(
 }
 
 /**
- * Import a private key from base64 PKCS8 format (restored from native storage backup).
- * Stores the imported key in IndexedDB and cache for signing operations.
+ * PKCS8 DER prefix for Ed25519 private keys.
+ * Format: SEQUENCE { INTEGER(0), SEQUENCE { OID(ed25519) }, OCTET STRING { OCTET STRING { seed } } }
+ */
+const ED25519_PKCS8_PREFIX = new Uint8Array([
+  0x30, 0x2e, // SEQUENCE, 46 bytes
+  0x02, 0x01, 0x00, // INTEGER, version 0
+  0x30, 0x05, // SEQUENCE, 5 bytes (algorithm identifier)
+  0x06, 0x03, 0x2b, 0x65, 0x70, // OID 1.3.101.112 (Ed25519)
+  0x04, 0x22, // OCTET STRING, 34 bytes
+  0x04, 0x20, // OCTET STRING, 32 bytes (the seed)
+]);
+
+/**
+ * Import a private key and store it in IndexedDB for signing operations.
+ * Supports both PKCS8 format (Web Crypto export) and raw TweetNaCl format (mobile app).
  *
  * @param sessionId - Session ID to associate with this key
  * @param userEmail - User email for lookup
- * @param privateKeyBase64 - Base64-encoded PKCS8 private key
+ * @param privateKeyBase64 - Base64-encoded private key (PKCS8 48 bytes or TweetNaCl 64 bytes)
  * @param publicKeyBase64 - Base64-encoded SPKI public key
  */
 export async function importAndStoreKeyPair(
@@ -428,10 +457,32 @@ export async function importAndStoreKeyPair(
 ): Promise<void> {
   // Decode base64 to ArrayBuffer
   const binaryString = atob(privateKeyBase64);
-  const bytes = new Uint8Array(binaryString.length);
+  let bytes = new Uint8Array(binaryString.length);
   for (let i = 0; i < binaryString.length; i++) {
     bytes[i] = binaryString.charCodeAt(i);
   }
+
+  // Handle different key formats:
+  // - 48 bytes: PKCS8 format (Web Crypto export)
+  // - 64 bytes: TweetNaCl raw format (32-byte seed + 32-byte public key)
+  // - 32 bytes: Raw seed only
+  if (bytes.length === 64) {
+    // TweetNaCl format: extract seed (first 32 bytes) and wrap in PKCS8
+    console.log('[RequestSigning] Converting TweetNaCl 64-byte format to PKCS8');
+    const seed = bytes.slice(0, 32);
+    const pkcs8 = new Uint8Array(ED25519_PKCS8_PREFIX.length + seed.length);
+    pkcs8.set(ED25519_PKCS8_PREFIX);
+    pkcs8.set(seed, ED25519_PKCS8_PREFIX.length);
+    bytes = pkcs8;
+  } else if (bytes.length === 32) {
+    // Raw seed: wrap in PKCS8
+    console.log('[RequestSigning] Converting raw 32-byte seed to PKCS8');
+    const pkcs8 = new Uint8Array(ED25519_PKCS8_PREFIX.length + bytes.length);
+    pkcs8.set(ED25519_PKCS8_PREFIX);
+    pkcs8.set(bytes, ED25519_PKCS8_PREFIX.length);
+    bytes = pkcs8;
+  }
+  // Otherwise assume PKCS8 format (48 bytes)
 
   // Import the private key
   const privateKey = await crypto.subtle.importKey(

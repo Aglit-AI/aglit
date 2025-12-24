@@ -486,8 +486,26 @@ type ProxyAttemptRawResult =
   | { ok: false; reason: 'missing' | 'disabled' | 'invalid' | 'network'; details: string };
 
 const forwardRemoteSessionHeaders = (c: WorkerContext, headers: Record<string, string>): void => {
-  const remoteSession =
+  // Check header first, then fall back to cookie
+  let remoteSession =
     c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session');
+
+  // If not in header, check the cookie (consistent with remote-chat-proxy-worker)
+  if (!remoteSession) {
+    const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
+    if (cookieHeader) {
+      // parseCookieValue is defined below, so we inline the logic here
+      const parts = cookieHeader.split(';');
+      for (const part of parts) {
+        const [key, ...rest] = part.trim().split('=');
+        if (key === 'aglit_remote_session') {
+          remoteSession = rest.join('=');
+          break;
+        }
+      }
+    }
+  }
+
   const nonce = c.req.header('x-aglit-request-nonce') ?? c.req.header('X-Aglit-Request-Nonce');
   const signature =
     c.req.header('x-aglit-request-signature') ?? c.req.header('X-Aglit-Request-Signature');
@@ -504,6 +522,39 @@ const forwardRemoteSessionHeaders = (c: WorkerContext, headers: Record<string, s
   }
   if (encrypted) {
     headers['x-aglit-encrypted'] = encrypted;
+  }
+};
+
+const parseCookieValue = (cookieHeader: string | null, name: string): string | null => {
+  if (!cookieHeader) {
+    return null;
+  }
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const [key, ...rest] = part.trim().split('=');
+    if (key === name) {
+      return rest.join('=');
+    }
+  }
+  return null;
+};
+
+const forwardRemoteUserToken = (c: WorkerContext, headers: Record<string, string>): void => {
+  const existingAuth = headers.Authorization?.trim();
+  if (existingAuth) {
+    return;
+  }
+  const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
+  const accessToken = parseCookieValue(cookieHeader, 'aglit_access_token');
+  if (!accessToken) {
+    return;
+  }
+  const bearer = `Bearer ${accessToken}`;
+  headers.Authorization = bearer;
+  headers['X-Aglit-Authorization'] = bearer;
+  headers['X-Aglit-User-Token'] = accessToken;
+  if (!headers.Cookie) {
+    headers.Cookie = `aglit_access_token=${encodeURIComponent(accessToken)}`;
   }
 };
 
@@ -2766,6 +2817,12 @@ app.delete('/:userId/agents/:agentId/info', requireAuth, async c => {
 const registerRemoteAccess = async (c: any) => {
   const authenticatedUser = c.get('authenticatedUser');
 
+  console.log('🔑 [RemoteAccess] registerRemoteAccess called:', {
+    hasAuthUser: !!authenticatedUser,
+    authUserId: authenticatedUser?.id,
+    authUserEmail: authenticatedUser?.email,
+  });
+
   if (!authenticatedUser?.id) {
     return c.json(
       {
@@ -2788,8 +2845,8 @@ const registerRemoteAccess = async (c: any) => {
     );
   }
 
-  const publicAgentsUrl = `${tunnelUrl}/public/agents`;
-  const publicChatsUrl = `${tunnelUrl}/public/chats`;
+  const publicAgentsUrl = `${tunnelUrl}/remote-access/user/api/agents`;
+  const publicChatsUrl = `${tunnelUrl}/remote-access/user/api/chats`;
 
   const tunnelData = {
     userId: authenticatedUser.id,
@@ -2873,6 +2930,59 @@ app.delete('/me/remote-access', requireAuth, async c => {
       },
       500
     );
+  }
+});
+
+/**
+ * GET /me/remote-access
+ * Get user's tunnel registration (for debugging)
+ */
+app.get('/me/remote-access', requireAuth, async c => {
+  const authenticatedUser = c.get('authenticatedUser');
+
+  if (!authenticatedUser?.id) {
+    return c.json(
+      {
+        error: 'Unauthorized',
+        message: 'Authentication required',
+      },
+      401
+    );
+  }
+
+  const tunnelDataStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
+
+  console.log('[RemoteAccess] GET /me/remote-access:', {
+    userId: authenticatedUser.id,
+    email: authenticatedUser.email,
+    hasTunnelData: !!tunnelDataStr,
+  });
+
+  if (!tunnelDataStr) {
+    return c.json({
+      success: true,
+      userId: authenticatedUser.id,
+      tunnelRegistration: null,
+      message: 'No tunnel registered for this user',
+    });
+  }
+
+  try {
+    const tunnelData = JSON.parse(tunnelDataStr);
+    return c.json({
+      success: true,
+      userId: authenticatedUser.id,
+      tunnelRegistration: tunnelData,
+    });
+  } catch (error) {
+    return c.json({
+      success: false,
+      userId: authenticatedUser.id,
+      error: 'Failed to parse tunnel data',
+    });
   }
 });
 
@@ -3009,7 +3119,9 @@ app.get('/me/agents', requireAuth, async c => {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
+      'x-aglit-auth-mode': 'oauth',
     };
+    forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
     const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
@@ -3137,7 +3249,9 @@ app.get('/me/chats', requireAuth, async c => {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
+      'x-aglit-auth-mode': 'oauth',
     };
+    forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
     const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
@@ -3255,7 +3369,9 @@ app.get('/me/chats/search', requireAuth, async c => {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
+      'x-aglit-auth-mode': 'oauth',
     };
+    forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
     const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
@@ -3380,7 +3496,9 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
+      'x-aglit-auth-mode': 'oauth',
     };
+    forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
     const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
@@ -3503,6 +3621,7 @@ app.get('/me/provider-settings', requireAuth, async c => {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
+      'x-aglit-auth-mode': 'oauth',
     };
 
     const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
@@ -3618,6 +3737,7 @@ app.put('/me/provider-settings', requireAuth, async c => {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
+      'x-aglit-auth-mode': 'oauth',
     };
 
     const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
@@ -3732,6 +3852,7 @@ app.get('/me/provider-models', requireAuth, async c => {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       'X-Cloudflare-OAuth-Email': oauthEmail,
+      'x-aglit-auth-mode': 'oauth',
     };
 
     const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({

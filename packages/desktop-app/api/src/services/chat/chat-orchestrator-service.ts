@@ -106,6 +106,7 @@ interface ProviderInvocationRegistryEntry {
   process?: { kill: (signal?: NodeJS.Signals) => void };
   agentId: string;
   startTime: number;
+  lastUserMessageAt?: number;
   sessionId?: string;
   writeEvent?: (event: Record<string, unknown>) => void;
   subscribers?: Set<(event: Record<string, unknown>) => void>;
@@ -160,7 +161,7 @@ const activeSessionsChangeListeners = new Set<(reason: ActiveSessionsChangeReaso
 
 /**
  * Global session event subscribers - these receive ALL session events (not just session-specific).
- * Used by /chats/active/stream to broadcast events like tool approvals to all connected clients.
+ * Used by /chats/active to broadcast events like tool approvals to all connected clients.
  * This makes the active sessions stream the SSOT for all session events.
  */
 export type GlobalSessionEventSubscriber = (
@@ -1141,6 +1142,30 @@ export function getToolsUsedCount(sessionId: string): number {
     }
   }
   return 0;
+}
+
+/**
+ * Get the session start time (epoch ms) for a session.
+ */
+export function getSessionStartTime(sessionId: string): number | null {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      return entry.startTime ?? null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Get the timestamp (epoch ms) of the most recent user message for a session.
+ */
+export function getLastUserMessageTime(sessionId: string): number | null {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      return entry.lastUserMessageAt ?? null;
+    }
+  }
+  return null;
 }
 
 /**

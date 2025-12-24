@@ -2921,6 +2921,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return pendingMessages.length > 0 || pendingTools.length > 0;
   }, [streamingOutput]);
 
+  // Session status from SSE store
+  const sessionStatusKey = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
+  const sessionEnded = useSessionStreamingStore(state =>
+    sessionStatusKey ? Boolean(state.endedSessions[sessionStatusKey]) : false
+  );
+
   // isSessionActiveFlag determines when the session appears "active" for UI elements like
   // thinking banner, glow effect, and stop button. Includes pending tool approvals since
   // the session is paused but still technically active when waiting for user input.
@@ -3345,16 +3351,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const dockStreamsAvailable = visibleStreams.length > 0;
   const hasMinimizedStreams = minimizedStreams.length > 0;
 
-  const sessionStatusKey = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
-  const sessionEnded = useSessionStreamingStore(state =>
-    sessionStatusKey ? Boolean(state.endedSessions[sessionStatusKey]) : false
-  );
-
-  // Stop button: show only when session is truly active
-  // Simplified: removed hydratingSession and stopLatchActive which caused false positives
+  // Stop button: show when session is active or loading
   const stopAvailable =
-    !sessionEnded &&
-    (isChatActive || loading || Boolean(pendingToolApproval));
+    !sessionEnded && (isChatActive || loading || Boolean(pendingToolApproval));
 
   // Log sidebar visibility changes
   useEffect(() => {

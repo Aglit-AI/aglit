@@ -182,7 +182,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         const remoteSessionId = getRemoteSessionId();
         if (remoteSessionId) {
           try {
-            const signingHeaders = await getSigningHeaders(remoteSessionId, {});
+            const signingHeaders = await getSigningHeaders({});
             if (signingHeaders) {
               headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
               headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];

@@ -408,7 +408,9 @@ export async function renderChatPage({
   </head>`;
 
   const rewriteAssetPaths = (markup: string): string => {
-    const absoluteAssets = '/remote-access/public/assets';
+    // Use scope-aware asset path: public chat uses /remote-access/public/assets,
+    // user chat uses /remote-access/user/assets
+    const absoluteAssets = `${basePath}/assets`;
     let output = markup.replace(
       /((?:src|href)=["'])(?:\.\/|\/)?assets\/([^"'<>]*)/gi,
       (_match, prefix: string, rest: string) => `${prefix}${absoluteAssets}/${rest}`

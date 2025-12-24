@@ -283,7 +283,7 @@
             schema:
               $ref: '#/components/schemas/RemoteAccessError'
 
-/remote-access/user/api/chats/active/stream:
+/remote-access/user/api/chats/active:
   get:
     operationId: userChatStreamActiveSessions
     summary: Subscribe to active sessions updates (SSE)

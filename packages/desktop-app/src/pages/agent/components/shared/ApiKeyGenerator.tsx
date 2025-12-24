@@ -70,12 +70,12 @@ export function ApiKeyGenerator({
         throw new Error(result.error || 'Failed to create API key');
       }
 
-      const data = result.data as { keyId: string; key: string; name: string; createdAt: string };
+      // result.data is typed as P1Agent_CreateApiKeyOutput via InferToolOutput
       const newKey: ApiKey = {
-        id: data.keyId ?? '',
-        key: data.key ?? '',
-        name: data.name ?? '',
-        createdAt: data.createdAt ?? '',
+        id: result.data.keyId ?? '',
+        key: result.data.apiKey ?? '',
+        name: result.data.name ?? '',
+        createdAt: result.data.createdAt ?? '',
       };
 
       setGeneratedKey(newKey);

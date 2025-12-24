@@ -67,7 +67,6 @@ export type {
   SendMessageInput,
   SendMessageOutput,
   SessionEventsStreamInput,
-  ProviderStreamInput,
   ListChatsInput,
   ListChatsOutput,
   SearchChatsInput,
@@ -201,8 +200,20 @@ export * from './user-types';
 // Subdomain types
 export * from './subdomain-types';
 
-// Remote access routes
-export * from './remote-access-routes';
+// Remote access routes (generated from OpenAPI schemas)
+export {
+  REMOTE_ACCESS_BASE_PATH,
+  REMOTE_ACCESS_PREFIXES,
+  CHAT_API_ROUTE_DEFS,
+  buildChatApiPath,
+  matchRoute,
+  getRoutesForContext,
+} from './generated/chat-api-types';
+export type {
+  RemoteAccessContext,
+  RouteDefinition,
+  RouteParams,
+} from './generated/chat-api-types';
 
 // Subscription types
 export * from './subscription-types';

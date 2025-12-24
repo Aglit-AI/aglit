@@ -15,7 +15,7 @@ import {
   Workflow,
 } from 'lucide-react';
 
-import type { components } from '@aglit-ai/types/generated/api-types';
+import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import type { ToolSummaryDef } from '@aglit-ai/types/generated/tool-schemas';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { DocsButton } from '../../components/DocsButton';

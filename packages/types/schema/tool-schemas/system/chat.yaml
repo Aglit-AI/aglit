@@ -488,6 +488,9 @@ p1_chat:
             type: string
           publicKey:
             type: string
+          publicChatUrl:
+            type: string
+            description: The public chat URL (protocol-aware, respects tunnel provider)
           message:
             type: string
       # unpublish output

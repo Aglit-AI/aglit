@@ -1,5 +1,5 @@
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-import { deriveToolIcon } from '@aglit-ai/types';
+import { deriveToolIcon, getToolSchema } from '@aglit-ai/types';
 
 /**
  * Convert snake_case or camelCase action names to Title Case labels
@@ -113,6 +113,16 @@ export const resolveToolDisplayName = (
   if (pendingDisplayName) {
     return pendingDisplayName;
   }
+
+  // Fall back to schema displayName if available
+  const toolName = execution.toolName;
+  if (typeof toolName === 'string' && toolName.trim().length > 0) {
+    const schema = getToolSchema(toolName.trim());
+    if (schema?.displayName && typeof schema.displayName === 'string') {
+      return schema.displayName.trim();
+    }
+  }
+
   return null;
 };
 

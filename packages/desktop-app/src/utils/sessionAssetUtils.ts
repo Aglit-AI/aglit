@@ -12,7 +12,7 @@
  * - Remote chat page (resolves to remote access API)
  */
 
-import { REMOTE_ACCESS_PUBLIC_API_PREFIX, REMOTE_ACCESS_USER_API_PREFIX } from '@aglit-ai/types';
+import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 
 import { API_CONFIG, ensureRemoteAgentContext, getApiUrl } from '../config/api';
 
@@ -62,10 +62,10 @@ const isRemoteChatMode = (): boolean => getRemoteChatMode() !== null;
 const getRemoteChatAssetPrefix = (): string => {
   const mode = getRemoteChatMode();
   if (mode === 'public') {
-    return REMOTE_ACCESS_PUBLIC_API_PREFIX;
+    return REMOTE_ACCESS_PREFIXES.public;
   }
   if (mode === 'user') {
-    return REMOTE_ACCESS_USER_API_PREFIX;
+    return REMOTE_ACCESS_PREFIXES.user;
   }
   return '';
 };
@@ -111,8 +111,8 @@ const parseSessionAssetUri = (uri: string): string | undefined => {
 const normalizeCandidate = (candidate: string): string => {
   // Handle already-prefixed remote access paths
   if (
-    candidate.startsWith(`${REMOTE_ACCESS_PUBLIC_API_PREFIX}/session-assets/`) ||
-    candidate.startsWith(`${REMOTE_ACCESS_USER_API_PREFIX}/session-assets/`)
+    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
+    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
   ) {
     return candidate;
   }
@@ -156,8 +156,8 @@ export function buildSessionAssetUrl(candidate: string | null | undefined): stri
   if (
     normalized.startsWith('/session-assets/') ||
     normalized.startsWith('/api/session-assets/') ||
-    normalized.startsWith(`${REMOTE_ACCESS_PUBLIC_API_PREFIX}/session-assets/`) ||
-    normalized.startsWith(`${REMOTE_ACCESS_USER_API_PREFIX}/session-assets/`)
+    normalized.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
+    normalized.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
   ) {
     return normalized;
   }
@@ -212,8 +212,8 @@ const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
   const startsWithSessionAsset =
     path.startsWith('/session-assets/') ||
     path.startsWith('/api/session-assets/') ||
-    path.startsWith(`${REMOTE_ACCESS_PUBLIC_API_PREFIX}/session-assets/`) ||
-    path.startsWith(`${REMOTE_ACCESS_USER_API_PREFIX}/session-assets/`);
+    path.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
+    path.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`);
   if (!startsWithSessionAsset) {
     return false;
   }

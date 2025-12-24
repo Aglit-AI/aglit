@@ -1,7 +1,7 @@
   # Chat operations are now via p1_system_chat tool.
   # Only streaming (SSE), stop, and speech-to-text routes remain here.
 
-  /chats/active/stream:
+  /chats/active:
     get:
       operationId: streamActiveSessions
       summary: Subscribe to active sessions updates (SSE)

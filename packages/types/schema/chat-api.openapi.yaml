@@ -426,24 +426,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SessionEvent'
 
-  /chats/{agentId}/stream:
-    get:
-      operationId: providerStream
-      summary: SSE stream for LLM provider responses
-      tags: [Streaming]
-      parameters:
-        - name: agentId
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/AgentId'
-      responses:
-        '200':
-          description: SSE stream
-          content:
-            text/event-stream:
-              schema:
-                type: object
+  # NOTE: Provider stream (/chats/{agentId}/stream) was removed as it used agentId
+  # in the path which was confusing. Use /chats/{sessionId}/events/stream instead
+  # for session-specific streaming events.
 
   # ---------------------------------------------------------------------------
   # Agent Configuration

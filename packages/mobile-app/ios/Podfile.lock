@@ -40,7 +40,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - ExpoAdapterGoogleSignIn (16.1.0):
+  - ExpoAdapterGoogleSignIn (16.1.1):
     - ExpoModulesCore
     - GoogleSignIn (~> 9.0)
     - React-Core
@@ -1763,7 +1763,7 @@ PODS:
     - React-utils (= 0.81.5)
     - ReactNativeDependencies
   - ReactNativeDependencies (0.81.5)
-  - RNGoogleSignin (16.1.0):
+  - RNGoogleSignin (16.1.1):
     - GoogleSignIn (~> 9.0)
     - hermes-engine
     - RCTRequired
@@ -2117,7 +2117,7 @@ SPEC CHECKSUMS:
   EXConstants: 6c818a84354d194cb4d5d78990108a7c0f590e30
   EXNotifications: 66e91bc2cde4123b371773fd479bacd3cd699e79
   Expo: 2cf54b756f8988bb3a4e6f7e78a2442c715b272a
-  ExpoAdapterGoogleSignIn: 03662141a2b00a42026879193f4cc214351a20d3
+  ExpoAdapterGoogleSignIn: fe5b2d70c4c2244ddd18fe88590a65b2562388b0
   ExpoAppleAuthentication: 31bb6cdc57d7169e5d994fff7ec4b97c62423534
   ExpoAsset: d999f3bbd998a750f3b74cb913229848901b926b
   ExpoCrypto: 4d23a9ff67c25e2ed23ca792d81e58817a7ea1b9
@@ -2202,7 +2202,7 @@ SPEC CHECKSUMS:
   ReactCodegen: b3a079f00aee739d5472045eeb14d0ebfe2d64e9
   ReactCommon: e6e232202a447d353e5531f2be82f50f47cbaa9a
   ReactNativeDependencies: 71ce9c28beb282aa720ea7b46980fff9669f428a
-  RNGoogleSignin: 86e91462c9eb04dd37cef8b4ea1d2c2196a0aaa3
+  RNGoogleSignin: 113f8724135f305611db06a2d8fbe0a99fd66e0c
   RNSVG: 2825ee146e0f6a16221e852299943e4cceef4528
   Yoga: 5934998fbeaef7845dbf698f698518695ab4cd1a
 

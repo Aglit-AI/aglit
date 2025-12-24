@@ -38,6 +38,8 @@ import {
   ChatOrchestratorService,
   emitEventToSession,
   getThinkingChainCount,
+  getLastUserMessageTime,
+  getSessionStartTime,
   getToolsUsedCount,
   killProcessBySessionId,
   sendDesktopSessionCompletedNotification,
@@ -369,6 +371,13 @@ export class SystemToolsProvider {
         const chatAction = (args as P1ChatInput).action;
         if (chatAction === 'publish' || chatAction === 'unpublish') {
           return this.publicChatTool.execute(args as Extract<P1ChatInput, { action: 'publish' | 'unpublish' }>, context);
+        }
+        // Route get_config/update_config actions to RemoteAccessService
+        if (chatAction === 'get_config') {
+          return this.handleGetConfig(args as Extract<P1ChatInput, { action: 'get_config' }>, context);
+        }
+        if (chatAction === 'update_config') {
+          return this.handleUpdateConfig(args as Extract<P1ChatInput, { action: 'update_config' }>, context);
         }
         return this.chatTool.execute(args as P1ChatInput, context);
       }
@@ -760,6 +769,139 @@ export class SystemToolsProvider {
   }
 
   /**
+   * Handle get_config action for p1_chat
+   */
+  private async handleGetConfig(
+    args: Extract<P1ChatInput, { action: 'get_config' }>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId = args.agentId || context?.agentId;
+    if (!agentId) {
+      return {
+        content: [{ type: 'text', text: 'agentId is required to get chat configuration.' }],
+        isError: true,
+      };
+    }
+
+    try {
+      const config = await this.remoteAccessService.getChatConfig(agentId);
+      const preferences = config.preferences || {
+        showBrowserStream: true,
+        showTerminalStream: true,
+        hideToolUse: false,
+      };
+      const normalized = {
+        action: 'get_config' as const,
+        success: true,
+        agentId,
+        preferences: {
+          showBrowserStream: preferences.showBrowserStream !== false,
+          showTerminalStream: preferences.showTerminalStream !== false,
+          hideToolUse: preferences.hideToolUse === true,
+        },
+        requireApiKey: config.requireApiKey !== false,
+        updatedAt: config.updatedAt,
+        ...(config.initialMessage && { initialMessage: config.initialMessage }),
+        ...(config.customThemeCss && { customThemeCss: config.customThemeCss }),
+        ...(typeof config.remotePublicChatEnabled === 'boolean' && { remotePublicChatEnabled: config.remotePublicChatEnabled }),
+        ...(config.remotePublicChatUrl && { remotePublicChatUrl: config.remotePublicChatUrl }),
+      };
+      return {
+        content: [{ type: 'text', text: JSON.stringify(normalized, null, 2) }],
+        isError: false,
+        _meta: normalized,
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: error instanceof Error ? error.message : 'Failed to get chat configuration.' }],
+        isError: true,
+      };
+    }
+  }
+
+  /**
+   * Handle update_config action for p1_chat
+   */
+  private async handleUpdateConfig(
+    args: Extract<P1ChatInput, { action: 'update_config' }>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId = args.agentId || context?.agentId;
+    if (!agentId) {
+      return {
+        content: [{ type: 'text', text: 'agentId is required to update chat configuration.' }],
+        isError: true,
+      };
+    }
+
+    const updates: {
+      preferences?: { showBrowserStream?: boolean; showTerminalStream?: boolean; hideToolUse?: boolean };
+      requireApiKey?: boolean;
+      initialMessage?: string;
+      customThemeCss?: string;
+    } = {};
+
+    const prefs = (args as any).preferences;
+    if (prefs && typeof prefs === 'object') {
+      const prefUpdates: Record<string, boolean> = {};
+      if (typeof prefs.showBrowserStream === 'boolean') prefUpdates.showBrowserStream = prefs.showBrowserStream;
+      if (typeof prefs.showTerminalStream === 'boolean') prefUpdates.showTerminalStream = prefs.showTerminalStream;
+      if (typeof prefs.hideToolUse === 'boolean') prefUpdates.hideToolUse = prefs.hideToolUse;
+      if (Object.keys(prefUpdates).length > 0) updates.preferences = prefUpdates;
+    }
+
+    if (typeof (args as any).requireApiKey === 'boolean') {
+      updates.requireApiKey = (args as any).requireApiKey;
+    }
+
+    if (typeof (args as any).initialMessage === 'string') {
+      updates.initialMessage = (args as any).initialMessage;
+    }
+
+    if (typeof (args as any).customThemeCss === 'string') {
+      updates.customThemeCss = (args as any).customThemeCss;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return {
+        content: [{ type: 'text', text: 'No updates provided. Supply preferences, requireApiKey, initialMessage, or customThemeCss.' }],
+        isError: true,
+      };
+    }
+
+    try {
+      const config = await this.remoteAccessService.updateChatSettings(agentId, updates);
+      const preferences = config.preferences || {
+        showBrowserStream: true,
+        showTerminalStream: true,
+        hideToolUse: false,
+      };
+      const normalized = {
+        action: 'update_config' as const,
+        success: true,
+        agentId,
+        preferences: {
+          showBrowserStream: preferences.showBrowserStream !== false,
+          showTerminalStream: preferences.showTerminalStream !== false,
+          hideToolUse: preferences.hideToolUse === true,
+        },
+        requireApiKey: config.requireApiKey !== false,
+        updatedAt: config.updatedAt,
+      };
+      return {
+        content: [{ type: 'text', text: `Updated chat configuration for agent ${agentId}.` }],
+        isError: false,
+        _meta: normalized,
+      };
+    } catch (error) {
+      return {
+        content: [{ type: 'text', text: error instanceof Error ? error.message : 'Failed to update chat configuration.' }],
+        isError: true,
+      };
+    }
+  }
+
+  /**
    * Emit todos_updated event to notify UI of changes
    */
   private async emitTodosUpdated(agentId?: string, sessionId?: string): Promise<void> {
@@ -1106,6 +1248,18 @@ export class SystemToolsProvider {
       // Gather session metrics
       const thinkingChainCount = context?.sessionId ? getThinkingChainCount(context.sessionId) : 0;
       const toolsUsedCount = context?.sessionId ? getToolsUsedCount(context.sessionId) : 0;
+      const sessionStartTime = context?.sessionId
+        ? getSessionStartTime(context.sessionId)
+        : null;
+      const lastUserMessageAt = context?.sessionId
+        ? getLastUserMessageTime(context.sessionId)
+        : null;
+      const durationAnchor =
+        typeof lastUserMessageAt === 'number' ? lastUserMessageAt : sessionStartTime;
+      const sessionDurationSeconds =
+        typeof durationAnchor === 'number'
+          ? Math.round((Date.now() - durationAnchor) / 1000)
+          : undefined;
 
       const enrichedMetadata: Record<string, any> = {
         summary,
@@ -1117,6 +1271,10 @@ export class SystemToolsProvider {
         toolsUsedCount,
         bugs,
       };
+
+      if (typeof sessionDurationSeconds === 'number') {
+        enrichedMetadata.sessionDurationSeconds = sessionDurationSeconds;
+      }
 
       if (normalizedScore !== undefined) {
         enrichedMetadata.overallScore = normalizedScore;

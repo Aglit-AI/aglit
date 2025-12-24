@@ -17,6 +17,7 @@ import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
   userChatSecurity,
+  mcpOAuthSecurity,
 } from '../middleware/remote-api-access-security-middleware.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ChatHistoryService } from '../services/chat/chat-history-service.js';
@@ -49,6 +50,19 @@ const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const HEADER_SERVER_ENCRYPTION_KEY = 'x-aglit-server-encryption-key';
 const ENCRYPTED_RESPONSE_HEADER = 'x-aglit-encrypted';
 const RESPONSE_ENCRYPTION_FLAG = Symbol('aglitResponseEncryption');
+
+/**
+ * Get the main server port at runtime.
+ * SERVER_PORT is set dynamically in dev mode after modules are imported,
+ * so we must read it at request time, not at module load time.
+ */
+const getMainServerPort = (): string => {
+  return process.env.SERVER_PORT || process.env.PORT || '49117';
+};
+
+const getMainServerUrl = (): string => {
+  return `http://localhost:${getMainServerPort()}`;
+};
 
 const ensureExposedHeaders = (res: Response, headers: string[]): void => {
   const existing = res.getHeader('Access-Control-Expose-Headers');
@@ -92,6 +106,13 @@ const isTruthyQueryValue = (value: unknown): boolean => {
 };
 
 const shouldForceChallengeReset = (req: RemoteAccessRequest): boolean => {
+  // Check header first (sent by AnywhereAccessSetupDialog)
+  const headerValue = getHeaderValue(req, 'x-aglit-force-challenge-reset');
+  if (headerValue && isTruthyQueryValue(headerValue)) {
+    return true;
+  }
+
+  // Then check query parameter (legacy support)
   const query = req.query as Record<string, unknown> | undefined;
   if (!query) {
     return false;
@@ -556,6 +577,12 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       return next();
     }
 
+    // Allow GET /chats/auth through even without a session so the handler can generate a challenge
+    const isAuthValidationRequest = req.path === AUTH_ROUTE && method === 'GET';
+    if (isAuthValidationRequest) {
+      return next();
+    }
+
     return response.status(401).json({
       authenticated: false,
       requiresTwoFactor: true,
@@ -855,6 +882,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           remoteSessionService
         );
 
+        // Check if client explicitly requested a challenge reset (client lost keys)
+        const forceChallengeReset = shouldForceChallengeReset(remoteReq);
+        const forceResetHeader = getHeaderValue(remoteReq, 'x-aglit-force-challenge-reset');
+
         console.log(`🔐 [2FA] GET /chats/auth validation:`, {
           hasSession: !!session,
           sessionId: session?.sessionId?.slice(0, 8) ?? null,
@@ -862,9 +893,11 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           tokenSource: source,
           hasToken: !!token,
           userEmail: remoteReq.remoteUser.email,
+          forceChallengeReset,
+          forceResetHeader,
         });
 
-        if (session) {
+        if (session && !forceChallengeReset) {
           remoteReq.remoteSession = session;
           const hasSigningKey = await remoteSessionService.sessionHasSigningKey(session.sessionId);
           let hasEncryptionKey = true;
@@ -932,8 +965,14 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           });
         }
 
+        // If client requested a reset OR no valid session, log it
+        if (forceChallengeReset && session) {
+          console.log(
+            `🔐 [2FA] GET /chats/auth: client requested challenge reset, invalidating session ${session.sessionId.slice(0, 8)}`
+          );
+        }
+
         const clientInstanceId = getClientInstanceId(remoteReq);
-        const forceChallengeReset = shouldForceChallengeReset(remoteReq);
         const fingerprint = remoteSessionService.computeDeviceFingerprint(
           remoteReq.remoteUser.email,
           req.get('user-agent') ?? undefined,
@@ -1084,7 +1123,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           });
         }
 
-        const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+        const mainServerPort = getMainServerPort();
         const targetPath = `/agents/${encodeURIComponent(agentId)}/sessions/init`;
         const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
 
@@ -1128,6 +1167,66 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
+  // Send a message to the chat - proxies to main server's /agents/:agentId/send
+  apiRouter.post(
+    '/agents/:agentId/send',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('POST /agents/:agentId/send', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const { agentId } = req.params ?? {};
+
+        if (!agentId) {
+          return res.status(400).json({
+            success: false,
+            error: 'Agent ID is required for sending messages',
+          });
+        }
+
+        const mainServerPort = getMainServerPort();
+        const targetPath = `/agents/${encodeURIComponent(agentId)}/send`;
+        const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+
+        console.log(`🔄 [UserChat] Proxying message send to: ${targetUrl}`);
+
+        const response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(req.body ?? {}),
+        });
+
+        const contentType = response.headers.get('content-type') ?? '';
+        let data: any;
+
+        if (contentType.includes('application/json')) {
+          data = await response.json().catch(() => ({}));
+        } else {
+          const text = await response.text().catch(() => '');
+          data = { error: text || 'Unexpected response format' };
+        }
+
+        if (!response.ok) {
+          console.error(
+            `❌ [UserChat] Message send proxy failed: ${response.status} ${response.statusText}`,
+            data
+          );
+          return res.status(response.status).json(data);
+        }
+
+        console.log(`✅ [UserChat] Message send succeeded`);
+        res.json(data);
+      } catch (error: any) {
+        console.error('❌ [UserChat] Failed to proxy message send:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to send message',
+        });
+      }
+    })
+  );
+
   // Minimal queue endpoint to keep remote chat UI polling stable even if no queued work exists.
   apiRouter.get(
     '/chats/:sessionId/queue',
@@ -1146,7 +1245,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         }
 
         const trimmedSessionId = sessionId.trim();
-        const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+        const mainServerPort = getMainServerPort();
         const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(trimmedSessionId)}/queue?agentId=${encodeURIComponent(agentId)}`;
 
         const response = await fetch(targetUrl, {
@@ -1185,6 +1284,67 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
+  // Provider invocation stream proxy - forwards to main server's chats router
+  apiRouter.post(
+    '/chats/stream',
+    userChatSecurity,
+    requireTwoFactorSession,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const agentId =
+        typeof req.query?.agentId === 'string' ? req.query.agentId.trim() : req.agentId;
+      if (!agentId) {
+        return res.status(400).json({ success: false, error: 'agentId is required' });
+      }
+
+      const mainServerPort = getMainServerPort();
+      const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(agentId)}/stream`;
+
+      try {
+        const response = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+          },
+          body: JSON.stringify(req.body ?? {}),
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text().catch(() => 'Unknown error');
+          return res.status(response.status).json({ success: false, error: errorText });
+        }
+
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders();
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+          return res.status(502).json({ success: false, error: 'No response body' });
+        }
+
+        const decoder = new TextDecoder();
+        const pump = async () => {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(decoder.decode(value, { stream: true }));
+          }
+          res.end();
+        };
+        pump().catch(() => res.end());
+
+        req.on('close', () => reader.cancel());
+      } catch (error) {
+        console.error('❌ [UserChat] Provider stream proxy error:', error);
+        if (!res.headersSent) {
+          res.status(502).json({ success: false, error: 'Upstream connection failed' });
+        }
+      }
+    }
+  );
+
   // Session events stream proxy - forwards SSE to main server's chats router
   apiRouter.get(
     '/chats/:sessionId/events/stream',
@@ -1199,7 +1359,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         });
       }
 
-      const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+      const mainServerPort = getMainServerPort();
       const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(sessionId)}/events/stream`;
       const encryptionKey = req.encryptionKey ?? null;
       const remoteSessionService = encryptionKey ? container.resolve(RemoteSessionService) : null;
@@ -1408,7 +1568,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         if (!conversation) {
           // Fallback to main server in case local reconstruction fails (e.g., tunnel timing or fs access)
           try {
-            const mainServerUrl = `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49117'}`;
+            const mainServerUrl = getMainServerUrl();
             const query = new URLSearchParams({
               agentId,
               includeMessages: 'true',
@@ -1624,13 +1784,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
   // Active chats stream endpoint
   apiRouter.get(
-    '/chats/active/stream',
+    '/chats/active',
     userChatSecurity,
     requireTwoFactorSession,
     handleActiveChatsStream
   );
 
-  // List chats/conversations - must be registered AFTER /chats/active/stream and /chats/:sessionId routes
+  // List chats/conversations - must be registered AFTER /chats/active and /chats/:sessionId routes
   apiRouter.get(
     '/chats',
     userChatSecurity,
@@ -1722,7 +1882,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
-  // List agents - must be registered AFTER /agents/:agentId routes
+  // List agents - requires 2FA + signing
   apiRouter.get(
     '/agents',
     userChatSecurity,
@@ -1778,9 +1938,196 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
-  // NOTE: /agents/:agentId and /agents/:agentId/chat-config routes are registered
-  // directly on the remote-access-server app (not in this router) to avoid duplicate
-  // route registration. See remote-access-server.ts lines 1314-1368.
+  // Get agent metadata - requires 2FA + signing
+  apiRouter.get(
+    '/agents/:agentId',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /agents/:agentId', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const { agentId } = req.params ?? {};
+        if (!agentId) {
+          return res.status(400).json({ success: false, error: 'agentId is required' });
+        }
+        const { fullAgentConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+        if (!fullAgentConfig) {
+          return res.status(404).json({
+            success: false,
+            error: 'agent_not_found',
+            message: `Agent ${agentId} not found`,
+          });
+        }
+        res.json({
+          success: true,
+          agentId,
+          agent: fullAgentConfig,
+        });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to load agent metadata:', error);
+        res.status(404).json({
+          success: false,
+          error: 'agent_not_found',
+          message: error instanceof Error ? error.message : 'Failed to load agent',
+        });
+      }
+    })
+  );
+
+  // Get agent chat configuration - requires 2FA + signing
+  apiRouter.get(
+    '/agents/:agentId/chat-config',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /agents/:agentId/chat-config', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const { agentId } = req.params ?? {};
+        if (!agentId) {
+          return res.status(400).json({ success: false, error: 'agentId is required' });
+        }
+        const { chatConfig, fullAgentConfig } =
+          await RemoteAccessChatPageService.loadChatResources(agentId);
+        // User chat doesn't require API key (uses OAuth + 2FA)
+        const hydrated = chatConfig
+          ? { ...chatConfig, requireApiKey: false }
+          : { requireApiKey: false };
+        res.json({
+          success: true,
+          agentId,
+          chatConfig: hydrated,
+          agent: fullAgentConfig ?? null,
+        });
+      } catch (error) {
+        console.warn('⚠️ [UserChat] Local chat-config load failed, returning defaults:', error);
+        res.status(200).json({
+          success: true,
+          agentId: req.params?.agentId,
+          chatConfig: { requireApiKey: false },
+          agent: null,
+        });
+      }
+    })
+  );
+
+  // Proxy tool execution to main server - needed for live stream interact mode
+  apiRouter.post(
+    '/agents/:agentId/tools/execute',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics(
+      'POST /agents/:agentId/tools/execute',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const { agentId } = req.params ?? {};
+
+          if (!agentId) {
+            return res.status(400).json({
+              success: false,
+              error: 'agentId is required',
+            });
+          }
+
+          const mainServerPort = getMainServerPort();
+          const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
+          const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+
+          console.log(`🔄 [UserChat] Proxying tool execution to: ${targetUrl}`);
+          console.log(`🔄 [UserChat] Tool execution body:`, JSON.stringify(req.body, null, 2));
+
+          const response = await fetch(targetUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(req.body ?? {}),
+          });
+
+          const contentType = response.headers.get('content-type') ?? '';
+
+          // Forward all response headers
+          response.headers.forEach((value, key) => {
+            res.setHeader(key, value);
+          });
+
+          res.status(response.status);
+
+          if (contentType.includes('application/json')) {
+            const data = await response.json().catch(() => ({}));
+            res.json(data);
+          } else {
+            const text = await response.text().catch(() => '');
+            res.send(text);
+          }
+        } catch (error: any) {
+          console.error('❌ [UserChat] Failed to proxy tool execution:', error);
+          res.status(500).json({
+            success: false,
+            error: error?.message || 'Failed to execute tool',
+          });
+        }
+      }
+    )
+  );
+
+  // Proxy session-live-streams to main server - provides real-time session stream data
+  apiRouter.get(
+    '/session-live-streams/:agentId/:sessionId',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics(
+      'GET /session-live-streams/:agentId/:sessionId',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const { agentId, sessionId } = req.params ?? {};
+
+          if (!agentId || !sessionId) {
+            return res.status(400).json({
+              success: false,
+              error: 'agentId and sessionId are required',
+            });
+          }
+
+          const mainServerPort = getMainServerPort();
+          const targetPath = `/session-live-streams/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}`;
+          const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+
+          console.log(`🔄 [UserChat] Proxying session-live-streams to: ${targetUrl}`);
+
+          const response = await fetch(targetUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+            },
+          });
+
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { error: text || 'Unexpected response format' };
+          }
+
+          if (!response.ok) {
+            console.error(
+              `❌ [UserChat] session-live-streams proxy failed: ${response.status} ${response.statusText}`,
+              data
+            );
+            return res.status(response.status).json(data);
+          }
+
+          res.json(data);
+        } catch (error: any) {
+          console.error('❌ [UserChat] Failed to proxy session-live-streams:', error);
+          res.status(500).json({
+            success: false,
+            error: error?.message || 'Failed to fetch session live streams',
+          });
+        }
+      }
+    )
+  );
 
   return { staticRouter, apiRouter };
 }

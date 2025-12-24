@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Hono } from 'hono';
-import { REMOTE_ACCESS_ROUTES } from '@aglit-ai/types';
+import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
+
+const SESSION_SYNC_PATH = `${REMOTE_ACCESS_PREFIXES.public}/session/sync`;
 import { applyRemoteChatRoutes } from '../remote-chat-proxy-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 
@@ -75,7 +77,7 @@ describe('Remote chat proxy session sync security', () => {
   it('blocks session sync from unapproved origins', async () => {
     const app = createApp();
     const response = await app.request(
-      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      SESSION_SYNC_PATH,
       {
         method: 'POST',
         headers: {
@@ -96,7 +98,7 @@ describe('Remote chat proxy session sync security', () => {
   it('requires CSRF tokens for session sync', async () => {
     const app = createApp();
     const response = await app.request(
-      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      SESSION_SYNC_PATH,
       {
         method: 'POST',
         headers: {
@@ -128,7 +130,7 @@ describe('Remote chat proxy session sync security', () => {
 
     const app = createApp();
     const response = await app.request(
-      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      SESSION_SYNC_PATH,
       {
         method: 'POST',
         headers: {
@@ -152,7 +154,7 @@ describe('Remote chat proxy session sync security', () => {
 
     const app = createApp();
     const response = await app.request(
-      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      SESSION_SYNC_PATH,
       {
         method: 'POST',
         headers: {
@@ -184,7 +186,7 @@ describe('Remote chat proxy session sync security', () => {
 
     const app = createApp();
     const response = await app.request(
-      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      SESSION_SYNC_PATH,
       {
         method: 'POST',
         headers: { Origin: 'https://app.aglit.ai', 'Content-Type': 'application/json' },
@@ -214,7 +216,7 @@ describe('Remote chat proxy session sync security', () => {
   it('does not reflect origins on disallowed preflight', async () => {
     const app = createApp();
     const response = await app.request(
-      REMOTE_ACCESS_ROUTES.public.sessionSync,
+      SESSION_SYNC_PATH,
       {
         method: 'OPTIONS',
         headers: { Origin: 'https://evil.example.com' },
@@ -256,7 +258,7 @@ describe('Remote chat proxy session sync security', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? null : (input as Request);
       const url = typeof input === 'string' ? input : request?.url ?? '';
-      if (url.endsWith('/public/agents')) {
+      if (url.endsWith('/remote-access/user/api/agents')) {
         return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -285,7 +287,7 @@ describe('Remote chat proxy session sync security', () => {
 
     const app = createApp();
     const response = await app.request(
-      '/remote-access/user/api/chats/active/stream?agentId=agent-1',
+      '/remote-access/user/api/chats/active?agentId=agent-1',
       {
         method: 'GET',
         headers: {
@@ -333,7 +335,7 @@ describe('Remote chat proxy session sync security', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? null : (input as Request);
       const url = typeof input === 'string' ? input : request?.url ?? '';
-      if (url.endsWith('/public/agents')) {
+      if (url.endsWith('/remote-access/user/api/agents')) {
         return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -351,7 +353,7 @@ describe('Remote chat proxy session sync security', () => {
 
     const app = createApp();
     const response = await app.request(
-      '/remote-access/user/api/chats/active/stream?agentId=agent-1',
+      '/remote-access/user/api/chats/active?agentId=agent-1',
       {
         method: 'GET',
         headers: {
@@ -398,7 +400,7 @@ describe('Remote chat proxy session sync security', () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? null : (input as Request);
       const url = typeof input === 'string' ? input : request?.url ?? '';
-      if (url.endsWith('/public/agents')) {
+      if (url.endsWith('/remote-access/user/api/agents')) {
         return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -419,7 +421,7 @@ describe('Remote chat proxy session sync security', () => {
 
     const app = createApp();
     const response = await app.request(
-      '/remote-access/user/api/chats/active/stream?agentId=agent-1',
+      '/remote-access/user/api/chats/active?agentId=agent-1',
       {
         method: 'GET',
         headers: {

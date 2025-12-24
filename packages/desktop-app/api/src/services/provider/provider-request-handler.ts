@@ -1054,12 +1054,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
+      const userMessageTimestamp = Date.now();
+
       // Log user message to conversation.jsonl (unless suppressed)
       if (!suppressUserMessageLog) {
         const userLogEntry = {
           role: 'user',
           content: query,
-          timestamp: new Date().toISOString(),
+          timestamp: new Date(userMessageTimestamp).toISOString(),
           metadata: {
             provider: effectiveProviderForAgent,
             mode: 'one-shot',
@@ -1312,6 +1314,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               process: { kill: invocationHandle.kill },
               agentId,
               startTime,
+              lastUserMessageAt: userMessageTimestamp,
               sessionId: actualSessionId,
               writeEvent: safeWrite,
               terminate: terminateChild,

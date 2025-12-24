@@ -239,7 +239,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       '/agents',
       '/chats',
       '/chats/search',
-      '/chats/active/stream',
+      '/chats/active',
       '/chats/auth',
     ]);
     const allowUserChatWithoutAgent =
@@ -253,7 +253,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
       if (mode === 'user-chat') {
         // User chat: First try query param or route param (for Anywhere Access via Cloudflare worker)
-        const queryAgentId = req.query?.agentId;
+        // Note: agentId can be an array if it appears multiple times in the URL (e.g., from worker adding it)
+        const rawQueryAgentId = req.query?.agentId;
+        const queryAgentId = Array.isArray(rawQueryAgentId) ? rawQueryAgentId[0] : rawQueryAgentId;
         const paramAgentId = req.params?.agentId;
         if (typeof queryAgentId === 'string' && queryAgentId.trim()) {
           agentId = queryAgentId.trim();
@@ -372,7 +374,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
         if (requiredType === 'public-chat') {
           isAuthorized = hasPublicChat;
-          message = 'Remote remote chat access is not enabled for this agent';
+          message = 'Remote public chat access is not enabled for this agent';
           code = 'REMOTE_PUBLIC_CHAT_DISABLED';
         } else if (requiredType === 'user-chat') {
           isAuthorized = hasUserChat;

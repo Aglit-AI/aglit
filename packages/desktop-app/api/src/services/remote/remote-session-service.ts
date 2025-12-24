@@ -233,7 +233,8 @@ export class RemoteSessionService {
       return;
     }
 
-    const snapshot = this.buildSummarySnapshot(false);
+    // Include codes so the desktop app can show the 2FA dialog with the code
+    const snapshot = this.buildSummarySnapshot(true);
     for (const listener of this.summaryListeners) {
       try {
         listener(snapshot);

@@ -29,7 +29,7 @@ Both share the same codebase but use different entry points and Vite configurati
 - Worker endpoints: `/api/users/agents-proxy` and `/api/users/chats-proxy`
 - Worker validates OAuth session cookies (scoped to `app.aglit.ai`)
 - Worker looks up user's tunnel URL from KV storage (`user-tunnel:{userId}`)
-- Worker proxies request to user's desktop at `{tunnelUrl}/public/agents` or `{tunnelUrl}/public/chats`
+- Worker proxies request to user's desktop at `{tunnelUrl}/remote-access/user/api/agents` or `{tunnelUrl}/remote-access/user/api/chats`
 
 The web-app package also implements a unified API system and context optimization for efficient communication with the backend.
 

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { API_BASE_URL } from '../config';
 import { clearAglitCookies } from '../utils/fetchWithAuth';
+import { clearRemoteSession } from '../utils/remoteSessionApi';
+import { clearAllSigningKeys } from '../utils/requestSigning';
+import { clearAllEncryptionKeys } from '../utils/requestEncryption';
 
 interface User {
   id: string;
@@ -272,6 +275,17 @@ export function useAuth(): UseAuthResult {
     // Try to clear non-httpOnly cookies (CSRF token, etc.)
     // Note: Session cookies are httpOnly and can only be cleared by the server
     clearAglitCookies();
+
+    // Clear Anywhere Access remote session data (localStorage and IndexedDB keys)
+    clearRemoteSession();
+
+    // Clear cryptographic keys from IndexedDB (signing and encryption keys)
+    try {
+      await Promise.all([clearAllSigningKeys(), clearAllEncryptionKeys()]);
+    } catch (error) {
+      console.warn('[signOut] Failed to clear cryptographic keys:', error);
+      // Continue with logout even if key cleanup fails
+    }
 
     await new Promise(resolve => setTimeout(resolve, 200));
 

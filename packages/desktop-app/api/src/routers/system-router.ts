@@ -1467,7 +1467,7 @@ export function createSystemRouter(
         const summary =
           summaryOverride ??
           (await remoteSessionService.getSummary({
-            includeCodes: false,
+            includeCodes: true,
           }));
         const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
         const payload = JSON.stringify({

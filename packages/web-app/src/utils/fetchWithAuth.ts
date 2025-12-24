@@ -7,9 +7,27 @@
  *
  * This is set up globally in main.tsx via setupGlobalFetchInterceptor(), which means
  * ALL fetch calls throughout the app will automatically handle 401 errors.
+ *
+ * IMPORTANT: Does NOT redirect for "setup required" errors where user is OAuth-authenticated
+ * but needs to complete 2FA/encryption setup. These are identified by specific error codes.
  */
 
 import { redirectToLogin } from '../hooks/useAuth';
+
+/**
+ * Error codes that indicate the user is authenticated but needs to complete device setup.
+ * These should NOT trigger a redirect to login.
+ */
+const REMOTE_SESSION_SETUP_CODES = new Set([
+  'challenge_required',
+  'signing_key_missing',
+  'signature_required',
+  'invalid_session',
+  'missing_session',
+  'no_encryption_key',
+  'encryption_required',
+  'REMOTE_USER_CHAT_DISABLED',
+]);
 
 /**
  * Read a cookie value by name
@@ -148,6 +166,20 @@ export function setupGlobalFetchInterceptor(): void {
 
       if (!autoRedirect) {
         return response;
+      }
+
+      // Check the response body for setup-required error codes
+      // If it's a setup-required error, don't redirect - let the app handle it
+      try {
+        const clonedResponse = response.clone();
+        const body = await clonedResponse.json();
+        const reason = body?.reason || body?.code || body?.error?.code;
+        if (typeof reason === 'string' && REMOTE_SESSION_SETUP_CODES.has(reason)) {
+          // This is a setup-required error, don't redirect
+          return response;
+        }
+      } catch {
+        // If we can't parse the body, continue with redirect logic
       }
 
       // Check if this is the /users/me endpoint (initial auth check)

@@ -46,7 +46,20 @@ export default defineConfig(({ mode }) => ({
         secure: false,
         cookieDomainRewrite: { '*': '' },
       },
-      // NOTE: Do not proxy /agents so the app router can render RemoteChatPage.
+      // Proxy /agents/* to worker - matches production behavior where worker serves chat pages directly
+      '/agents': {
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        changeOrigin: true,
+        secure: false,
+        cookieDomainRewrite: { '*': '' },
+      },
+      // Proxy /chats/* to worker for chat API calls
+      '/chats': {
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        changeOrigin: true,
+        secure: false,
+        cookieDomainRewrite: { '*': '' },
+      },
       // Note: /oauth/callback and /auth/apple/callback are frontend routes handled by React Router
       // They capture the OAuth code/token, then POST to /api/users/create-with-oauth (which IS proxied)
     },

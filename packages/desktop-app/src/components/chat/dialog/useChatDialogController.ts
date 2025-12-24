@@ -1473,8 +1473,11 @@ export function useChatDialogController({
     Boolean(storeActiveSession && storeActiveSession.status === 'stopped') && !storeSessionEnded;
   const isStoppedSession = storeSessionEnded || storeSessionStopped;
   const wasManuallyStoppedSession = storeSessionStopped;
+  // Require explicit 'active' status - don't default undefined to active.
+  // This prevents a flash of the stop button when loading historical sessions
+  // where the SSE snapshot might briefly include the session before proper filtering.
   const storeSessionActiveStatus =
-    Boolean(storeActiveSession && (storeActiveSession.status ?? 'active') === 'active') &&
+    Boolean(storeActiveSession && storeActiveSession.status === 'active') &&
     !storeSessionEnded;
 
   useEffect(() => {
@@ -1560,7 +1563,10 @@ export function useChatDialogController({
     liveStreamsRunning,
   ]);
 
-  const effectiveLoading = loading || isStoreStreaming || hydratingSession || stopLatchActive;
+  // Note: hydratingSession is intentionally NOT included here.
+  // It's returned separately so UI can decide when to show loading indicators
+  // without affecting stop button visibility (which should only show for active sessions).
+  const effectiveLoading = loading || isStoreStreaming || stopLatchActive;
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = {
@@ -2063,9 +2069,8 @@ export function useChatDialogController({
       };
 
       try {
-        const response = await typedApi.get('/session-live-streams/{agentId}/{sessionId}', {
-          params: { agentId: targetAgentId, sessionId: targetSessionId },
-        });
+        // Use chatAPI for context-aware routing (handles public chat without agentId)
+        const response = await chatAPI.getLiveStreamSnapshots(targetSessionId, targetAgentId);
 
         const events: LiveStream[] = Array.isArray(response?.events)
           ? response.events.map(event => event as unknown as LiveStream)
@@ -3689,21 +3694,17 @@ export function useChatDialogController({
 
       if (!resolvedSessionId) {
         try {
-          // Check for custom session init path (used by remote chat)
-          const customInitPath = sessionApiConfig?.buildInitSessionPath?.(agentId, invocationProvider);
+          // Check if we're in remote chat context (has custom init path builder)
+          const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
 
           let init: { success?: boolean; sessionId?: string; provider?: string; model?: string | null };
 
-          if (customInitPath) {
-            // Remote chat uses custom paths - make raw fetch
-            const response = await fetch(customInitPath, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(
-                normalizedSessionContext ? { context: normalizedSessionContext } : {}
-              ),
+          if (isRemoteChat) {
+            // Remote chat uses chatAPI which includes signing headers
+            init = await chatAPI.initSession({
+              agentId,
+              context: normalizedSessionContext ?? undefined,
             });
-            init = await response.json();
           } else {
             // Standard desktop path - use typed API
             init = await typedApi.post(

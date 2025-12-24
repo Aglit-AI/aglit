@@ -101,6 +101,15 @@ export async function setServerEncryptionPublicKey(
   sessionId: string,
   serverPublicKeyBase64: string
 ): Promise<void> {
+  // Check for injected keys from mobile app WebView
+  // When running in mobile WebView with injected keys, we don't need to persist
+  // server keys to IndexedDB since the AES key is already derived
+  const injected = typeof window !== 'undefined' && (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
+  if (injected && typeof injected.sessionId === 'string' && typeof injected.aesKeyBase64 === 'string') {
+    // Using injected keys, no need to update IndexedDB
+    return;
+  }
+
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([STORE_NAME], 'readwrite');
@@ -169,10 +178,64 @@ async function getStoredEntry(sessionId: string): Promise<LoadedEncryptionEntry 
   return entry ?? null;
 }
 
+/**
+ * Check for injected encryption keys from mobile app WebView.
+ * The mobile app injects these via window.__AGLIT_RESTORED_ENCRYPTION_KEYS__
+ * when loading chat pages in a WebView.
+ */
+interface InjectedEncryptionKeys {
+  sessionId: string;
+  aesKeyBase64: string;
+}
+
+function getInjectedEncryptionKeys(): InjectedEncryptionKeys | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const injected = (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
+  if (
+    injected &&
+    typeof injected.sessionId === 'string' &&
+    typeof injected.aesKeyBase64 === 'string'
+  ) {
+    return injected as InjectedEncryptionKeys;
+  }
+  return null;
+}
+
 async function getDerivedAesKey(sessionId: string): Promise<CryptoKey> {
   const cached = derivedKeyCache.get(sessionId);
   if (cached) {
     return cached;
+  }
+
+  // Check for injected keys from mobile app WebView
+  // The mobile app injects the pre-derived AES key to avoid IndexedDB lookups
+  const injectedKeys = getInjectedEncryptionKeys();
+  if (injectedKeys) {
+    // Check if we have this injected key cached
+    const cachedInjected = derivedKeyCache.get(injectedKeys.sessionId);
+    if (cachedInjected) {
+      return cachedInjected;
+    }
+
+    // Import the raw AES key from base64
+    try {
+      const keyBuffer = base64ToArrayBuffer(injectedKeys.aesKeyBase64);
+      const aesKey = await crypto.subtle.importKey(
+        'raw',
+        keyBuffer,
+        { name: 'AES-GCM' },
+        false,
+        ['encrypt', 'decrypt']
+      );
+      derivedKeyCache.set(injectedKeys.sessionId, aesKey);
+      console.log('[requestEncryption] Using injected AES key from mobile app');
+      return aesKey;
+    } catch (error) {
+      console.warn('[requestEncryption] Failed to import injected AES key:', error);
+      // Fall through to IndexedDB lookup
+    }
   }
 
   const entry = await getStoredEntry(sessionId);

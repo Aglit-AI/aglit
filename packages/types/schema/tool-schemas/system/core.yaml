@@ -71,11 +71,15 @@ p1_system:
             maximum: 30
       - type: object
         additionalProperties: false
-        required: [action, finalMessage, summary, feedback, overallScore, followUpSuggestions, bugs]
+        required: [action, finalMessage, summary, feedback, overallScore, followUpSuggestions]
         properties:
           action:
             type: string
             const: finalize
+            description: |
+              Finalize the session. IMPORTANT: You MUST complete ALL todos before calling finalize.
+              A message cannot be finished until every todo item is marked as completed.
+              Check your todo list and ensure nothing is pending or in_progress before finalizing.
           finalMessage:
             type: string
             description: Final message to display

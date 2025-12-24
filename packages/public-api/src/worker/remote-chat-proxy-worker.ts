@@ -6,7 +6,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   REMOTE_ACCESS_ERRORS,
-  REMOTE_ACCESS_ROUTES,
+  REMOTE_ACCESS_PREFIXES,
 } from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
@@ -110,13 +110,13 @@ const filterSafeCookies = (cookieHeader: string | null | undefined): string | nu
 type ChatScope = 'public' | 'user';
 
 const CHAT_SCOPE_PREFIXES: Record<ChatScope, string> = {
-  public: REMOTE_ACCESS_ROUTES.public.apiPrefix.replace(/\/api$/, ''),
-  user: REMOTE_ACCESS_ROUTES.user.apiPrefix.replace(/\/api$/, ''),
+  public: REMOTE_ACCESS_PREFIXES.public.replace(/\/api$/, ''),
+  user: REMOTE_ACCESS_PREFIXES.user.replace(/\/api$/, ''),
 };
 
 const CHAT_SCOPE_API_PREFIXES: Record<ChatScope, string> = {
-  public: REMOTE_ACCESS_ROUTES.public.apiPrefix,
-  user: REMOTE_ACCESS_ROUTES.user.apiPrefix,
+  public: REMOTE_ACCESS_PREFIXES.public,
+  user: REMOTE_ACCESS_PREFIXES.user,
 };
 
 const DEFAULT_CHAT_SCOPE: ChatScope = 'public';
@@ -436,8 +436,8 @@ const buildSessionSyncOrigins = (env: RemoteChatEnv): Set<string> => {
   return new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
 };
 
-const SESSION_SYNC_PUBLIC_PATH = REMOTE_ACCESS_ROUTES.public.sessionSync;
-const SESSION_SYNC_USER_PATH = REMOTE_ACCESS_ROUTES.user.sessionSync;
+const SESSION_SYNC_PUBLIC_PATH = `${REMOTE_ACCESS_PREFIXES.public}/session/sync`;
+const SESSION_SYNC_USER_PATH = `${REMOTE_ACCESS_PREFIXES.user}/session/sync`;
 const SESSION_SYNC_LEGACY_PATH = '/session/sync';
 const SESSION_SYNC_PATHS = [SESSION_SYNC_PUBLIC_PATH, SESSION_SYNC_USER_PATH];
 const REMOTE_AGENT_CACHE_TTL_MS = 10_000;
@@ -1040,7 +1040,13 @@ const buildErrorHtml = (
 
 const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonce?: string) => {
   const acceptHeader = (c.req.header('accept') || '').toLowerCase();
-  const wantsJson = acceptHeader.includes('application/json');
+  const url = new URL(c.req.url);
+  // Return JSON for API endpoints or when client explicitly requests JSON
+  // API endpoints are under /remote-access/{scope}/api/ paths
+  const isApiEndpoint =
+    url.pathname.startsWith(CHAT_SCOPE_API_PREFIXES.user) ||
+    url.pathname.startsWith(CHAT_SCOPE_API_PREFIXES.public);
+  const wantsJson = acceptHeader.includes('application/json') || isApiEndpoint;
   const payload = {
     error: content.code,
     message: content.message,
@@ -1479,7 +1485,10 @@ const resolveAuthenticatedUser = async (
   return null;
 };
 
-const setAgentContextCookie = (headers: Headers, agentId: string, isDev: boolean = false) => {
+const setAgentContextCookie = (headers: Headers, agentId: string | null, isDev: boolean = false) => {
+  if (!agentId) {
+    return;
+  }
   const encoded = encodeURIComponent(agentId);
   // In dev mode (http://localhost), omit Secure flag so cookie is stored
   const secureFlag = isDev ? '' : ' Secure;';
@@ -1493,15 +1502,23 @@ const getTunnelRegistration = async (
   userId: string
 ): Promise<TunnelRegistration | null> => {
   const env = getRemoteEnv(c);
+  console.log('[RemoteChatProxy] getTunnelRegistration lookup:', { userId });
   const record = await env.USER_TUNNELS.get(userId, {
     type: 'text',
     cacheTtlBypass: true,
   } as any);
   if (!record) {
+    console.log('[RemoteChatProxy] getTunnelRegistration: no record found for userId:', userId);
     return null;
   }
   try {
-    return JSON.parse(record) as TunnelRegistration;
+    const parsed = JSON.parse(record) as TunnelRegistration;
+    console.log('[RemoteChatProxy] getTunnelRegistration: found record:', {
+      userId,
+      tunnelUrl: parsed.tunnelUrl,
+      enabled: parsed.enabled,
+    });
+    return parsed;
   } catch (error) {
     console.error('[RemoteChatProxy] Failed to parse tunnel registration:', error);
     return null;
@@ -1515,8 +1532,30 @@ const resolveAgentBaseUrl = async (
   agentId: string | null,
   nonce: string
 ): Promise<string | Response> => {
+  console.log('[RemoteChatProxy] resolveAgentBaseUrl called:', {
+    userId: user.id,
+    agentId,
+    userEmail: authenticatedUser.email,
+  });
+
   const tunnelInfo = await getTunnelRegistration(c, user.id);
+
+  console.log('[RemoteChatProxy] resolveAgentBaseUrl tunnel check:', {
+    userId: user.id,
+    hasTunnelInfo: !!tunnelInfo,
+    tunnelUrl: tunnelInfo?.tunnelUrl ?? null,
+    enabled: tunnelInfo?.enabled ?? null,
+  });
+
   if (!tunnelInfo?.tunnelUrl || tunnelInfo.enabled === false) {
+    console.warn('[RemoteChatProxy] Tunnel not available:', {
+      userId: user.id,
+      reason: !tunnelInfo
+        ? 'no_tunnel_record'
+        : !tunnelInfo.tunnelUrl
+          ? 'empty_tunnel_url'
+          : 'tunnel_disabled',
+    });
     return respondWithError(
       c,
       {
@@ -1533,6 +1572,10 @@ const resolveAgentBaseUrl = async (
 
   const tunnelOrigin = normalizeBaseUrl(tunnelInfo.tunnelUrl);
   if (!tunnelOrigin) {
+    console.warn('[RemoteChatProxy] Failed to normalize tunnel URL:', {
+      userId: user.id,
+      tunnelUrl: tunnelInfo.tunnelUrl,
+    });
     return respondWithError(
       c,
       {
@@ -1580,11 +1623,28 @@ const resolveAgentBaseUrl = async (
           headers.set('Cookie', safeCookies);
         }
       }
-      const agentsUrl = `${tunnelOrigin.replace(/\/$/, '')}/public/agents`;
+
+      // Forward remote session token for 2FA-authenticated requests
+      const originalCookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
+      const remoteSessionCookie =
+        parseCookieValue(originalCookieHeader, 'aglit_remote_session') ??
+        parseCookieValue(originalCookieHeader, 'aglit_remote_session_token');
+      const remoteSessionHeader =
+        c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session');
+      if (remoteSessionHeader) {
+        headers.set('x-aglit-remote-session', remoteSessionHeader);
+      } else if (remoteSessionCookie) {
+        headers.set('x-aglit-remote-session', remoteSessionCookie);
+      }
+
+      const agentsUrl = `${tunnelOrigin.replace(/\/$/, '')}/remote-access/user/api/agents`;
+      const hasSessionToken = !!(remoteSessionHeader || remoteSessionCookie);
       console.debug('[RemoteChatProxy] Fetching remote agent list', {
         agentId,
         agentsUrl,
         userEmail: authenticatedUser.email,
+        hasSessionToken,
+        sessionTokenSource: remoteSessionHeader ? 'header' : remoteSessionCookie ? 'cookie' : 'none',
       });
       const agentResponse = await fetch(agentsUrl, {
         method: 'GET',
@@ -1661,7 +1721,7 @@ const createProxiedRequest = (
   original: Request,
   targetUrl: string,
   user: AuthenticatedUser,
-  _agentId: string,
+  _agentId: string | null,
   bodyBuffer: ArrayBuffer | null = null
 ): Request => {
   const headers = new Headers(original.headers);
@@ -1780,59 +1840,30 @@ const serveStaticChatPage = async (
   c: HonoRequestContext,
   options: {
     scope: ChatScope;
-    agentId: string;
-    agentOrigin: string;
+    agentId: string | null;
     authenticatedUser: AuthenticatedUser;
     nonce: string;
     url: URL;
   }
 ): Promise<Response> => {
-  const { scope, agentId, agentOrigin, authenticatedUser, nonce, url } = options;
+  const { scope, agentId, authenticatedUser, nonce, url } = options;
   const env = getRemoteEnv(c);
 
   const baseHtml = await loadStaticChatTemplate(env);
   const basePath = CHAT_SCOPE_PREFIXES[scope] ?? CHAT_SCOPE_PREFIXES[DEFAULT_CHAT_SCOPE];
   const apiPath = CHAT_SCOPE_API_PREFIXES[scope] ?? CHAT_SCOPE_API_PREFIXES[DEFAULT_CHAT_SCOPE];
 
-  // In dev mode with DEV_APP_HOST, use localhost for API calls instead of request origin
-  // This ensures the frontend connects to the local worker (8787) even when accessed via Vite dev server (6173)
+  // In dev mode, use relative URLs so Vite proxy can forward requests to the worker.
+  // This avoids CORS issues when the page is served via Vite (6173) but API is at worker (8787).
+  // In production, use the request origin since everything is on the same domain.
   const devOrigins = parseAllowedOrigins(env);
   const isDev = hasDevOrigins(devOrigins);
-  const apiBaseOrigin =
-    isDev && env.DEV_APP_HOST ? `http://${env.DEV_APP_HOST}` : url.origin.replace(/\/$/, '');
-  const apiBaseUrl = apiBaseOrigin + apiPath;
+  // Use relative URL in dev mode, absolute URL in production
+  const apiBaseUrl = isDev ? apiPath : url.origin.replace(/\/$/, '') + apiPath;
 
-  // Use the scoped remote-access route for agent metadata (auth is handled by remote-access server)
-  const agentRequest = createProxiedRequest(
-    c.req.raw,
-    `${agentOrigin}${apiPath}/agents/${encodeURIComponent(agentId)}`,
-    authenticatedUser,
-    agentId
-  );
-  const agentResponse = await fetch(agentRequest);
-  if (!agentResponse.ok) {
-    throw new Error(`Failed to load agent metadata (${agentResponse.status})`);
-  }
-  const agentPayload: any = await agentResponse.json().catch(() => null);
-  const agentData = agentPayload?.agent ?? agentPayload ?? null;
-
-  let chatConfigPayload: any = null;
-  try {
-    const configRequest = createProxiedRequest(
-      c.req.raw,
-      `${agentOrigin}${apiPath}/agents/${encodeURIComponent(agentId)}/chat-config`,
-      authenticatedUser,
-      agentId
-    );
-    const configResponse = await fetch(configRequest);
-    if (configResponse.ok) {
-      chatConfigPayload = await configResponse.json().catch(() => null);
-    }
-  } catch (error) {
-    console.warn('[RemoteChatProxy] Failed to load chat config from agent:', error);
-  }
-
-  let chatConfig = chatConfigPayload?.config ?? null;
+  // Don't prefetch agent metadata - let the frontend fetch with proper signing
+  const agentData: any = null;
+  let chatConfig: any = null;
   const activeSessionId = url.searchParams.get('sessionId');
   if (activeSessionId) {
     if (chatConfig && typeof chatConfig === 'object') {
@@ -1865,7 +1896,9 @@ const serveStaticChatPage = async (
       window.__AGENT_CONFIG__ = ${safeJson(agentData)};
       window.__PUBLIC_CHAT_CONFIG__ = ${safeJson(chatConfig)};
     </script>`;
-  const agentMetaTag = `<meta name="aglit-remote-agent-id" content="${escapeHtml(agentId)}">`;
+  const agentMetaTag = agentId
+    ? `<meta name="aglit-remote-agent-id" content="${escapeHtml(agentId)}">`
+    : '';
 
   let html = baseHtml;
   html = rewriteAssetUrls(html, agentId, basePath);
@@ -1921,7 +1954,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     '/remote-access/user/api/chats',
     '/remote-access/user/api/chats/auth',
     '/remote-access/user/api/chats/search',
-    '/remote-access/user/api/chats/active/stream',
+    '/remote-access/user/api/chats/stream',
+    '/remote-access/user/api/chats/active',
   ]);
   const isAgentOptional = agentOptionalPaths.has(url.pathname);
 
@@ -2038,12 +2072,18 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
+  console.log('[RemoteChatProxy] Resolving agent base URL:', {
+    authenticatedUserEmail: authenticatedUser.email,
+    authenticatedUserId: authenticatedUser.id,
+    lookedUpUserId: user.id,
+    agentId,
+  });
+
   const agentBaseOrResponse = await resolveAgentBaseUrl(c, authenticatedUser, user, agentId, nonce);
   if (typeof agentBaseOrResponse !== 'string') {
     return agentBaseOrResponse;
   }
   const agentBaseUrl = agentBaseOrResponse;
-  const agentOrigin = agentBaseUrl.replace(/\/$/, '');
 
   let scopePrefix = scopeInfo?.prefix ?? DEFAULT_SCOPE_PREFIX;
   let matchedPrefix = scopeInfo?.matchedPrefix ?? scopePrefix;
@@ -2082,7 +2122,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return await serveStaticChatPage(c, {
         scope,
         agentId,
-        agentOrigin,
         authenticatedUser,
         nonce,
         url,
@@ -2411,12 +2450,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         let rewrittenHtml = html;
         rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId, scopePrefix);
         rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml, scopePrefix, apiPrefix, agentId);
-        // In dev mode with DEV_APP_HOST, use localhost for API calls instead of request origin
+        // In dev mode, use relative URLs so Vite proxy can forward requests.
+        // This avoids CORS issues when the page is served via Vite.
         const devOriginsForHtml = parseAllowedOrigins(env);
         const isDevForHtml = hasDevOrigins(devOriginsForHtml);
-        const proxiedApiOrigin =
-          isDevForHtml && env.DEV_APP_HOST ? `http://${env.DEV_APP_HOST}` : url.origin;
-        const proxiedApiBase = `${proxiedApiOrigin}${apiPrefix}`;
+        // Use relative path in dev mode, absolute URL in production
+        const proxiedApiBase = isDevForHtml ? apiPrefix : `${url.origin}${apiPrefix}`;
         rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase, apiPrefix);
         const finalizedHtml = authenticatedUser.accessToken
           ? injectRemoteUserBootstrap(rewrittenHtml, authenticatedUser, { nonce })
@@ -2605,8 +2644,10 @@ export function applyRemoteChatRoutes(
   targetApp.options('/remote-access/*', handleRemoteAccessOptions as any);
   targetApp.options('/agents/:agentId/chats', handleRemoteAccessOptions as any);
   targetApp.options('/agents/:agentId/chats/:sessionId', handleRemoteAccessOptions as any);
+  targetApp.options('/agents/:agentId/tools/*', handleRemoteAccessOptions as any);
   targetApp.options('/chats', handleRemoteAccessOptions as any);
   targetApp.options('/chats/*', handleRemoteAccessOptions as any);
+  targetApp.options('/session-live-streams/*', handleRemoteAccessOptions as any);
 
   targetApp.all('/remote-access', handleChatRequest as any);
   targetApp.all('/remote-access/*', handleChatRequest as any);
@@ -2614,8 +2655,10 @@ export function applyRemoteChatRoutes(
   targetApp.all('/chat/*', handleChatRequest as any);
   targetApp.all('/agents/:agentId/chats', handleChatRequest as any);
   targetApp.all('/agents/:agentId/chats/:sessionId', handleChatRequest as any);
+  targetApp.all('/agents/:agentId/tools/*', handleChatRequest as any);
   targetApp.all('/chats', handleChatRequest as any);
   targetApp.all('/chats/*', handleChatRequest as any);
+  targetApp.all('/session-live-streams/*', handleChatRequest as any);
 
   if (standalone) {
     targetApp.get('/health', c => {
