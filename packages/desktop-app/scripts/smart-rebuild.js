@@ -75,7 +75,7 @@ function saveCachedHash(data) {
 function runRebuild() {
   console.log('🔧 Running electron-rebuild...');
   execSync(
-    'pnpm run fix:sharp && electron-rebuild -f -t direct -w better-sqlite3,node-pty,sharp && node scripts/fix-node-pty-debug.js',
+    'pnpm run install:sharp && electron-rebuild -f -t direct -w better-sqlite3,node-pty,sharp && node scripts/fix-node-pty-debug.js',
     {
       cwd: path.join(__dirname, '..'),
       stdio: 'inherit',

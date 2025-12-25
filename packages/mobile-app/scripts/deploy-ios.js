@@ -161,7 +161,7 @@ function incrementBuildNumber() {
 function updateXcodeMarketingVersion(version) {
   log(`Updating MARKETING_VERSION in Xcode project to ${version}...`);
 
-  let pbxproj = fs.readFileSync(PBXPROJ_PATH, 'utf8');
+  const pbxproj = fs.readFileSync(PBXPROJ_PATH, 'utf8');
 
   // Replace all MARKETING_VERSION occurrences (Debug and Release configs)
   const updatedPbxproj = pbxproj.replace(
@@ -179,7 +179,7 @@ function updateXcodeMarketingVersion(version) {
 
   // Also update CFBundleShortVersionString in Info.plist
   log(`Updating CFBundleShortVersionString in Info.plist to ${version}...`);
-  let infoPlist = fs.readFileSync(INFO_PLIST_PATH, 'utf8');
+  const infoPlist = fs.readFileSync(INFO_PLIST_PATH, 'utf8');
   const updatedInfoPlist = infoPlist.replace(
     /(<key>CFBundleShortVersionString<\/key>\s*<string>)[^<]+(<\/string>)/,
     `$1${version}$2`
@@ -317,7 +317,7 @@ async function maybeTriggerAgenticAppStoreSubmit(params) {
 
   const notesBlock = whatsNew
     ? `\n\nWhat's New text to apply:\n---\n${whatsNew.trim()}\n---\n`
-    : '\n\nWhat\'s New text: (not provided) — ask me for the release notes if needed.\n';
+    : "\n\nWhat's New text: (not provided) — ask me for the release notes if needed.\n";
 
   const initialText = [
     'Go to https://appstoreconnect.apple.com/, sign in, and submit the latest iOS build for review.',
@@ -366,11 +366,14 @@ async function maybeTriggerAgenticAppStoreSubmit(params) {
 
   log(`Starting agentic App Store submission chat via ${baseUrl} (executor=${executorAgentId})...`);
 
-  const response = await fetch(`${baseUrl}/agents/${encodeURIComponent(executorAgentId)}/tools/execute`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(requestBody),
-  });
+  const response = await fetch(
+    `${baseUrl}/agents/${encodeURIComponent(executorAgentId)}/tools/execute`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(requestBody),
+    }
+  );
 
   const text = await response.text();
   let parsed;
@@ -444,7 +447,7 @@ async function waitForAgenticSubmissionConfirmation(params) {
           agent_id: targetAgentId,
           session_id: createdSessionId,
           limit: 50,
-          reasonp Store Connect submission status',
+          reason: 'Check App Store Connect submission status',
         },
       },
       context: { sessionId: `deploy-ios-poll-${createdSessionId}`, agentId: executorAgentId },
@@ -509,7 +512,10 @@ function commitAndTag(version, build) {
   const packageDir = path.join(__dirname, '..');
 
   // Commit the version bump and build number
-  run(`git add package.json app.json ios/AglitAI/Info.plist ios/AglitAI.xcodeproj/project.pbxproj`, { cwd: packageDir });
+  run(
+    `git add package.json app.json ios/AglitAI/Info.plist ios/AglitAI.xcodeproj/project.pbxproj`,
+    { cwd: packageDir }
+  );
   run(`git commit -m "chore(mobile): bump iOS version to ${version} build ${build} [skip ci]"`, {
     cwd: packageDir,
   });
