@@ -22,9 +22,9 @@ import {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
-import { executeTool } from '../hooks/useToolsAPI';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
+import { executeTool } from '../hooks/useToolsAPI';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
@@ -351,18 +351,12 @@ export function RemoteChatPage() {
     // Clear the global to prevent duplicate restoration
     delete (window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
 
-    console.log(
-      '[RemoteChat] Restoring signing keys from mobile app for session:',
-      sessionId.slice(0, 8)
-    );
+    console.log('[RemoteChat] Restoring signing keys from mobile app');
 
     // Import and store the keys in IndexedDB for signing operations
-    void importAndStoreKeyPair(sessionId, 'remote-user', privateKeyBase64, publicKeyBase64)
+    void importAndStoreKeyPair('remote-user', privateKeyBase64, publicKeyBase64)
       .then(() => {
-        console.log(
-          '[RemoteChat] Successfully restored signing keys for session:',
-          sessionId.slice(0, 8)
-        );
+        console.log('[RemoteChat] Successfully restored device signing keys');
         // Also restore the session ID so signing headers can be generated
         setRemoteSessionId(sessionId);
         setSigningKeysRestored(true);
@@ -1119,12 +1113,11 @@ export function RemoteChatPage() {
               // Use a placeholder email since we may not have it here
               const userEmail = 'remote-user';
               await storeKeyPair(
-                sessionId,
                 userEmail,
                 generatedKeyPair.privateKey,
                 generatedKeyPair.publicKeyBase64
               );
-              console.log(`[RemoteChat] Stored signing keypair for session ${sessionId}`);
+              console.log('[RemoteChat] Stored device signing keypair');
 
               // Send signing keys to React Native for persistence across reinstalls
               // The mobile app stores these in SecureStore with iCloud Keychain sync

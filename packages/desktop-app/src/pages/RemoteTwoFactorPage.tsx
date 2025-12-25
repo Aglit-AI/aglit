@@ -11,16 +11,16 @@ import {
   setRemoteSessionToken,
 } from '../config/api';
 import {
+  generateEncryptionKeyPair,
+  setServerEncryptionPublicKey,
+  storeEncryptionKeyPair,
+} from '../utils/requestEncryption';
+import {
   generateKeyPair,
   getSigningHeaders,
   isEd25519Supported,
   storeKeyPair,
 } from '../utils/requestSigning';
-import {
-  generateEncryptionKeyPair,
-  setServerEncryptionPublicKey,
-  storeEncryptionKeyPair,
-} from '../utils/requestEncryption';
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -188,7 +188,10 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
             }
           } catch (signingError) {
-            console.warn('[RemoteTwoFactor] Failed to sign session validation request:', signingError);
+            console.warn(
+              '[RemoteTwoFactor] Failed to sign session validation request:',
+              signingError
+            );
           }
         }
 
@@ -382,7 +385,10 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         try {
           encryptionKeyPair = await generateEncryptionKeyPair();
         } catch (encryptionError) {
-          console.error('[RemoteTwoFactor] Failed to generate encryption keypair:', encryptionError);
+          console.error(
+            '[RemoteTwoFactor] Failed to generate encryption keypair:',
+            encryptionError
+          );
           setTwoFactorError('Unable to create encryption keys in this browser.');
           setVerifyingTwoFactor(false);
           return;
@@ -449,7 +455,10 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               ? payload.sessionId.trim()
               : null;
 
-          if (!payload.serverEncryptionPublicKey || typeof payload.serverEncryptionPublicKey !== 'string') {
+          if (
+            !payload.serverEncryptionPublicKey ||
+            typeof payload.serverEncryptionPublicKey !== 'string'
+          ) {
             setTwoFactorError('Server did not provide encryption key material.');
             setVerifyingTwoFactor(false);
             return;
@@ -468,12 +477,11 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             try {
               const userEmail = 'remote-user';
               await storeKeyPair(
-                sessionId,
                 userEmail,
                 generatedKeyPair.privateKey,
                 generatedKeyPair.publicKeyBase64
               );
-              console.log(`[RemoteTwoFactor] Stored signing keypair for session ${sessionId}`);
+              console.log('[RemoteTwoFactor] Stored device signing keypair');
             } catch (storeError) {
               // Non-fatal: session works, but requests won't be signed
               console.warn('[RemoteTwoFactor] Failed to store signing keypair:', storeError);

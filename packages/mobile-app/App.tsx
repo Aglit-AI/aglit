@@ -69,6 +69,7 @@ import {
   Globe,
   LogOut,
   MessageSquare,
+  Search,
   Settings,
   ShieldCheck,
   Sparkles as SparklesIcon,
@@ -79,17 +80,17 @@ import {
 } from 'lucide-react-native';
 
 import {
-  generateEd25519KeyPair,
-  generateECDHKeyPair,
-  signRequest as signRequestWithKey,
+  type ECDHKeyPair,
+  type Ed25519KeyPair,
+  arrayBufferToBase64,
+  decryptPayload,
   deriveAESKey,
   encryptPayload,
-  decryptPayload,
-  isEncryptedEnvelope,
+  generateECDHKeyPair,
+  generateEd25519KeyPair,
   generateNonce,
-  arrayBufferToBase64,
-  type Ed25519KeyPair,
-  type ECDHKeyPair,
+  isEncryptedEnvelope,
+  signRequest as signRequestWithKey,
 } from './crypto';
 
 if (Platform.OS !== 'web') {
@@ -2206,7 +2207,10 @@ export default function App(): JSX.Element {
         headers['x-aglit-request-signature'] = signature;
         console.log('[buildAuthHeaders] Added signing headers');
       } catch (error) {
-        console.warn('[buildAuthHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:', error);
+        console.warn(
+          '[buildAuthHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
+          error
+        );
         // Auto-clear corrupt keys so fresh 2FA can be triggered
         signingKeysRef.current = null;
         encryptionKeysRef.current = null;
@@ -2224,92 +2228,86 @@ export default function App(): JSX.Element {
    * Get signing headers for a mutating request.
    * Returns headers with nonce and signature if signing keys are available.
    */
-  const getSigningHeaders = useCallback(
-    (body: unknown): Record<string, string> => {
-      const signingKeys = signingKeysRef.current;
-      if (!signingKeys?.privateKeyBase64) {
-        console.log('[getSigningHeaders] No signing keys available');
-        return {};
-      }
+  const getSigningHeaders = useCallback((body: unknown): Record<string, string> => {
+    const signingKeys = signingKeysRef.current;
+    if (!signingKeys?.privateKeyBase64) {
+      console.log('[getSigningHeaders] No signing keys available');
+      return {};
+    }
 
-      try {
-        const nonce = generateNonce();
-        const signature = signRequestWithKey(signingKeys.privateKeyBase64, body, nonce);
-        console.log('[getSigningHeaders] Generated signature for request');
-        return {
-          'x-aglit-request-nonce': nonce,
-          'x-aglit-request-signature': signature,
-        };
-      } catch (error) {
-        console.warn('[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:', error);
-        // Auto-clear corrupt keys so fresh 2FA can be triggered
-        signingKeysRef.current = null;
-        encryptionKeysRef.current = null;
-        derivedAesKeyRef.current = null;
-        forceNewChallengeRef.current = true;
-        void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-        void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
-        return {};
-      }
-    },
-    []
-  );
+    try {
+      const nonce = generateNonce();
+      const signature = signRequestWithKey(signingKeys.privateKeyBase64, body, nonce);
+      console.log('[getSigningHeaders] Generated signature for request');
+      return {
+        'x-aglit-request-nonce': nonce,
+        'x-aglit-request-signature': signature,
+      };
+    } catch (error) {
+      console.warn(
+        '[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
+        error
+      );
+      // Auto-clear corrupt keys so fresh 2FA can be triggered
+      signingKeysRef.current = null;
+      encryptionKeysRef.current = null;
+      derivedAesKeyRef.current = null;
+      forceNewChallengeRef.current = true;
+      void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+      void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+      return {};
+    }
+  }, []);
 
   /**
    * Encrypt a request body for secure transmission.
    * Returns the encrypted envelope if encryption keys are available.
    */
-  const encryptRequestBody = useCallback(
-    (body: unknown): unknown => {
-      const encKeys = encryptionKeysRef.current;
-      if (!encKeys?.privateKeyBase64 || !encKeys?.serverPublicKeyBase64) {
-        console.log('[encryptRequestBody] No encryption keys available');
-        return body;
+  const encryptRequestBody = useCallback((body: unknown): unknown => {
+    const encKeys = encryptionKeysRef.current;
+    if (!encKeys?.privateKeyBase64 || !encKeys?.serverPublicKeyBase64) {
+      console.log('[encryptRequestBody] No encryption keys available');
+      return body;
+    }
+
+    try {
+      // Get or derive the AES key
+      let aesKey = derivedAesKeyRef.current;
+      if (!aesKey) {
+        aesKey = deriveAESKey(encKeys.privateKeyBase64, encKeys.serverPublicKeyBase64);
+        derivedAesKeyRef.current = aesKey;
       }
 
-      try {
-        // Get or derive the AES key
-        let aesKey = derivedAesKeyRef.current;
-        if (!aesKey) {
-          aesKey = deriveAESKey(encKeys.privateKeyBase64, encKeys.serverPublicKeyBase64);
-          derivedAesKeyRef.current = aesKey;
-        }
-
-        const encrypted = encryptPayload(aesKey, body);
-        console.log('[encryptRequestBody] Encrypted request body');
-        return encrypted;
-      } catch (error) {
-        console.warn('[encryptRequestBody] Failed to encrypt body:', error);
-        return body;
-      }
-    },
-    []
-  );
+      const encrypted = encryptPayload(aesKey, body);
+      console.log('[encryptRequestBody] Encrypted request body');
+      return encrypted;
+    } catch (error) {
+      console.warn('[encryptRequestBody] Failed to encrypt body:', error);
+      return body;
+    }
+  }, []);
 
   /**
    * Decrypt response data if it's an encrypted envelope.
    * Returns the decrypted data or the original data if not encrypted.
    */
-  const decryptResponseData = useCallback(
-    <T,>(data: unknown): T => {
-      if (!isEncryptedEnvelope(data)) {
-        return data as T;
-      }
+  const decryptResponseData = useCallback(<T,>(data: unknown): T => {
+    if (!isEncryptedEnvelope(data)) {
+      return data as T;
+    }
 
-      if (!derivedAesKeyRef.current) {
-        console.warn('[decryptResponseData] Encrypted response but no AES key available');
-        throw new Error('Encrypted response received but no decryption key available');
-      }
+    if (!derivedAesKeyRef.current) {
+      console.warn('[decryptResponseData] Encrypted response but no AES key available');
+      throw new Error('Encrypted response received but no decryption key available');
+    }
 
-      try {
-        return decryptPayload(derivedAesKeyRef.current, data) as T;
-      } catch (err) {
-        console.error('[decryptResponseData] Decryption failed:', err);
-        throw err;
-      }
-    },
-    []
-  );
+    try {
+      return decryptPayload(derivedAesKeyRef.current, data) as T;
+    } catch (err) {
+      console.error('[decryptResponseData] Decryption failed:', err);
+      throw err;
+    }
+  }, []);
 
   /**
    * Build a complete signed and optionally encrypted request.
@@ -3840,7 +3838,9 @@ true;
           // Ignore JSON parse errors
         }
         const error = new Error(
-          errorBody?.message || errorBody?.error || `HTTP ${response.status}: ${response.statusText}`
+          errorBody?.message ||
+            errorBody?.error ||
+            `HTTP ${response.status}: ${response.statusText}`
         ) as Error & { status: number; body: any };
         error.status = response.status;
         error.body = errorBody;
@@ -3872,7 +3872,9 @@ true;
       // Check for invalid_signature which means keys are corrupt/mismatched
       const reason = (error as any)?.body?.reason;
       if (reason === 'invalid_signature') {
-        console.warn('[loadAgents] Invalid signature detected, clearing corrupt keys and forcing fresh 2FA');
+        console.warn(
+          '[loadAgents] Invalid signature detected, clearing corrupt keys and forcing fresh 2FA'
+        );
         signingKeysRef.current = null;
         encryptionKeysRef.current = null;
         derivedAesKeyRef.current = null;
@@ -3973,7 +3975,9 @@ true;
             // Ignore JSON parse errors
           }
           const error = new Error(
-            errorBody?.message || errorBody?.error || `HTTP ${response.status}: ${response.statusText}`
+            errorBody?.message ||
+              errorBody?.error ||
+              `HTTP ${response.status}: ${response.statusText}`
           ) as Error & { status: number; body: any };
           error.status = response.status;
           error.body = errorBody;
@@ -4010,7 +4014,9 @@ true;
         // Check for invalid_signature which means keys are corrupt/mismatched
         const reason = (error as any)?.body?.reason;
         if (reason === 'invalid_signature') {
-          console.warn('[loadChats] Invalid signature detected, clearing corrupt keys and forcing fresh 2FA');
+          console.warn(
+            '[loadChats] Invalid signature detected, clearing corrupt keys and forcing fresh 2FA'
+          );
           signingKeysRef.current = null;
           encryptionKeysRef.current = null;
           derivedAesKeyRef.current = null;
@@ -4082,10 +4088,13 @@ true;
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
 
-        const data = await response.json();
+        const rawData = await response.json();
+        const data = decryptResponseData(rawData);
         const results = Array.isArray(data?.results)
           ? (data.results as ConversationSearchResult[])
           : [];
+        console.log('[searchChats] Query:', query);
+        console.log('[searchChats] Results:', results.length, results[0]?.title ?? 'none');
         setSearchResults(results);
         setShowSearchResults(true);
       } catch (error) {
@@ -4570,7 +4579,9 @@ true;
 
         // Skip "already authenticated" shortcut if we detected corrupt keys
         if (forceNewChallengeRef.current) {
-          console.log('[2FA] Force new challenge flag set - corrupt keys were detected, requesting fresh 2FA');
+          console.log(
+            '[2FA] Force new challenge flag set - corrupt keys were detected, requesting fresh 2FA'
+          );
           forceNewChallengeRef.current = false; // Reset flag
         } else if (
           signingKeysRef.current?.sessionId === serverSessionId &&
@@ -4599,7 +4610,9 @@ true;
         if (resetPayload?.challenge) {
           setTwoFactorChallenge(resetPayload.challenge);
           if (!twoFactorDeviceLabel) {
-            setTwoFactorDeviceLabel(resetPayload.challenge.deviceLabel || buildDefaultDeviceLabel());
+            setTwoFactorDeviceLabel(
+              resetPayload.challenge.deviceLabel || buildDefaultDeviceLabel()
+            );
           }
           return;
         }
@@ -4722,10 +4735,7 @@ true;
         privateKeyLength: encryptionKeys.privateKeyBase64.length,
         serverPublicKeyLength: serverPublicKey.length,
       });
-      derivedAesKeyRef.current = deriveAESKey(
-        encryptionKeys.privateKeyBase64,
-        serverPublicKey
-      );
+      derivedAesKeyRef.current = deriveAESKey(encryptionKeys.privateKeyBase64, serverPublicKey);
       console.log('[2FA] AES key derived successfully');
       console.log('[2FA] Stored new session:', {
         sessionId: sessionId.slice(0, 8),
@@ -4738,10 +4748,7 @@ true;
       await Promise.all([
         SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId),
         SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, sessionToken),
-        SecureStore.setItemAsync(
-          SIGNING_KEYS_STORAGE_KEY,
-          JSON.stringify(signingKeysRef.current)
-        ),
+        SecureStore.setItemAsync(SIGNING_KEYS_STORAGE_KEY, JSON.stringify(signingKeysRef.current)),
         SecureStore.setItemAsync(
           ENCRYPTION_KEYS_STORAGE_KEY,
           JSON.stringify(encryptionKeysRef.current)
@@ -4781,6 +4788,9 @@ true;
     setTwoFactorChallenge(null);
     setTwoFactorCode('');
     setTwoFactorError(null);
+    // Force WebView remount to pick up the new signing/encryption keys
+    // The injectedJavaScriptBeforeContentLoaded only runs on initial load
+    setWebViewReloadKey(prev => prev + 1);
     void loadAgents();
     void loadChats(CHAT_FETCH_LIMIT, { reset: true });
   }, [loadAgents, loadChats]);
@@ -5172,7 +5182,6 @@ true;
                 </View>
               </View>
 
-              {/* TODO: Search hidden until 2FA signing is implemented for mobile
               <View style={styles.searchContainer}>
                 <View style={styles.searchInputWrapper}>
                   <Search size={16} color="#64748b" style={styles.searchIcon} />
@@ -5196,9 +5205,7 @@ true;
                   ) : null}
                 </View>
               </View>
-              */}
 
-              {/* TODO: Search Results hidden until 2FA signing is implemented for mobile
               {showSearchResults ? (
                 searchResults.length > 0 ? (
                   <View style={styles.menuItems}>
@@ -5249,16 +5256,41 @@ true;
                     <Text style={styles.menuEmptyBody}>No conversations match "{searchQuery}"</Text>
                   </View>
                 ) : null
-              ) : */}
-              {chatsLoading ? (
+              ) : chatsLoading ? (
                 <View style={styles.menuLoader}>
                   <ActivityIndicator size="small" color="#38bdf8" />
                   <Text style={styles.menuLoaderLabel}>Loading chats…</Text>
                 </View>
               ) : chatsError ? (
-                <View style={styles.menuError}>
-                  <Text style={styles.menuErrorText}>{chatsError}</Text>
-                </View>
+                <TouchableOpacity
+                  style={styles.menuError}
+                  onPress={() => {
+                    if (
+                      chatsError === DEVICE_SETUP_REQUIRED ||
+                      chatsError === DESKTOP_UNREACHABLE
+                    ) {
+                      setShowAnywhereAccessDialog(true);
+                    }
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <WifiOff
+                    size={16}
+                    color="#f59e0b"
+                    strokeWidth={2.2}
+                    style={{ marginBottom: 4 }}
+                  />
+                  <Text style={styles.menuErrorText}>
+                    {chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE
+                      ? 'Desktop app unavailable'
+                      : chatsError}
+                  </Text>
+                  {(chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE) && (
+                    <Text style={[styles.menuErrorText, { color: '#38bdf8', marginTop: 4 }]}>
+                      Tap to set up Anywhere Access
+                    </Text>
+                  )}
+                </TouchableOpacity>
               ) : paginatedChats.length === 0 ? (
                 <View style={styles.menuEmpty}>
                   <Text style={styles.menuEmptyTitle}>No conversations yet</Text>
@@ -5607,7 +5639,12 @@ true;
       >
         <View style={styles.anywhereAccessOverlay}>
           <View style={styles.anywhereAccessContainer}>
-            <View style={[styles.anywhereAccessHeader, !isDesktopUnreachable && styles.anywhereAccessHeaderBlue]}>
+            <View
+              style={[
+                styles.anywhereAccessHeader,
+                !isDesktopUnreachable && styles.anywhereAccessHeaderBlue,
+              ]}
+            >
               <View style={styles.anywhereAccessHeaderContent}>
                 {isDesktopUnreachable ? (
                   <WifiOff size={16} color="#f59e0b" strokeWidth={2.2} />
@@ -5617,10 +5654,20 @@ true;
                   </View>
                 )}
                 <View style={styles.anywhereAccessHeaderText}>
-                  <Text style={[styles.anywhereAccessTitle, !isDesktopUnreachable && styles.anywhereAccessTitleBlue]}>
+                  <Text
+                    style={[
+                      styles.anywhereAccessTitle,
+                      !isDesktopUnreachable && styles.anywhereAccessTitleBlue,
+                    ]}
+                  >
                     {isDesktopUnreachable ? 'Desktop Unreachable' : 'Verify this device'}
                   </Text>
-                  <Text style={[styles.anywhereAccessSubtitle, !isDesktopUnreachable && styles.anywhereAccessSubtitleBlue]}>
+                  <Text
+                    style={[
+                      styles.anywhereAccessSubtitle,
+                      !isDesktopUnreachable && styles.anywhereAccessSubtitleBlue,
+                    ]}
+                  >
                     {isDesktopUnreachable
                       ? 'Enable Anywhere Access on your desktop'
                       : 'Enter the one-time code from your desktop app'}
@@ -5628,7 +5675,11 @@ true;
                 </View>
               </View>
               <TouchableOpacity style={styles.menuCloseButton} onPress={handleClose}>
-                <X size={20} color={isDesktopUnreachable ? '#94a3b8' : '#93c5fd'} strokeWidth={2.2} />
+                <X
+                  size={20}
+                  color={isDesktopUnreachable ? '#94a3b8' : '#93c5fd'}
+                  strokeWidth={2.2}
+                />
               </TouchableOpacity>
             </View>
 
@@ -5759,11 +5810,15 @@ true;
                       <TouchableOpacity
                         style={[
                           styles.twoFactorGradientButton,
-                          (isTwoFactorVerifying || isTwoFactorLoading || twoFactorCode.length !== 6) &&
+                          (isTwoFactorVerifying ||
+                            isTwoFactorLoading ||
+                            twoFactorCode.length !== 6) &&
                             styles.twoFactorButtonDisabled,
                         ]}
                         onPress={verifyTwoFactorCode}
-                        disabled={isTwoFactorVerifying || isTwoFactorLoading || twoFactorCode.length !== 6}
+                        disabled={
+                          isTwoFactorVerifying || isTwoFactorLoading || twoFactorCode.length !== 6
+                        }
                         activeOpacity={0.8}
                       >
                         <LinearGradient
@@ -5784,7 +5839,8 @@ true;
                       </TouchableOpacity>
 
                       <Text style={styles.twoFactorFooterHint}>
-                        Need the code? Open the Aglit desktop app and look for the Anywhere Access approval dialog.
+                        Need the code? Open the Aglit desktop app and look for the Anywhere Access
+                        approval dialog.
                       </Text>
 
                       <TouchableOpacity
@@ -5797,10 +5853,12 @@ true;
                         }}
                         disabled={isTwoFactorLoading}
                       >
-                        <Text style={[
-                          styles.twoFactorRetryButtonText,
-                          isTwoFactorLoading && styles.twoFactorResendButtonTextDisabled,
-                        ]}>
+                        <Text
+                          style={[
+                            styles.twoFactorRetryButtonText,
+                            isTwoFactorLoading && styles.twoFactorResendButtonTextDisabled,
+                          ]}
+                        >
                           {isTwoFactorLoading ? 'Retrying...' : 'Try Again'}
                         </Text>
                       </TouchableOpacity>
@@ -6247,9 +6305,36 @@ true;
                     <Text style={styles.menuLoaderLabel}>Loading agents…</Text>
                   </View>
                 ) : agentsError ? (
-                  <View style={styles.menuError}>
-                    <Text style={styles.menuErrorText}>{agentsError}</Text>
-                  </View>
+                  <TouchableOpacity
+                    style={styles.menuError}
+                    onPress={() => {
+                      if (
+                        agentsError === DEVICE_SETUP_REQUIRED ||
+                        agentsError === DESKTOP_UNREACHABLE
+                      ) {
+                        setShowAnywhereAccessDialog(true);
+                      }
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <WifiOff
+                      size={16}
+                      color="#f59e0b"
+                      strokeWidth={2.2}
+                      style={{ marginBottom: 4 }}
+                    />
+                    <Text style={styles.menuErrorText}>
+                      {agentsError === DEVICE_SETUP_REQUIRED || agentsError === DESKTOP_UNREACHABLE
+                        ? 'Desktop app unavailable'
+                        : agentsError}
+                    </Text>
+                    {(agentsError === DEVICE_SETUP_REQUIRED ||
+                      agentsError === DESKTOP_UNREACHABLE) && (
+                      <Text style={[styles.menuErrorText, { color: '#38bdf8', marginTop: 4 }]}>
+                        Tap to set up Anywhere Access
+                      </Text>
+                    )}
+                  </TouchableOpacity>
                 ) : agents.length === 0 ? (
                   <View style={styles.menuEmpty}>
                     <Text style={styles.menuEmptyTitle}>{HOME_PAGE_COPY.emptyAgents.title}</Text>

@@ -2,22 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { APP_CHAT_BASE_URL } from '../config';
 import {
-  generateEncryptionKeyPair,
-  storeEncryptionKeyPair,
-} from '../utils/requestEncryption';
+  getRemoteSessionId,
+  getRemoteSessionToken,
+  setRemoteSessionId,
+  setRemoteSessionToken,
+} from '../utils/remoteSessionApi';
+import { generateEncryptionKeyPair, storeEncryptionKeyPair } from '../utils/requestEncryption';
 import {
   generateKeyPair,
   getSigningKeyInfo,
   isEd25519Supported,
   storeKeyPair,
 } from '../utils/requestSigning';
-import {
-  getRemoteSessionId,
-  getRemoteSessionToken,
-  setRemoteSessionId,
-  setRemoteSessionToken,
-} from '../utils/remoteSessionApi';
-import { Loader2, X, Wifi, WifiOff, Monitor, Shield } from './icons';
+import { Loader2, Monitor, Shield, Wifi, WifiOff, X } from './icons';
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -190,7 +187,10 @@ export function AnywhereAccessSetupDialog({
       });
 
       // Check for connection errors (tunnel not available)
-      if (!response.ok && (response.status === 502 || response.status === 504 || response.status === 404)) {
+      if (
+        !response.ok &&
+        (response.status === 502 || response.status === 504 || response.status === 404)
+      ) {
         const errorPayload = await response.json().catch(() => null);
         console.warn('[AnywhereAccess] Desktop unreachable:', errorPayload);
         setConnectionError(
@@ -223,7 +223,9 @@ export function AnywhereAccessSetupDialog({
           (serverSessionId && serverSessionId !== localSessionId); // Session ID mismatch
 
         if (needsReauth) {
-          console.warn('[AnywhereAccess] Session credentials missing or mismatched, forcing re-auth');
+          console.warn(
+            '[AnywhereAccess] Session credentials missing or mismatched, forcing re-auth'
+          );
           // Request a new challenge
           const resetHeaders: Record<string, string> = {
             ...headers,
@@ -231,7 +233,10 @@ export function AnywhereAccessSetupDialog({
           };
           // Remove existing token to get a fresh challenge
           delete resetHeaders['X-Aglit-Remote-Session'];
-          console.log('[AnywhereAccess] Sending reset request with headers:', Object.keys(resetHeaders));
+          console.log(
+            '[AnywhereAccess] Sending reset request with headers:',
+            Object.keys(resetHeaders)
+          );
           const resetResponse = await fetch(buildRemoteChatAuthUrl(), {
             method: 'GET',
             credentials: 'include',
@@ -251,16 +256,21 @@ export function AnywhereAccessSetupDialog({
         }
 
         // Check signing keys
-        const signingKeyInfo = await getSigningKeyInfo(localSessionId);
+        const signingKeyInfo = await getSigningKeyInfo();
         if (!signingKeyInfo) {
-          console.warn('[AnywhereAccess] Session valid but local signing keys missing, forcing re-auth');
+          console.warn(
+            '[AnywhereAccess] Session valid but local signing keys missing, forcing re-auth'
+          );
           const resetHeaders: Record<string, string> = {
             ...headers,
             'X-Aglit-Force-Challenge-Reset': '1',
           };
           // Remove existing token to get a fresh challenge
           delete resetHeaders['X-Aglit-Remote-Session'];
-          console.log('[AnywhereAccess] Sending reset request with headers:', Object.keys(resetHeaders));
+          console.log(
+            '[AnywhereAccess] Sending reset request with headers:',
+            Object.keys(resetHeaders)
+          );
           const resetResponse = await fetch(buildRemoteChatAuthUrl(), {
             method: 'GET',
             credentials: 'include',
@@ -297,7 +307,9 @@ export function AnywhereAccessSetupDialog({
       }
 
       // If we get here, something unexpected happened
-      setConnectionError('Unable to connect. Make sure your desktop app is running with Anywhere Access enabled.');
+      setConnectionError(
+        'Unable to connect. Make sure your desktop app is running with Anywhere Access enabled.'
+      );
       setStep('unreachable');
     } catch (error) {
       console.warn('[AnywhereAccess] Failed to request 2FA challenge:', error);
@@ -390,9 +402,7 @@ export function AnywhereAccessSetupDialog({
 
       if (!payload?.authenticated || !payload?.sessionId || !payload?.sessionToken) {
         const errorMessage =
-          payload?.message ||
-          payload?.error ||
-          'Unable to verify the code. Please try again.';
+          payload?.message || payload?.error || 'Unable to verify the code. Please try again.';
         setTwoFactorError(errorMessage);
         setIsVerifying(false);
         return;
@@ -403,7 +413,7 @@ export function AnywhereAccessSetupDialog({
       setRemoteSessionId(sessionId);
       setRemoteSessionToken(sessionToken);
 
-      await storeKeyPair(sessionId, userEmail, signingPrivateKey, signingPublicKey);
+      await storeKeyPair(userEmail, signingPrivateKey, signingPublicKey);
 
       if (!payload.serverEncryptionPublicKey) {
         setTwoFactorError('Server did not provide encryption key material.');
@@ -424,11 +434,13 @@ export function AnywhereAccessSetupDialog({
 
       // Notify mobile WebView of completion (keys stay in IndexedDB, session token for auth)
       if (typeof window !== 'undefined' && (window as any).ReactNativeWebView?.postMessage) {
-        (window as any).ReactNativeWebView.postMessage(JSON.stringify({
-          type: 'anywhereAccessComplete',
-          sessionId,
-          sessionToken,
-        }));
+        (window as any).ReactNativeWebView.postMessage(
+          JSON.stringify({
+            type: 'anywhereAccessComplete',
+            sessionId,
+            sessionToken,
+          })
+        );
       }
 
       onComplete();
@@ -659,7 +671,8 @@ export function AnywhereAccessSetupDialog({
         </div>
 
         <p className="text-[11px] text-blue-200/60">
-          Need the code? Open the Aglit desktop app and look for the Anywhere Access approval dialog.
+          Need the code? Open the Aglit desktop app and look for the Anywhere Access approval
+          dialog.
         </p>
       </div>
     </div>
