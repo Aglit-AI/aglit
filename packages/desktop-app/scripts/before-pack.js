@@ -29,7 +29,14 @@ module.exports = async function beforePack(context) {
   }
 
   // Ensure the Electron main bundle isn't truncated before packaging
-  const mainPath = path.join(__dirname, '..', 'dist-electron', 'desktop-app', 'electron', 'main.js');
+  const mainPath = path.join(
+    __dirname,
+    '..',
+    'dist-electron',
+    'desktop-app',
+    'electron',
+    'main.js'
+  );
   try {
     validateMainFile(mainPath);
     console.log('✅ Electron main bundle passed syntax validation');
@@ -83,6 +90,40 @@ module.exports = async function beforePack(context) {
     } else {
       console.warn(`  ⚠️  @aglit-ai/${pkg} not found at ${sourcePkg}`);
     }
+  }
+
+  // Copy @img packages (sharp native bindings) from root node_modules
+  // pnpm hoists these to root, but electron-builder only packages local node_modules
+  console.log('📦 Copying @img packages (sharp native bindings)...');
+  const imgDir = path.join(packageNodeModules, '@img');
+  if (!fs.existsSync(imgDir)) {
+    fs.mkdirSync(imgDir, { recursive: true });
+  }
+
+  const rootImgDir = path.join(projectRoot, 'node_modules', '@img');
+  if (fs.existsSync(rootImgDir)) {
+    const imgPackages = fs.readdirSync(rootImgDir);
+    for (const pkg of imgPackages) {
+      const sourcePkg = path.join(rootImgDir, pkg);
+      const targetPkg = path.join(imgDir, pkg);
+
+      // Skip if already exists (not a symlink)
+      if (fs.existsSync(targetPkg)) {
+        const stats = fs.lstatSync(targetPkg);
+        if (!stats.isSymbolicLink()) {
+          console.log(`  ✅ @img/${pkg} already exists`);
+          continue;
+        }
+        // Remove symlink, we need real files for packaging
+        fs.unlinkSync(targetPkg);
+      }
+
+      console.log(`  Copying @img/${pkg}...`);
+      copyRecursive(sourcePkg, targetPkg);
+      console.log(`  ✅ Copied @img/${pkg}`);
+    }
+  } else {
+    console.warn('  ⚠️  @img packages not found in root node_modules');
   }
 
   console.log('✅ beforePack completed');
