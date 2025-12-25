@@ -673,16 +673,20 @@ export default function App() {
   }, [processChallengeSummary]);
 
   useEffect(() => {
-    if (!activeChallenge && challengeQueue.length > 0) {
-      const nextChallenge = challengeQueue[0];
-      setActiveChallenge(nextChallenge);
-      activeChallengeIdRef.current = nextChallenge.challengeId;
-    } else if (
-      activeChallenge &&
-      !challengeQueue.some(challenge => challenge.challengeId === activeChallenge.challengeId)
-    ) {
-      setActiveChallenge(null);
-      activeChallengeIdRef.current = null;
+    if (challengeQueue.length === 0) {
+      // No challenges in queue - clear active
+      if (activeChallenge) {
+        setActiveChallenge(null);
+        activeChallengeIdRef.current = null;
+      }
+      return;
+    }
+
+    // Always show the newest challenge (last in queue since sorted by createdAt ascending)
+    const newestChallenge = challengeQueue[challengeQueue.length - 1];
+    if (!activeChallenge || activeChallenge.challengeId !== newestChallenge.challengeId) {
+      setActiveChallenge(newestChallenge);
+      activeChallengeIdRef.current = newestChallenge.challengeId;
     }
   }, [challengeQueue, activeChallenge]);
 

@@ -8,7 +8,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { AlertCircle, Bot, Clock, ExternalLink, Globe, Terminal, Wrench } from 'lucide-react';
+import { AlertCircle, Bot, Clock, ExternalLink, Globe, Settings, Terminal, Wrench } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../MarkdownRenderer';
@@ -48,7 +48,8 @@ const getSpecialSystemIcon = (toolId: string): React.ReactNode | null => {
   if (normalized.includes('agent')) {
     return <Bot className={iconClass} />;
   }
-  return null;
+  // Default settings icon for all other system tools (e.g., finalize, view_live_streams)
+  return <Settings className={iconClass} />;
 };
 
 const LazyPreview = ({

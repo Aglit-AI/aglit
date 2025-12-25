@@ -8,7 +8,7 @@ import {
 } from '../../../config/api';
 import { terminalTools } from '../../../generated/tool-client';
 import {
-  decryptPayloadForSession,
+  decryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../../../utils/requestEncryption';
@@ -315,15 +315,33 @@ export function useTerminalStream({
                   console.warn('[useTerminalStream] Expected encrypted SSE payload');
                   return;
                 }
-                parsed = await decryptPayloadForSession(
-                  sessionEncryptionId,
-                  parsed as EncryptedPayloadEnvelope
-                );
+                try {
+                  parsed = await decryptPayload(parsed as EncryptedPayloadEnvelope);
+                } catch (decryptError) {
+                  console.warn('[useTerminalStream] Decryption failed, triggering re-auth:', decryptError);
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(
+                      new CustomEvent('remoteSessionAuthRequired', {
+                        detail: { source: 'terminal-stream', reason: 'no_encryption_key' },
+                      })
+                    );
+                  }
+                  return;
+                }
               } else if (sessionEncryptionId && isEncryptedEnvelope(parsed)) {
-                parsed = await decryptPayloadForSession(
-                  sessionEncryptionId,
-                  parsed as EncryptedPayloadEnvelope
-                );
+                try {
+                  parsed = await decryptPayload(parsed as EncryptedPayloadEnvelope);
+                } catch (decryptError) {
+                  console.warn('[useTerminalStream] Decryption failed, triggering re-auth:', decryptError);
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(
+                      new CustomEvent('remoteSessionAuthRequired', {
+                        detail: { source: 'terminal-stream', reason: 'no_encryption_key' },
+                      })
+                    );
+                  }
+                  return;
+                }
               }
 
               if (!parsed || typeof parsed !== 'object') {

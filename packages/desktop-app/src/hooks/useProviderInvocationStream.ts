@@ -1,8 +1,8 @@
 import { chatAPI } from '../api/chat-api';
 import { getRemoteSessionId } from '../config/api';
 import {
-  decryptPayloadForSession,
-  encryptPayloadForSession,
+  decryptPayload,
+  encryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../utils/requestEncryption';
@@ -144,7 +144,19 @@ export async function streamProviderInvocation(
 
     // Encrypt request body for remote sessions (required by server middleware)
     if (remoteSessionId) {
-      requestBody = await encryptPayloadForSession(remoteSessionId, requestBody);
+      try {
+        requestBody = await encryptPayload(requestBody);
+      } catch (encryptError) {
+        console.warn('⚠️ [ProviderInvocationStream] Failed to encrypt request:', encryptError);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('remoteSessionAuthRequired', {
+              detail: { source: 'provider-stream', reason: 'no_encryption_key' },
+            })
+          );
+        }
+        throw new Error('Encryption key missing - please re-authenticate');
+      }
     }
 
     const headers = await chatAPI.getRequestHeaders('POST', requestBody, { agentId });
@@ -192,10 +204,19 @@ export async function streamProviderInvocation(
         try {
           let event = JSON.parse(payload);
           if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
-            event = await decryptPayloadForSession(
-              remoteSessionId,
-              event as EncryptedPayloadEnvelope
-            );
+            try {
+              event = await decryptPayload(event as EncryptedPayloadEnvelope);
+            } catch (decryptError) {
+              console.warn('⚠️ [ProviderInvocationStream] Decryption failed, triggering re-auth:', decryptError);
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(
+                  new CustomEvent('remoteSessionAuthRequired', {
+                    detail: { source: 'provider-stream', reason: 'no_encryption_key' },
+                  })
+                );
+              }
+              throw decryptError;
+            }
           }
           onEvent(event);
         } catch (error) {
@@ -210,11 +231,23 @@ export async function streamProviderInvocation(
       const payload = trailing.slice(6);
       if (payload) {
         try {
-      let event = JSON.parse(payload);
-      if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
-        event = await decryptPayloadForSession(remoteSessionId, event as EncryptedPayloadEnvelope);
-      }
-      onEvent(event);
+          let event = JSON.parse(payload);
+          if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
+            try {
+              event = await decryptPayload(event as EncryptedPayloadEnvelope);
+            } catch (decryptError) {
+              console.warn('⚠️ [ProviderInvocationStream] Decryption failed, triggering re-auth:', decryptError);
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(
+                  new CustomEvent('remoteSessionAuthRequired', {
+                    detail: { source: 'provider-stream', reason: 'no_encryption_key' },
+                  })
+                );
+              }
+              throw decryptError;
+            }
+          }
+          onEvent(event);
         } catch (error) {
           console.warn(
             '⚠️ [ProviderInvocationStream] SSE trailing event parse failed:',

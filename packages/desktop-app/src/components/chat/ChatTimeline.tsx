@@ -35,6 +35,7 @@ import {
   Loader2,
   MessageCircle,
   Paperclip,
+  Settings,
   Sparkles,
   Terminal,
   User,
@@ -98,7 +99,8 @@ const getSpecialSystemIcon = (toolId: string): React.ReactNode | null => {
   if (normalized.includes('agent')) {
     return <Bot className={iconClass} />;
   }
-  return null;
+  // Default settings icon for all other system tools (e.g., finalize, view_live_streams)
+  return <Settings className={iconClass} />;
 };
 
 const preserveCodexMarkerText = (text: string): string => {

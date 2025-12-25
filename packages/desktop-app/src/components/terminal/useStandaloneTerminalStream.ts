@@ -7,7 +7,7 @@ import {
 } from '@/config/api';
 import { typedApi } from '@/api/desktop-api';
 import {
-  decryptPayloadForSession,
+  decryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '@/utils/requestEncryption';
@@ -220,15 +220,33 @@ export function useStandaloneTerminalStream({
                 console.warn('[useStandaloneTerminalStream] Expected encrypted payload');
                 return;
               }
-              message = await decryptPayloadForSession(
-                sessionEncryptionId,
-                message as EncryptedPayloadEnvelope
-              );
+              try {
+                message = await decryptPayload(message as EncryptedPayloadEnvelope);
+              } catch (decryptError) {
+                console.warn('[useStandaloneTerminalStream] Decryption failed, triggering re-auth:', decryptError);
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(
+                    new CustomEvent('remoteSessionAuthRequired', {
+                      detail: { source: 'standalone-terminal-stream', reason: 'no_encryption_key' },
+                    })
+                  );
+                }
+                return;
+              }
             } else if (sessionEncryptionId && isEncryptedEnvelope(message)) {
-              message = await decryptPayloadForSession(
-                sessionEncryptionId,
-                message as EncryptedPayloadEnvelope
-              );
+              try {
+                message = await decryptPayload(message as EncryptedPayloadEnvelope);
+              } catch (decryptError) {
+                console.warn('[useStandaloneTerminalStream] Decryption failed, triggering re-auth:', decryptError);
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(
+                    new CustomEvent('remoteSessionAuthRequired', {
+                      detail: { source: 'standalone-terminal-stream', reason: 'no_encryption_key' },
+                    })
+                  );
+                }
+                return;
+              }
             }
 
             if (message.type === 'connected') {

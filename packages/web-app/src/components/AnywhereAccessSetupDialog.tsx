@@ -111,12 +111,15 @@ const buildRemoteChatAuthUrl = (): string => {
   return `${base}/remote-access/user/api/chats/auth`;
 };
 
+const ANYWHERE_ACCESS_NOT_ENABLED_MESSAGE =
+  'This agent does not have Anywhere Access enabled on your desktop app.';
+
 export function AnywhereAccessSetupDialog({
   isOpen,
   onClose,
   onComplete,
   userEmail,
-  screenshotSrc: _screenshotSrc,
+  screenshotSrc,
 }: AnywhereAccessSetupDialogProps) {
   const [step, setStep] = useState<DialogStep>('connecting');
   const [challenge, setChallenge] = useState<TwoFactorChallengePayload | null>(null);
@@ -422,7 +425,6 @@ export function AnywhereAccessSetupDialog({
       }
 
       await storeEncryptionKeyPair(
-        sessionId,
         userEmail,
         encryptionKeys.privateKey,
         encryptionKeys.publicKeyBase64,
@@ -502,21 +504,25 @@ export function AnywhereAccessSetupDialog({
               </div>
             ) : (
               <>
-                <div className="flex flex-col items-center gap-3 py-4">
-                  <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
-                    <Monitor className="h-12 w-12 text-amber-400" />
-                  </div>
-                </div>
+                {connectionError !== ANYWHERE_ACCESS_NOT_ENABLED_MESSAGE && (
+                  <>
+                    <div className="flex flex-col items-center gap-3 py-4">
+                      <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
+                        <Monitor className="h-12 w-12 text-amber-400" />
+                      </div>
+                    </div>
 
-                {connectionError && (
-                  <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-center text-sm text-amber-200">
-                    {connectionError}
-                  </p>
+                    {connectionError && (
+                      <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-center text-sm text-amber-200">
+                        {connectionError}
+                      </p>
+                    )}
+                  </>
                 )}
 
                 <div className="space-y-3 rounded-2xl border border-slate-800/70 bg-slate-900/60 p-4">
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    To fix this:
+                    To enable Anywhere Access:
                   </p>
                   <ol className="space-y-2 text-sm text-slate-300">
                     <li className="flex items-start gap-2">
@@ -538,29 +544,39 @@ export function AnywhereAccessSetupDialog({
                       <span>Enable "Anywhere Access" and ensure 2FA is on</span>
                     </li>
                   </ol>
+                  {connectionError === ANYWHERE_ACCESS_NOT_ENABLED_MESSAGE && screenshotSrc && (
+                    <div className="relative mt-2 overflow-hidden rounded-xl border-2 border-sky-500/40 shadow-[0_0_20px_rgba(56,189,248,0.15)]">
+                      <img
+                        src={screenshotSrc}
+                        alt="How to enable Anywhere Access in the desktop app settings"
+                        className="w-full"
+                      />
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-sky-500/10 via-transparent to-indigo-500/10" />
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-row gap-3">
                   <button
                     type="button"
                     onClick={requestChallenge}
                     disabled={isLoading}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/20 px-4 py-3 text-sm font-semibold text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/20 px-4 py-3 text-sm font-semibold text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isLoading ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
                       <Wifi className="h-4 w-4" />
                     )}
-                    Try again
+                    Try Again
                   </button>
                   <a
                     href="https://aglit.ai/download"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-3 text-sm font-semibold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-3 text-sm font-semibold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
                   >
-                    Download desktop app
+                    Download App
                   </a>
                 </div>
               </>

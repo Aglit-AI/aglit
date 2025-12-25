@@ -3,12 +3,11 @@ import { ActiveSessionSnapshot } from '@aglit-ai/types';
 import { chatAPI } from '../../api/chat-api';
 import { clearRemoteSessionToken, getRemoteSessionId, setRemoteSessionId } from '../../config/api';
 import {
-  decryptPayloadForSession,
+  decryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../../utils/requestEncryption';
 import { signUrl, urlNeedsSigning } from '../../utils/requestSigning';
-import { setServerEncryptionPublicKey } from '../../utils/requestEncryption';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { sessionEventsManager } from './sessionEventsManager';
 
@@ -475,15 +474,9 @@ class SSESubscriptionManager {
         }
 
         const remoteSessionId = getRemoteSessionId();
-        const serverEncryptionKey = response.headers.get('x-aglit-server-encryption-key');
-        if (remoteSessionId && serverEncryptionKey) {
-          void setServerEncryptionPublicKey(remoteSessionId, serverEncryptionKey).catch(error => {
-            debugWarn(
-              '[SSEManager] Failed to persist server encryption key from stream response:',
-              error
-            );
-          });
-        }
+
+        // NOTE: We intentionally do NOT update the server encryption public key from SSE responses.
+        // The key is only set during 2FA completion to avoid race conditions.
 
         if (!response.body) {
           throw new Error('Failed to connect to active sessions stream: missing body');
@@ -527,10 +520,13 @@ class SSESubscriptionManager {
             try {
               let event = JSON.parse(payload);
               if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
-                event = await decryptPayloadForSession(
-                  remoteSessionId,
-                  event as EncryptedPayloadEnvelope
-                );
+                try {
+                  event = await decryptPayload(event as EncryptedPayloadEnvelope);
+                } catch (decryptError) {
+                  debugWarn('⚠️ [SSEManager] Decryption failed, triggering re-auth:', decryptError);
+                  this.handleAuthFailure('no_encryption_key');
+                  return;
+                }
               }
               // Update last event time for inactivity watchdog
               this.lastEventTime = Date.now();

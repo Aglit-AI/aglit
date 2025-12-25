@@ -17,7 +17,7 @@ import {
 } from '../../config/api';
 import { getSigningHeaders } from '../../utils/requestSigning';
 import {
-  decryptPayloadForSession,
+  decryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../../utils/requestEncryption';
@@ -260,7 +260,7 @@ async function fetchWithSignedHeaders(
       if (!isEncryptedEnvelope(envelope)) {
         throw new Error('Encrypted media payload malformed');
       }
-      return await decryptBinaryEnvelope(sessionId, envelope, lastUrlUsed);
+      return await decryptBinaryEnvelope(envelope, lastUrlUsed);
     }
 
     if (contentType.includes('application/json')) {
@@ -269,7 +269,7 @@ async function fetchWithSignedHeaders(
         const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
         if (sessionId && isEncryptedEnvelope(envelope)) {
           console.debug('[SecureMedia] Decrypting media based on JSON payload:', { url });
-          return await decryptBinaryEnvelope(sessionId, envelope, lastUrlUsed);
+          return await decryptBinaryEnvelope(envelope, lastUrlUsed);
         }
       } catch (parseError) {
         console.warn('[SecureMedia] JSON parse failed while probing encrypted media:', parseError);
@@ -450,7 +450,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   if (encryptedHeader) {
     console.debug('[SecureMedia] Detected encrypted text payload via header:', { url });
     const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
-    return await decryptTextEnvelope(sessionId, envelope, lastUrlUsed);
+    return await decryptTextEnvelope(envelope, lastUrlUsed);
   }
 
   if (contentType.includes('application/json')) {
@@ -459,7 +459,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
       const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
       if (isEncryptedEnvelope(envelope)) {
         console.debug('[SecureMedia] Decrypting text payload based on JSON envelope:', { url });
-        return await decryptTextEnvelope(sessionId, envelope, lastUrlUsed);
+        return await decryptTextEnvelope(envelope, lastUrlUsed);
       }
     } catch (parseError) {
       console.warn('[SecureMedia] JSON parse failed while probing encrypted text:', parseError);
@@ -471,14 +471,25 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
 }
 
 async function decryptBinaryEnvelope(
-  sessionId: string,
   envelope: EncryptedPayloadEnvelope,
   sourceUrl?: string
 ): Promise<string> {
-  const decrypted = await decryptPayloadForSession(sessionId, envelope);
+  let decrypted: any;
+  try {
+    decrypted = await decryptPayload(envelope);
+  } catch (decryptError) {
+    console.warn('[SecureMedia] Decryption failed, triggering re-auth:', decryptError);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('remoteSessionAuthRequired', {
+          detail: { source: 'secure-media', reason: 'no_encryption_key' },
+        })
+      );
+    }
+    throw new Error('Encryption key missing - please re-authenticate');
+  }
   if (!decrypted?._binary || typeof decrypted.data !== 'string') {
     console.error('[SecureMedia] Decrypted envelope missing binary data', {
-      sessionId,
       hasBinaryFlag: !!decrypted?._binary,
       dataType: typeof decrypted?.data,
       availableKeys: decrypted && typeof decrypted === 'object' ? Object.keys(decrypted) : null,
@@ -489,7 +500,6 @@ async function decryptBinaryEnvelope(
   try {
     const dataLength = typeof decrypted.data === 'string' ? decrypted.data.length : 0;
     console.debug('[SecureMedia] Decrypted binary envelope', {
-      sessionId,
       contentType: decrypted.contentType,
       dataLength,
       sourceUrl,
@@ -506,15 +516,23 @@ async function decryptBinaryEnvelope(
 }
 
 async function decryptTextEnvelope(
-  sessionId: string | null,
   envelope: EncryptedPayloadEnvelope,
   sourceUrl?: string
 ): Promise<string> {
-  if (!sessionId) {
-    console.warn('[SecureMedia] Missing session key for encrypted text response', { sourceUrl });
-    throw new Error('Session encryption key missing for text fetch');
+  let decrypted: any;
+  try {
+    decrypted = await decryptPayload(envelope);
+  } catch (decryptError) {
+    console.warn('[SecureMedia] Decryption failed, triggering re-auth:', decryptError);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('remoteSessionAuthRequired', {
+          detail: { source: 'secure-media', reason: 'no_encryption_key' },
+        })
+      );
+    }
+    throw new Error('Encryption key missing - please re-authenticate');
   }
-  const decrypted = await decryptPayloadForSession(sessionId, envelope);
   if (typeof decrypted === 'string') {
     return decrypted;
   }

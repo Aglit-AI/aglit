@@ -29,6 +29,7 @@ import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
 import {
+  clearEncryptionKey,
   generateEncryptionKeyPair,
   setServerEncryptionPublicKey,
   storeEncryptionKeyPair,
@@ -330,6 +331,7 @@ export function RemoteChatPage() {
 
   // Restore signing keys from React Native SecureStore (injected via mobile bridge)
   // This enables cross-reinstall authentication by importing persisted keys
+  // Signing keys are device-based - no sessionId required in the key object
   useEffect(() => {
     if (typeof window === 'undefined') {
       setSigningKeysRestored(true);
@@ -337,13 +339,22 @@ export function RemoteChatPage() {
     }
 
     const restoredKeys = (window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
+    const restoredSessionId = (window as any).__AGLIT_RESTORED_REMOTE_SESSION_ID__;
+
+    // Restore session ID if available (separate from signing keys)
+    if (restoredSessionId && typeof restoredSessionId === 'string') {
+      console.log('[RemoteChat] Restoring remote session ID from mobile app');
+      setRemoteSessionId(restoredSessionId);
+      delete (window as any).__AGLIT_RESTORED_REMOTE_SESSION_ID__;
+    }
+
     if (!restoredKeys) {
       setSigningKeysRestored(true);
       return;
     }
 
-    const { sessionId, privateKeyBase64, publicKeyBase64 } = restoredKeys;
-    if (!sessionId || !privateKeyBase64 || !publicKeyBase64) {
+    const { privateKeyBase64, publicKeyBase64 } = restoredKeys;
+    if (!privateKeyBase64 || !publicKeyBase64) {
       setSigningKeysRestored(true);
       return;
     }
@@ -357,8 +368,6 @@ export function RemoteChatPage() {
     void importAndStoreKeyPair('remote-user', privateKeyBase64, publicKeyBase64)
       .then(() => {
         console.log('[RemoteChat] Successfully restored device signing keys');
-        // Also restore the session ID so signing headers can be generated
-        setRemoteSessionId(sessionId);
         setSigningKeysRestored(true);
       })
       .catch(error => {
@@ -697,15 +706,13 @@ export function RemoteChatPage() {
             payload.serverEncryptionPublicKey.trim().length > 0
               ? payload.serverEncryptionPublicKey.trim()
               : null;
-          if (sessionIdFromPayload && serverPublicKey) {
-            void setServerEncryptionPublicKey(sessionIdFromPayload, serverPublicKey).catch(
-              error => {
-                console.warn(
-                  '[RemoteChat] Failed to persist server encryption key:',
-                  error instanceof Error ? error.message : error
-                );
-              }
-            );
+          if (serverPublicKey) {
+            void setServerEncryptionPublicKey(serverPublicKey).catch(error => {
+              console.warn(
+                '[RemoteChat] Failed to persist server encryption key:',
+                error instanceof Error ? error.message : error
+              );
+            });
           }
           setError(null);
           if (retryTimerRef.current !== null) {
@@ -737,19 +744,13 @@ export function RemoteChatPage() {
           payload?.serverEncryptionPublicKey &&
           !encryptionRepairAttemptedRef.current
         ) {
-          const sessionIdForRepair = getRemoteSessionId();
-          if (sessionIdForRepair) {
-            encryptionRepairAttemptedRef.current = true;
-            try {
-              await setServerEncryptionPublicKey(
-                sessionIdForRepair,
-                String(payload.serverEncryptionPublicKey)
-              );
-              await runSessionValidation({ silent: true });
-              return;
-            } catch (repairError) {
-              console.warn('[RemoteChat] Failed to repair encryption keys:', repairError);
-            }
+          encryptionRepairAttemptedRef.current = true;
+          try {
+            await setServerEncryptionPublicKey(String(payload.serverEncryptionPublicKey));
+            await runSessionValidation({ silent: true });
+            return;
+          } catch (repairError) {
+            console.warn('[RemoteChat] Failed to repair encryption keys:', repairError);
           }
         }
 
@@ -892,16 +893,52 @@ export function RemoteChatPage() {
       return;
     }
 
-    const handleAuthRequired = () => {
+    const handleAuthRequired = (event: Event) => {
+      const detail = (event as CustomEvent)?.detail || {};
+      const reason = detail.reason as string | undefined;
+
+      // If already showing 2FA form, don't process more auth events to prevent loops
+      if (requiresTwoFactorRef.current) {
+        console.log('[RemoteChatPage] Already showing 2FA form, ignoring auth event');
+        return;
+      }
+
+      // For transient errors, try validating the session first before clearing keys
+      // Only clear keys if the session is truly invalid or we've already tried repair
+      if (!encryptionRepairAttemptedRef.current && reason === 'no_encryption_key') {
+        console.log('[RemoteChatPage] Attempting session repair before clearing keys');
+        encryptionRepairAttemptedRef.current = true;
+        // Try silent revalidation - this may succeed if keys are just stale in memory
+        void runSessionValidation({ silent: true }).catch(() => {
+          // If validation fails, then clear keys and show 2FA
+          console.warn('[RemoteChatPage] Session repair failed, clearing keys');
+          clearRemoteSessionToken();
+          setRemoteSessionId(null);
+          void clearEncryptionKey().catch(err => {
+            console.warn('[RemoteChatPage] Failed to clear encryption key:', err);
+          });
+          setRequiresTwoFactor(true);
+          setIsAuthenticated(false);
+          setShowLoginDialog(false);
+          setTwoFactorError('Session expired. Approve the device to continue.');
+          setTwoFactorChallenge(null);
+        });
+        return;
+      }
+
+      // For other reasons or after repair attempt, clear everything and show 2FA
+      // Don't call forceChallengeReset here - the 2FA form will request a challenge when needed
       clearRemoteSessionToken();
       setRemoteSessionId(null);
+      void clearEncryptionKey().catch(err => {
+        console.warn('[RemoteChatPage] Failed to clear encryption key:', err);
+      });
       encryptionRepairAttemptedRef.current = false;
       setRequiresTwoFactor(true);
       setIsAuthenticated(false);
       setShowLoginDialog(false);
       setTwoFactorError('Session expired. Approve the device to continue.');
       setTwoFactorChallenge(null);
-      void runSessionValidation({ silent: true, forceChallengeReset: true });
     };
 
     window.addEventListener('remoteSessionAuthRequired', handleAuthRequired);
@@ -1150,19 +1187,17 @@ export function RemoteChatPage() {
             }
           }
 
-          if (encryptionKeyPair && sessionId && payload.encryptionKeyRegistered) {
+          if (encryptionKeyPair && payload.encryptionKeyRegistered) {
             try {
-              const userEmail = 'remote-user';
               await storeEncryptionKeyPair(
-                sessionId,
-                userEmail,
+                'remote-user',
                 encryptionKeyPair.privateKey,
                 encryptionKeyPair.publicKeyBase64,
                 {
                   serverPublicKeyBase64: payload.serverEncryptionPublicKey,
                 }
               );
-              console.log(`[RemoteChat] Stored encryption keypair for session ${sessionId}`);
+              console.log('[RemoteChat] Stored device encryption keypair');
             } catch (storeError) {
               console.error('[RemoteChat] Failed to store encryption keypair:', storeError);
               setTwoFactorError('Unable to store encryption keys for this session.');

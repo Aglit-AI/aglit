@@ -3,7 +3,7 @@ import { API_BASE_URL } from '../config';
 import { clearAglitCookies } from '../utils/fetchWithAuth';
 import { clearRemoteSession } from '../utils/remoteSessionApi';
 import { clearAllSigningKeys } from '../utils/requestSigning';
-import { clearAllEncryptionKeys } from '../utils/requestEncryption';
+import { clearEncryptionKey } from '../utils/requestEncryption';
 
 interface User {
   id: string;
@@ -281,7 +281,7 @@ export function useAuth(): UseAuthResult {
 
     // Clear cryptographic keys from IndexedDB (signing and encryption keys)
     try {
-      await Promise.all([clearAllSigningKeys(), clearAllEncryptionKeys()]);
+      await Promise.all([clearAllSigningKeys(), clearEncryptionKey()]);
     } catch (error) {
       console.warn('[signOut] Failed to clear cryptographic keys:', error);
       // Continue with logout even if key cleanup fails
