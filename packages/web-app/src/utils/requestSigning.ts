@@ -5,6 +5,10 @@
  * Private keys are stored securely in IndexedDB with non-extractable flag,
  * ensuring they cannot be accessed by JavaScript code (only used for signing).
  *
+ * IMPORTANT: Signing keys are device-based, NOT session-based. One keypair
+ * per device is used across all sessions. The server registers the public key
+ * during 2FA and associates it with the user, not the session.
+ *
  * Flow:
  * 1. During 2FA verification, generateAndStoreKeyPair() creates a new keypair
  * 2. The public key (SPKI DER format, base64) is sent to the server
@@ -15,13 +19,16 @@
 
 const DB_NAME = 'aglit-request-signing';
 const STORE_NAME = 'signing-keys';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // Bumped for device-based key storage
+
+// Fixed key for device signing key - one key per device
+const DEVICE_KEY_ID = 'device-signing-key';
 
 /** Key entry stored in IndexedDB */
 interface StoredKeyEntry {
-  /** Session ID this key is associated with */
-  sessionId: string;
-  /** User email for lookup */
+  /** Fixed device key ID (replaces sessionId) */
+  id: string;
+  /** User email for reference */
   userEmail: string;
   /** The CryptoKey for signing (non-extractable) */
   privateKey: CryptoKey;
@@ -48,10 +55,13 @@ function openDatabase(): Promise<IDBDatabase> {
 
     request.onupgradeneeded = event => {
       const db = (event.target as IDBOpenDBRequest).result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, { keyPath: 'sessionId' });
-        store.createIndex('userEmail', 'userEmail', { unique: false });
+      // Delete old store if exists (migration from session-based to device-based)
+      if (db.objectStoreNames.contains(STORE_NAME)) {
+        db.deleteObjectStore(STORE_NAME);
       }
+      // Create new store with 'id' as keyPath (device-based)
+      const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      store.createIndex('userEmail', 'userEmail', { unique: false });
     };
   });
 }
@@ -89,21 +99,20 @@ export async function generateKeyPair(): Promise<{
 
 /**
  * Store a generated keypair in IndexedDB after successful authentication.
+ * Keys are stored per-device (not per-session) using a fixed device key ID.
  *
- * @param sessionId - Session ID to associate with this key
- * @param userEmail - User email for lookup
+ * @param userEmail - User email for reference
  * @param privateKey - The CryptoKey to store
  * @param publicKeyBase64 - Base64-encoded public key
  */
 export async function storeKeyPair(
-  sessionId: string,
   userEmail: string,
   privateKey: CryptoKey,
   publicKeyBase64: string
 ): Promise<void> {
   const db = await openDatabase();
   const entry: StoredKeyEntry = {
-    sessionId,
+    id: DEVICE_KEY_ID,
     userEmail,
     privateKey,
     publicKeyBase64,
@@ -126,29 +135,25 @@ export async function storeKeyPair(
  * Generate a new Ed25519 keypair and store it in IndexedDB.
  * Convenience wrapper that combines generateKeyPair() and storeKeyPair().
  *
- * @param sessionId - Session ID to associate with this key
- * @param userEmail - User email for lookup
+ * @param userEmail - User email for reference
  * @returns Base64-encoded public key in SPKI DER format
  */
-export async function generateAndStoreKeyPair(
-  sessionId: string,
-  userEmail: string
-): Promise<string> {
+export async function generateAndStoreKeyPair(userEmail: string): Promise<string> {
   const { privateKey, publicKeyBase64 } = await generateKeyPair();
-  await storeKeyPair(sessionId, userEmail, privateKey, publicKeyBase64);
+  await storeKeyPair(userEmail, privateKey, publicKeyBase64);
   return publicKeyBase64;
 }
 
 /**
- * Get the stored private key for a session.
+ * Get the stored private key for this device.
  */
-async function getPrivateKey(sessionId: string): Promise<CryptoKey | null> {
+async function getPrivateKey(): Promise<CryptoKey | null> {
   const db = await openDatabase();
 
   const entry = await new Promise<StoredKeyEntry | undefined>((resolve, reject) => {
     const transaction = db.transaction([STORE_NAME], 'readonly');
     const store = transaction.objectStore(STORE_NAME);
-    const request = store.get(sessionId);
+    const request = store.get(DEVICE_KEY_ID);
 
     request.onerror = () => reject(new Error('Failed to retrieve signing key'));
     request.onsuccess = () => resolve(request.result);
@@ -159,26 +164,18 @@ async function getPrivateKey(sessionId: string): Promise<CryptoKey | null> {
 }
 
 /**
- * Get the first available signing key entry from IndexedDB.
- * Used when we don't have a sessionId but know keys exist.
+ * Get the device signing key entry from IndexedDB.
  */
-async function getFirstKeyEntry(): Promise<StoredKeyEntry | null> {
+async function getDeviceKeyEntry(): Promise<StoredKeyEntry | null> {
   const db = await openDatabase();
 
   const entry = await new Promise<StoredKeyEntry | null>((resolve, reject) => {
     const transaction = db.transaction([STORE_NAME], 'readonly');
     const store = transaction.objectStore(STORE_NAME);
-    const request = store.openCursor();
+    const request = store.get(DEVICE_KEY_ID);
 
-    request.onerror = () => reject(new Error('Failed to iterate signing keys'));
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (cursor) {
-        resolve(cursor.value as StoredKeyEntry);
-      } else {
-        resolve(null);
-      }
-    };
+    request.onerror = () => reject(new Error('Failed to retrieve signing key'));
+    request.onsuccess = () => resolve(request.result ?? null);
   });
 
   db.close();
@@ -186,29 +183,24 @@ async function getFirstKeyEntry(): Promise<StoredKeyEntry | null> {
 }
 
 /**
- * Check if a signing key exists for a session.
+ * Check if a signing key exists for this device.
  */
-export async function hasSigningKey(sessionId: string): Promise<boolean> {
-  const key = await getPrivateKey(sessionId);
+export async function hasSigningKey(): Promise<boolean> {
+  const key = await getPrivateKey();
   return key !== null;
 }
 
 /**
- * Sign a request body with the stored private key.
+ * Sign a request body with the device's stored private key.
  *
- * @param sessionId - Session ID to use for signing
  * @param body - Request body to sign (will be JSON stringified)
  * @param nonce - Unique nonce for this request (UUID)
  * @returns Base64-encoded signature
  */
-export async function signRequest(
-  sessionId: string,
-  body: unknown,
-  nonce: string
-): Promise<string> {
-  const privateKey = await getPrivateKey(sessionId);
+export async function signRequest(body: unknown, nonce: string): Promise<string> {
+  const privateKey = await getPrivateKey();
   if (!privateKey) {
-    throw new Error(`No signing key found for session ${sessionId}`);
+    throw new Error('No signing key found for this device');
   }
 
   // Create the data to sign: JSON.stringify(body) + nonce
@@ -268,13 +260,13 @@ export async function getSigningHeaders(
   body: unknown
 ): Promise<{ 'x-aglit-request-nonce': string; 'x-aglit-request-signature': string } | null> {
   // Get the device's signing key (one key per device)
-  const firstEntry = await getFirstKeyEntry();
-  if (!firstEntry) {
+  const deviceEntry = await getDeviceKeyEntry();
+  if (!deviceEntry) {
     return null;
   }
 
   const nonce = crypto.randomUUID();
-  const signature = await signRequestWithKey(firstEntry.privateKey, body, nonce);
+  const signature = await signRequestWithKey(deviceEntry.privateKey, body, nonce);
 
   return {
     'x-aglit-request-nonce': nonce,
@@ -283,16 +275,16 @@ export async function getSigningHeaders(
 }
 
 /**
- * Delete the signing key for a session.
- * Call this when the session is revoked or expires.
+ * Delete the device signing key.
+ * Call this when the user logs out.
  */
-export async function deleteSigningKey(sessionId: string): Promise<void> {
+export async function deleteSigningKey(): Promise<void> {
   const db = await openDatabase();
 
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction([STORE_NAME], 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
-    const request = store.delete(sessionId);
+    const request = store.delete(DEVICE_KEY_ID);
 
     request.onerror = () => reject(new Error('Failed to delete signing key'));
     request.onsuccess = () => resolve();
@@ -348,23 +340,13 @@ export async function clearAllSigningKeys(): Promise<void> {
 }
 
 /**
- * Get info about the stored signing key for a session.
+ * Get info about the stored device signing key.
  */
-export async function getSigningKeyInfo(
-  sessionId: string
-): Promise<{ publicKeyBase64: string; createdAt: string } | null> {
-  const db = await openDatabase();
-
-  const entry = await new Promise<StoredKeyEntry | undefined>((resolve, reject) => {
-    const transaction = db.transaction([STORE_NAME], 'readonly');
-    const store = transaction.objectStore(STORE_NAME);
-    const request = store.get(sessionId);
-
-    request.onerror = () => reject(new Error('Failed to retrieve signing key'));
-    request.onsuccess = () => resolve(request.result);
-  });
-
-  db.close();
+export async function getSigningKeyInfo(): Promise<{
+  publicKeyBase64: string;
+  createdAt: string;
+} | null> {
+  const entry = await getDeviceKeyEntry();
 
   if (!entry) {
     return null;
