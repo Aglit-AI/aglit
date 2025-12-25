@@ -1,11 +1,10 @@
 import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from './requestSigning';
 import {
-  decryptPayloadForSession,
-  encryptPayloadForSession,
+  decryptPayload,
+  encryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
-  setServerEncryptionPublicKey,
 } from './requestEncryption';
 
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
@@ -160,7 +159,6 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
   const headers: Record<string, string> = {
     ...(options.headers || {}),
   };
-  const remoteSessionId = getRemoteSessionId();
   const remoteSessionToken = getRemoteSessionToken();
 
   if (remoteSessionToken && !hasHeader(headers, 'x-aglit-remote-session')) {
@@ -173,13 +171,26 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
   const canonicalBody: unknown = shouldDefaultBody ? {} : options.body;
   let payloadToSend: unknown = canonicalBody;
 
-  // Try to encrypt payload if we have one - encryptPayloadForSession will use first available key
+  // Try to encrypt payload if we have one - encryptPayload uses the device key
   if (payloadToSend !== undefined) {
     try {
-      payloadToSend = await encryptPayloadForSession(remoteSessionId, payloadToSend);
+      payloadToSend = await encryptPayload(payloadToSend);
     } catch (error) {
-      // If encryption fails, just send unencrypted - keys may not exist yet
-      console.warn('[RemoteSession] Encryption skipped:', error);
+      // Encryption is required for remote sessions - trigger re-auth if it fails
+      // Don't clear the session here - let the handler decide whether to clear or attempt repair
+      console.warn('[RemoteSession] Encryption failed, triggering re-auth:', error);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('remoteSessionAuthRequired', {
+            detail: { source: 'remote-session-api', reason: 'no_encryption_key' },
+          })
+        );
+      }
+      throw buildRemoteSessionError(
+        'Encryption key missing for this device. Complete 2FA to continue.',
+        401,
+        'no_encryption_key'
+      );
     }
   }
 
@@ -220,17 +231,9 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
     signal: options.signal,
   });
 
-  if (remoteSessionId) {
-    const serverEncryptionKey = response.headers.get('x-aglit-server-encryption-key');
-    if (serverEncryptionKey) {
-      void setServerEncryptionPublicKey(remoteSessionId, serverEncryptionKey).catch(error => {
-        console.warn(
-          `[RemoteSession] Failed to persist server encryption key for session ${remoteSessionId}:`,
-          error
-        );
-      });
-    }
-  }
+  // NOTE: We intentionally do NOT update the server encryption public key from API responses.
+  // The key is only set during 2FA completion to avoid race conditions where old in-flight
+  // responses could overwrite the new key with a stale value.
 
   const contentType = response.headers.get('content-type') || '';
   const isJsonResponse = contentType.includes('application/json');
@@ -248,20 +251,23 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
       }
 
       if (isEncryptedResponse) {
-        if (!remoteSessionId) {
-          throw new Error('Encrypted response received without an active remote session');
-        }
         if (!isEncryptedEnvelope(jsonPayload)) {
           throw new Error('Encrypted response payload was malformed');
         }
         try {
-          parsedBody = await decryptPayloadForSession(
-            remoteSessionId,
-            jsonPayload as EncryptedPayloadEnvelope
-          );
+          // Device-based encryption
+          parsedBody = await decryptPayload(jsonPayload as EncryptedPayloadEnvelope);
         } catch (error) {
+          // Don't clear the session here - let the handler decide whether to clear or attempt repair
           console.warn('[RemoteSession] Failed to decrypt response payload:', error);
-          clearRemoteSession();
+          // Dispatch event to trigger re-auth flow
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('remoteSessionAuthRequired', {
+                detail: { source: 'remote-session-api', reason: 'no_encryption_key' },
+              })
+            );
+          }
           throw buildRemoteSessionError(
             'Encryption key missing for this device. Complete 2FA to continue.',
             401,

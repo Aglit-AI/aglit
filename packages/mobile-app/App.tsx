@@ -44,8 +44,7 @@ import {
   type ProviderModelInfo,
   type RootAgentContextId,
   buildRootAgentSession,
-  formatDesktopUnreachableError,
-  providerDisplayLabel,
+  providerDisplayLabel
 } from '@aglit-ai/types';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
@@ -80,8 +79,6 @@ import {
 } from 'lucide-react-native';
 
 import {
-  type ECDHKeyPair,
-  type Ed25519KeyPair,
   arrayBufferToBase64,
   decryptPayload,
   deriveAESKey,
@@ -90,7 +87,7 @@ import {
   generateEd25519KeyPair,
   generateNonce,
   isEncryptedEnvelope,
-  signRequest as signRequestWithKey,
+  signRequest as signRequestWithKey
 } from './crypto';
 
 if (Platform.OS !== 'web') {
@@ -99,6 +96,8 @@ if (Platform.OS !== 'web') {
       shouldShowAlert: true,
       shouldPlaySound: false,
       shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
     }),
   });
 
@@ -272,6 +271,23 @@ const isRemoteSessionSetupRequiredError = (error: unknown): boolean => {
 const isDesktopUnreachableError = (error: unknown): boolean => {
   const status = (error as any)?.status;
   return status >= 500 || status === 502 || status === 503 || status === 504;
+};
+
+/**
+ * Detect encryption/decryption errors that require re-auth (key regeneration).
+ * These errors indicate the encryption keys are out of sync with the server.
+ */
+const isEncryptionKeyMismatchError = (error: unknown): boolean => {
+  if (!error) return false;
+  const message = error instanceof Error ? error.message : String(error);
+  // Common AES-GCM decryption failure messages
+  return (
+    message.includes('invalid ghash tag') ||
+    message.includes('Unsupported state or unable to authenticate data') ||
+    message.includes('decryption key') ||
+    message.includes('no decryption key') ||
+    message.includes('Decryption failed')
+  );
 };
 
 const GOOGLE_WEB_CLIENT_ID =
@@ -969,7 +985,7 @@ const LogoBadge = ({ variant = 'hero' }: { variant?: LogoBadgeVariant }) => (
   </View>
 );
 
-export default function App(): JSX.Element {
+export default function App(): React.JSX.Element {
   const renderCount = useRef(0);
   const accessTokenRef = useRef<string | null>(null);
   const [accessTokenVersion, setAccessTokenVersion] = useState(0);
@@ -980,7 +996,7 @@ export default function App(): JSX.Element {
   const oauthProviderRef = useRef<'google' | 'apple'>('google');
   const csrfTokenRef = useRef<string | null>(null);
   const accessExpiryRef = useRef<number | null>(null);
-  const refreshAccessTokenRef = useRef<() => Promise<void> | void>();
+  const refreshAccessTokenRef = useRef<(() => Promise<void> | void) | undefined>(undefined);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const pendingChatTargetRef = useRef<ActiveChatTarget | null>(null);
   const pendingChatInteractionRef = useRef<ReturnType<
@@ -1018,6 +1034,8 @@ export default function App(): JSX.Element {
   const remoteSessionIdRef = useRef<string | null>(null);
   // Track when corrupt keys were detected - forces fresh 2FA even if server says "authenticated"
   const forceNewChallengeRef = useRef(false);
+  // Guard against multiple simultaneous auth repair attempts
+  const authRepairInProgressRef = useRef(false);
   // Native 2FA form state
   const [twoFactorChallenge, setTwoFactorChallenge] = useState<{
     challengeId: string;
@@ -1087,13 +1105,12 @@ export default function App(): JSX.Element {
   const chatWebViewRef = useRef<any>(null);
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Signing and encryption keys for request authentication (native crypto)
+  // Device-based keys - one keypair per device
   const signingKeysRef = useRef<{
-    sessionId: string;
     privateKeyBase64: string;
     publicKeyBase64: string;
   } | null>(null);
   const encryptionKeysRef = useRef<{
-    sessionId: string;
     privateKeyBase64: string;
     publicKeyBase64: string;
     serverPublicKeyBase64: string;
@@ -2298,14 +2315,19 @@ export default function App(): JSX.Element {
 
     if (!derivedAesKeyRef.current) {
       console.warn('[decryptResponseData] Encrypted response but no AES key available');
-      throw new Error('Encrypted response received but no decryption key available');
+      const error = new Error('no decryption key');
+      throw error;
     }
 
     try {
       return decryptPayload(derivedAesKeyRef.current, data) as T;
     } catch (err) {
-      console.error('[decryptResponseData] Decryption failed:', err);
-      throw err;
+      // Re-throw with a message that isEncryptionKeyMismatchError can detect
+      console.error('[decryptResponseData] Decryption failed - keys may be out of sync:', err);
+      const error = new Error(
+        `Decryption failed: ${err instanceof Error ? err.message : 'invalid ghash tag'}`
+      );
+      throw error;
     }
   }, []);
 
@@ -2453,6 +2475,9 @@ export default function App(): JSX.Element {
   // Get signing keys for restoration in WebView
   const signingKeysToRestore = signingKeysRef.current;
 
+  // Get remote session ID for WebView (separate from signing keys)
+  const remoteSessionIdToRestore = remoteSessionIdRef.current;
+
   // Get encryption key material for WebView
   // The WebView needs this to encrypt/decrypt API payloads
   const encryptionKeysToRestore = encryptionKeysRef.current;
@@ -2483,14 +2508,26 @@ export default function App(): JSX.Element {
 
     // Inject signing keys for cross-reinstall authentication restoration
     // These keys are restored from SecureStore and will be imported by RemoteChatPage
+    // Signing keys are device-based - no sessionId required
     try {
       var signingKeys = ${JSON.stringify(signingKeysToRestore)};
-      if (signingKeys && signingKeys.sessionId && signingKeys.privateKeyBase64 && signingKeys.publicKeyBase64) {
+      if (signingKeys && signingKeys.privateKeyBase64 && signingKeys.publicKeyBase64) {
         window.__AGLIT_RESTORED_SIGNING_KEYS__ = signingKeys;
-        console.log('[aglit-mobile] Injected signing keys for session:', signingKeys.sessionId.slice(0, 8));
+        console.log('[aglit-mobile] Injected signing keys');
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-signing-keys-error', error);
+    }
+
+    // Inject remote session ID separately (for signing header generation)
+    try {
+      var remoteSessionId = ${JSON.stringify(remoteSessionIdToRestore)};
+      if (remoteSessionId) {
+        window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
+        console.log('[aglit-mobile] Injected remote session ID:', remoteSessionId.slice(0, 8));
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-session-id-error', error);
     }
 
     // Inject encryption keys for end-to-end encrypted API payloads
@@ -2498,12 +2535,14 @@ export default function App(): JSX.Element {
     try {
       var encryptionKeys = ${JSON.stringify(encryptionKeysToRestore)};
       var aesKeyBase64 = ${JSON.stringify(derivedAesKeyBase64)};
-      if (encryptionKeys && encryptionKeys.sessionId && aesKeyBase64) {
+      // Only require aesKeyBase64 - the WebView's requestEncryption.ts only uses that
+      if (aesKeyBase64) {
         window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
-          sessionId: encryptionKeys.sessionId,
           aesKeyBase64: aesKeyBase64
         };
-        console.log('[aglit-mobile] Injected encryption keys for session:', encryptionKeys.sessionId.slice(0, 8));
+        console.log('[aglit-mobile] Injected encryption AES key for WebView');
+      } else if (encryptionKeys) {
+        console.log('[aglit-mobile] Encryption keys present but AES key not derived yet');
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-encryption-keys-error', error);
@@ -2688,6 +2727,19 @@ export default function App(): JSX.Element {
     console.debug = (...args) => { originalConsole.debug.apply(console, args); forwardLog('debug', args); };
   }
 
+  // Listen for auth required events from the WebView app and forward to native
+  if (!window.__aglitAuthEventListenerInstalled) {
+    window.__aglitAuthEventListenerInstalled = true;
+    window.addEventListener('remoteSessionAuthRequired', function(event) {
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'remoteSessionAuthRequired',
+          detail: event.detail || {}
+        }));
+      }
+    });
+  }
+
   if (window.__aglitMobileBridgeInitialized) {
     apply();
     return true;
@@ -2712,7 +2764,7 @@ export default function App(): JSX.Element {
 })();
 true;
       `;
-  }, [currentAccessToken, signingKeysToRestore, encryptionKeysToRestore, derivedAesKeyBase64]);
+  }, [currentAccessToken, signingKeysToRestore, remoteSessionIdToRestore, encryptionKeysToRestore, derivedAesKeyBase64]);
 
   const closeChatModal = useCallback(() => {
     setActiveChat(null);
@@ -2819,18 +2871,103 @@ true;
         const publicKeyBase64 =
           typeof parsed.publicKeyBase64 === 'string' ? parsed.publicKeyBase64.trim() : null;
 
-        if (sessionId && privateKeyBase64 && publicKeyBase64) {
-          console.log(
-            '[2FA] Received signing keys from WebView for session:',
-            sessionId.slice(0, 8)
-          );
-          signingKeysRef.current = { sessionId, privateKeyBase64, publicKeyBase64 };
+        if (privateKeyBase64 && publicKeyBase64) {
+          console.log('[2FA] Received signing keys from WebView');
+          signingKeysRef.current = { privateKeyBase64, publicKeyBase64 };
           // Persist to secure storage for cross-reinstall persistence
           void SecureStore.setItemAsync(
             SIGNING_KEYS_STORAGE_KEY,
-            JSON.stringify({ sessionId, privateKeyBase64, publicKeyBase64 })
+            JSON.stringify({ privateKeyBase64, publicKeyBase64 })
           ).catch(err => console.warn('[2FA] Failed to persist signing keys:', err));
         }
+        return;
+      }
+
+      // Handle encryption key issues from WebView
+      // Instead of immediately clearing keys, try to repair by re-injecting existing keys
+      if (parsed.type === 'remoteSessionAuthRequired') {
+        const reason = parsed.detail?.reason as string | undefined;
+        console.warn('[2FA] Auth required from WebView, reason:', reason);
+
+        // Guard against multiple simultaneous repair attempts
+        if (authRepairInProgressRef.current) {
+          console.log('[2FA] Auth repair already in progress, ignoring');
+          return;
+        }
+
+        // If we have valid keys in memory, try re-injecting them into the WebView
+        // This handles cases where the WebView lost state but keys are still valid
+        const hasKeysInMemory =
+          derivedAesKeyRef.current !== null && encryptionKeysRef.current !== null;
+
+        if (hasKeysInMemory && reason === 'no_encryption_key') {
+          console.log('[2FA] Attempting repair by re-injecting existing keys');
+          // Force WebView remount to re-inject the keys via injectedJavaScriptBeforeContentLoaded
+          setWebViewReloadKey(prev => prev + 1);
+          return;
+        }
+
+        // Keys not in memory - try to load from SecureStore before giving up
+        // This handles race condition where bootstrap hasn't completed yet
+        console.log('[2FA] Keys not in memory, checking SecureStore...');
+        authRepairInProgressRef.current = true;
+        void (async () => {
+          try {
+            const storedEncryptionKeys = await SecureStore.getItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
+            if (storedEncryptionKeys) {
+              const storedParsed = JSON.parse(storedEncryptionKeys);
+              if (storedParsed.privateKeyBase64 && storedParsed.publicKeyBase64 && storedParsed.serverPublicKeyBase64) {
+                console.log('[2FA] Found keys in SecureStore, restoring to memory');
+                encryptionKeysRef.current = {
+                  privateKeyBase64: storedParsed.privateKeyBase64,
+                  publicKeyBase64: storedParsed.publicKeyBase64,
+                  serverPublicKeyBase64: storedParsed.serverPublicKeyBase64,
+                };
+                derivedAesKeyRef.current = deriveAESKey(
+                  storedParsed.privateKeyBase64,
+                  storedParsed.serverPublicKeyBase64
+                );
+                // Also try to restore signing keys
+                const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
+                if (storedSigningKeys) {
+                  const signingParsed = JSON.parse(storedSigningKeys);
+                  if (signingParsed.privateKeyBase64 && signingParsed.publicKeyBase64) {
+                    signingKeysRef.current = {
+                      privateKeyBase64: signingParsed.privateKeyBase64,
+                      publicKeyBase64: signingParsed.publicKeyBase64,
+                    };
+                    console.log('[2FA] Also restored signing keys');
+                  }
+                }
+                // Force WebView remount with restored keys
+                authRepairInProgressRef.current = false;
+                setWebViewReloadKey(prev => prev + 1);
+                return;
+              }
+            }
+            // Keys not in SecureStore either - force re-auth
+            console.warn('[2FA] Keys not in SecureStore, forcing re-auth');
+            authRepairInProgressRef.current = false;
+            signingKeysRef.current = null;
+            encryptionKeysRef.current = null;
+            derivedAesKeyRef.current = null;
+            forceNewChallengeRef.current = true;
+            void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+            void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+            void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
+            remoteSessionTokenRef.current = null;
+            closeChatModal();
+          } catch (err) {
+            console.warn('[2FA] Failed to check SecureStore:', err);
+            // On error, force re-auth as fallback
+            authRepairInProgressRef.current = false;
+            signingKeysRef.current = null;
+            encryptionKeysRef.current = null;
+            derivedAesKeyRef.current = null;
+            forceNewChallengeRef.current = true;
+            closeChatModal();
+          }
+        })();
         return;
       }
 
@@ -3312,17 +3449,17 @@ true;
           remoteSessionTokenRef.current = storedRemoteSessionToken;
           console.log('[auth] Restored remote session token from storage');
         }
-        // Load signing keys for cross-reinstall authentication
+        // Load signing keys for device authentication
         const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
         if (storedSigningKeys) {
           try {
             const parsed = JSON.parse(storedSigningKeys);
-            if (parsed.sessionId && parsed.privateKeyBase64 && parsed.publicKeyBase64) {
-              signingKeysRef.current = parsed;
-              console.log(
-                '[auth] Restored signing keys from storage for session:',
-                parsed.sessionId.slice(0, 8)
-              );
+            if (parsed.privateKeyBase64 && parsed.publicKeyBase64) {
+              signingKeysRef.current = {
+                privateKeyBase64: parsed.privateKeyBase64,
+                publicKeyBase64: parsed.publicKeyBase64,
+              };
+              console.log('[auth] Restored device signing keys from storage');
             }
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored signing keys:', parseError);
@@ -3333,22 +3470,21 @@ true;
         if (storedEncryptionKeys) {
           try {
             const parsed = JSON.parse(storedEncryptionKeys);
-            if (
-              parsed.sessionId &&
-              parsed.privateKeyBase64 &&
-              parsed.publicKeyBase64 &&
-              parsed.serverPublicKeyBase64
-            ) {
-              encryptionKeysRef.current = parsed;
+            if (parsed.privateKeyBase64 && parsed.publicKeyBase64 && parsed.serverPublicKeyBase64) {
+              encryptionKeysRef.current = {
+                privateKeyBase64: parsed.privateKeyBase64,
+                publicKeyBase64: parsed.publicKeyBase64,
+                serverPublicKeyBase64: parsed.serverPublicKeyBase64,
+              };
               // Pre-derive AES key for faster encryption
               derivedAesKeyRef.current = deriveAESKey(
                 parsed.privateKeyBase64,
                 parsed.serverPublicKeyBase64
               );
-              console.log(
-                '[auth] Restored encryption keys from storage for session:',
-                parsed.sessionId.slice(0, 8)
-              );
+              console.log('[auth] Restored device encryption keys from storage');
+              // Force WebView reload to pick up the restored keys
+              // This ensures the bridge script has the AES key when the WebView opens
+              setWebViewReloadKey(prev => prev + 1);
             }
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored encryption keys:', parseError);
@@ -3848,12 +3984,16 @@ true;
       }
 
       const rawData = await response.json();
-      const data = decryptResponseData(rawData);
+      const data = decryptResponseData<{
+        agents?: AgentSummary[];
+        publishedAgents?: AgentSummary[];
+        availableAgents?: AgentSummary[];
+      }>(rawData);
 
       const listCandidates =
-        (Array.isArray(data?.agents) && (data.agents as AgentSummary[])) ||
-        (Array.isArray(data?.publishedAgents) && (data.publishedAgents as AgentSummary[])) ||
-        (Array.isArray(data?.availableAgents) && (data.availableAgents as AgentSummary[])) ||
+        (Array.isArray(data?.agents) && data.agents) ||
+        (Array.isArray(data?.publishedAgents) && data.publishedAgents) ||
+        (Array.isArray(data?.availableAgents) && data.availableAgents) ||
         [];
 
       if (__DEV__) {
@@ -3869,11 +4009,12 @@ true;
     } catch (error) {
       console.error('Failed to load agents', error);
       const requiresSetup = isRemoteSessionSetupRequiredError(error);
-      // Check for invalid_signature which means keys are corrupt/mismatched
+      // Check for invalid_signature or encryption errors which mean keys are corrupt/mismatched
       const reason = (error as any)?.body?.reason;
-      if (reason === 'invalid_signature') {
+      const needsKeyReset = reason === 'invalid_signature' || isEncryptionKeyMismatchError(error);
+      if (needsKeyReset) {
         console.warn(
-          '[loadAgents] Invalid signature detected, clearing corrupt keys and forcing fresh 2FA'
+          '[loadAgents] Key mismatch detected, clearing corrupt keys and forcing fresh 2FA'
         );
         signingKeysRef.current = null;
         encryptionKeysRef.current = null;
@@ -3881,6 +4022,10 @@ true;
         forceNewChallengeRef.current = true; // Force fresh 2FA even if server says "authenticated"
         void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
         void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+        // Trigger 2FA setup instead of showing error
+        setAgentsError(DEVICE_SETUP_REQUIRED);
+        setAgents([]);
+        return;
       }
       if (requiresSetup) {
         setAgentsError(DEVICE_SETUP_REQUIRED);
@@ -3985,12 +4130,16 @@ true;
         }
 
         const rawData = await response.json();
-        const data = decryptResponseData(rawData);
+        const data = decryptResponseData<{
+          conversations?: ConversationSummary[];
+          summaries?: ConversationSummary[];
+          totalCount?: number;
+        }>(rawData);
 
         const list = Array.isArray(data?.conversations)
-          ? (data.conversations as ConversationSummary[])
+          ? data.conversations
           : Array.isArray(data?.summaries)
-            ? (data.summaries as ConversationSummary[])
+            ? data.summaries
             : [];
 
         // Sort by lastActivity descending (most recent first) to match desktop behavior
@@ -4011,11 +4160,12 @@ true;
       } catch (error) {
         console.error('Failed to load chats', error);
         const requiresSetup = isRemoteSessionSetupRequiredError(error);
-        // Check for invalid_signature which means keys are corrupt/mismatched
+        // Check for invalid_signature or encryption errors which mean keys are corrupt/mismatched
         const reason = (error as any)?.body?.reason;
-        if (reason === 'invalid_signature') {
+        const needsKeyReset = reason === 'invalid_signature' || isEncryptionKeyMismatchError(error);
+        if (needsKeyReset) {
           console.warn(
-            '[loadChats] Invalid signature detected, clearing corrupt keys and forcing fresh 2FA'
+            '[loadChats] Key mismatch detected, clearing corrupt keys and forcing fresh 2FA'
           );
           signingKeysRef.current = null;
           encryptionKeysRef.current = null;
@@ -4023,6 +4173,11 @@ true;
           forceNewChallengeRef.current = true; // Force fresh 2FA even if server says "authenticated"
           void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
           void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+          // Show device setup required to trigger 2FA
+          setChatsError(DEVICE_SETUP_REQUIRED);
+          setChats([]);
+          setTotalChatCount(0);
+          return;
         }
         const message = requiresSetup
           ? DEVICE_SETUP_REQUIRED
@@ -4089,10 +4244,8 @@ true;
         }
 
         const rawData = await response.json();
-        const data = decryptResponseData(rawData);
-        const results = Array.isArray(data?.results)
-          ? (data.results as ConversationSearchResult[])
-          : [];
+        const data = decryptResponseData<{ results?: ConversationSearchResult[] }>(rawData);
+        const results = Array.isArray(data?.results) ? data.results : [];
         console.log('[searchChats] Query:', query);
         console.log('[searchChats] Results:', results.length, results[0]?.title ?? 'none');
         setSearchResults(results);
@@ -4583,12 +4736,9 @@ true;
             '[2FA] Force new challenge flag set - corrupt keys were detected, requesting fresh 2FA'
           );
           forceNewChallengeRef.current = false; // Reset flag
-        } else if (
-          signingKeysRef.current?.sessionId === serverSessionId &&
-          encryptionKeysRef.current?.sessionId === serverSessionId
-        ) {
-          // Valid session and keys - complete
-          console.log('[2FA] Already authenticated with valid keys');
+        } else if (signingKeysRef.current && encryptionKeysRef.current) {
+          // Have device keys - complete
+          console.log('[2FA] Already authenticated with device keys');
           handleAnywhereAccessComplete();
           return;
         }
@@ -4715,16 +4865,14 @@ true;
       remoteSessionIdRef.current = sessionId;
       remoteSessionTokenRef.current = sessionToken;
 
-      // Store signing keys
+      // Store signing keys (device-based, no sessionId needed)
       signingKeysRef.current = {
-        sessionId,
         privateKeyBase64: signingKeys.privateKeyBase64,
         publicKeyBase64: signingKeys.publicKeyBase64,
       };
 
-      // Store encryption keys with server public key
+      // Store encryption keys with server public key (device-based, no sessionId)
       encryptionKeysRef.current = {
-        sessionId,
         privateKeyBase64: encryptionKeys.privateKeyBase64,
         publicKeyBase64: encryptionKeys.publicKeyBase64,
         serverPublicKeyBase64: serverPublicKey,
@@ -4737,8 +4885,7 @@ true;
       });
       derivedAesKeyRef.current = deriveAESKey(encryptionKeys.privateKeyBase64, serverPublicKey);
       console.log('[2FA] AES key derived successfully');
-      console.log('[2FA] Stored new session:', {
-        sessionId: sessionId.slice(0, 8),
+      console.log('[2FA] Stored device keys:', {
         hasSessionToken: !!sessionToken,
         hasSigningKeys: !!signingKeysRef.current,
         hasEncryptionKeys: !!encryptionKeysRef.current,
@@ -5118,7 +5265,7 @@ true;
       <SlideOver visible={showNavDrawer} onClose={closeNavDrawer} side="left" width={drawerWidth}>
         <View style={[styles.drawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}>
           <View style={styles.drawerHeader}>
-            <Text style={styles.drawerTitle}>Recent</Text>
+            <Text style={styles.drawerTitle}>Chats</Text>
             <View style={styles.drawerHeaderActions}>
               {/* TODO: Stop All and Approval buttons hidden until 2FA signing is implemented for mobile
               <TouchableOpacity
@@ -5274,21 +5421,21 @@ true;
                   }}
                   activeOpacity={0.7}
                 >
-                  <WifiOff
-                    size={16}
-                    color="#f59e0b"
-                    strokeWidth={2.2}
-                    style={{ marginBottom: 4 }}
-                  />
-                  <Text style={styles.menuErrorText}>
-                    {chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE
-                      ? 'Desktop app unavailable'
-                      : chatsError}
-                  </Text>
-                  {(chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE) && (
-                    <Text style={[styles.menuErrorText, { color: '#38bdf8', marginTop: 4 }]}>
-                      Tap to set up Anywhere Access
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
+                    <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
+                      {chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE
+                        ? 'Desktop app unavailable'
+                        : chatsError}
                     </Text>
+                  </View>
+                  {(chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE) && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                      <ShieldCheck size={16} color="#94a3b8" strokeWidth={2.2} />
+                      <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
+                        Tap to set up Anywhere Access
+                      </Text>
+                    </View>
                   )}
                 </TouchableOpacity>
               ) : paginatedChats.length === 0 ? (
@@ -5842,26 +5989,6 @@ true;
                         Need the code? Open the Aglit desktop app and look for the Anywhere Access
                         approval dialog.
                       </Text>
-
-                      <TouchableOpacity
-                        style={styles.twoFactorRetryButton}
-                        onPress={() => {
-                          setTwoFactorError(null);
-                          setTwoFactorCode('');
-                          setTwoFactorChallenge(null);
-                          void requestTwoFactorChallenge();
-                        }}
-                        disabled={isTwoFactorLoading}
-                      >
-                        <Text
-                          style={[
-                            styles.twoFactorRetryButtonText,
-                            isTwoFactorLoading && styles.twoFactorResendButtonTextDisabled,
-                          ]}
-                        >
-                          {isTwoFactorLoading ? 'Retrying...' : 'Try Again'}
-                        </Text>
-                      </TouchableOpacity>
                     </>
                   )}
                 </>
@@ -6317,22 +6444,22 @@ true;
                     }}
                     activeOpacity={0.7}
                   >
-                    <WifiOff
-                      size={16}
-                      color="#f59e0b"
-                      strokeWidth={2.2}
-                      style={{ marginBottom: 4 }}
-                    />
-                    <Text style={styles.menuErrorText}>
-                      {agentsError === DEVICE_SETUP_REQUIRED || agentsError === DESKTOP_UNREACHABLE
-                        ? 'Desktop app unavailable'
-                        : agentsError}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
+                      <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
+                        {agentsError === DEVICE_SETUP_REQUIRED || agentsError === DESKTOP_UNREACHABLE
+                          ? 'Desktop app unavailable'
+                          : agentsError}
+                      </Text>
+                    </View>
                     {(agentsError === DEVICE_SETUP_REQUIRED ||
                       agentsError === DESKTOP_UNREACHABLE) && (
-                      <Text style={[styles.menuErrorText, { color: '#38bdf8', marginTop: 4 }]}>
-                        Tap to set up Anywhere Access
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                        <ShieldCheck size={16} color="#94a3b8" strokeWidth={2.2} />
+                        <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
+                          Tap to set up Anywhere Access
+                        </Text>
+                      </View>
                     )}
                   </TouchableOpacity>
                 ) : agents.length === 0 ? (
@@ -7956,6 +8083,7 @@ const styles = StyleSheet.create({
     color: '#f8fafc',
     fontSize: 14,
     paddingVertical: 0,
+    letterSpacing: 0,
   },
   searchClearButton: {
     padding: 4,
@@ -8198,8 +8326,10 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   twoFactorContent: {
-    padding: 20,
-    gap: 16,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 12,
+    gap: 14,
   },
   twoFactorInstructions: {
     color: '#cbd5e1',
@@ -8366,7 +8496,8 @@ const styles = StyleSheet.create({
   },
   // New sleeker 2FA styles (matching RemoteTwoFactorPage)
   anywhereAccessHeaderBlue: {
-    borderBottomColor: 'rgba(96, 165, 250, 0.3)',
+    borderBottomWidth: 0,
+    paddingBottom: 0,
   },
   anywhereAccessTitleBlue: {
     color: '#e0f2fe',
@@ -8375,9 +8506,9 @@ const styles = StyleSheet.create({
     color: 'rgba(147, 197, 253, 0.7)',
   },
   shieldIconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(59, 130, 246, 0.2)',
     alignItems: 'center',
     justifyContent: 'center',

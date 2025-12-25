@@ -14,6 +14,7 @@ import {
   providerDisplayLabel,
 } from '@aglit-ai/types';
 
+import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { AnywhereAccessHint } from '../components/AnywhereAccessHint';
 import { AnywhereAccessSetupDialog } from '../components/AnywhereAccessSetupDialog';
 import { Footer } from '../components/Footer';
@@ -44,9 +45,13 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
-import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { buildUserChatPath } from '../utils/chatPaths';
-import { fetchRemoteSessionJson, isRemoteSessionSetupRequiredError } from '../utils/remoteSessionApi';
+import {
+  clearRemoteSession,
+  fetchRemoteSessionJson,
+  isRemoteSessionSetupRequiredError,
+} from '../utils/remoteSessionApi';
+import { clearEncryptionKey } from '../utils/requestEncryption';
 import {
   BUILDER_AGENT_IDS,
   ROOT_AGENT_CONTEXT_IDS,
@@ -192,6 +197,7 @@ export function AppPortalHomePage() {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [signingInProvider, setSigningInProvider] = useState<'google' | 'apple' | null>(null);
   const oauthProcessingRef = useRef(false);
+  const encryptionRepairAttemptedRef = useRef(false);
 
   // Subscribe to active sessions stream for real-time status
   const { sessions: activeSessions } = useActiveSessionsStream({
@@ -670,6 +676,54 @@ export function AppPortalHomePage() {
     if (typeof window !== 'undefined' && (window as any).ReactNativeWebView?.postMessage) {
       (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'anywhereAccessComplete' }));
     }
+  }, []);
+
+  // Handle encryption key mismatch - clear keys and trigger re-auth
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handleRemoteSessionAuthRequired = (event: Event) => {
+      const detail = (event as CustomEvent)?.detail || {};
+      const reason = detail.reason as string | undefined;
+
+      // For transient errors, try refreshing agents/chats first before clearing keys
+      // This may succeed if the issue was a one-time decryption failure
+      if (!encryptionRepairAttemptedRef.current && reason === 'no_encryption_key') {
+        console.log('[AppPortalHomePage] Attempting session repair before clearing keys');
+        encryptionRepairAttemptedRef.current = true;
+        // Try refreshing data - if session is still valid, this should succeed
+        loadAgents()
+          .then(() => {
+            console.log('[AppPortalHomePage] Session repair succeeded');
+            encryptionRepairAttemptedRef.current = false;
+          })
+          .catch(() => {
+            console.warn('[AppPortalHomePage] Session repair failed, clearing keys');
+            clearRemoteSession();
+            void clearEncryptionKey().catch(err => {
+              console.warn('[AppPortalHomePage] Failed to clear encryption key:', err);
+            });
+            setShowAnywhereAccessDialog(true);
+            encryptionRepairAttemptedRef.current = false;
+          });
+        return;
+      }
+
+      // For other reasons or after repair attempt, clear keys and show setup
+      console.log('[AppPortalHomePage] Remote session auth required - clearing keys and showing setup');
+      clearRemoteSession();
+      void clearEncryptionKey().catch(err => {
+        console.warn('[AppPortalHomePage] Failed to clear encryption key:', err);
+      });
+      setShowAnywhereAccessDialog(true);
+    };
+
+    window.addEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired);
+    return () => {
+      window.removeEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired);
+    };
   }, []);
 
   useEffect(() => {
@@ -1172,16 +1226,10 @@ export function AppPortalHomePage() {
           onClick={() => setShowNavDrawer(false)}
         />
         <div className="fixed inset-y-0 left-0 z-[75] flex w-full max-w-md flex-col overflow-hidden border-r border-slate-700/40 bg-slate-950/95 shadow-[0_0_60px_rgba(15,23,42,0.65)]">
-          <div className="flex items-start justify-between border-b border-slate-800/60 px-6 pb-6 pt-8">
+          <div className="flex items-start justify-between border-slate-800/60 px-6 pb-6 pt-8">
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.32em] text-slate-400">
                 Chats
-              </p>
-              <h2 className="mt-2 text-2xl font-semibold text-slate-100">
-                Reopen conversations anywhere
-              </h2>
-              <p className="mt-2 max-w-sm text-sm text-slate-400">
-                Browse your agent sessions, hop back in, or keep building without leaving the page.
               </p>
             </div>
             <button
@@ -1197,9 +1245,6 @@ export function AppPortalHomePage() {
             <section className="space-y-4">
               <header className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">
-                    Conversations
-                  </p>
                   {displayedChatTotal > 0 ? (
                     <p className="mt-1 text-xs text-slate-500">{displayedChatTotal} total</p>
                   ) : null}

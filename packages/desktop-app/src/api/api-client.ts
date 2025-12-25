@@ -7,11 +7,10 @@ import {
 } from '../config/api';
 import { getSigningHeaders } from '../utils/requestSigning';
 import {
-  decryptPayloadForSession,
-  encryptPayloadForSession,
+  decryptPayload,
+  encryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
-  setServerEncryptionPublicKey,
 } from '../utils/requestEncryption';
 
 // API request interface for the generic call method
@@ -202,7 +201,7 @@ class ApiClient {
 
       if (remoteSessionId && !request.isFormData && payloadToSend !== undefined) {
         try {
-          payloadToSend = await encryptPayloadForSession(remoteSessionId, payloadToSend);
+          payloadToSend = await encryptPayload(payloadToSend);
         } catch (encryptionError) {
           console.warn('[API] Failed to encrypt request payload:', encryptionError);
           throw encryptionError;
@@ -267,17 +266,10 @@ class ApiClient {
       }
 
       const response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
-      if (remoteSessionId) {
-        const serverEncryptionKey = response.headers.get('x-aglit-server-encryption-key');
-        if (serverEncryptionKey) {
-          void setServerEncryptionPublicKey(remoteSessionId, serverEncryptionKey).catch(error => {
-            console.warn(
-              `[API] Failed to persist server encryption key for session ${remoteSessionId}:`,
-              error
-            );
-          });
-        }
-      }
+
+      // NOTE: We intentionally do NOT update the server encryption public key from API responses.
+      // The key is only set during 2FA completion to avoid race conditions where old in-flight
+      // responses could overwrite the new key with a stale value.
 
       if (request.rawResponse) {
         return response as unknown as T;
@@ -300,16 +292,11 @@ class ApiClient {
           }
 
           if (isEncryptedResponse) {
-            if (!remoteSessionId) {
-              throw new Error('Encrypted response received without an active remote session');
-            }
             if (!isEncryptedEnvelope(jsonPayload)) {
               throw new Error('Encrypted response payload was malformed');
             }
-            parsedBody = await decryptPayloadForSession(
-              remoteSessionId,
-              jsonPayload as EncryptedPayloadEnvelope
-            );
+            // Device-based encryption
+            parsedBody = await decryptPayload(jsonPayload as EncryptedPayloadEnvelope);
           } else {
             parsedBody = jsonPayload;
           }

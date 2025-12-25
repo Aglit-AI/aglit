@@ -1,6 +1,6 @@
 import { memo, useState } from 'react';
 
-import { Bot, ChevronLeft, ChevronRight, Globe, Terminal, Wrench } from 'lucide-react';
+import { Bot, ChevronLeft, ChevronRight, Globe, Settings, Terminal, Wrench } from 'lucide-react';
 
 export interface ToolSummaryItem {
   name: string;
@@ -50,7 +50,8 @@ const getSpecialSystemIcon = (toolId: string): React.ReactNode | null => {
   if (normalized.includes('agent')) {
     return <Bot className={iconClass} />;
   }
-  return null;
+  // Default settings icon for all other system tools (e.g., finalize, view_live_streams)
+  return <Settings className={iconClass} />;
 };
 
 /**

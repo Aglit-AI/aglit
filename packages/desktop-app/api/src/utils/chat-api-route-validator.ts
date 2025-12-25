@@ -316,11 +316,24 @@ function requestPathToPattern(path: string, patterns: string[]): string | null {
 /**
  * Convert OpenAPI path pattern to regex.
  * e.g., /chats/{sessionId} -> /^\/chats\/[^/]+$/
+ *
+ * Special handling for wildcard path parameters:
+ * - Parameters named {assetPath}, {filename}, or ending with Path} are treated as wildcards
+ * - Wildcards match one or more path segments (including slashes)
+ * - e.g., /session-assets/{agentId}/{sessionId}/{assetPath} matches
+ *         /session-assets/root-agent/abc123/live-stream/app/5489/frame.png
  */
 function patternToRegex(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&') // Escape special regex chars
-    .replace(/\\{[^}]+\\}/g, '[^/]+'); // Replace {param} with [^/]+
+  // First escape special regex chars, but not the braces we need to process
+  let escaped = pattern.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+
+  // Replace wildcard parameters (assetPath, filename, or *Path) with .+ (one or more chars)
+  // These are typically at the end of the path and need to match multiple segments
+  escaped = escaped.replace(/\{(assetPath|filename|\w*Path)\}/g, '.+');
+
+  // Replace remaining {param} with [^/]+ (single segment)
+  escaped = escaped.replace(/\{[^}]+\}/g, '[^/]+');
+
   return new RegExp(`^${escaped}$`);
 }
 

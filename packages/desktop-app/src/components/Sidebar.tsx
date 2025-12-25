@@ -852,7 +852,7 @@ export const Sidebar = memo(function Sidebar({
           )}
           */}
 
-          <nav className="space-y-1 px-1 pt-4">
+          <nav className="space-y-1 px-1 pt-8">
             <SidebarNavButton
               collapsed={collapsed}
               icon={Home}

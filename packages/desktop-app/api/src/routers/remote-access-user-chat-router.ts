@@ -1502,13 +1502,17 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20;
 
         const searchService = container.resolve(ConversationSearchService);
+        const stats = searchService.getStats();
+        if (stats.totalIndexed === 0) {
+          await searchService.indexAllConversations();
+        }
         const allResults = await searchService.search(query, limit * 2); // Fetch more to filter
 
         const queryAgentId =
           typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
             ? req.query.agentId.trim()
             : null;
-        const agentId = queryAgentId ?? req.agentId ?? null;
+        const agentId = queryAgentId ?? null;
         const filteredResults = agentId
           ? allResults.filter(result => result.agentId === agentId).slice(0, limit)
           : allResults.slice(0, limit);

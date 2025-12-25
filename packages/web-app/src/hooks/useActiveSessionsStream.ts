@@ -9,9 +9,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from '../utils/requestSigning';
 import {
-  decryptPayloadForSession,
+  decryptPayload,
   isEncryptedEnvelope,
-  setServerEncryptionPublicKey,
 } from '../utils/requestEncryption';
 import { getRemoteSessionId, getRemoteSessionToken } from '../utils/remoteSessionApi';
 
@@ -137,17 +136,8 @@ export function useActiveSessionsStream(
         throw new Error(`Failed to connect to active sessions stream: ${response.status}`);
       }
 
-      if (remoteSessionId) {
-        const serverEncryptionKey = response.headers.get('x-aglit-server-encryption-key');
-        if (serverEncryptionKey) {
-          void setServerEncryptionPublicKey(remoteSessionId, serverEncryptionKey).catch(error => {
-            console.warn(
-              `[ActiveSessionsStream] Failed to persist server encryption key for session ${remoteSessionId}:`,
-              error
-            );
-          });
-        }
-      }
+      // NOTE: We intentionally do NOT update the server encryption public key from SSE responses.
+      // The key is only set during 2FA completion to avoid race conditions.
 
       isConnectingRef.current = false;
       setConnectionState('connected');
@@ -182,14 +172,18 @@ export function useActiveSessionsStream(
 
           try {
             let event = JSON.parse(payload);
-            if (isEncryptedResponse) {
-              const sessionId = getRemoteSessionId();
-              if (!sessionId) {
-                continue;
-              }
-              if (isEncryptedEnvelope(event)) {
-                event = await decryptPayloadForSession(sessionId, event);
-              } else {
+            if (isEncryptedResponse && isEncryptedEnvelope(event)) {
+              try {
+                event = await decryptPayload(event);
+              } catch (decryptError) {
+                console.warn('[ActiveSessionsStream] Decryption failed, triggering re-auth:', decryptError);
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(
+                    new CustomEvent('remoteSessionAuthRequired', {
+                      detail: { source: 'active-sessions-stream', reason: 'no_encryption_key' },
+                    })
+                  );
+                }
                 continue;
               }
             }

@@ -3,7 +3,8 @@
   "compilerOptions": {
     "jsx": "react-native",
     "lib": [
-      "ESNext"
+      "ESNext",
+      "DOM"
     ],
     "types": [
       "react",

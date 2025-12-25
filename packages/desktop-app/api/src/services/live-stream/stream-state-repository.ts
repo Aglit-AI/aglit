@@ -164,14 +164,17 @@ export class StreamStateRepository {
       let uriBase: string;
 
       if (appId === 'desktop' || appId === 'app') {
-        // Desktop/app: {session}/{appId}/{resourceId}/live-stream/{appId}/{streamId}/
+        // Desktop/app: {session}/{appId}/{resourceId}/live-stream/{appId}/{fullStreamId}/
+        // State keys may be just numeric windowIds (e.g., "5479"), but storage uses full stream IDs (e.g., "app:5479")
         const resourceId = streamId.split(':').pop();
         if (!resourceId) return null;
+        // Construct full stream ID if state key is just a numeric windowId
+        const fullStreamId = streamId.includes(':') ? streamId : `${appId}:${streamId}`;
         framesDir = this.storageManager.getFullFilePath(
-          ['agents', agent, 'sessions', session, appId, resourceId, 'live-stream', appId, streamId],
+          ['agents', agent, 'sessions', session, appId, resourceId, 'live-stream', appId, fullStreamId],
           { ensureDirectory: false }
         );
-        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/${appId}/${resourceId}/live-stream/${appId}/${encodeURIComponent(streamId)}`;
+        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/${appId}/${resourceId}/live-stream/${appId}/${encodeURIComponent(fullStreamId)}`;
       } else {
         // Browser: {session}/live-streams/{streamId}/frames/
         const { baseDir } = this.getStatePaths(agent, session);

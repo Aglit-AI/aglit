@@ -213,7 +213,7 @@ interface RecentConversationsPanelProps {
 
 export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   onConversationClick,
-  title = 'Recents',
+  title = 'Chats',
   emptyStateMessage = 'No recent sessions',
   customEntries = [],
   includeRecentHistory = true,

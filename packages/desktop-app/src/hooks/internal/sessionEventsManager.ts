@@ -3,7 +3,7 @@ import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import analyticsService from '../../analytics';
 import { getRemoteSessionId } from '../../config/api';
 import {
-  decryptPayloadForSession,
+  decryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../../utils/requestEncryption';
@@ -558,10 +558,7 @@ class SessionEventsManager {
             try {
               let event = JSON.parse(payload);
               if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
-                event = await decryptPayloadForSession(
-                  remoteSessionId,
-                  event as EncryptedPayloadEnvelope
-                );
+                event = await decryptPayload(event as EncryptedPayloadEnvelope);
               }
               eventCount++;
               if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {

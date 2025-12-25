@@ -212,17 +212,13 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         if (response.ok && payload?.authenticated) {
           // Already authenticated - redirect or notify
           setIsComplete(true);
-          const sessionId =
-            typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
-              ? payload.sessionId.trim()
-              : null;
           const serverPublicKey =
             typeof payload.serverEncryptionPublicKey === 'string' &&
             payload.serverEncryptionPublicKey.trim().length > 0
               ? payload.serverEncryptionPublicKey.trim()
               : null;
-          if (sessionId && serverPublicKey) {
-            void setServerEncryptionPublicKey(sessionId, serverPublicKey).catch(error => {
+          if (serverPublicKey) {
+            void setServerEncryptionPublicKey(serverPublicKey).catch(error => {
               console.warn('[RemoteTwoFactor] Failed to persist server encryption key:', error);
             });
           }
@@ -488,19 +484,17 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             }
           }
 
-          if (encryptionKeyPair && sessionId && payload.encryptionKeyRegistered) {
+          if (encryptionKeyPair && payload.encryptionKeyRegistered) {
             try {
-              const userEmail = 'remote-user';
               await storeEncryptionKeyPair(
-                sessionId,
-                userEmail,
+                'remote-user',
                 encryptionKeyPair.privateKey,
                 encryptionKeyPair.publicKeyBase64,
                 {
                   serverPublicKeyBase64: payload.serverEncryptionPublicKey,
                 }
               );
-              console.log(`[RemoteTwoFactor] Stored encryption keypair for session ${sessionId}`);
+              console.log('[RemoteTwoFactor] Stored device encryption keypair');
             } catch (storeError) {
               console.error('[RemoteTwoFactor] Failed to store encryption keypair:', storeError);
               setTwoFactorError('Unable to store encryption keys for this session.');
