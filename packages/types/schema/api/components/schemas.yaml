@@ -2016,6 +2016,8 @@ components:
           type: boolean
         requiresApiKey:
           type: boolean
+        sessionId:
+          type: string
         expiresAt:
           type: string
           format: date-time

@@ -2,10 +2,6 @@ import { PathManager } from './path-manager';
 import fs from 'fs';
 import path from 'path';
 
-let cachedDistDir: string | null = null;
-
-const shouldDisableCache = () => process.env.AGLIT_DISABLE_DIST_CACHE === '1';
-
 /**
  * Resolve the directory that contains the built desktop app frontend (index.html + assets).
  *
@@ -14,14 +10,6 @@ const shouldDisableCache = () => process.env.AGLIT_DISABLE_DIST_CACHE === '1';
  * normalises that lookup so remote access routes can reliably serve the chat UI assets.
  */
 export function resolveDesktopDistDir(): string {
-  if (shouldDisableCache()) {
-    cachedDistDir = null;
-  }
-
-  if (cachedDistDir) {
-    return cachedDistDir;
-  }
-
   const seen = new Set<string>();
   const candidates: string[] = [];
 
@@ -74,11 +62,10 @@ export function resolveDesktopDistDir(): string {
   for (const candidate of candidates) {
     try {
       if (fs.existsSync(path.join(candidate, 'index.html'))) {
-        cachedDistDir = candidate;
         if (process.env.AGLIT_DEBUG_DIST_RESOLVER === '1') {
-          console.log('🔍 [DistResolver] Using desktop dist directory:', cachedDistDir);
+          console.log('🔍 [DistResolver] Using desktop dist directory:', candidate);
         }
-        return cachedDistDir;
+        return candidate;
       }
     } catch (error) {
       console.warn('⚠️ [DistResolver] Failed to check candidate path:', candidate, error);
@@ -90,8 +77,7 @@ export function resolveDesktopDistDir(): string {
     '⚠️ [DistResolver] Falling back to default dist directory. Frontend assets may be missing.',
     { fallback, candidates }
   );
-  cachedDistDir = fallback;
-  return cachedDistDir;
+  return fallback;
 }
 
 export function resolveDesktopIndexHtmlPath(): string {

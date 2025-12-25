@@ -126,6 +126,8 @@ components:
           type: string
         agentVersion:
           type: integer
+        sessionOwnerToken:
+          type: string
         error:
           type: string
       required: [success, sessionId]
@@ -481,6 +483,14 @@ paths:
                     type: boolean
                   requiresApiKey:
                     type: boolean
+                  sessionId:
+                    type: string
+                  cryptoEnabled:
+                    type: boolean
+                    description: Whether symmetric encryption is enabled for public chat sessions
+                  keyHint:
+                    type: string
+                    description: Hint for the encryption key (when crypto is enabled)
 
     post:
       operationId: authenticate
@@ -498,6 +508,9 @@ paths:
                   type: string
                 apiKey:
                   type: string
+                cryptoEnabled:
+                  type: boolean
+                  description: Enable symmetric encryption for public chat sessions
                 signingPublicKey:
                   type: string
                   description: Base64-encoded Ed25519 public key for request signing
@@ -520,6 +533,18 @@ paths:
                     type: string
                   challenge:
                     type: object
+                  requiresApiKey:
+                    type: boolean
+                  expiresAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  cryptoEnabled:
+                    type: boolean
+                    description: Whether symmetric encryption is enabled for public chat sessions
+                  keyHint:
+                    type: string
+                    description: Hint for the encryption key (when crypto is enabled)
 
   # ---------------------------------------------------------------------------
   # Session Assets

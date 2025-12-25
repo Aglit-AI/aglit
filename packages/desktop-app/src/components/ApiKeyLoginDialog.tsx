@@ -7,7 +7,9 @@ import {
   getPublicChatApiKey,
   getRemoteUserAuthHeaders,
   setPublicChatApiKey,
+  setPublicChatAuthSessionId,
 } from '../config/api';
+import { storeApiKey } from '../utils/symmetricCrypto';
 import { Dialog } from './Dialog';
 
 interface ApiKeyLoginDialogProps {
@@ -53,7 +55,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({ isOpen, onSuc
             ...getRemoteUserAuthHeaders(),
           },
           credentials: 'include',
-          body: JSON.stringify({ apiKey: trimmedKey }),
+          body: JSON.stringify({ apiKey: trimmedKey, cryptoEnabled: true }),
         });
 
         let responseBody: any = null;
@@ -64,6 +66,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({ isOpen, onSuc
         }
 
         if (response.ok) {
+          if (responseBody?.sessionId && typeof responseBody.sessionId === 'string') {
+            setPublicChatAuthSessionId(responseBody.sessionId);
+            if (responseBody.cryptoEnabled) {
+              await storeApiKey(responseBody.sessionId, trimmedKey);
+            }
+          }
           setPublicChatApiKey(trimmedKey);
           setApiKey('');
           onSuccess();
@@ -115,6 +123,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({ isOpen, onSuc
       } else {
         setApiKey('');
         clearPublicChatApiKey();
+        setPublicChatAuthSessionId(null);
       }
     } catch (storageError) {
       console.warn('⚠️ Failed to access stored API key:', storageError);

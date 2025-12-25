@@ -1,11 +1,17 @@
 import { chatAPI } from '../api/chat-api';
-import { getRemoteSessionId } from '../config/api';
+import { getPublicChatAuthSessionId, getRemoteSessionId } from '../config/api';
 import {
   decryptPayload,
   encryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../utils/requestEncryption';
+import {
+  decryptBody as decryptSymmetricBody,
+  encryptBody as encryptSymmetricBody,
+  hasCryptoKey,
+  isEncryptedPayload as isSymmetricEncryptedPayload,
+} from '../utils/symmetricCrypto';
 
 interface ProviderInvocationStreamOptions {
   agentId: string;
@@ -141,9 +147,16 @@ export async function streamProviderInvocation(
     // - Request signing for mutations
     let requestBody: any = { ...body, streamId };
     const remoteSessionId = getRemoteSessionId();
+    const publicAuthSessionId = getPublicChatAuthSessionId();
 
     // Encrypt request body for remote sessions (required by server middleware)
-    if (remoteSessionId) {
+    if (publicAuthSessionId && (await hasCryptoKey(publicAuthSessionId))) {
+      try {
+        requestBody = await encryptSymmetricBody(publicAuthSessionId, requestBody);
+      } catch (encryptError) {
+        console.warn('⚠️ [ProviderInvocationStream] Failed to encrypt public request:', encryptError);
+      }
+    } else if (remoteSessionId) {
       try {
         requestBody = await encryptPayload(requestBody);
       } catch (encryptError) {
@@ -159,7 +172,10 @@ export async function streamProviderInvocation(
       }
     }
 
-    const headers = await chatAPI.getRequestHeaders('POST', requestBody, { agentId });
+    const headers = await chatAPI.getRequestHeaders('POST', requestBody, {
+      agentId,
+      sessionId: body.sessionId,
+    });
     headers['Accept'] = 'text/event-stream';
 
     const response = await fetch(url, {
@@ -177,8 +193,7 @@ export async function streamProviderInvocation(
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    const isEncryptedStream =
-      response.headers.get('x-aglit-encrypted') === '1' && !!remoteSessionId;
+    const isEncryptedStream = response.headers.get('x-aglit-encrypted') === '1';
 
     while (true) {
       const { done, value } = await reader.read();
@@ -217,6 +232,12 @@ export async function streamProviderInvocation(
               }
               throw decryptError;
             }
+          } else if (
+            isEncryptedStream &&
+            publicAuthSessionId &&
+            isSymmetricEncryptedPayload(event)
+          ) {
+            event = await decryptSymmetricBody(publicAuthSessionId, event);
           }
           onEvent(event);
         } catch (error) {
@@ -246,6 +267,12 @@ export async function streamProviderInvocation(
               }
               throw decryptError;
             }
+          } else if (
+            isEncryptedStream &&
+            publicAuthSessionId &&
+            isSymmetricEncryptedPayload(event)
+          ) {
+            event = await decryptSymmetricBody(publicAuthSessionId, event);
           }
           onEvent(event);
         } catch (error) {

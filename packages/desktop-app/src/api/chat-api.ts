@@ -88,11 +88,23 @@ function getChatRoutePattern(
 import {
   getApiBaseUrl,
   getPublicChatApiKey,
+  getPublicChatAuthSessionId,
+  getPublicChatSessionOwnerToken,
   getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  setPublicChatAuthSessionId,
+  setPublicChatSessionOwnerToken,
 } from '../config/api';
 import { getSigningHeaders } from '../utils/requestSigning';
+import {
+  decryptBody as decryptSymmetricBody,
+  encryptBody as encryptSymmetricBody,
+  getSigningHeaders as getSymmetricSigningHeaders,
+  hasCryptoKey,
+  isEncryptedPayload as isSymmetricEncryptedPayload,
+  storeApiKey,
+} from '../utils/symmetricCrypto';
 import {
   decryptPayload,
   encryptPayload,
@@ -129,6 +141,7 @@ export interface InitSessionResponse {
   provider?: string;
   model?: string;
   agentVersion?: number;
+  sessionOwnerToken?: string;
   error?: string;
 }
 
@@ -147,6 +160,9 @@ export interface StopChatResponse {
 export interface AuthCheckResponse {
   authenticated: boolean;
   requiresApiKey?: boolean;
+  sessionId?: string;
+  cryptoEnabled?: boolean;
+  keyHint?: string;
   error?: string;
 }
 
@@ -268,7 +284,8 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
 
 const parseResponsePayload = async (
   response: Response,
-  remoteSessionId: string | null
+  remoteSessionId: string | null,
+  publicAuthSessionId: string | null
 ): Promise<any> => {
   const contentType = response.headers.get('content-type') ?? '';
   const rawText = await response.text();
@@ -310,6 +327,15 @@ const parseResponsePayload = async (
     }
   }
 
+  if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
+    try {
+      return await decryptSymmetricBody(publicAuthSessionId, parsed);
+    } catch (decryptError) {
+      console.warn('[ChatAPI] Failed to decrypt public chat response:', decryptError);
+      throw new Error('Failed to decrypt public chat response');
+    }
+  }
+
   return parsed;
 };
 
@@ -317,7 +343,8 @@ const buildHeaders = async (
   context: ChatContext,
   _path: string, // Reserved for path-specific header logic
   _method: string, // Reserved for method-specific header logic
-  body?: any
+  body?: any,
+  options?: { sessionId?: string }
 ): Promise<Record<string, string>> => {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -327,39 +354,70 @@ const buildHeaders = async (
   const remoteAuthHeaders = getRemoteUserAuthHeaders();
   Object.assign(headers, remoteAuthHeaders);
 
-  // Add remote session token
-  const sessionToken = getRemoteSessionToken();
-  if (sessionToken) {
-    headers['X-Aglit-Remote-Session'] = sessionToken;
+  if (context !== 'public-remote') {
+    // Add remote session token
+    const sessionToken = getRemoteSessionToken();
+    if (sessionToken) {
+      headers['X-Aglit-Remote-Session'] = sessionToken;
+    }
   }
 
   // Add public chat API key
   if (context === 'public-remote') {
-    const apiKey = getPublicChatApiKey();
-    if (apiKey) {
-      headers['x-api-key'] = apiKey;
+    const authSessionId = getPublicChatAuthSessionId();
+    const hasSymmetricKey = authSessionId ? await hasCryptoKey(authSessionId) : false;
+    if (!hasSymmetricKey) {
+      const apiKey = getPublicChatApiKey();
+      if (apiKey) {
+        headers['x-api-key'] = apiKey;
+      }
+    }
+
+    const sessionId = options?.sessionId?.trim();
+    if (sessionId) {
+      const ownerToken = getPublicChatSessionOwnerToken(sessionId);
+      if (ownerToken) {
+        headers['x-aglit-session-owner'] = ownerToken;
+      }
+    }
+
+    if (authSessionId && hasSymmetricKey) {
+      const needsSignature = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(_method.toUpperCase());
+      if (needsSignature) {
+        try {
+          const signingHeaders = await getSymmetricSigningHeaders(authSessionId, body ?? {});
+          if (signingHeaders) {
+            headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+            headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+          }
+        } catch (err) {
+          console.warn('[ChatAPI] Failed to sign public chat request:', err);
+        }
+      }
     }
   }
 
-  // Add request signing for ALL requests when 2FA is enabled
-  // This protects both read (GET) and write (POST/PUT/DELETE) operations
-  const remoteSessionId = getRemoteSessionId();
+  if (context !== 'public-remote') {
+    // Add request signing for ALL requests when 2FA is enabled
+    // This protects both read (GET) and write (POST/PUT/DELETE) operations
+    const remoteSessionId = getRemoteSessionId();
 
-  if (remoteSessionId) {
-    try {
-      // Use {} for empty body to match Express's json() middleware behavior
-      // Express sets req.body = {} when no body is provided, so we must sign {}
-      const signingHeaders = await getSigningHeaders(body ?? {});
-      if (signingHeaders) {
-        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-      } else {
-        console.warn(
-          `[ChatAPI] No signing key found for session ${remoteSessionId.slice(0, 8)}... (path=${_path})`
-        );
+    if (remoteSessionId) {
+      try {
+        // Use {} for empty body to match Express's json() middleware behavior
+        // Express sets req.body = {} when no body is provided, so we must sign {}
+        const signingHeaders = await getSigningHeaders(body ?? {});
+        if (signingHeaders) {
+          headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+          headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+        } else {
+          console.warn(
+            `[ChatAPI] No signing key found for session ${remoteSessionId.slice(0, 8)}... (path=${_path})`
+          );
+        }
+      } catch (err) {
+        console.warn('[ChatAPI] Failed to sign request:', err);
       }
-    } catch (err) {
-      console.warn('[ChatAPI] Failed to sign request:', err);
     }
   }
 
@@ -374,7 +432,8 @@ const makeRequest = async <T>(
   context: ChatContext,
   method: string,
   path: string,
-  body?: any
+  body?: any,
+  options?: { sessionId?: string }
 ): Promise<T> => {
   // In desktop context, use IPC if available
   if (context === 'desktop' && typeof window !== 'undefined') {
@@ -393,14 +452,23 @@ const makeRequest = async <T>(
     }
   }
 
-  const remoteSessionId = getRemoteSessionId();
+  const remoteSessionId = context === 'public-remote' ? null : getRemoteSessionId();
+  const publicAuthSessionId = context === 'public-remote' ? getPublicChatAuthSessionId() : null;
 
   let payload: any = body;
   if (payload === null || payload === undefined) {
     payload = undefined;
   }
 
-  if (remoteSessionId && payload !== undefined) {
+  if (context === 'public-remote' && publicAuthSessionId && payload !== undefined) {
+    try {
+      if (await hasCryptoKey(publicAuthSessionId)) {
+        payload = await encryptSymmetricBody(publicAuthSessionId, payload);
+      }
+    } catch (encryptError) {
+      console.warn('[ChatAPI] Failed to encrypt public chat payload:', encryptError);
+    }
+  } else if (remoteSessionId && payload !== undefined) {
     try {
       payload = await encryptPayload(payload);
     } catch (encryptError) {
@@ -421,7 +489,7 @@ const makeRequest = async <T>(
     }
   }
 
-  const headers = await buildHeaders(context, path, method, payload);
+  const headers = await buildHeaders(context, path, method, payload, options);
   const url = buildUrlForContext(context, path);
 
   const response = await fetch(url, {
@@ -431,7 +499,7 @@ const makeRequest = async <T>(
     credentials: 'include',
   });
 
-  const parsedBody = await parseResponsePayload(response, remoteSessionId);
+  const parsedBody = await parseResponsePayload(response, remoteSessionId, publicAuthSessionId);
 
   if (!response.ok) {
     let errorMessage =
@@ -595,6 +663,9 @@ export class ChatAPI {
     // Store the session ID
     if (response.success && response.sessionId) {
       this.sessionId = response.sessionId;
+      if (this.context === 'public-remote' && response.sessionOwnerToken) {
+        setPublicChatSessionOwnerToken(response.sessionId, response.sessionOwnerToken);
+      }
     }
 
     return response;
@@ -626,7 +697,9 @@ export class ChatAPI {
       path = `${path}?agentId=${encodeURIComponent(targetAgentId)}`;
     }
 
-    return makeRequest<GetChatResponse>(this.context, 'GET', path);
+    return makeRequest<GetChatResponse>(this.context, 'GET', path, undefined, {
+      sessionId: targetSessionId,
+    });
   }
 
   /**
@@ -662,7 +735,9 @@ export class ChatAPI {
     }
 
     const path = this.getRoutePath(ChatApiEndpoint.DELETE_CHAT, { sessionId: targetSessionId });
-    return makeRequest<{ success: boolean }>(this.context, 'DELETE', path);
+    return makeRequest<{ success: boolean }>(this.context, 'DELETE', path, undefined, {
+      sessionId: targetSessionId,
+    });
   }
 
   /**
@@ -675,7 +750,9 @@ export class ChatAPI {
     }
 
     const path = this.getRoutePath(ChatApiEndpoint.UPDATE_CHAT_TITLE, { sessionId: targetSessionId });
-    return makeRequest<{ success: boolean }>(this.context, 'PUT', path, { title });
+    return makeRequest<{ success: boolean }>(this.context, 'PUT', path, { title }, {
+      sessionId: targetSessionId,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -692,7 +769,9 @@ export class ChatAPI {
     }
 
     const path = this.getRoutePath(ChatApiEndpoint.STOP_CHAT, { sessionId: targetSessionId });
-    return makeRequest<StopChatResponse>(this.context, 'POST', path);
+    return makeRequest<StopChatResponse>(this.context, 'POST', path, undefined, {
+      sessionId: targetSessionId,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -731,11 +810,9 @@ export class ChatAPI {
     }
 
     try {
-      const response = await this.fetchRaw('GET', path);
-      if (!response.ok) {
-        return null;
-      }
-      return response.json();
+      return await makeRequest<Record<string, any>>(this.context, 'GET', path, undefined, {
+        sessionId,
+      });
     } catch {
       return null;
     }
@@ -762,12 +839,10 @@ export class ChatAPI {
       });
 
       try {
-        const response = await this.fetchRaw('GET', path);
-        if (!response.ok) {
-          return null;
-        }
         // state.json format - convert to snapshots format
-        const state = await response.json();
+        const state = await makeRequest<Record<string, any>>(this.context, 'GET', path, undefined, {
+          sessionId,
+        });
         return { events: [], snapshots: state };
       } catch {
         return null;
@@ -785,47 +860,14 @@ export class ChatAPI {
       });
 
       try {
-        const response = await this.fetchRaw('GET', path);
-        if (!response.ok) {
-          return null;
-        }
-        return response.json();
+        return await makeRequest<{ events?: any[]; snapshots?: Record<string, any> }>(
+          this.context,
+          'GET',
+          path
+        );
       } catch {
         return null;
       }
-    }
-  }
-
-  /**
-   * Fetch a session asset file.
-   * Returns null if the asset doesn't exist.
-   */
-  async getSessionAsset(
-    sessionId: string,
-    assetPath: string,
-    agentId?: string
-  ): Promise<Response | null> {
-    const targetAgentId = agentId ?? this.agentId;
-    if (!targetAgentId) {
-      throw new Error('Agent ID is required');
-    }
-
-    // Normalize asset path - remove leading slash if present
-    const normalizedAssetPath = assetPath.startsWith('/') ? assetPath.slice(1) : assetPath;
-    const path = this.getRoutePath(ChatApiEndpoint.GET_SESSION_ASSET, {
-      agentId: targetAgentId,
-      sessionId,
-      assetPath: normalizedAssetPath,
-    });
-
-    try {
-      const response = await this.fetchRaw('GET', path);
-      if (!response.ok) {
-        return null;
-      }
-      return response;
-    } catch {
-      return null;
     }
   }
 
@@ -840,7 +882,21 @@ export class ChatAPI {
     const basePath = this.getRoutePath(ChatApiEndpoint.CHECK_AUTH);
     const path = this.appendAgentIdParam(basePath);
     try {
-      return await makeRequest<AuthCheckResponse>(this.context, 'GET', path);
+      const response = await makeRequest<AuthCheckResponse>(this.context, 'GET', path);
+      if (this.context === 'public-remote' && response.sessionId) {
+        setPublicChatAuthSessionId(response.sessionId);
+        if (response.cryptoEnabled) {
+          const apiKey = getPublicChatApiKey();
+          if (apiKey) {
+            try {
+              await storeApiKey(response.sessionId, apiKey);
+            } catch (error) {
+              console.warn('[ChatAPI] Failed to refresh public chat API key:', error);
+            }
+          }
+        }
+      }
+      return response;
     } catch (err: any) {
       // Public remote chat uses 401 to indicate the API key is missing/invalid.
       // In user-remote/desktop contexts, a 401 usually means "sign-in required" or
@@ -862,7 +918,21 @@ export class ChatAPI {
 
     const basePath = this.getRoutePath(ChatApiEndpoint.AUTHENTICATE);
     const path = this.appendAgentIdParam(basePath);
-    return makeRequest<AuthCheckResponse>(this.context, 'POST', path, { apiKey });
+    const response = await makeRequest<AuthCheckResponse>(this.context, 'POST', path, {
+      apiKey,
+      cryptoEnabled: true,
+    });
+    if (response.sessionId) {
+      setPublicChatAuthSessionId(response.sessionId);
+      if (response.cryptoEnabled) {
+        try {
+          await storeApiKey(response.sessionId, apiKey);
+        } catch (error) {
+          console.warn('[ChatAPI] Failed to persist public chat API key:', error);
+        }
+      }
+    }
+    return response;
   }
 
   // ---------------------------------------------------------------------------
@@ -953,9 +1023,11 @@ export class ChatAPI {
   async getRequestHeaders(
     method: string,
     body?: any,
-    options?: { agentId?: string; contentType?: string }
+    options?: { agentId?: string; contentType?: string; sessionId?: string }
   ): Promise<Record<string, string>> {
-    const headers = await buildHeaders(this.context, '', method, body);
+    const headers = await buildHeaders(this.context, '', method, body, {
+      sessionId: options?.sessionId,
+    });
 
     // Override Content-Type if specified
     if (options?.contentType) {
@@ -1006,7 +1078,9 @@ export class ChatAPI {
       body.sessionId = targetSessionId;
     }
 
-    return makeRequest<{ success: boolean; sessionId?: string }>(this.context, 'POST', path, body);
+    return makeRequest<{ success: boolean; sessionId?: string }>(this.context, 'POST', path, body, {
+      sessionId: targetSessionId ?? undefined,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -1027,7 +1101,9 @@ export class ChatAPI {
     }
 
     const path = this.getRoutePath(ChatApiEndpoint.GET_SESSION_QUEUE_USER, { sessionId: targetSessionId });
-    return makeRequest<{ position: number; total: number }>(this.context, 'GET', path);
+    return makeRequest<{ position: number; total: number }>(this.context, 'GET', path, undefined, {
+      sessionId: targetSessionId,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -1072,29 +1148,6 @@ export class ChatAPI {
    */
   async fetchJson<T = any>(method: string, path: string, body?: any): Promise<T> {
     return makeRequest<T>(this.context, method, path, body);
-  }
-
-  /**
-   * Make a signed HTTP request and return the raw Response object.
-   *
-   * Use this when you need access to the response status, headers, or
-   * want to handle non-JSON responses. The request will be properly signed.
-   *
-   * @param method - HTTP method (GET, POST, etc.)
-   * @param path - API path (e.g., '/session-assets/agent/session/...')
-   * @param body - Optional request body
-   * @returns Raw fetch Response object
-   */
-  async fetchRaw(method: string, path: string, body?: any): Promise<Response> {
-    const headers = await buildHeaders(this.context, path, method, body);
-    const url = buildUrlForContext(this.context, path);
-
-    return fetch(url, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-      credentials: 'include',
-    });
   }
 }
 
@@ -1188,7 +1241,7 @@ export const chatAPI = {
   getRequestHeaders(
     method: string,
     body?: any,
-    options?: { agentId?: string; contentType?: string }
+    options?: { agentId?: string; contentType?: string; sessionId?: string }
   ): Promise<Record<string, string>> {
     return getChatAPI().getRequestHeaders(method, body, options);
   },
@@ -1205,21 +1258,9 @@ export const chatAPI = {
     return getChatAPI().getLiveStreamSnapshots(sessionId, agentId);
   },
 
-  getSessionAsset(
-    sessionId: string,
-    assetPath: string,
-    agentId?: string
-  ): Promise<Response | null> {
-    return getChatAPI().getSessionAsset(sessionId, assetPath, agentId);
-  },
-
-  // Generic fetch methods
+  // Generic fetch method
   fetchJson<T = any>(method: string, path: string, body?: any): Promise<T> {
     return getChatAPI().fetchJson<T>(method, path, body);
-  },
-
-  fetchRaw(method: string, path: string, body?: any): Promise<Response> {
-    return getChatAPI().fetchRaw(method, path, body);
   },
 
   // Session management methods

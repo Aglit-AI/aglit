@@ -20,6 +20,8 @@ import {
 } from '../services/remote/session-crypto.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
+const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
+const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
 
 // Nonce tracking for replay prevention
 const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
@@ -51,6 +53,71 @@ interface ResolvedSession {
   cryptoEnabled: boolean;
   keyHint?: string;
 }
+
+const sanitizeHeaderValue = (value: unknown): string | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry === 'string') {
+        const trimmed = entry.trim();
+        if (trimmed.length > 0) {
+          return trimmed;
+        }
+      }
+    }
+  }
+
+  return null;
+};
+
+const getSessionOwnerToken = (req: RemoteAccessRequest): string | null => {
+  const headerValue = sanitizeHeaderValue(req.headers?.[SESSION_OWNER_HEADER]);
+  if (headerValue) {
+    return headerValue;
+  }
+
+  const queryValue = req.query?.[SESSION_OWNER_QUERY_PARAM];
+  return sanitizeHeaderValue(queryValue);
+};
+
+const requirePublicSessionOwner = (
+  req: RemoteAccessRequest,
+  res: Response,
+  sessionId: string
+): boolean => {
+  const agentId = req.agentId;
+  if (!agentId) {
+    res.status(400).json({ success: false, error: 'Agent ID is required' });
+    return false;
+  }
+
+  const ownerToken = getSessionOwnerToken(req);
+  if (!ownerToken) {
+    res.status(403).json({
+      success: false,
+      error: 'session_owner_required',
+      message: 'Session owner token is required for this request',
+    });
+    return false;
+  }
+
+  const remoteAccessService = getRemoteAccessService();
+  const isValid = remoteAccessService.validatePublicChatSessionOwner(agentId, sessionId, ownerToken);
+  if (!isValid) {
+    res.status(403).json({
+      success: false,
+      error: 'session_owner_invalid',
+      message: 'Session owner token is invalid or expired',
+    });
+    return false;
+  }
+
+  return true;
+};
 
 async function resolveSessionApiKey(
   req: RemoteAccessRequest,
@@ -291,6 +358,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           authenticated: true,
           requiresApiKey: true,
           expiresAt,
+          sessionId,
           cryptoEnabled: sessionCryptoEnabled,
           keyHint: sessionCryptoEnabled ? keyHint : undefined,
         });
@@ -354,6 +422,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           authenticated: true,
           requiresApiKey: true,
           expiresAt: session.expiresAt,
+          sessionId: cookieSessionId,
           cryptoEnabled: session.cryptoEnabled,
           keyHint: session.cryptoEnabled ? session.keyHint : undefined,
         });
@@ -437,6 +506,10 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         return res.status(400).json({ success: false, error: 'Session ID is required' });
       }
 
+      if (!requirePublicSessionOwner(req, res, sessionId)) {
+        return;
+      }
+
       console.log(`🛑 [PublicChat] Stopping chat session: ${sessionId}`);
       const { killProcessBySessionId } = await import(
         '../services/provider/provider-process-manager-service.js'
@@ -493,6 +566,14 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           }
         }
 
+        const sessionIdFromBody =
+          req.body && typeof req.body.sessionId === 'string' && req.body.sessionId.trim().length > 0
+            ? req.body.sessionId.trim()
+            : null;
+        if (sessionIdFromBody && !requirePublicSessionOwner(req, res, sessionIdFromBody)) {
+          return;
+        }
+
         const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
         const targetPath = `/agents/${encodeURIComponent(agentId)}/sessions/init`;
         const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
@@ -523,6 +604,23 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
             data
           );
           return res.status(response.status).json(data);
+        }
+
+        const sessionIdFromResponse =
+          data && typeof data.sessionId === 'string' && data.sessionId.trim().length > 0
+            ? data.sessionId.trim()
+            : null;
+
+        if (sessionIdFromResponse) {
+          try {
+            const ownerToken = getRemoteAccessService().createPublicChatSessionOwner(
+              agentId!,
+              sessionIdFromResponse
+            );
+            data.sessionOwnerToken = ownerToken;
+          } catch (error) {
+            console.error('❌ [PublicChat] Failed to create session owner token:', error);
+          }
         }
 
         console.log(`✅ [PublicChat] Session init succeeded: ${data?.sessionId ?? 'unknown'}`);
@@ -579,6 +677,10 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
               error: 'Invalid API key',
             });
           }
+        }
+
+        if (!requirePublicSessionOwner(req, res, trimmedSessionId)) {
+          return;
         }
 
         const sessionsService = getChatHistoryService();
@@ -801,6 +903,20 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         });
       }
 
+      if (!requirePublicSessionOwner(req, res, sessionId.trim())) {
+        return;
+      }
+
+      const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
+      const cookieSessionId =
+        typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
+          ? cookieSessionIdRaw.trim()
+          : null;
+      const sessionCrypto =
+        cookieSessionId && req.agentId
+          ? getRemoteAccessService().getPublicChatSessionCrypto(req.agentId, cookieSessionId)
+          : null;
+
       const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
       const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(sessionId)}/events/stream`;
 
@@ -832,6 +948,10 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         res.setHeader('Cache-Control', 'no-cache');
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('X-Accel-Buffering', 'no');
+        if (sessionCrypto) {
+          res.setHeader('X-Aglit-Encrypted', '1');
+          res.setHeader('X-Aglit-Key-Hint', sessionCrypto.getServerKeyInfo());
+        }
         res.flushHeaders?.();
 
         const reader = response.body?.getReader();
@@ -840,6 +960,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         }
 
         const decoder = new TextDecoder();
+        let encryptedBuffer = '';
         const pump = async () => {
           try {
             while (true) {
@@ -849,7 +970,41 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
                 break;
               }
               if (value) {
-                res.write(decoder.decode(value, { stream: true }));
+                const chunk = decoder.decode(value, { stream: true });
+                if (!sessionCrypto) {
+                  res.write(chunk);
+                  continue;
+                }
+
+                encryptedBuffer += chunk;
+                const segments = encryptedBuffer.split('\n\n');
+                encryptedBuffer = segments.pop() || '';
+
+                for (const segment of segments) {
+                  const lines = segment.split('\n');
+                  let serialized = '';
+                  for (const line of lines) {
+                    if (line.startsWith('data: ')) {
+                      const payload = line.slice(6);
+                      try {
+                        const parsed = JSON.parse(payload);
+                        const encryptedPayload = sessionCrypto.encrypt(
+                          Buffer.from(JSON.stringify(parsed), 'utf8')
+                        );
+                        serialized += `data: ${JSON.stringify(encryptedPayload)}\n`;
+                      } catch (error) {
+                        console.warn(
+                          '⚠️ [PublicChat] Failed to encrypt SSE payload, forwarding raw:',
+                          error
+                        );
+                        serialized += `${line}\n`;
+                      }
+                    } else {
+                      serialized += `${line}\n`;
+                    }
+                  }
+                  res.write(`${serialized}\n`);
+                }
               }
             }
           } catch (error) {
@@ -1065,6 +1220,24 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         }
       }
 
+      const sessionIdFromBody =
+        req.body && typeof req.body.sessionId === 'string' && req.body.sessionId.trim().length > 0
+          ? req.body.sessionId.trim()
+          : null;
+      if (sessionIdFromBody && !requirePublicSessionOwner(req, res, sessionIdFromBody)) {
+        return;
+      }
+
+      const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
+      const cookieSessionId =
+        typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
+          ? cookieSessionIdRaw.trim()
+          : null;
+      const sessionCrypto =
+        cookieSessionId && agentId
+          ? getRemoteAccessService().getPublicChatSessionCrypto(agentId, cookieSessionId)
+          : null;
+
       const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
       const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(agentId)}/stream`;
 
@@ -1093,6 +1266,10 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         res.setHeader('Cache-Control', 'no-cache');
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('X-Accel-Buffering', 'no');
+        if (sessionCrypto) {
+          res.setHeader('X-Aglit-Encrypted', '1');
+          res.setHeader('X-Aglit-Key-Hint', sessionCrypto.getServerKeyInfo());
+        }
         res.flushHeaders?.();
 
         const reader = response.body?.getReader();
@@ -1101,6 +1278,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         }
 
         const decoder = new TextDecoder();
+        let encryptedBuffer = '';
         const pump = async () => {
           try {
             while (true) {
@@ -1110,7 +1288,41 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
                 break;
               }
               if (value) {
-                res.write(decoder.decode(value, { stream: true }));
+                const chunk = decoder.decode(value, { stream: true });
+                if (!sessionCrypto) {
+                  res.write(chunk);
+                  continue;
+                }
+
+                encryptedBuffer += chunk;
+                const segments = encryptedBuffer.split('\n\n');
+                encryptedBuffer = segments.pop() || '';
+
+                for (const segment of segments) {
+                  const lines = segment.split('\n');
+                  let serialized = '';
+                  for (const line of lines) {
+                    if (line.startsWith('data: ')) {
+                      const payload = line.slice(6);
+                      try {
+                        const parsed = JSON.parse(payload);
+                        const encryptedPayload = sessionCrypto.encrypt(
+                          Buffer.from(JSON.stringify(parsed), 'utf8')
+                        );
+                        serialized += `data: ${JSON.stringify(encryptedPayload)}\n`;
+                      } catch (error) {
+                        console.warn(
+                          '⚠️ [PublicChat] Failed to encrypt SSE payload, forwarding raw:',
+                          error
+                        );
+                        serialized += `${line}\n`;
+                      }
+                    } else {
+                      serialized += `${line}\n`;
+                    }
+                  }
+                  res.write(`${serialized}\n`);
+                }
               }
             }
           } catch (error) {
@@ -1189,6 +1401,10 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
                 error: 'Invalid API key',
               });
             }
+          }
+
+          if (!requirePublicSessionOwner(req, res, trimmedSessionId)) {
+            return;
           }
 
           const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';

@@ -15,10 +15,13 @@ import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import {
   clearRemoteSessionToken,
+  clearPublicChatAuthSessionId,
+  getPublicChatApiKey,
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  setPublicChatAuthSessionId,
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
@@ -41,6 +44,7 @@ import {
   isEd25519Supported,
   storeKeyPair,
 } from '../utils/requestSigning';
+import { hasCryptoKey, storeApiKey } from '../utils/symmetricCrypto';
 import { buildSessionAssetUrl } from '../utils/sessionAssetUtils';
 
 // Use LiveStream directly - unified type with required identity fields
@@ -310,6 +314,7 @@ export function RemoteChatPage() {
   >(null);
   const sessionIdParamRef = useRef<string | null>(null);
   const encryptionRepairAttemptedRef = useRef(false);
+  const publicCryptoUpgradeAttemptedRef = useRef(false);
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     null
   );
@@ -605,6 +610,35 @@ export function RemoteChatPage() {
           payload = null;
         }
 
+        if (isPublicChat && payload?.sessionId && typeof payload.sessionId === 'string') {
+          setPublicChatAuthSessionId(payload.sessionId);
+          if (payload?.cryptoEnabled === true) {
+            const apiKey = getPublicChatApiKey();
+            if (apiKey) {
+              try {
+                await storeApiKey(payload.sessionId, apiKey);
+              } catch (error) {
+                console.warn('[RemoteChat] Failed to refresh public chat API key:', error);
+              }
+            }
+            publicCryptoUpgradeAttemptedRef.current = false;
+          }
+        }
+
+        if (
+          isPublicChat &&
+          payload?.authenticated === true &&
+          payload?.requiresApiKey === true &&
+          payload?.cryptoEnabled !== true &&
+          !publicCryptoUpgradeAttemptedRef.current
+        ) {
+          publicCryptoUpgradeAttemptedRef.current = true;
+          clearPublicChatAuthSessionId();
+          setShowLoginDialog(true);
+          setIsAuthenticated(false);
+          return;
+        }
+
         const proxyErrorCode =
           payload && typeof payload === 'object' && typeof payload.error === 'string'
             ? String(payload.error)
@@ -806,9 +840,25 @@ export function RemoteChatPage() {
           // This prevents using a cached session ID that doesn't exist on the server
           clearRemoteSessionToken();
           setRemoteSessionId(null);
+          clearPublicChatAuthSessionId();
           setShowLoginDialog(true);
           setIsAuthenticated(false);
           return;
+        }
+
+        if (
+          isPublicChat &&
+          payload?.authenticated === true &&
+          payload?.cryptoEnabled === true &&
+          typeof payload?.sessionId === 'string'
+        ) {
+          const hasKey = await hasCryptoKey(payload.sessionId);
+          if (!hasKey) {
+            clearPublicChatAuthSessionId();
+            setShowLoginDialog(true);
+            setIsAuthenticated(false);
+            return;
+          }
         }
 
         if (payload?.requiresApiKey === false) {

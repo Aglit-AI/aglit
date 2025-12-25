@@ -1370,6 +1370,34 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy /session-assets requests to the main server
   // Public chat uses API key, user chat uses OAuth/session validation
+  const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
+  const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
+  const getSessionOwnerTokenFromRequest = (req: any): string | null => {
+    const headerValue = req.headers?.[SESSION_OWNER_HEADER];
+    if (typeof headerValue === 'string' && headerValue.trim().length > 0) {
+      return headerValue.trim();
+    }
+    if (Array.isArray(headerValue)) {
+      const first = headerValue.find(value => typeof value === 'string' && value.trim().length > 0);
+      if (first) {
+        return first.trim();
+      }
+    }
+
+    const queryValue = req.query?.[SESSION_OWNER_QUERY_PARAM];
+    if (typeof queryValue === 'string' && queryValue.trim().length > 0) {
+      return queryValue.trim();
+    }
+    if (Array.isArray(queryValue)) {
+      const first = queryValue.find(value => typeof value === 'string' && value.trim().length > 0);
+      if (first) {
+        return first.trim();
+      }
+    }
+
+    return null;
+  };
+
   const sessionAssetsHandler = async (req: any, res: any) => {
     try {
       const agentId = req.resolvedAgent?.agentId;
@@ -1404,6 +1432,30 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           error: 'Bad Request',
           message: 'Session ID is required for session asset requests',
         });
+      }
+
+      const isPublicScope =
+        typeof req.baseUrl === 'string' &&
+        req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public);
+      if (isPublicScope) {
+        const ownerToken = getSessionOwnerTokenFromRequest(req);
+        if (!ownerToken) {
+          return res.status(403).json({
+            error: 'session_owner_required',
+            message: 'Session owner token is required for this request',
+          });
+        }
+        const isValid = remoteAccessSvc.validatePublicChatSessionOwner(
+          agentId,
+          requestedSessionId,
+          ownerToken
+        );
+        if (!isValid) {
+          return res.status(403).json({
+            error: 'session_owner_invalid',
+            message: 'Session owner token is invalid or expired',
+          });
+        }
       }
 
       const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
