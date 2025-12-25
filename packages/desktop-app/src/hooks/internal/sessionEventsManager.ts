@@ -1,12 +1,13 @@
 import { chatAPI } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import analyticsService from '../../analytics';
-import { getRemoteSessionId } from '../../config/api';
+import { getPublicChatAuthSessionId, getRemoteSessionId } from '../../config/api';
 import {
   decryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../../utils/requestEncryption';
+import { decryptBody as decryptSymmetricBody, isEncryptedPayload as isSymmetricEncryptedPayload } from '../../utils/symmetricCrypto';
 import { signUrl, urlNeedsSigning } from '../../utils/requestSigning';
 
 const shouldEnableSessionEventsDebugLogging = (): boolean => {
@@ -486,6 +487,7 @@ class SessionEventsManager {
         // - Public chat API key
         const headers = await chatAPI.getRequestHeaders('GET', undefined, {
           agentId: resolvedAgentId || undefined,
+          sessionId,
         });
         headers['Accept'] = 'text/event-stream';
 
@@ -506,8 +508,8 @@ class SessionEventsManager {
         }
 
         const remoteSessionId = getRemoteSessionId();
-        const isEncryptedStream =
-          response.headers.get('x-aglit-encrypted') === '1' && !!remoteSessionId;
+        const publicAuthSessionId = getPublicChatAuthSessionId();
+        const isEncryptedStream = response.headers.get('x-aglit-encrypted') === '1';
 
         // Successfully connected - reset retry state
         if (store) {
@@ -559,6 +561,12 @@ class SessionEventsManager {
               let event = JSON.parse(payload);
               if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
                 event = await decryptPayload(event as EncryptedPayloadEnvelope);
+              } else if (
+                isEncryptedStream &&
+                publicAuthSessionId &&
+                isSymmetricEncryptedPayload(event)
+              ) {
+                event = await decryptSymmetricBody(publicAuthSessionId, event);
               }
               eventCount++;
               if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {

@@ -3,12 +3,27 @@ import { jest } from '@jest/globals';
 jest.mock('../config/api', () => ({
   getApiBaseUrl: () => 'https://example.com',
   getPublicChatApiKey: () => null,
+  getPublicChatAuthSessionId: () => null,
+  getPublicChatSessionOwnerToken: () => null,
   getRemoteSessionId: () => null,
   getRemoteSessionToken: () => null,
   getRemoteUserAuthHeaders: () => ({}),
+  setPublicChatAuthSessionId: jest.fn(),
+  setPublicChatSessionOwnerToken: jest.fn(),
+}));
+
+jest.mock('../utils/symmetricCrypto', () => ({
+  decryptBody: jest.fn(),
+  encryptBody: jest.fn(),
+  getSigningHeaders: jest.fn().mockResolvedValue(null),
+  hasCryptoKey: jest.fn().mockResolvedValue(false),
+  isEncryptedPayload: jest.fn().mockReturnValue(false),
+  storeApiKey: jest.fn(),
 }));
 
 import { ChatAPI } from './chat-api';
+import { setPublicChatAuthSessionId } from '../config/api';
+import { storeApiKey } from '../utils/symmetricCrypto';
 
 type MockResponseOptions = {
   status: number;
@@ -65,5 +80,46 @@ describe('ChatAPI.checkAuth', () => {
 
     const api = new ChatAPI({ context: 'user-remote', agentId: 'agent-123' });
     await expect(api.checkAuth()).rejects.toHaveProperty('status', 401);
+  });
+
+  test('public-remote: persists auth session id from response', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: { authenticated: true, requiresApiKey: true, sessionId: 'public-session-1' },
+      })
+    );
+
+    const api = new ChatAPI({ context: 'public-remote', agentId: 'agent-123' });
+    await api.checkAuth();
+    expect(setPublicChatAuthSessionId).toHaveBeenCalledWith('public-session-1');
+  });
+});
+
+describe('ChatAPI.authenticateWithApiKey', () => {
+  beforeEach(() => {
+    (window as any).__API_BASE_URL__ = 'https://example.com';
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
+    jest.clearAllMocks();
+  });
+
+  test('stores API key when crypto is enabled', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 201,
+        body: {
+          authenticated: true,
+          requiresApiKey: true,
+          sessionId: 'public-session-2',
+          cryptoEnabled: true,
+        },
+      })
+    );
+
+    const api = new ChatAPI({ context: 'public-remote', agentId: 'agent-123' });
+    await api.authenticateWithApiKey('sk_test_123');
+
+    expect(setPublicChatAuthSessionId).toHaveBeenCalledWith('public-session-2');
+    expect(storeApiKey).toHaveBeenCalledWith('public-session-2', 'sk_test_123');
   });
 });

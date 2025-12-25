@@ -609,6 +609,7 @@ export class ToolExecutionStreamingInterceptor {
         appId,
         windowId,
         appName: windowInfo?.appName,
+        windowName: windowInfo?.windowName,
       },
     });
 
@@ -619,34 +620,77 @@ export class ToolExecutionStreamingInterceptor {
   /**
    * Try to resolve window info for streaming.
    * Uses strict mode to prevent capturing the wrong window when the exact window ID isn't found.
+   * Retries up to 3 times with delays to wait for window info (appName, windowName) to be available.
    */
   private async resolveWindowInfo(
     target: StreamingTarget
-  ): Promise<{ appId: string; windowId: string | number; appName?: string } | null> {
+  ): Promise<{ appId: string; windowId: string | number; appName?: string; windowName?: string } | null> {
     if (!target.appId) {
       return null;
     }
 
-    try {
-      // Use strict mode for streaming - never fall back to frontmost/any window
-      // This prevents capturing the wrong window (e.g., wrong Chrome window)
-      const window = await this.windowManager.resolveWindow(target.windowId, target.appId, {
-        strict: true,
-      });
-      if (window) {
-        return {
-          appId: window.appId,
-          windowId: window.id,
-          appName: window.appName,
-        };
+    const maxRetries = 3;
+    const retryDelayMs = 150;
+
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        // Use strict mode for streaming - never fall back to frontmost/any window
+        // This prevents capturing the wrong window (e.g., wrong Chrome window)
+        const window = await this.windowManager.resolveWindow(target.windowId, target.appId, {
+          strict: true,
+        });
+
+        if (window) {
+          // Check if we have meaningful appName and title (window name)
+          const hasAppName = window.appName && window.appName.trim().length > 0;
+          const hasWindowTitle = window.title && window.title.trim().length > 0;
+
+          if (hasAppName && hasWindowTitle) {
+            // Got complete window info
+            return {
+              appId: window.appId,
+              windowId: window.id,
+              appName: window.appName,
+              windowName: window.title,
+            };
+          }
+
+          // If we have the window but missing names, wait and retry
+          if (attempt < maxRetries - 1) {
+            console.log(
+              `[ToolExecutionStreamingInterceptor] Window found but missing names (appName=${hasAppName}, title=${hasWindowTitle}), retrying in ${retryDelayMs}ms (attempt ${attempt + 1}/${maxRetries})`
+            );
+            await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+            continue;
+          }
+
+          // Last attempt - return what we have
+          return {
+            appId: window.appId,
+            windowId: window.id,
+            appName: window.appName,
+            windowName: window.title,
+          };
+        }
+
+        // Window not found, wait and retry
+        if (attempt < maxRetries - 1) {
+          console.log(
+            `[ToolExecutionStreamingInterceptor] Window not found for appId=${target.appId}, retrying in ${retryDelayMs}ms (attempt ${attempt + 1}/${maxRetries})`
+          );
+          await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+        }
+      } catch (error) {
+        console.warn('[ToolExecutionStreamingInterceptor] Failed to resolve window:', error);
+        if (attempt < maxRetries - 1) {
+          await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+        }
       }
-      console.warn(
-        `[ToolExecutionStreamingInterceptor] Could not resolve window for appId=${target.appId}, windowId=${target.windowId} (strict mode)`
-      );
-    } catch (error) {
-      console.warn('[ToolExecutionStreamingInterceptor] Failed to resolve window:', error);
     }
 
+    console.warn(
+      `[ToolExecutionStreamingInterceptor] Could not resolve window for appId=${target.appId}, windowId=${target.windowId} after ${maxRetries} attempts`
+    );
     return null;
   }
 

@@ -14,7 +14,12 @@
 
 import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 
-import { API_CONFIG, ensureRemoteAgentContext, getApiUrl } from '../config/api';
+import {
+  API_CONFIG,
+  ensureRemoteAgentContext,
+  getApiUrl,
+  getPublicChatSessionOwnerToken,
+} from '../config/api';
 
 // App scheme from environment, defaults to aglit-ai
 export const APP_SCHEME = import.meta.env.VITE_APP_SCHEME || 'aglit-ai';
@@ -68,6 +73,44 @@ const getRemoteChatAssetPrefix = (): string => {
     return REMOTE_ACCESS_PREFIXES.user;
   }
   return '';
+};
+
+const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
+
+const extractSessionIdFromSessionAssetPath = (path: string): string | null => {
+  const match = path.match(/\/session-assets\/[^/]+\/([^/?#]+)/i);
+  if (!match || !match[1]) {
+    return null;
+  }
+  return decodeURIComponent(match[1]);
+};
+
+const appendSessionOwnerTokenIfNeeded = (path: string): string => {
+  const mode = getRemoteChatMode();
+  if (mode !== 'public') {
+    return path;
+  }
+
+  const sessionId = extractSessionIdFromSessionAssetPath(path);
+  if (!sessionId) {
+    return path;
+  }
+
+  const ownerToken = getPublicChatSessionOwnerToken(sessionId);
+  if (!ownerToken) {
+    return path;
+  }
+
+  const [pathAndQuery, hash] = path.split('#', 2);
+  const [base, queryString] = pathAndQuery.split('?', 2);
+  const params = new URLSearchParams(queryString ?? '');
+  if (!params.has(SESSION_OWNER_QUERY_PARAM)) {
+    params.set(SESSION_OWNER_QUERY_PARAM, ownerToken);
+  }
+
+  const suffix = params.toString();
+  const rebuilt = suffix ? `${base}?${suffix}` : base;
+  return hash ? `${rebuilt}#${hash}` : rebuilt;
 };
 
 /**
@@ -159,12 +202,12 @@ export function buildSessionAssetUrl(candidate: string | null | undefined): stri
     normalized.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
     normalized.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
   ) {
-    return normalized;
+    return appendSessionOwnerTokenIfNeeded(normalized);
   }
 
   // If it starts with /, treat it as a relative path
   if (normalized.startsWith('/')) {
-    return ensureLeadingSlash(normalized);
+    return appendSessionOwnerTokenIfNeeded(ensureLeadingSlash(normalized));
   }
 
   return undefined;

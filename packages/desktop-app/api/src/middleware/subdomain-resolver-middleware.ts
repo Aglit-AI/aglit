@@ -259,9 +259,31 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
       console.log(`🔍 [Subdomain] TUNNEL_PROVIDER=${tunnelProvider}, checking for local tunnel...`);
       if (tunnelProvider === 'local') {
         const localPortHeader = req.headers['x-local-tunnel-port'];
+        const forwardedHostHeader = req.headers['x-forwarded-host'];
+        const originalHostHeader = req.headers['x-original-host'];
         console.log(
           `🔍 [Subdomain] Local tunnel mode - x-local-tunnel-port header: ${localPortHeader}`
         );
+
+        const parsePortFromHost = (hostValue: unknown): number | null => {
+          const raw =
+            typeof hostValue === 'string'
+              ? hostValue
+              : Array.isArray(hostValue)
+                ? hostValue[0]
+                : null;
+          if (!raw) {
+            return null;
+          }
+          const trimmed = raw.trim();
+          if (!trimmed.includes(':')) {
+            return null;
+          }
+          const parts = trimmed.split(':');
+          const portPart = parts[parts.length - 1];
+          const parsed = parseInt(portPart, 10);
+          return Number.isNaN(parsed) ? null : parsed;
+        };
 
         const localPort =
           typeof localPortHeader === 'string'
@@ -270,21 +292,32 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
               ? parseInt(localPortHeader[0], 10)
               : null;
 
-        console.log(`🔍 [Subdomain] Parsed port: ${localPort}`);
-
-        if (localPort && !isNaN(localPort)) {
-          const agentId = getAgentIdFromLocalPort(localPort);
+        const forwardedPort =
+          localPort ?? parsePortFromHost(forwardedHostHeader) ?? parsePortFromHost(originalHostHeader);
+        if (localPort == null && forwardedPort != null) {
           console.log(
-            `🔍 [Subdomain] Registry lookup result for port ${localPort}: ${agentId || 'NOT FOUND'}`
+            `🔍 [Subdomain] Derived local tunnel port from forwarded host: ${forwardedPort}`
+          );
+        }
+
+        console.log(`🔍 [Subdomain] Parsed port: ${forwardedPort ?? localPort}`);
+
+        const resolvedPort = forwardedPort ?? localPort;
+        if (resolvedPort && !isNaN(resolvedPort)) {
+          const agentId = getAgentIdFromLocalPort(resolvedPort);
+          console.log(
+            `🔍 [Subdomain] Registry lookup result for port ${resolvedPort}: ${
+              agentId || 'NOT FOUND'
+            }`
           );
 
           if (agentId) {
             req.resolvedAgent = {
               agentId,
-              subdomainHash: `local-port-${localPort}`,
+              subdomainHash: `local-port-${resolvedPort}`,
               isVerified: true, // Internal registry lookup, trusted
             };
-            console.log(`✅ [Subdomain] Resolved agent ${agentId} from local port ${localPort}`);
+            console.log(`✅ [Subdomain] Resolved agent ${agentId} from local port ${resolvedPort}`);
             return next();
           }
         } else {

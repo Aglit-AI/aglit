@@ -312,6 +312,8 @@ const readMetaContent = (name: string): string | null => {
 };
 
 const PUBLIC_CHAT_STORAGE_KEY = 'aglit.publicChat.apiKey';
+const PUBLIC_CHAT_OWNER_TOKEN_PREFIX = 'aglit.publicChat.ownerToken.';
+const PUBLIC_CHAT_AUTH_SESSION_KEY = 'aglit.publicChat.authSessionId';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
@@ -367,6 +369,149 @@ export const clearPublicChatApiKey = (): void => {
     window.localStorage.removeItem(PUBLIC_CHAT_STORAGE_KEY);
   } catch (error) {
     console.warn('⚠️ Failed to clear public chat API key from storage:', error);
+  }
+};
+
+export const setPublicChatAuthSessionId = (sessionId: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (typeof sessionId === 'string' && sessionId.trim().length > 0) {
+    const trimmed = sessionId.trim();
+    (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = trimmed;
+    try {
+      window.localStorage.setItem(PUBLIC_CHAT_AUTH_SESSION_KEY, trimmed);
+    } catch (error) {
+      console.warn('⚠️ Failed to persist public chat auth session ID:', error);
+    }
+    return;
+  }
+
+  clearPublicChatAuthSessionId();
+};
+
+export const getPublicChatAuthSessionId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const cached = sanitizeToken((window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const stored = window.localStorage.getItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
+    if (stored && stored.trim()) {
+      (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = stored.trim();
+      return stored.trim();
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read public chat auth session ID from storage:', error);
+  }
+
+  return null;
+};
+
+export const clearPublicChatAuthSessionId = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  delete (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__;
+  try {
+    window.localStorage.removeItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
+  } catch (error) {
+    console.warn('⚠️ Failed to clear public chat auth session ID:', error);
+  }
+};
+
+const getOwnerTokenMap = (): Record<string, string> => {
+  const existing = (window as any).__PUBLIC_CHAT_OWNER_TOKENS__;
+  if (existing && typeof existing === 'object') {
+    return existing as Record<string, string>;
+  }
+  const map: Record<string, string> = {};
+  (window as any).__PUBLIC_CHAT_OWNER_TOKENS__ = map;
+  return map;
+};
+
+export const setPublicChatSessionOwnerToken = (
+  sessionId: string,
+  ownerToken: string | null | undefined
+): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId) {
+    return;
+  }
+
+  if (typeof ownerToken === 'string' && ownerToken.trim().length > 0) {
+    const trimmedToken = ownerToken.trim();
+    const map = getOwnerTokenMap();
+    map[trimmedSessionId] = trimmedToken;
+    try {
+      window.localStorage.setItem(`${PUBLIC_CHAT_OWNER_TOKEN_PREFIX}${trimmedSessionId}`, trimmedToken);
+    } catch (error) {
+      console.warn('⚠️ Failed to persist public chat owner token:', error);
+    }
+    return;
+  }
+
+  clearPublicChatSessionOwnerToken(trimmedSessionId);
+};
+
+export const getPublicChatSessionOwnerToken = (sessionId: string): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId) {
+    return null;
+  }
+
+  const map = getOwnerTokenMap();
+  const cached = sanitizeToken(map[trimmedSessionId]);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const stored = window.localStorage.getItem(
+      `${PUBLIC_CHAT_OWNER_TOKEN_PREFIX}${trimmedSessionId}`
+    );
+    if (stored && stored.trim()) {
+      map[trimmedSessionId] = stored.trim();
+      return stored.trim();
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read public chat owner token from storage:', error);
+  }
+
+  return null;
+};
+
+export const clearPublicChatSessionOwnerToken = (sessionId: string): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId) {
+    return;
+  }
+
+  const map = getOwnerTokenMap();
+  delete map[trimmedSessionId];
+  try {
+    window.localStorage.removeItem(`${PUBLIC_CHAT_OWNER_TOKEN_PREFIX}${trimmedSessionId}`);
+  } catch (error) {
+    console.warn('⚠️ Failed to clear public chat owner token:', error);
   }
 };
 

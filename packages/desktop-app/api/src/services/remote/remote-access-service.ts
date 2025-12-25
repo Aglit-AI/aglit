@@ -21,6 +21,7 @@ import {
 import { SystemSettingsService } from '../system-settings-service';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 import { computeApiKeyHint, SymmetricSessionCrypto } from './session-crypto';
+import { registerLocalTunnelPort } from './tunnel-providers/local-tunnel-provider.js';
 import {
   LocalTunnelProvider,
   TryCloudflareTunnelProvider,
@@ -161,6 +162,7 @@ export interface TunnelStatusEvent {
 
 export const PUBLIC_CHAT_SESSION_COOKIE = 'aglit_public_chat_session';
 export const PUBLIC_CHAT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const PUBLIC_CHAT_SESSION_OWNER_TTL_MS = PUBLIC_CHAT_SESSION_TTL_MS;
 const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
 const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
 const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
@@ -203,6 +205,15 @@ interface PublicChatSession {
   cryptoEnabled: boolean;
   /** Key hint (first 8 chars of SHA-256(apiKey)) for client verification */
   keyHint?: string;
+}
+
+interface PublicChatSessionOwner {
+  sessionId: string;
+  agentId: string;
+  ownerToken: string;
+  createdAt: number;
+  lastUsedAt: number;
+  expiresAt: number;
 }
 
 export interface AgentRemoteStatus {
@@ -899,6 +910,7 @@ export class RemoteAccessService extends EventEmitter {
   private accessToken?: string;
 
   private publicChatSessions = new Map<string, Map<string, PublicChatSession>>();
+  private publicChatSessionOwners = new Map<string, Map<string, PublicChatSessionOwner>>();
   private ensuringUserRemoteAccess: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
@@ -1174,6 +1186,85 @@ export class RemoteAccessService extends EventEmitter {
     };
   }
 
+  createPublicChatSessionOwner(agentId: string, sessionId: string): string {
+    const trimmedAgentId = agentId?.trim();
+    const trimmedSessionId = sessionId?.trim();
+
+    if (!trimmedAgentId || !trimmedSessionId) {
+      throw new Error('Agent ID and session ID are required to create a public session owner');
+    }
+
+    this.pruneExpiredPublicChatSessionOwners(trimmedAgentId);
+
+    const ownerMap = this.getOrCreatePublicChatSessionOwnerMap(trimmedAgentId);
+    const now = Date.now();
+    const ownerToken = crypto.randomBytes(32).toString('hex');
+    const expiresAt = now + PUBLIC_CHAT_SESSION_OWNER_TTL_MS;
+
+    ownerMap.set(trimmedSessionId, {
+      sessionId: trimmedSessionId,
+      agentId: trimmedAgentId,
+      ownerToken,
+      createdAt: now,
+      lastUsedAt: now,
+      expiresAt,
+    });
+
+    return ownerToken;
+  }
+
+  validatePublicChatSessionOwner(
+    agentId: string,
+    sessionId: string,
+    ownerToken: string
+  ): boolean {
+    const trimmedAgentId = agentId?.trim();
+    const trimmedSessionId = sessionId?.trim();
+    const trimmedOwnerToken = ownerToken?.trim();
+
+    if (!trimmedAgentId || !trimmedSessionId || !trimmedOwnerToken) {
+      return false;
+    }
+
+    const ownerMap = this.publicChatSessionOwners.get(trimmedAgentId);
+    if (!ownerMap) {
+      return false;
+    }
+
+    const owner = ownerMap.get(trimmedSessionId);
+    if (!owner) {
+      return false;
+    }
+
+    if (owner.expiresAt <= Date.now()) {
+      ownerMap.delete(trimmedSessionId);
+      return false;
+    }
+
+    if (owner.ownerToken !== trimmedOwnerToken) {
+      return false;
+    }
+
+    owner.lastUsedAt = Date.now();
+    return true;
+  }
+
+  revokePublicChatSessionOwner(agentId: string, sessionId: string): boolean {
+    const trimmedAgentId = agentId?.trim();
+    const trimmedSessionId = sessionId?.trim();
+
+    if (!trimmedAgentId || !trimmedSessionId) {
+      return false;
+    }
+
+    const ownerMap = this.publicChatSessionOwners.get(trimmedAgentId);
+    if (!ownerMap) {
+      return false;
+    }
+
+    return ownerMap.delete(trimmedSessionId);
+  }
+
   /**
    * Get a SymmetricSessionCrypto instance for a public chat session.
    * Returns null if the session doesn't exist or doesn't have crypto enabled.
@@ -1199,7 +1290,9 @@ export class RemoteAccessService extends EventEmitter {
       return false;
     }
 
-    return sessionMap.delete(trimmedSessionId);
+    const removed = sessionMap.delete(trimmedSessionId);
+    this.revokePublicChatSessionOwner(trimmedAgentId, trimmedSessionId);
+    return removed;
   }
 
   clearPublicChatSessions(agentId: string): void {
@@ -1209,6 +1302,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     this.publicChatSessions.delete(trimmedAgentId);
+    this.publicChatSessionOwners.delete(trimmedAgentId);
   }
 
   private getOrCreatePublicChatSessionMap(agentId: string): Map<string, PublicChatSession> {
@@ -1218,6 +1312,15 @@ export class RemoteAccessService extends EventEmitter {
       this.publicChatSessions.set(agentId, sessionMap);
     }
     return sessionMap;
+  }
+
+  private getOrCreatePublicChatSessionOwnerMap(agentId: string): Map<string, PublicChatSessionOwner> {
+    let ownerMap = this.publicChatSessionOwners.get(agentId);
+    if (!ownerMap) {
+      ownerMap = new Map();
+      this.publicChatSessionOwners.set(agentId, ownerMap);
+    }
+    return ownerMap;
   }
 
   private pruneExpiredPublicChatSessions(agentId: string): void {
@@ -1247,6 +1350,20 @@ export class RemoteAccessService extends EventEmitter {
 
     if (oldestSessionId) {
       sessionMap.delete(oldestSessionId);
+    }
+  }
+
+  private pruneExpiredPublicChatSessionOwners(agentId: string): void {
+    const ownerMap = this.publicChatSessionOwners.get(agentId);
+    if (!ownerMap) {
+      return;
+    }
+
+    const now = Date.now();
+    for (const [sessionId, owner] of ownerMap.entries()) {
+      if (owner.expiresAt <= now) {
+        ownerMap.delete(sessionId);
+      }
     }
   }
 
@@ -3509,6 +3626,24 @@ export class RemoteAccessService extends EventEmitter {
             `🔄 [RemoteAccess] Loading ${enabledMappings.length} enabled agents into memory`
           );
 
+          const isLocalTunnelProvider = this.tunnelProvider?.id === 'local';
+          const extractLocalPort = (url: string | null | undefined): number | null => {
+            if (!url || typeof url !== 'string') {
+              return null;
+            }
+            try {
+              const parsed = new URL(url);
+              const hostname = parsed.hostname.toLowerCase();
+              if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
+                return null;
+              }
+              const port = parseInt(parsed.port, 10);
+              return Number.isNaN(port) ? null : port;
+            } catch {
+              return null;
+            }
+          };
+
           for (const mapping of enabledMappings) {
             // Register agent for status monitoring during recovery
             this.registerAgentStatus(mapping.agentId, {
@@ -3518,6 +3653,30 @@ export class RemoteAccessService extends EventEmitter {
             verboseLog(
               `📊 [RemoteAccess] Registered agent ${mapping.agentId} with status tracker during recovery`
             );
+
+            if (isLocalTunnelProvider) {
+              const localPort =
+                extractLocalPort(mapping.tunnelUrl) ?? extractLocalPort(mapping.publicChatUrl);
+              if (localPort) {
+                let canRegister = true;
+                if (mapping.tunnelPid) {
+                  try {
+                    process.kill(mapping.tunnelPid, 0);
+                  } catch {
+                    canRegister = false;
+                    verboseLog(
+                      `⚠️ [RemoteAccess] Local tunnel PID ${mapping.tunnelPid} not running for ${mapping.agentId}; skipping port registration`
+                    );
+                  }
+                }
+                if (canRegister) {
+                  registerLocalTunnelPort(localPort, mapping.agentId);
+                  verboseLog(
+                    `✅ [RemoteAccess] Rehydrated local tunnel registry ${localPort} -> ${mapping.agentId}`
+                  );
+                }
+              }
+            }
 
             if (!this.requiresDedicatedAgentTunnel(mapping)) {
               this.enabledAgents.delete(mapping.agentId);
