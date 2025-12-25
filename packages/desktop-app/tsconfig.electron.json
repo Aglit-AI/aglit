@@ -29,5 +29,5 @@
     }
   },
   "include": ["electron", "shared/**/*.ts"],
-  "exclude": ["dist-electron"]
+  "exclude": ["dist-electron", "**/*.test.ts", "**/*.spec.ts"]
 }

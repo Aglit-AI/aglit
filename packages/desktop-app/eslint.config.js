@@ -140,6 +140,7 @@ module.exports = [
       'src/components/chat/live-stream/FileLiveStreamWindow.tsx',
       'src/components/chat/live-stream/VisualLiveStreamWindow.tsx',
       'src/components/chat/tools/request/system/index.tsx',
+      'src/components/chat/tools/response/browser/index.tsx',
       'src/components/chat/tools/response/system/index.tsx',
       'src/components/setup/ProviderSetupDialog.tsx',
       'src/pages/RemoteChatPage.tsx',
@@ -163,12 +164,20 @@ module.exports = [
   {
     ignores: [
       'dist/',
+      'dist-dev/',
       'dist-electron/',
       'node_modules/',
+      'coverage/',
       '*.config.js',
       '*.config.ts',
-      '**/__tests__/**', // Test files use different tsconfig
-      'src/api/chat-api.auth.test.ts', // excluded from TS project; lint with jest config instead
+      '**/__tests__/**',
+      '**/*.test.ts',
+      '**/*.test.tsx',
+      '**/*.spec.ts',
+      '**/*.spec.tsx',
+      '**/*.e2e.test.ts',
+      '**/*.unit.test.ts',
+      '**/testing/**',
     ],
   },
 ];

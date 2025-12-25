@@ -27,7 +27,8 @@ function parseArgs(argv) {
 
 const DESKTOP_API_OPENAPI_PATH = require.resolve('@aglit-ai/types/schema/api.openapi.yaml');
 const TOOLS_API_OPENAPI_PATH = require.resolve('@aglit-ai/types/schema/tools-api.openapi.yaml');
-const PROVIDER_SPI_OPENAPI_PATH = require.resolve('@aglit-ai/types/schema/provider-spi.openapi.yaml');
+const PROVIDER_SPI_OPENAPI_PATH =
+  require.resolve('@aglit-ai/types/schema/provider-spi.openapi.yaml');
 
 const args = parseArgs(process.argv.slice(2));
 if (args.list) {
@@ -44,7 +45,9 @@ if (args.list) {
   process.exit(0);
 }
 if (!args.lang || !args.out) {
-  console.error('Usage: generate:clients -- --spec desktop|tools|provider-spi --lang <generator> --out <dir> [--run] [--runner docker|openapi-generator]');
+  console.error(
+    'Usage: generate:clients -- --spec desktop|tools|provider-spi --lang <generator> --out <dir> [--run] [--runner docker|openapi-generator]'
+  );
   process.exit(1);
 }
 
@@ -74,16 +77,37 @@ const dockerCommand = [
   '/out',
 ];
 
-const nativeCommand = ['openapi-generator', 'generate', '-i', specPath, '-g', args.lang, '-o', outDir];
+const nativeCommand = [
+  'openapi-generator',
+  'generate',
+  '-i',
+  specPath,
+  '-g',
+  args.lang,
+  '-o',
+  outDir,
+];
 
 const chosen = args.runner === 'openapi-generator' ? nativeCommand : dockerCommand;
 
 console.log('\nOpenAPI spec:', specPath);
 console.log('Generator:', args.lang);
 console.log('Output:', outDir);
-console.log('\nCommand:\n', chosen.map((c) => (c.includes(' ') ? JSON.stringify(c) : c)).join(' '), '\n');
+console.log(
+  '\nCommand:\n',
+  chosen.map(c => (c.includes(' ') ? JSON.stringify(c) : c)).join(' '),
+  '\n'
+);
 
 if (!args.run) process.exit(0);
+
+// Clean the output directory before regenerating to remove stale files
+const fs = require('fs');
+if (fs.existsSync(outDir)) {
+  console.log('Cleaning output directory:', outDir);
+  fs.rmSync(outDir, { recursive: true, force: true });
+}
+fs.mkdirSync(outDir, { recursive: true });
 
 const [bin, ...rest] = chosen;
 const result = spawnSync(bin, rest, { stdio: 'inherit' });

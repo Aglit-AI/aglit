@@ -14,7 +14,7 @@
     "dev:desktop": "pnpm --filter @aglit-ai/desktop-app dev",
     "dev:desktop:vite": "pnpm --filter @aglit-ai/desktop-app dev:with-vite",
     "dev:web": "pnpm --filter @aglit-ai/web-app dev",
-    "build": "pnpm run type-check && pnpm -r run build",
+    "build": "pnpm --filter @aglit-ai/types run build && pnpm run type-check && pnpm -r run build",
     "build:logged": "node scripts/build-with-logs.js",
     "build:desktop": "pnpm --filter @aglit-ai/desktop-app run build",
     "build:web": "pnpm --filter @aglit-ai/web-app run type-check && pnpm --filter @aglit-ai/web-app run build",
