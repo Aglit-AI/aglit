@@ -70,10 +70,14 @@ async function ensurePythonEnvironment(): Promise<void> {
 
   // Check if environment already exists and is ready
   if (fs.existsSync(getVenvPython())) {
-    const checkResult = spawnSync(getVenvPython(), ['-c', 'import whisper'], {
-      encoding: 'utf8',
-      timeout: 5000
-    });
+    const checkResult = spawnSync(
+      getVenvPython(),
+      ['-c', 'from faster_whisper import WhisperModel'],
+      {
+        encoding: 'utf8',
+        timeout: 5000,
+      }
+    );
 
     if (checkResult.status === 0) {
       return; // Environment is ready
@@ -92,7 +96,7 @@ async function ensurePythonEnvironment(): Promise<void> {
         const installResult = spawnSync('node', [installerPath], {
           encoding: 'utf8',
           timeout: 600000, // 10 minutes for full installation
-          stdio: 'inherit' // Show output in real-time
+          stdio: 'inherit', // Show output in real-time
         });
 
         if (installResult.status === 0) {
@@ -135,39 +139,43 @@ async function manualWhisperInstallation(): Promise<void> {
   console.log('📦 Creating virtual environment...');
   const venvResult = spawnSync(systemPython, ['-m', 'venv', getVenvDir()], {
     encoding: 'utf8',
-    timeout: 30000
+    timeout: 30000,
   });
 
   if (venvResult.status !== 0) {
     throw new Error(`Failed to create virtual environment: ${venvResult.stderr}`);
   }
 
-  // Install whisper
-  console.log('📥 Installing openai-whisper (this may take a few minutes)...');
+  // Install faster-whisper (4-8x faster than openai-whisper)
+  console.log('📥 Installing faster-whisper (this may take a few minutes)...');
   const installResult = spawnSync(
     getVenvPython(),
-    ['-m', 'pip', 'install', '--quiet', 'openai-whisper'],
+    ['-m', 'pip', 'install', '--quiet', 'faster-whisper'],
     {
       encoding: 'utf8',
-      timeout: 300000 // 5 minutes for installation
+      timeout: 300000, // 5 minutes for installation
     }
   );
 
   if (installResult.status !== 0) {
-    throw new Error(`Failed to install openai-whisper: ${installResult.stderr}`);
+    throw new Error(`Failed to install faster-whisper: ${installResult.stderr}`);
   }
 
   // Verify installation
-  const verifyResult = spawnSync(getVenvPython(), ['-c', 'import whisper; print(whisper.__version__)'], {
-    encoding: 'utf8',
-    timeout: 5000
-  });
+  const verifyResult = spawnSync(
+    getVenvPython(),
+    ['-c', 'from faster_whisper import WhisperModel; print("ok")'],
+    {
+      encoding: 'utf8',
+      timeout: 5000,
+    }
+  );
 
   if (verifyResult.status !== 0) {
-    throw new Error(`Failed to verify whisper installation: ${verifyResult.stderr}`);
+    throw new Error(`Failed to verify faster-whisper installation: ${verifyResult.stderr}`);
   }
 
-  console.log('✅ Whisper Python environment ready');
+  console.log('✅ Faster-Whisper Python environment ready');
 }
 
 interface WhisperInvocationOptions {
@@ -180,7 +188,9 @@ interface WhisperInvocationResult<T> {
   error?: string;
 }
 
-async function runPythonScript<T>(options: WhisperInvocationOptions): Promise<WhisperInvocationResult<T>> {
+async function runPythonScript<T>(
+  options: WhisperInvocationOptions
+): Promise<WhisperInvocationResult<T>> {
   // Ensure Python environment is set up before running
   try {
     await ensurePythonEnvironment();
@@ -188,7 +198,7 @@ async function runPythonScript<T>(options: WhisperInvocationOptions): Promise<Wh
     return { error: `Failed to set up Python environment: ${error.message}` };
   }
 
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     if (!fsExists(SCRIPT_PATH)) {
       resolve({ error: `Whisper helper script not found at ${SCRIPT_PATH}` });
       return;
@@ -204,16 +214,16 @@ async function runPythonScript<T>(options: WhisperInvocationOptions): Promise<Wh
     let stderr = '';
 
     python.stdout.setEncoding('utf8');
-    python.stdout.on('data', (chunk) => {
+    python.stdout.on('data', chunk => {
       stdout += chunk;
     });
 
     python.stderr.setEncoding('utf8');
-    python.stderr.on('data', (chunk) => {
+    python.stderr.on('data', chunk => {
       stderr += chunk;
     });
 
-    python.on('close', (code) => {
+    python.on('close', code => {
       // Only treat stderr as warning/error if exit code is non-zero
       // Whisper writes download progress to stderr, which is normal
       if (code !== 0 && code !== null) {
@@ -253,7 +263,7 @@ async function runPythonScript<T>(options: WhisperInvocationOptions): Promise<Wh
       }
     });
 
-    python.on('error', (error) => {
+    python.on('error', error => {
       console.error('❌ [WhisperBridge] Failed to start Python process:', error);
       resolve({ error: String(error) });
     });

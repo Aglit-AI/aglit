@@ -16,9 +16,7 @@ const path = require('path');
 function getUserDataPath() {
   const override = process.env.AGLIT_USER_DATA_PATH;
   if (override) {
-    return override.startsWith('~/')
-      ? path.join(os.homedir(), override.slice(2))
-      : override;
+    return override.startsWith('~/') ? path.join(os.homedir(), override.slice(2)) : override;
   }
   return path.join(os.homedir(), '.aglit-ai');
 }
@@ -42,6 +40,34 @@ function writeStatusMarker(name) {
 }
 
 const ENVIRONMENTS = [
+  {
+    name: 'whisper',
+    packages: ['faster-whisper'],
+    testImport: 'from faster_whisper import WhisperModel',
+    description: 'Speech-to-text with Faster Whisper (99 languages)',
+  },
+  {
+    name: 'whisper-diarize-local',
+    packages: ['faster-whisper', 'resemblyzer', 'librosa', 'scikit-learn'],
+    testImport:
+      'from faster_whisper import WhisperModel; from resemblyzer import VoiceEncoder; import librosa',
+    description: 'Speech-to-text with LOCAL speaker diarization (no API needed)',
+  },
+  {
+    name: 'whisper-diarize',
+    packages: ['whisperx'],
+    testImport: 'import whisperx',
+    description: 'Speech-to-text with speaker diarization (requires HF token)',
+    postInstall: async venvPython => {
+      console.log('ℹ️  Diarization requires a HuggingFace token.');
+      console.log('   Get one at: https://huggingface.co/settings/tokens');
+      console.log('   Then set HF_TOKEN environment variable or pass --hf-token to the script.');
+      console.log('');
+      console.log('   You also need to accept the pyannote model licenses:');
+      console.log('   - https://huggingface.co/pyannote/speaker-diarization-3.1');
+      console.log('   - https://huggingface.co/pyannote/segmentation-3.0');
+    },
+  },
   {
     name: 'eventkit',
     packages: ['pyobjc-framework-EventKit', 'pyobjc-framework-Contacts'],

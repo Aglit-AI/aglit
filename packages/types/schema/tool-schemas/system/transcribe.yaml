@@ -1,0 +1,118 @@
+# =============================================================================
+# System Tools - Transcribe (Speech-to-Text)
+# =============================================================================
+
+p1_system_transcribe_speech:
+  displayName: Transcribe
+  categories: [System, Audio]
+  description: |
+    Transcribe audio files to text using Whisper. Supports 99 languages with automatic language detection.
+    Options include model size selection and speaker diarization for multi-speaker audio.
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [audio_path]
+    properties:
+      audio_path:
+        type: string
+        description: Path to the audio file to transcribe (supports mp3, wav, webm, flac, m4a, ogg)
+      model:
+        type: string
+        enum: [tiny, base, small, medium, large-v2, large-v3, turbo]
+        default: base
+        description: |
+          Whisper model to use. Larger models are more accurate but slower.
+          - tiny: Fastest, least accurate (~1GB VRAM)
+          - base: Good balance of speed/accuracy (~1GB VRAM)
+          - small: Better accuracy (~2GB VRAM)
+          - medium: High accuracy (~5GB VRAM)
+          - large-v2/large-v3: Best accuracy (~10GB VRAM)
+          - turbo: Optimized for speed with good accuracy
+      language:
+        type: string
+        description: |
+          Language code (e.g., 'en', 'es', 'fr', 'zh', 'ja'). If not specified, language is auto-detected.
+          Supports 99 languages including: en, zh, de, es, ru, ko, fr, ja, pt, tr, pl, ca, nl, ar, sv, it, id, hi, fi, vi, he, uk, el, ms, cs, ro, da, hu, ta, no, th, ur, hr, bg, lt, la, mi, ml, cy, sk, te, fa, lv, bn, sr, az, sl, kn, et, mk, br, eu, is, hy, ne, mn, bs, kk, sq, sw, gl, mr, pa, si, km, sn, yo, so, af, oc, ka, be, tg, sd, gu, am, yi, lo, uz, fo, ht, ps, tk, nn, mt, sa, lb, my, bo, tl, mg, as, tt, haw, ln, ha, ba, jw, su, yue
+      diarize:
+        type: boolean
+        default: false
+        description: |
+          Enable speaker diarization to identify and label different speakers in the audio.
+          When enabled, each transcribed segment will include a speaker label (SPEAKER_00, SPEAKER_01, etc.).
+          Requires the whisper-diarize-local Python environment to be installed.
+      num_speakers:
+        type: integer
+        minimum: 1
+        maximum: 20
+        description: |
+          Hint for the expected number of speakers when diarization is enabled.
+          If not specified, the number of speakers is automatically detected.
+      word_timestamps:
+        type: boolean
+        default: false
+        description: Include word-level timestamps in the output segments.
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the transcription succeeded
+      text:
+        type: string
+        description: Full transcribed text (with speaker labels if diarization enabled)
+      language:
+        type: string
+        description: Detected or specified language code
+      language_probability:
+        type: number
+        description: Confidence score for language detection (0-1)
+      duration:
+        type: number
+        description: Audio duration in seconds
+      segments:
+        type: array
+        description: Transcription segments with timestamps
+        items:
+          type: object
+          properties:
+            start:
+              type: number
+              description: Segment start time in seconds
+            end:
+              type: number
+              description: Segment end time in seconds
+            text:
+              type: string
+              description: Transcribed text for this segment
+            speaker:
+              type: string
+              description: Speaker label (only present when diarization is enabled)
+            words:
+              type: array
+              description: Word-level timestamps (only present when word_timestamps is true)
+              items:
+                type: object
+                properties:
+                  start:
+                    type: number
+                  end:
+                    type: number
+                  word:
+                    type: string
+                  probability:
+                    type: number
+      speakers:
+        type: array
+        description: List of unique speaker labels (only present when diarization is enabled)
+        items:
+          type: string
+      speaker_count:
+        type: integer
+        description: Number of speakers detected (only present when diarization is enabled)
+      diarization_backend:
+        type: string
+        description: Backend used for diarization (only present when diarization is enabled)
+      error:
+        type: string
+        description: Error message if transcription failed
+    required: [success]

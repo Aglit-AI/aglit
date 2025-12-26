@@ -3,8 +3,9 @@
 /**
  * Whisper Installation Script
  *
- * Automatically installs OpenAI Whisper for speech-to-text support
+ * Automatically installs Faster-Whisper for speech-to-text support
  * Creates a Python virtual environment and installs the required packages
+ * Faster-Whisper is 4-8x faster than OpenAI Whisper with the same accuracy
  */
 
 const { exec } = require('child_process');
@@ -207,9 +208,9 @@ class WhisperInstaller {
     }
 
     try {
-      const result = await this.runCommand(`"${this.venvPython}" -c "import whisper; print(whisper.__version__)"`, { 
-        allowFail: true, 
-        quiet: true 
+      const result = await this.runCommand(`"${this.venvPython}" -c "from faster_whisper import WhisperModel; print('ok')"`, {
+        allowFail: true,
+        quiet: true
       });
       return result.code === 0;
     } catch (error) {
@@ -238,22 +239,22 @@ class WhisperInstaller {
   }
 
   async installWhisper() {
-    this.log('📥 Installing OpenAI Whisper (this may take several minutes)...');
-    
+    this.log('📥 Installing Faster-Whisper (this may take several minutes)...');
+
     await this.runCommand(`"${this.venvPython}" -m ensurepip --upgrade`, {
       allowFail: true,
     });
 
     const result = await this.runCommand(
-      `"${this.venvPython}" -m pip install --upgrade --disable-pip-version-check openai-whisper`,
+      `"${this.venvPython}" -m pip install --upgrade --disable-pip-version-check faster-whisper`,
       { allowFail: true, timeout: 600000 }
     );
 
     if (result.code !== 0) {
-      throw new Error(`Failed to install Whisper: ${result.stderr}`);
+      throw new Error(`Failed to install Faster-Whisper: ${result.stderr}`);
     }
 
-    this.log('✅ Whisper installed successfully');
+    this.log('✅ Faster-Whisper installed successfully');
   }
 
   async predownloadModel() {
@@ -261,26 +262,26 @@ class WhisperInstaller {
       return;
     }
 
-    this.log(`📦 Pre-downloading Whisper model: ${this.options.model}...`);
-    this.log('    This will download ~145MB and may take a few minutes...');
+    this.log(`📦 Pre-downloading Faster-Whisper model: ${this.options.model}...`);
+    this.log('    This will download the model and may take a few minutes...');
 
     // Create a simple test script to trigger model download
     const testScript = `
-import whisper
+from faster_whisper import WhisperModel
 import tempfile
 import os
 
 try:
     # Load model (this will download it)
-    model = whisper.load_model("${this.options.model}")
+    model = WhisperModel("${this.options.model}", device="cpu", compute_type="int8")
     print("Model downloaded successfully")
-    
+
     # Test with a simple audio file (silence)
     import numpy as np
     sample_rate = 16000
     duration = 1  # 1 second
     samples = np.zeros(int(sample_rate * duration), dtype=np.float32)
-    
+
     # Save temporary audio file
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         import wave
@@ -289,11 +290,12 @@ try:
             wav_file.setsampwidth(2)
             wav_file.setframerate(sample_rate)
             wav_file.writeframes((samples * 32767).astype(np.int16).tobytes())
-        
+
         # Test transcription
-        result = model.transcribe(f.name)
+        segments, info = model.transcribe(f.name)
+        list(segments)  # Consume the generator
         print("Test transcription successful")
-        
+
         # Clean up
         os.unlink(f.name)
 
@@ -328,19 +330,19 @@ except Exception as e:
   }
 
   async verifyInstallation() {
-    this.log('🔍 Verifying Whisper installation...');
+    this.log('🔍 Verifying Faster-Whisper installation...');
 
     const result = await this.runCommand(
-      `"${this.venvPython}" -c "import whisper; print('Whisper version:', whisper.__version__); print('Available models:', whisper.available_models())"`,
+      `"${this.venvPython}" -c "from faster_whisper import WhisperModel; import faster_whisper; print('Faster-Whisper version:', faster_whisper.__version__)"`,
       { allowFail: true, quiet: true }
     );
 
     if (result.code === 0) {
-      this.log('✅ Whisper installation verified');
+      this.log('✅ Faster-Whisper installation verified');
       this.log(`    ${result.stdout.trim()}`);
       return true;
     } else {
-      this.warn('❌ Whisper verification failed');
+      this.warn('❌ Faster-Whisper verification failed');
       return false;
     }
   }

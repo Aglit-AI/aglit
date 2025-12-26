@@ -79,6 +79,7 @@ import { PreviewAgentTool } from './tools/preview-agent-tool';
 import { PublicChatTool } from './tools/public-chat-tool';
 import { SpeakTool } from './tools/speak-tool';
 import { TaskTool } from './tools/task-tool';
+import { TranscribeSpeechTool } from './tools/transcribe-speech-tool';
 import { TaskWebhookTool } from './tools/task-webhook-tool';
 import { TodoTool } from './tools/todo-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
@@ -114,6 +115,7 @@ export class SystemToolsProvider {
   private listToolsTool: ListToolNamesTool;
   private executeToolsTool: ExecuteToolsTool;
   private speakTool: SpeakTool;
+  private transcribeSpeechTool: TranscribeSpeechTool;
   private waitTool: WaitTool;
   private updateSystemTool: UpdateSystemTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
@@ -164,6 +166,7 @@ export class SystemToolsProvider {
     this.listToolsTool = new ListToolNamesTool();
     this.executeToolsTool = new ExecuteToolsTool();
     this.speakTool = new SpeakTool();
+    this.transcribeSpeechTool = new TranscribeSpeechTool();
     this.waitTool = new WaitTool();
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.updateSystemTool = new UpdateSystemTool();
@@ -215,6 +218,7 @@ export class SystemToolsProvider {
       this.updateSystemTool,
       this.cameraTool,
       this.desktopSessionTool,
+      this.transcribeSpeechTool,
     ].map(tool => this.toProviderTool(tool));
 
     // NOTE: Finalize is now handled by p1_system_core with action: finalize
@@ -238,9 +242,7 @@ export class SystemToolsProvider {
     // p1_memory is the unified tool with type: 'app' | 'website'
     // NOTE: p1_system_app_memory and p1_system_website_memory are REMOVED from schema
     //       They are handled via executeTool() for backwards compatibility but NOT exposed
-    const memoryTools: ProviderTool[] = [
-      this.schemaTool('p1_memory'),
-    ];
+    const memoryTools: ProviderTool[] = [this.schemaTool('p1_memory')];
 
     // Core consolidated tool (speak, wait, finalize, approve, reject, stop_session, update)
     const coreTool = this.schemaTool('p1_system');
@@ -309,6 +311,9 @@ export class SystemToolsProvider {
       case 'p1_system_camera':
         return this.cameraTool.execute(args, context);
 
+      case 'p1_system_transcribe_speech':
+        return this.transcribeSpeechTool.execute(args, context);
+
       // ────────────────────────────────────────────
       // CONSOLIDATED CORE TOOL
       // Routes based on action: speak, wait, finalize, approve, reject, stop_session, update
@@ -370,14 +375,23 @@ export class SystemToolsProvider {
         // Route publish/unpublish actions to publicChatTool
         const chatAction = (args as P1ChatInput).action;
         if (chatAction === 'publish' || chatAction === 'unpublish') {
-          return this.publicChatTool.execute(args as Extract<P1ChatInput, { action: 'publish' | 'unpublish' }>, context);
+          return this.publicChatTool.execute(
+            args as Extract<P1ChatInput, { action: 'publish' | 'unpublish' }>,
+            context
+          );
         }
         // Route get_config/update_config actions to RemoteAccessService
         if (chatAction === 'get_config') {
-          return this.handleGetConfig(args as Extract<P1ChatInput, { action: 'get_config' }>, context);
+          return this.handleGetConfig(
+            args as Extract<P1ChatInput, { action: 'get_config' }>,
+            context
+          );
         }
         if (chatAction === 'update_config') {
-          return this.handleUpdateConfig(args as Extract<P1ChatInput, { action: 'update_config' }>, context);
+          return this.handleUpdateConfig(
+            args as Extract<P1ChatInput, { action: 'update_config' }>,
+            context
+          );
         }
         return this.chatTool.execute(args as P1ChatInput, context);
       }
@@ -405,7 +419,10 @@ export class SystemToolsProvider {
 
       case 'p1_system_public_chat':
         // Cast to P1ChatInput since PublicChatTool only handles publish/unpublish actions
-        return this.publicChatTool.execute(args as unknown as Extract<P1ChatInput, { action: 'publish' | 'unpublish' }>, context);
+        return this.publicChatTool.execute(
+          args as unknown as Extract<P1ChatInput, { action: 'publish' | 'unpublish' }>,
+          context
+        );
 
       // Handle publish/unpublish as part of p1_chat (new consolidated tool)
       // Note: p1_chat is handled above - these are additional cases for backward compat
@@ -446,7 +463,9 @@ export class SystemToolsProvider {
           return this.handleWebsiteMemoryAction(args);
         }
         return {
-          content: [{ type: 'text', text: `Invalid memory type: ${memType}. Use 'app' or 'website'.` }],
+          content: [
+            { type: 'text', text: `Invalid memory type: ${memType}. Use 'app' or 'website'.` },
+          ],
           isError: true,
         };
       }
@@ -803,7 +822,9 @@ export class SystemToolsProvider {
         updatedAt: config.updatedAt,
         ...(config.initialMessage && { initialMessage: config.initialMessage }),
         ...(config.customThemeCss && { customThemeCss: config.customThemeCss }),
-        ...(typeof config.remotePublicChatEnabled === 'boolean' && { remotePublicChatEnabled: config.remotePublicChatEnabled }),
+        ...(typeof config.remotePublicChatEnabled === 'boolean' && {
+          remotePublicChatEnabled: config.remotePublicChatEnabled,
+        }),
         ...(config.remotePublicChatUrl && { remotePublicChatUrl: config.remotePublicChatUrl }),
       };
       return {
@@ -813,7 +834,12 @@ export class SystemToolsProvider {
       };
     } catch (error) {
       return {
-        content: [{ type: 'text', text: error instanceof Error ? error.message : 'Failed to get chat configuration.' }],
+        content: [
+          {
+            type: 'text',
+            text: error instanceof Error ? error.message : 'Failed to get chat configuration.',
+          },
+        ],
         isError: true,
       };
     }
@@ -835,7 +861,11 @@ export class SystemToolsProvider {
     }
 
     const updates: {
-      preferences?: { showBrowserStream?: boolean; showTerminalStream?: boolean; hideToolUse?: boolean };
+      preferences?: {
+        showBrowserStream?: boolean;
+        showTerminalStream?: boolean;
+        hideToolUse?: boolean;
+      };
       requireApiKey?: boolean;
       initialMessage?: string;
       customThemeCss?: string;
@@ -844,8 +874,10 @@ export class SystemToolsProvider {
     const prefs = (args as any).preferences;
     if (prefs && typeof prefs === 'object') {
       const prefUpdates: Record<string, boolean> = {};
-      if (typeof prefs.showBrowserStream === 'boolean') prefUpdates.showBrowserStream = prefs.showBrowserStream;
-      if (typeof prefs.showTerminalStream === 'boolean') prefUpdates.showTerminalStream = prefs.showTerminalStream;
+      if (typeof prefs.showBrowserStream === 'boolean')
+        prefUpdates.showBrowserStream = prefs.showBrowserStream;
+      if (typeof prefs.showTerminalStream === 'boolean')
+        prefUpdates.showTerminalStream = prefs.showTerminalStream;
       if (typeof prefs.hideToolUse === 'boolean') prefUpdates.hideToolUse = prefs.hideToolUse;
       if (Object.keys(prefUpdates).length > 0) updates.preferences = prefUpdates;
     }
@@ -864,7 +896,12 @@ export class SystemToolsProvider {
 
     if (Object.keys(updates).length === 0) {
       return {
-        content: [{ type: 'text', text: 'No updates provided. Supply preferences, requireApiKey, initialMessage, or customThemeCss.' }],
+        content: [
+          {
+            type: 'text',
+            text: 'No updates provided. Supply preferences, requireApiKey, initialMessage, or customThemeCss.',
+          },
+        ],
         isError: true,
       };
     }
@@ -895,7 +932,12 @@ export class SystemToolsProvider {
       };
     } catch (error) {
       return {
-        content: [{ type: 'text', text: error instanceof Error ? error.message : 'Failed to update chat configuration.' }],
+        content: [
+          {
+            type: 'text',
+            text: error instanceof Error ? error.message : 'Failed to update chat configuration.',
+          },
+        ],
         isError: true,
       };
     }
@@ -1248,9 +1290,7 @@ export class SystemToolsProvider {
       // Gather session metrics
       const thinkingChainCount = context?.sessionId ? getThinkingChainCount(context.sessionId) : 0;
       const toolsUsedCount = context?.sessionId ? getToolsUsedCount(context.sessionId) : 0;
-      const sessionStartTime = context?.sessionId
-        ? getSessionStartTime(context.sessionId)
-        : null;
+      const sessionStartTime = context?.sessionId ? getSessionStartTime(context.sessionId) : null;
       const lastUserMessageAt = context?.sessionId
         ? getLastUserMessageTime(context.sessionId)
         : null;
