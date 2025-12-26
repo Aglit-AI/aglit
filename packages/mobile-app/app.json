@@ -3,14 +3,12 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "0.1.93",
+    "version": "0.1.95",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
-    "assetBundlePatterns": [
-      "**/*"
-    ],
+    "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true,
       "icon": "./assets/icon.png",
@@ -35,7 +33,9 @@
               "NSIncludesSubdomains": true
             }
           }
-        }
+        },
+        "NSMicrophoneUsageDescription": "Aglit AI needs microphone access for voice input and recording features in your agents.",
+        "NSCameraUsageDescription": "Aglit AI needs camera access for photo and video capture features in your agents."
       }
     },
     "android": {

@@ -1,12 +1,26 @@
 import { create } from 'zustand';
-import type { Provider } from '@aglit-ai/types';
+import type { Provider, STTProvider, TTSProvider } from '@aglit-ai/types';
 import { fetchProviderSettings as fetchSettings } from '../utils/providerSettings';
 
 interface ProviderSettingsState {
+  // LLM Provider settings
   chatProvider: Provider | null;
   chatModel: string | null;
   visionProvider: Provider | null;
   visionModel: string | null;
+
+  // TTS (Text-to-Speech) settings
+  ttsProvider: TTSProvider | null;
+  ttsModel: string | null;
+  ttsVoice: string | null;
+
+  // STT (Speech-to-Text) settings
+  sttProvider: STTProvider | null;
+  sttModel: string | null;
+
+  // Avatar settings
+  avatarModel: string | null;
+
   isLoading: boolean;
   isInitialized: boolean;
   error: string | null;
@@ -15,10 +29,24 @@ interface ProviderSettingsState {
 }
 
 export const useProviderSettingsStore = create<ProviderSettingsState>((set, get) => ({
+  // LLM Provider settings
   chatProvider: null,
   chatModel: null,
   visionProvider: null,
   visionModel: null,
+
+  // TTS settings - defaults
+  ttsProvider: 'kokoro',
+  ttsModel: 'kokoro-v1.0',
+  ttsVoice: 'af_heart',
+
+  // STT settings - defaults
+  sttProvider: 'whisper',
+  sttModel: 'base',
+
+  // Avatar settings - defaults
+  avatarModel: 'aglit',
+
   isLoading: false,
   isInitialized: false,
   error: null,
@@ -35,6 +63,15 @@ export const useProviderSettingsStore = create<ProviderSettingsState>((set, get)
         chatModel: settings.chatModel ?? null,
         visionProvider: settings.visionProvider,
         visionModel: settings.visionModel ?? null,
+        // TTS settings
+        ttsProvider: (settings as any).ttsProvider ?? 'kokoro',
+        ttsModel: (settings as any).ttsModel ?? 'kokoro-v1.0',
+        ttsVoice: (settings as any).ttsVoice ?? 'af_heart',
+        // STT settings
+        sttProvider: (settings as any).sttProvider ?? 'whisper',
+        sttModel: (settings as any).sttModel ?? 'base',
+        // Avatar settings
+        avatarModel: (settings as any).avatarModel ?? 'aglit',
         isLoading: false,
         isInitialized: true,
         error: null,

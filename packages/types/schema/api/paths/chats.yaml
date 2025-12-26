@@ -1,5 +1,6 @@
   # Chat operations are now via p1_system_chat tool.
-  # Only streaming (SSE), stop, and speech-to-text routes remain here.
+  # Only streaming (SSE) and stop routes remain here.
+  # Voice operations are in chat-api.openapi.yaml (/voice/* endpoints)
 
   /chats/active:
     get:
@@ -14,39 +15,6 @@
               schema:
                 type: string
       x-aglit-streaming: true
-
-  /chats/speech-to-text:
-    post:
-      operationId: speechToText
-      summary: Transcribe audio to text
-      tags: [Chats]
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              properties:
-                audio:
-                  type: string
-                  format: binary
-      responses:
-        '200':
-          description: Transcription result
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  transcription:
-                    type: object
-                    properties:
-                      text:
-                        type: string
-                  error:
-                    type: string
 
   /chats/{sessionId}/events/stream:
     get:

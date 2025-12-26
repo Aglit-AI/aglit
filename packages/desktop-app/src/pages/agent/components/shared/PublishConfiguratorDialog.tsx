@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { AlertTriangle, EyeOff, Key, Loader2, Monitor, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, EyeOff, Key, Loader2 } from 'lucide-react';
 
 import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 import type { GeneratedApiKey, PublishPreference } from '../../../../hooks/useRemoteChatPublish';
@@ -78,18 +78,19 @@ export function PublishConfiguratorDialog({
 }: PublishConfiguratorDialogProps) {
   const preferenceBlocks = useMemo(
     () => [
-      {
-        key: 'showBrowserStream' as const,
-        title: 'Show Browser',
-        description: 'Share the agent’s live browsing session with visitors.',
-        icon: <Monitor className="h-4 w-4" />,
-      },
-      {
-        key: 'showTerminalStream' as const,
-        title: 'Show Terminal',
-        description: 'Expose command output as it happens.',
-        icon: <TerminalSquare className="h-4 w-4" />,
-      },
+      // Live stream toggles hidden for now
+      // {
+      //   key: 'showBrowserStream' as const,
+      //   title: 'Show Browser',
+      //   description: 'Share the agent's live browsing session with visitors.',
+      //   icon: <Monitor className="h-4 w-4" />,
+      // },
+      // {
+      //   key: 'showTerminalStream' as const,
+      //   title: 'Show Terminal',
+      //   description: 'Expose command output as it happens.',
+      //   icon: <TerminalSquare className="h-4 w-4" />,
+      // },
       {
         key: 'showToolActivity' as const,
         title: 'Show Tool Activity',
@@ -225,6 +226,13 @@ export function PublishConfiguratorDialog({
             Keys include a timestamp so you can rotate or revoke them later.
           </p>
         )}
+        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
+          <AlertTriangle className="h-4 w-4 flex-shrink-0 text-amber-400" />
+          <p className="text-xs text-amber-200/90">
+            <span className="font-semibold">Warning:</span> This is a 3rd party chat. Avoid entering
+            sensitive information unless you know the creator.
+          </p>
+        </div>
       </section>
     </div>
   );

@@ -1,4 +1,3 @@
-import type { Buffer } from 'node:buffer';
 import type {
   ActiveSessionSnapshot,
   RemoteClientSession,
@@ -39,6 +38,7 @@ import {
 } from '../services/chat/chat-orchestrator-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service.js';
+import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
 // NOTE: BrowserProfileService and TerminalProfileService imports removed - use tools API instead
 
 const AUTH_ROUTE = '/chats/auth';
@@ -1089,9 +1089,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     }
 
     console.log(`🛑 [UserChat] Stopping chat session: ${sessionId}`);
-    const { killProcessBySessionId } = await import(
-      '../services/provider/provider-process-manager-service.js'
-    );
+    const { killProcessBySessionId } =
+      await import('../services/provider/provider-process-manager-service.js');
     const killed = killProcessBySessionId(sessionId, 'SIGTERM');
     res.json({ success: killed });
   };
@@ -1237,7 +1236,12 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const { sessionId } = req.params ?? {};
         const agentId = req.agentId;
 
-        if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0 || !agentId) {
+        if (
+          !sessionId ||
+          typeof sessionId !== 'string' ||
+          sessionId.trim().length === 0 ||
+          !agentId
+        ) {
           return res.status(400).json({
             success: false,
             error: 'sessionId and agentId are required',
@@ -1982,34 +1986,37 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     '/agents/:agentId/chat-config',
     userChatSecurity,
     requireTwoFactorSession,
-    withMetrics('GET /agents/:agentId/chat-config', async (req: RemoteAccessRequest, res: Response) => {
-      try {
-        const { agentId } = req.params ?? {};
-        if (!agentId) {
-          return res.status(400).json({ success: false, error: 'agentId is required' });
+    withMetrics(
+      'GET /agents/:agentId/chat-config',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const { agentId } = req.params ?? {};
+          if (!agentId) {
+            return res.status(400).json({ success: false, error: 'agentId is required' });
+          }
+          const { chatConfig, fullAgentConfig } =
+            await RemoteAccessChatPageService.loadChatResources(agentId);
+          // User chat doesn't require API key (uses OAuth + 2FA)
+          const hydrated = chatConfig
+            ? { ...chatConfig, requireApiKey: false }
+            : { requireApiKey: false };
+          res.json({
+            success: true,
+            agentId,
+            chatConfig: hydrated,
+            agent: fullAgentConfig ?? null,
+          });
+        } catch (error) {
+          console.warn('⚠️ [UserChat] Local chat-config load failed, returning defaults:', error);
+          res.status(200).json({
+            success: true,
+            agentId: req.params?.agentId,
+            chatConfig: { requireApiKey: false },
+            agent: null,
+          });
         }
-        const { chatConfig, fullAgentConfig } =
-          await RemoteAccessChatPageService.loadChatResources(agentId);
-        // User chat doesn't require API key (uses OAuth + 2FA)
-        const hydrated = chatConfig
-          ? { ...chatConfig, requireApiKey: false }
-          : { requireApiKey: false };
-        res.json({
-          success: true,
-          agentId,
-          chatConfig: hydrated,
-          agent: fullAgentConfig ?? null,
-        });
-      } catch (error) {
-        console.warn('⚠️ [UserChat] Local chat-config load failed, returning defaults:', error);
-        res.status(200).json({
-          success: true,
-          agentId: req.params?.agentId,
-          chatConfig: { requireApiKey: false },
-          agent: null,
-        });
       }
-    })
+    )
   );
 
   // Proxy tool execution to main server - needed for live stream interact mode
@@ -2132,6 +2139,15 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       }
     )
   );
+
+  // ============================================================================
+  // Remote Camera Endpoints
+  // ============================================================================
+  addRemoteCameraRoutes(apiRouter, {
+    securityMiddleware: userChatSecurity,
+    logPrefix: 'UserChat',
+    getAgentId: req => req.query?.agentId as string | undefined,
+  });
 
   return { staticRouter, apiRouter };
 }

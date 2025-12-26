@@ -5,17 +5,20 @@ import {
   speak,
   speakAndPlay,
   getVoiceKey,
+  getVoiceForLanguage,
+  isLanguageSupported,
   AVAILABLE_VOICES,
-  warmupPiperEnvironment,
-} from './piper-bridge';
+  SUPPORTED_LANGUAGES,
+  warmupKokoroEnvironment,
+} from './kokoro-bridge';
 
 /**
- * Text-to-speech tool using Piper TTS
+ * Text-to-speech tool using Kokoro TTS
  */
 export class SpeakTool extends BaseTool {
   constructor() {
     super();
-    warmupPiperEnvironment(); // Kick off background Piper setup to hide first-run latency
+    warmupKokoroEnvironment(); // Kick off background Kokoro setup to hide first-run latency
   }
 
   get id(): string {
@@ -27,11 +30,20 @@ export class SpeakTool extends BaseTool {
   }
 
   get description(): string {
-    return `Text-to-speech via Piper TTS. Supports en/es/fr/de, male/female voices, US/GB/ES/FR/DE accents.`;
+    return `Text-to-speech via Kokoro TTS. High-quality neural voices with natural intonation.
+
+Parameters:
+- text (required): The text to speak
+- language (optional): Language code for the text. Defaults to "en" (English). Supported: ${SUPPORTED_LANGUAGES.join(', ')}
+- speed (optional): Speech speed multiplier. Defaults to 1.2
+- save_to_file (optional): If true, saves audio to file instead of playing
+- output_path (optional): Custom output path when save_to_file is true
+
+IMPORTANT: For mixed-language content, call this tool separately for each language segment. Each language uses an optimized native voice.`;
   }
 
   get shortDescription(): string {
-    return 'Text-to-speech with multiple voices and languages';
+    return 'Text-to-speech with natural neural voices';
   }
 
   get categories(): string[] {
@@ -46,11 +58,9 @@ export class SpeakTool extends BaseTool {
     try {
       const {
         text,
-        language,
-        gender,
-        accent,
+        language = 'en',
         voice: explicitVoice,
-        speed = 1.0,
+        speed,
         save_to_file = false,
         output_path,
       } = args;
@@ -65,14 +75,25 @@ export class SpeakTool extends BaseTool {
         });
       }
 
-      // Determine voice to use
-      const voice = explicitVoice || getVoiceKey(language, gender, accent);
+      // Check if language is supported
+      if (!isLanguageSupported(language)) {
+        return this.createErrorResult(
+          `Language "${language}" requires espeak-ng to be installed. On macOS: brew install espeak-ng`,
+          { windowId: 'system' }
+        );
+      }
+
+      // Get voice and language settings based on language parameter
+      const langConfig = getVoiceForLanguage(language);
+      const voice = explicitVoice || langConfig.voice;
+      const lang = langConfig.lang;
 
       if (save_to_file) {
         const result = await speak({
           text,
           voice,
           speed,
+          lang,
           outputPath: output_path,
         });
 
@@ -83,10 +104,10 @@ export class SpeakTool extends BaseTool {
         return this.createSuccessResult(
           { outputPath: result.outputPath },
           'system',
-          `🔊 **Speech Generated** (${voice})\n\nAudio saved to: ${result.outputPath}\n\nYou can play it with:\n\`\`\`bash\nafplay "${result.outputPath}"\n\`\`\``
+          `🔊 **Speech Generated** (${language})\n\nAudio saved to: ${result.outputPath}\n\nYou can play it with:\n\`\`\`bash\nafplay "${result.outputPath}"\n\`\`\``
         );
       } else {
-        const result = await speakAndPlay({ text, voice, speed });
+        const result = await speakAndPlay({ text, voice, speed, lang });
 
         if (result.error) {
           return this.createErrorResult(result.error, { windowId: 'system' });
@@ -96,7 +117,7 @@ export class SpeakTool extends BaseTool {
         return this.createSuccessResult(
           { success: true },
           'system',
-          `🔊 **Speech Played** (${voice})\n\nSuccessfully converted and played:\n"${preview}"`
+          `🔊 **Speech Played** (${language})\n\nSuccessfully converted and played:\n"${preview}"`
         );
       }
     } catch (error: any) {

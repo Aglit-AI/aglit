@@ -288,7 +288,11 @@ p1_system:
       propertyName: action
 p1_camera:
   displayName: Camera
-  description: Create, update, delete, or list camera streams and devices.
+  description: |
+    Create, update, delete, or list camera streams and devices.
+    Supports two sources:
+    - desktop: Captures from the desktop machine's camera (macOS only)
+    - remote: Requests the remote client's device camera (for remote/mobile users)
   inputSchema:
     type: object
     properties:
@@ -296,12 +300,20 @@ p1_camera:
         type: string
         enum: [list, get, create, update, delete]
         description: CRUD action to perform
+      source:
+        type: string
+        enum: [desktop, remote]
+        default: desktop
+        description: |
+          Camera source to use:
+          - desktop: Use the desktop machine's camera (default, macOS only)
+          - remote: Request the remote client's device camera
       streamId:
         type: string
         description: Stream ID for get/update/delete
       deviceId:
         type: string
-        description: Camera device identifier (create/update)
+        description: Camera device identifier (create/update, desktop only)
       fps:
         type: integer
         description: Frames per second (default 5, max 30)
@@ -318,9 +330,16 @@ p1_camera:
       label:
         type: string
         description: Display label for the camera stream
+      facingMode:
+        type: string
+        enum: [user, environment]
+        description: |
+          Preferred camera facing mode (remote source only):
+          - user: Front-facing camera (selfie camera)
+          - environment: Back-facing camera (main camera)
       includeDevices:
         type: boolean
-        description: Whether list action should include available devices
+        description: Whether list action should include available devices (desktop only)
     required: [action]
   outputSchema:
     type: object

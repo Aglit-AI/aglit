@@ -563,6 +563,18 @@ components:
           $ref: '#/components/schemas/Provider'
         visionModel:
           type: string
+        ttsProvider:
+          $ref: '#/components/schemas/TTSProvider'
+        ttsModel:
+          type: string
+        ttsVoice:
+          type: string
+        sttProvider:
+          $ref: '#/components/schemas/STTProvider'
+        sttModel:
+          type: string
+        avatarModel:
+          type: string
 
     AgentToolContext:
       type: object
@@ -860,6 +872,16 @@ components:
     Provider:
       type: string
       enum: [claude, codex, gemini, qwen]
+
+    TTSProvider:
+      type: string
+      enum: [kokoro]
+      description: Text-to-Speech providers
+
+    STTProvider:
+      type: string
+      enum: [whisper]
+      description: Speech-to-Text providers
 
     # LOCAL API ONLY - Do not use for remote access routes
     # For remote access, use PublicChatInitInput or UserChatInitInput

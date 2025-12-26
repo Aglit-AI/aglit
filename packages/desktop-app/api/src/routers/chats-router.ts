@@ -36,7 +36,6 @@ import { BrowserProfileService } from '../services/profile/browser-profile-servi
 import { TerminalProfileService } from '../services/profile/terminal-profile-service';
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
-import { transcribeAudio } from '../services/whisper-bridge';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
 
@@ -301,106 +300,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // ===========================================
   // Handler Definitions
   // ===========================================
-
-  /**
-   * POST /chats/speech-to-text
-   * Transcribe audio to text using Whisper
-   */
-  const speechToTextHandler = async (req: Request, res: Response) => {
-    let audioFile: Express.Multer.File | undefined;
-    let tempFilePath: string | undefined;
-
-    try {
-      // Check if file is already on req (from IPC with buffer)
-      if ((req as any).file && (req as any).file.buffer) {
-        audioFile = (req as any).file;
-        console.log('🎤 [ChatsRouter] Received audio file from IPC (buffer)');
-      } else {
-        // Handle file upload from HTTP multipart
-        await new Promise<void>((resolve, reject) => {
-          upload.single('audio')(req, res, (err: any) => {
-            if (err) {
-              reject(err);
-            } else {
-              audioFile = (req as any).file as Express.Multer.File | undefined;
-              resolve();
-            }
-          });
-        });
-        console.log('🎤 [ChatsRouter] Received audio file from HTTP multipart');
-      }
-
-      if (!audioFile) {
-        res.status(400).json({
-          success: false,
-          error: 'No audio file provided',
-        });
-        return;
-      }
-
-      console.log('🎤 [ChatsRouter] Audio file details:', {
-        filename: audioFile.originalname,
-        size: audioFile.size,
-        mimetype: audioFile.mimetype,
-        hasBuffer: !!audioFile.buffer,
-        hasPath: !!audioFile.path,
-      });
-
-      // Get optional parameters
-      const model = (req.body.model as any) || 'base';
-      const language = req.body.language as string | undefined;
-
-      // Write buffer to temp file if needed (for IPC uploads)
-      let audioPath = audioFile.path;
-      if (audioFile.buffer && !audioFile.path) {
-        const tempDir = path.join(os.tmpdir(), 'aglit-audio-uploads');
-        fs.mkdirSync(tempDir, { recursive: true });
-        tempFilePath = path.join(tempDir, `ipc-${Date.now()}-${audioFile.originalname}`);
-        fs.writeFileSync(tempFilePath, audioFile.buffer);
-        audioPath = tempFilePath;
-        console.log('🎤 [ChatsRouter] Wrote buffer to temp file:', tempFilePath);
-      }
-
-      // Transcribe using Whisper
-      const result = await transcribeAudio(audioPath, { model, language });
-
-      if (result.error) {
-        res.status(500).json({
-          success: false,
-          error: result.error,
-        });
-        return;
-      }
-
-      res.json({
-        success: true,
-        transcription: result.data,
-      });
-    } catch (error: any) {
-      console.error('❌ [ChatsRouter] Speech-to-text failed:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Speech-to-text transcription failed',
-      });
-    } finally {
-      // Clean up uploaded file from HTTP multipart
-      if (audioFile && audioFile.path && fs.existsSync(audioFile.path)) {
-        try {
-          fs.unlinkSync(audioFile.path);
-        } catch (cleanupError) {
-          console.warn('⚠️  [ChatsRouter] Failed to clean up audio file:', cleanupError);
-        }
-      }
-      // Clean up temp file from IPC upload
-      if (tempFilePath && fs.existsSync(tempFilePath)) {
-        try {
-          fs.unlinkSync(tempFilePath);
-        } catch (cleanupError) {
-          console.warn('⚠️  [ChatsRouter] Failed to clean up temp audio file:', cleanupError);
-        }
-      }
-    }
-  };
 
   /**
    * GET /chats/active
@@ -770,11 +669,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // Live-stream interaction routes removed - functionality now uses tools API directly
   // See useVisualStreamInteraction.ts which calls p1_desktop_input tool
 
-  // ===========================================
+  // Voice operations moved to /voice/* endpoints in chat-api.openapi.yaml
+
   // Register all routes
   // ===========================================
   // NOTE: Most chat operations are now via p1_system_chat tool.
-  // Only streaming (SSE), stop, and speech-to-text routes remain here.
+  // Voice operations are in /voice/* endpoints (see voice-subrouter.ts).
+  // Only streaming (SSE) and stop routes remain here.
 
   baseRouter.registerRoutes([
     // Active sessions stream (SSE)
@@ -783,12 +684,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       method: 'GET',
       handler: activeSessionsStreamHandler,
       streaming: true,
-    },
-    // Speech-to-text (audio file upload)
-    {
-      path: '/speech-to-text',
-      method: 'POST',
-      handler: speechToTextHandler,
     },
     // Provider invocation stream (SSE for starting sessions)
     {

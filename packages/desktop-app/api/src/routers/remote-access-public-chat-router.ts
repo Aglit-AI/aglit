@@ -18,6 +18,7 @@ import {
   isEncryptedPayload,
   type EncryptedPayloadEnvelope,
 } from '../services/remote/session-crypto.js';
+import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
@@ -106,7 +107,11 @@ const requirePublicSessionOwner = (
   }
 
   const remoteAccessService = getRemoteAccessService();
-  const isValid = remoteAccessService.validatePublicChatSessionOwner(agentId, sessionId, ownerToken);
+  const isValid = remoteAccessService.validatePublicChatSessionOwner(
+    agentId,
+    sessionId,
+    ownerToken
+  );
   if (!isValid) {
     res.status(403).json({
       success: false,
@@ -511,9 +516,8 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
       }
 
       console.log(`🛑 [PublicChat] Stopping chat session: ${sessionId}`);
-      const { killProcessBySessionId } = await import(
-        '../services/provider/provider-process-manager-service.js'
-      );
+      const { killProcessBySessionId } =
+        await import('../services/provider/provider-process-manager-service.js');
       const killed = killProcessBySessionId(sessionId, 'SIGTERM');
       res.json({ success: killed });
     }
@@ -1032,29 +1036,32 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
   apiRouter.get(
     '/agents/:agentId/chat-config',
     remoteChatSecurity,
-    withMetrics('GET /agents/:agentId/chat-config', async (req: RemoteAccessRequest, res: Response) => {
-      try {
-        const { agentId } = req.params ?? {};
-        if (!agentId) {
-          return res.status(400).json({ success: false, error: 'agentId is required' });
+    withMetrics(
+      'GET /agents/:agentId/chat-config',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const { agentId } = req.params ?? {};
+          if (!agentId) {
+            return res.status(400).json({ success: false, error: 'agentId is required' });
+          }
+          const { chatConfig, fullAgentConfig } =
+            await RemoteAccessChatPageService.loadChatResources(agentId);
+          res.json({
+            success: true,
+            agentId,
+            chatConfig: chatConfig ?? null,
+            agent: fullAgentConfig ?? null,
+          });
+        } catch (error) {
+          console.error('❌ [PublicChat] Failed to load chat-config:', error);
+          res.status(502).json({
+            success: false,
+            error: 'chat_config_unavailable',
+            message: error instanceof Error ? error.message : 'Failed to load chat configuration',
+          });
         }
-        const { chatConfig, fullAgentConfig } =
-          await RemoteAccessChatPageService.loadChatResources(agentId);
-        res.json({
-          success: true,
-          agentId,
-          chatConfig: chatConfig ?? null,
-          agent: fullAgentConfig ?? null,
-        });
-      } catch (error) {
-        console.error('❌ [PublicChat] Failed to load chat-config:', error);
-        res.status(502).json({
-          success: false,
-          error: 'chat_config_unavailable',
-          message: error instanceof Error ? error.message : 'Failed to load chat configuration',
-        });
       }
-    })
+    )
   );
 
   // Get agent metadata - local resolution for public chat
@@ -1450,6 +1457,17 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
       }
     )
   );
+
+  // ============================================================================
+  // Remote Camera Endpoints
+  // ============================================================================
+  addRemoteCameraRoutes(apiRouter, {
+    securityMiddleware: remoteChatSecurity,
+    cryptoMiddleware: publicChatCryptoMiddleware,
+    validateSessionOwner: requirePublicSessionOwner,
+    logPrefix: 'PublicChat',
+    getAgentId: req => req.agentId,
+  });
 
   return { staticRouter, apiRouter };
 }

@@ -44,6 +44,8 @@ tags:
     description: Agent configuration
   - name: Auth
     description: Authentication
+  - name: Voice
+    description: Voice session (client audio capture, server processing)
 
 security:
   - apiKey: []
@@ -374,6 +376,173 @@ paths:
           description: Asset not found
 
   # ---------------------------------------------------------------------------
+  # Remote Camera (client-side camera capture)
+  # ---------------------------------------------------------------------------
+  /chats/{sessionId}/remote-camera/start:
+    post:
+      operationId: startRemoteCameraPublic
+      summary: Start remote camera capture (agent determined by API key)
+      description: |
+        Called by the remote client after receiving a remote_camera_request event
+        and successfully obtaining camera permission from the user.
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID from the remote_camera_request event
+                deviceLabel:
+                  type: string
+                  description: User-friendly name of the selected camera device
+                fps:
+                  type: integer
+                  description: Actual FPS being captured
+                  minimum: 1
+                  maximum: 30
+                width:
+                  type: integer
+                  description: Actual capture width
+                height:
+                  type: integer
+                  description: Actual capture height
+              required: [streamId]
+      responses:
+        '200':
+          description: Remote camera started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  streamId:
+                    type: string
+
+  /chats/{sessionId}/remote-camera/frames:
+    post:
+      operationId: uploadRemoteCameraFramePublic
+      summary: Upload a captured frame from remote camera (agent determined by API key)
+      description: |
+        Called periodically by the remote client to upload captured camera frames.
+        Frames are validated for image content type and size limits.
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID for this camera stream
+                frame:
+                  type: string
+                  format: binary
+                  description: Image file (JPEG, PNG, or WebP)
+                timestamp:
+                  type: integer
+                  description: Capture timestamp (ms since epoch)
+                width:
+                  type: integer
+                  description: Frame width in pixels
+                height:
+                  type: integer
+                  description: Frame height in pixels
+              required: [streamId, frame]
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID for this camera stream
+                frame:
+                  type: string
+                  description: Base64-encoded image data (JPEG, PNG, or WebP)
+                timestamp:
+                  type: integer
+                  description: Capture timestamp (ms since epoch)
+                width:
+                  type: integer
+                  description: Frame width in pixels
+                height:
+                  type: integer
+                  description: Frame height in pixels
+              required: [streamId, frame]
+      responses:
+        '200':
+          description: Frame uploaded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  frameId:
+                    type: string
+        '400':
+          description: Invalid frame data
+        '413':
+          description: Frame too large
+
+  /chats/{sessionId}/remote-camera/stop:
+    post:
+      operationId: stopRemoteCameraPublic
+      summary: Stop remote camera capture (agent determined by API key)
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID to stop
+                reason:
+                  type: string
+                  enum: [user_stopped, permission_denied, device_disconnected, error]
+                  description: Reason for stopping
+              required: [streamId]
+      responses:
+        '200':
+          description: Remote camera stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  # ---------------------------------------------------------------------------
   # Terminal Sessions (SSE streams for terminal output)
   # ---------------------------------------------------------------------------
   /terminal/sessions/{windowId}/stream:
@@ -485,3 +654,18 @@ paths:
           description: Terminal resized successfully
         '404':
           description: Terminal session not found
+
+  # ---------------------------------------------------------------------------
+  # Voice Session (client audio capture, server processing)
+  # ---------------------------------------------------------------------------
+  /voice/start:
+    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1start'
+
+  /voice/{voiceSessionId}/audio:
+    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1audio'
+
+  /voice/{voiceSessionId}/stream:
+    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1stream'
+
+  /voice/{voiceSessionId}/stop:
+    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1stop'

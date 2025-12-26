@@ -1,0 +1,100 @@
+# =============================================================================
+# System Tools - Avatar Control
+# =============================================================================
+
+p1_avatar:
+  displayName: Avatar
+  categories: [System, Avatar]
+  description: |
+    Control the 3D VRM avatar's expressions, emotions, and animations.
+    Use this to make the avatar express emotions, play animations, or speak text aloud during conversation.
+    The avatar will visually respond to these commands in real-time.
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action:
+        type: string
+        enum: [emotion, animation, speak, look_at, custom]
+        description: |
+          Type of avatar action to perform:
+          - emotion: Express an emotion via facial blend shapes
+          - animation: Play a body animation
+          - speak: Speak text aloud via TTS with lip sync
+          - look_at: Direct avatar's gaze to a target position
+          - custom: Set custom VRM blend shape values
+      emotion:
+        type: string
+        enum: [neutral, happy, sad, angry, surprised, thinking, confused]
+        description: |
+          Emotion to express (for action=emotion).
+          Maps to VRM blend shape presets for facial expressions.
+      animation:
+        type: string
+        enum: [idle, wave, nod, shake_head, thinking, celebrate, listening]
+        description: |
+          Animation to play (for action=animation).
+          - idle: Default standing animation
+          - wave: Friendly wave gesture
+          - nod: Affirmative head nod
+          - shake_head: Negative head shake
+          - thinking: Contemplative pose
+          - celebrate: Celebratory gesture
+          - listening: Attentive listening pose
+      text:
+        type: string
+        description: |
+          Text for the avatar to speak via TTS (for action=speak).
+          The avatar will lip-sync to the generated audio.
+      target:
+        type: object
+        description: |
+          Look-at target coordinates in 3D space (for action=look_at).
+          Coordinates are relative to the avatar's position.
+        properties:
+          x:
+            type: number
+            description: X coordinate (left/right)
+          y:
+            type: number
+            description: Y coordinate (up/down)
+          z:
+            type: number
+            description: Z coordinate (forward/back)
+      blend_shapes:
+        type: object
+        additionalProperties:
+          type: number
+          minimum: 0
+          maximum: 1
+        description: |
+          Custom VRM blend shape values (for action=custom).
+          Keys are blend shape names, values are weights from 0-1.
+          Common blend shapes: Blink, A, I, U, E, O (for visemes), Joy, Angry, Sorrow, Fun
+      duration:
+        type: number
+        minimum: 0
+        description: |
+          Duration in seconds for the action.
+          For animations, this controls playback length.
+          For emotions, this controls transition/hold time.
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: Whether the avatar action was successfully initiated
+      action:
+        type: string
+        description: The action that was performed
+      message:
+        type: string
+        description: Status message or error description
+      audioUrl:
+        type: string
+        description: URL of generated TTS audio (for action=speak)
+      audioDuration:
+        type: number
+        description: Duration of generated audio in seconds (for action=speak)
+    required: [success, action]

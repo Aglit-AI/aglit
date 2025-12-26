@@ -88,8 +88,7 @@ export const HOME_PAGE_COPY = {
     subtitle: 'Tap an agent to launch it on your computer.',
   },
   emptyAgents: {
-    title: 'No agents created yet',
-    description:
-      'Create an agent from your desktop app, enable anywhere access, and it will appear here automatically.',
+    title: 'No agents available',
+    description: 'Open the desktop app with Anywhere Access enabled to sync your agents here.',
   },
 } as const;

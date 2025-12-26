@@ -21,7 +21,7 @@
     <key>CFBundlePackageType</key>
     <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.93</string>
+    <string>0.1.95</string>
     <key>CFBundleSignature</key>
     <string>????</string>
     <key>CFBundleURLTypes</key>
@@ -35,7 +35,7 @@
       </dict>
     </array>
     <key>CFBundleVersion</key>
-    <string>60</string>
+    <string>62</string>
     <key>LSMinimumSystemVersion</key>
     <string>12.0</string>
     <key>LSRequiresIPhoneOS</key>
@@ -93,5 +93,9 @@
     <array>
       <string>remote-notification</string>
     </array>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Aglit AI needs microphone access for voice input and recording features in your agents.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Aglit AI needs camera access for photo and video capture features in your agents.</string>
   </dict>
 </plist>

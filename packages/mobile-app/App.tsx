@@ -44,7 +44,7 @@ import {
   type ProviderModelInfo,
   type RootAgentContextId,
   buildRootAgentSession,
-  providerDisplayLabel
+  providerDisplayLabel,
 } from '@aglit-ai/types';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
@@ -87,7 +87,7 @@ import {
   generateEd25519KeyPair,
   generateNonce,
   isEncryptedEnvelope,
-  signRequest as signRequestWithKey
+  signRequest as signRequestWithKey,
 } from './crypto';
 
 if (Platform.OS !== 'web') {
@@ -1493,6 +1493,9 @@ export default function App(): React.JSX.Element {
                 agentId?: string;
                 sessionId?: string;
                 type?: string;
+                followUp1?: string;
+                followUp2?: string;
+                followUp3?: string;
               };
             }
           | undefined;
@@ -1503,6 +1506,9 @@ export default function App(): React.JSX.Element {
               agentId?: string;
               sessionId?: string;
               type?: string;
+              followUp1?: string;
+              followUp2?: string;
+              followUp3?: string;
             }
           | undefined;
 
@@ -2764,7 +2770,13 @@ export default function App(): React.JSX.Element {
 })();
 true;
       `;
-  }, [currentAccessToken, signingKeysToRestore, remoteSessionIdToRestore, encryptionKeysToRestore, derivedAesKeyBase64]);
+  }, [
+    currentAccessToken,
+    signingKeysToRestore,
+    remoteSessionIdToRestore,
+    encryptionKeysToRestore,
+    derivedAesKeyBase64,
+  ]);
 
   const closeChatModal = useCallback(() => {
     setActiveChat(null);
@@ -2913,10 +2925,16 @@ true;
         authRepairInProgressRef.current = true;
         void (async () => {
           try {
-            const storedEncryptionKeys = await SecureStore.getItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
+            const storedEncryptionKeys = await SecureStore.getItemAsync(
+              ENCRYPTION_KEYS_STORAGE_KEY
+            );
             if (storedEncryptionKeys) {
               const storedParsed = JSON.parse(storedEncryptionKeys);
-              if (storedParsed.privateKeyBase64 && storedParsed.publicKeyBase64 && storedParsed.serverPublicKeyBase64) {
+              if (
+                storedParsed.privateKeyBase64 &&
+                storedParsed.publicKeyBase64 &&
+                storedParsed.serverPublicKeyBase64
+              ) {
                 console.log('[2FA] Found keys in SecureStore, restoring to memory');
                 encryptionKeysRef.current = {
                   privateKeyBase64: storedParsed.privateKeyBase64,
@@ -3026,7 +3044,7 @@ true;
         const absoluteThumbnailUrl = toAbsoluteUrl(thumbnailUrl);
         const attachments =
           absoluteThumbnailUrl && Platform.OS === 'ios'
-            ? [{ identifier: 'preview', url: absoluteThumbnailUrl }]
+            ? [{ identifier: 'preview', url: absoluteThumbnailUrl, type: 'image' as const }]
             : undefined;
 
         await Notifications.scheduleNotificationAsync({
@@ -3396,7 +3414,9 @@ true;
   useEffect(() => {
     console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
     try {
-      const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
+      const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] & {
+        androidClientId?: string;
+      } = {
         iosClientId: GOOGLE_IOS_CLIENT_ID,
         webClientId: GOOGLE_WEB_CLIENT_ID,
         scopes: ['openid', 'email', 'profile'],
@@ -3801,6 +3821,14 @@ true;
     await clearAuthState();
     setShowAccountDrawer(false);
   }, [clearAuthState]);
+
+  const openAccountDrawer = useCallback(() => {
+    setShowAccountDrawer(true);
+  }, []);
+
+  const closeAccountDrawer = useCallback(() => {
+    setShowAccountDrawer(false);
+  }, []);
 
   const handleAccountSignOut = useCallback(() => {
     closeAccountDrawer();
@@ -4528,14 +4556,6 @@ true;
     };
   }, [connectToActiveSessionsStream, hasSession, showNavDrawer]);
 
-  const openAccountDrawer = useCallback(() => {
-    setShowAccountDrawer(true);
-  }, []);
-
-  const closeAccountDrawer = useCallback(() => {
-    setShowAccountDrawer(false);
-  }, []);
-
   const agentPages = useMemo(() => {
     if (agents.length === 0) {
       return [] as AgentSummary[][];
@@ -4570,6 +4590,50 @@ true;
       setAgentsPage(clamped);
     },
     [agentsPage, totalAgentPages]
+  );
+
+  const sectionMaxWidth = useMemo(() => {
+    // Use width-based detection for more reliable tablet sizing
+    // iPads typically have 768px+ width
+    if (windowWidth >= 768) {
+      return windowWidth - 80; // Large tablet - use most of screen width
+    } else if (windowWidth >= 600) {
+      return windowWidth - 60; // Small tablet / large phone
+    }
+    return 400; // Phone
+  }, [windowWidth]);
+
+  const agentCardWidth = useMemo(() => {
+    if (windowWidth >= 768) {
+      // Large tablet - sized so 2-3 cards visible
+      return Math.floor((sectionMaxWidth - 32) / 2.5);
+    } else if (windowWidth >= 600) {
+      // Small tablet
+      return Math.floor((sectionMaxWidth - 24) / 2.2);
+    }
+    // Phone - single card, constrained width
+    return Math.min(Math.max(windowWidth - 72, 280), 520);
+  }, [windowWidth, sectionMaxWidth]);
+
+  const agentPageWidth = useMemo(() => {
+    // Page width = card width + gap for smooth snapping
+    return agentCardWidth + 16;
+  }, [agentCardWidth]);
+
+  const agentsPagerRef = useRef<ScrollViewType | null>(null);
+  const agentsShouldAnimateRef = useRef(false);
+
+  const scrollAgentsToPage = useCallback(
+    (pageIndex: number, animated = true) => {
+      if (!agentsPagerRef.current) {
+        return;
+      }
+      agentsPagerRef.current.scrollTo({
+        x: pageIndex * agentPageWidth,
+        animated,
+      });
+    },
+    [agentPageWidth]
   );
 
   const handleAgentsPrevPage = useCallback(() => {
@@ -4925,6 +4989,7 @@ true;
     buildDefaultDeviceLabel,
   ]);
 
+  const autoTwoFactorRequestedRef = useRef(false);
   // Handle Anywhere Access setup completion
   const handleAnywhereAccessComplete = useCallback(() => {
     setShowAnywhereAccessDialog(false);
@@ -4932,6 +4997,7 @@ true;
     setChatsError(null);
     openedAnywhereAccessDialogRef.current = false;
     forceNewChallengeRef.current = false; // Reset force challenge flag on successful completion
+    autoTwoFactorRequestedRef.current = false;
     setTwoFactorChallenge(null);
     setTwoFactorCode('');
     setTwoFactorError(null);
@@ -4942,10 +5008,19 @@ true;
     void loadChats(CHAT_FETCH_LIMIT, { reset: true });
   }, [loadAgents, loadChats]);
 
-  // Request challenge when dialog opens
+  // Request challenge once when dialog opens
   useEffect(() => {
-    if (showAnywhereAccessDialog && !twoFactorChallenge && !isTwoFactorLoading) {
+    if (
+      showAnywhereAccessDialog &&
+      !autoTwoFactorRequestedRef.current &&
+      !twoFactorChallenge &&
+      !isTwoFactorLoading
+    ) {
+      autoTwoFactorRequestedRef.current = true;
       void requestTwoFactorChallenge();
+    }
+    if (!showAnywhereAccessDialog) {
+      autoTwoFactorRequestedRef.current = false;
     }
   }, [showAnywhereAccessDialog, twoFactorChallenge, isTwoFactorLoading, requestTwoFactorChallenge]);
 
@@ -4962,6 +5037,11 @@ true;
     }
     prevActiveChatRef.current = activeChat;
   }, [activeChat]);
+
+  const totalChatPages = useMemo(
+    () => Math.max(1, Math.ceil(Math.max(chats.length, 1) / CHAT_PAGE_SIZE)),
+    [chats.length]
+  );
 
   useEffect(() => {
     if (chatFetchInFlightRef.current) {
@@ -5084,34 +5164,6 @@ true;
     return Math.max(120, Math.min(computed, maxCardSize));
   }, [windowWidth]);
 
-  const sectionMaxWidth = useMemo(() => {
-    // Use width-based detection for more reliable tablet sizing
-    // iPads typically have 768px+ width
-    if (windowWidth >= 768) {
-      return windowWidth - 80; // Large tablet - use most of screen width
-    } else if (windowWidth >= 600) {
-      return windowWidth - 60; // Small tablet / large phone
-    }
-    return 400; // Phone
-  }, [windowWidth]);
-
-  const agentCardWidth = useMemo(() => {
-    if (windowWidth >= 768) {
-      // Large tablet - sized so 2-3 cards visible
-      return Math.floor((sectionMaxWidth - 32) / 2.5);
-    } else if (windowWidth >= 600) {
-      // Small tablet
-      return Math.floor((sectionMaxWidth - 24) / 2.2);
-    }
-    // Phone - single card, constrained width
-    return Math.min(Math.max(windowWidth - 72, 280), 520);
-  }, [windowWidth, sectionMaxWidth]);
-
-  const agentPageWidth = useMemo(() => {
-    // Page width = card width + gap for smooth snapping
-    return agentCardWidth + 16;
-  }, [agentCardWidth]);
-
   const assistantPulseScale = useMemo(
     () =>
       assistantPulse.interpolate({
@@ -5121,10 +5173,6 @@ true;
     [assistantPulse]
   );
 
-  const totalChatPages = useMemo(
-    () => Math.max(1, Math.ceil(Math.max(chats.length, 1) / CHAT_PAGE_SIZE)),
-    [chats.length]
-  );
   const paginatedChats = useMemo(() => {
     if (chats.length === 0) {
       return [];
@@ -5145,22 +5193,6 @@ true;
   }, [chatFetchLimit, chats.length, totalChatCount]);
   const reachedLastLoadedChatPage = chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
   const isOnLastChatPage = reachedLastLoadedChatPage && !hasMoreChatsAvailable;
-
-  const agentsPagerRef = useRef<ScrollViewType | null>(null);
-  const agentsShouldAnimateRef = useRef(false);
-
-  const scrollAgentsToPage = useCallback(
-    (pageIndex: number, animated = true) => {
-      if (!agentsPagerRef.current) {
-        return;
-      }
-      agentsPagerRef.current.scrollTo({
-        x: pageIndex * agentPageWidth,
-        animated,
-      });
-    },
-    [agentPageWidth]
-  );
 
   const openAgentChat = useCallback(
     (agent: AgentSummary) => {
@@ -5373,6 +5405,8 @@ true;
                             lastActivity: result.lastActivity,
                             messageCount: 0,
                             preview: stripPastedTags(result.snippet.replace(/<\/?mark>/g, '')),
+                            toolExecutionCount: 0,
+                            hasErrors: false,
                           };
                           openConversationChat(summary);
                           clearSearch();
@@ -5388,7 +5422,12 @@ true;
                           </Text>
                           <View style={styles.menuItemMetaRow}>
                             <Text style={styles.menuItemMeta}>
-                              {result.agentId} • {formatRelativeTime(result.lastActivity)}
+                              {result.agentId} •{' '}
+                              {formatRelativeTime(
+                                result.lastActivity instanceof Date
+                                  ? result.lastActivity.toISOString()
+                                  : result.lastActivity
+                              )}
                             </Text>
                           </View>
                         </View>
@@ -5425,18 +5464,10 @@ true;
                     <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
                     <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
                       {chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE
-                        ? 'Desktop app unavailable'
+                        ? 'Desktop app unavailable — tap to set up Anywhere Access'
                         : chatsError}
                     </Text>
                   </View>
-                  {(chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE) && (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                      <ShieldCheck size={16} color="#94a3b8" strokeWidth={2.2} />
-                      <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
-                        Tap to set up Anywhere Access
-                      </Text>
-                    </View>
-                  )}
                 </TouchableOpacity>
               ) : paginatedChats.length === 0 ? (
                 <View style={styles.menuEmpty}>
@@ -5485,7 +5516,11 @@ true;
                             <View style={styles.menuItemMetaRow}>
                               <Text style={styles.menuItemMeta}>
                                 {conversation.agentName} •{' '}
-                                {formatRelativeTime(conversation.lastActivity)}
+                                {formatRelativeTime(
+                                  conversation.lastActivity instanceof Date
+                                    ? conversation.lastActivity.toISOString()
+                                    : conversation.lastActivity
+                                )}
                               </Text>
                               {isPaused && <Text style={styles.pendingLabel}>Pending</Text>}
                               {isActive && !isPaused && (
@@ -5879,12 +5914,6 @@ true;
                       resizeMode="contain"
                     />
                   </View>
-                  <View style={styles.twoFactorButtonRow}>
-                    <TouchableOpacity style={styles.twoFactorVerifyButton} onPress={handleRetry}>
-                      <SparklesIcon size={14} color="#fff" strokeWidth={2.2} />
-                      <Text style={styles.twoFactorVerifyButtonText}>Try Again</Text>
-                    </TouchableOpacity>
-                  </View>
                 </>
               ) : (
                 <>
@@ -5994,6 +6023,16 @@ true;
                 </>
               )}
             </ScrollView>
+
+            {/* Fixed footer for Desktop Unreachable - always visible */}
+            {isDesktopUnreachable && (
+              <View style={styles.anywhereAccessFooter}>
+                <TouchableOpacity style={styles.anywhereAccessRetryButton} onPress={handleRetry}>
+                  <SparklesIcon size={14} color="#fff" strokeWidth={2.2} />
+                  <Text style={styles.twoFactorVerifyButtonText}>Try Again</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         </View>
       </Modal>
@@ -6030,6 +6069,8 @@ true;
                 javaScriptEnabled
                 domStorageEnabled
                 allowsInlineMediaPlayback
+                mediaPlaybackRequiresUserAction={false}
+                mediaCapturePermissionGrantType="grant"
                 sharedCookiesEnabled
                 scrollEnabled
                 bounces={false}
@@ -6447,20 +6488,12 @@ true;
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
                       <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
-                        {agentsError === DEVICE_SETUP_REQUIRED || agentsError === DESKTOP_UNREACHABLE
-                          ? 'Desktop app unavailable'
+                        {agentsError === DEVICE_SETUP_REQUIRED ||
+                        agentsError === DESKTOP_UNREACHABLE
+                          ? 'Desktop app unavailable — tap to set up Anywhere Access'
                           : agentsError}
                       </Text>
                     </View>
-                    {(agentsError === DEVICE_SETUP_REQUIRED ||
-                      agentsError === DESKTOP_UNREACHABLE) && (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                        <ShieldCheck size={16} color="#94a3b8" strokeWidth={2.2} />
-                        <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
-                          Tap to set up Anywhere Access
-                        </Text>
-                      </View>
-                    )}
                   </TouchableOpacity>
                 ) : agents.length === 0 ? (
                   <View style={styles.menuEmpty}>
@@ -8321,6 +8354,25 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     fontSize: 12,
     marginTop: 2,
+  },
+  anywhereAccessFooter: {
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(71, 85, 105, 0.4)',
+    backgroundColor: '#0f172a',
+  },
+  anywhereAccessRetryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(14, 165, 233, 0.25)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.5)',
+    borderRadius: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
   },
   twoFactorScrollView: {
     flex: 1,

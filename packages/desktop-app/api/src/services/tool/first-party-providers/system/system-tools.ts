@@ -80,12 +80,14 @@ import { PublicChatTool } from './tools/public-chat-tool';
 import { SpeakTool } from './tools/speak-tool';
 import { TaskTool } from './tools/task-tool';
 import { TranscribeSpeechTool } from './tools/transcribe-speech-tool';
+import { AvatarTool } from './tools/avatar-tool';
 import { TaskWebhookTool } from './tools/task-webhook-tool';
 import { TodoTool } from './tools/todo-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
+import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
 /**
@@ -116,6 +118,7 @@ export class SystemToolsProvider {
   private executeToolsTool: ExecuteToolsTool;
   private speakTool: SpeakTool;
   private transcribeSpeechTool: TranscribeSpeechTool;
+  private avatarTool: AvatarTool;
   private waitTool: WaitTool;
   private updateSystemTool: UpdateSystemTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
@@ -158,6 +161,7 @@ export class SystemToolsProvider {
     @inject(LiveStreamControllerService)
     private readonly liveStreamService: LiveStreamControllerService,
     @inject(CameraCaptureService) private readonly cameraCaptureService: CameraCaptureService,
+    @inject(RemoteCameraService) private readonly remoteCameraService: RemoteCameraService,
     @inject(DesktopService) private readonly desktopService: DesktopService,
     @inject(WindowRecordingService)
     private readonly windowRecordingService: WindowRecordingService
@@ -167,10 +171,11 @@ export class SystemToolsProvider {
     this.executeToolsTool = new ExecuteToolsTool();
     this.speakTool = new SpeakTool();
     this.transcribeSpeechTool = new TranscribeSpeechTool();
+    this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.updateSystemTool = new UpdateSystemTool();
-    this.cameraTool = new CameraTool(this.cameraCaptureService);
+    this.cameraTool = new CameraTool(this.cameraCaptureService, this.remoteCameraService);
 
     // Consolidated tools
     // ChatHistoryTool must be created first since ChatTool delegates to it
@@ -219,6 +224,7 @@ export class SystemToolsProvider {
       this.cameraTool,
       this.desktopSessionTool,
       this.transcribeSpeechTool,
+      this.avatarTool,
     ].map(tool => this.toProviderTool(tool));
 
     // NOTE: Finalize is now handled by p1_system_core with action: finalize
@@ -313,6 +319,9 @@ export class SystemToolsProvider {
 
       case 'p1_system_transcribe_speech':
         return this.transcribeSpeechTool.execute(args, context);
+
+      case 'p1_avatar':
+        return this.avatarTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // CONSOLIDATED CORE TOOL

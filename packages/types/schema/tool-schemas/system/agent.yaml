@@ -724,9 +724,19 @@ p1_agent:
         enum: [claude, codex, gemini, qwen, mock]
         description: Supported AI providers
 
+      TTSProvider:
+        type: string
+        enum: [kokoro]
+        description: Text-to-Speech providers
+
+      STTProvider:
+        type: string
+        enum: [whisper]
+        description: Speech-to-Text providers
+
       ProviderModelSettings:
         type: object
-        description: Provider and model configuration for chat and vision tasks
+        description: Provider and model configuration for chat, vision, TTS, STT, and avatar
         properties:
           chatProvider:
             $ref: '#/$defs/Provider'
@@ -740,6 +750,24 @@ p1_agent:
           visionModel:
             type: string
             description: Model ID for vision tasks
+          ttsProvider:
+            $ref: '#/$defs/TTSProvider'
+            description: Provider for text-to-speech
+          ttsModel:
+            type: string
+            description: Model ID for TTS
+          ttsVoice:
+            type: string
+            description: Voice ID for TTS
+          sttProvider:
+            $ref: '#/$defs/STTProvider'
+            description: Provider for speech-to-text
+          sttModel:
+            type: string
+            description: Model ID for STT
+          avatarModel:
+            type: string
+            description: VRM avatar model ID
 
       AgentConfigDef:
         type: object

@@ -30,14 +30,18 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
       id: 'gpt-5.1-codex-mini',
       name: 'gpt-5.1-codex-mini',
       supportsVision: false,
-
     },
     { id: 'gpt-5.1', name: 'gpt-5.1', supportsVision: false },
   ],
   gemini: [
     // { id: 'gemini-3-pro', name: 'gemini-3-pro', supportsVision: true, isDefault: true, },
     { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true, isDefault: true },
-    { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', supportsVision: true, isDefaultVision: true },
+    {
+      id: 'gemini-2.5-flash',
+      name: 'gemini-2.5-flash',
+      supportsVision: true,
+      isDefaultVision: true,
+    },
     { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', supportsVision: true },
   ],
   qwen: [
@@ -46,6 +50,101 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   ],
   mock: [{ id: 'mock-model', name: 'mock-model', supportsVision: true, isDefault: true }],
 };
+
+// =============================================================================
+// TTS (Text-to-Speech) Provider Types
+// =============================================================================
+
+export type TTSProvider = 'kokoro';
+
+export interface TTSModelInfo {
+  id: string;
+  name: string;
+  voices?: string[];
+  isDefault?: boolean;
+}
+
+export const TTS_MODELS: Record<TTSProvider, TTSModelInfo[]> = {
+  kokoro: [
+    {
+      id: 'kokoro-v1.0',
+      name: 'Kokoro v1.0',
+      voices: ['af_heart', 'af_bella', 'af_nicole', 'af_sarah', 'am_adam', 'am_michael'],
+      isDefault: true,
+    },
+  ],
+};
+
+export function getTTSModels(provider: TTSProvider): TTSModelInfo[] {
+  return TTS_MODELS[provider] ?? [];
+}
+
+export function getDefaultTTSModel(provider: TTSProvider): TTSModelInfo | undefined {
+  const models = getTTSModels(provider);
+  return models.find(m => m.isDefault) ?? models[0];
+}
+
+// =============================================================================
+// STT (Speech-to-Text) Provider Types
+// =============================================================================
+
+export type STTProvider = 'whisper';
+
+export interface STTModelInfo {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+}
+
+export const STT_MODELS: Record<STTProvider, STTModelInfo[]> = {
+  whisper: [
+    { id: 'base', name: 'Whisper Base', isDefault: true },
+    { id: 'small', name: 'Whisper Small' },
+    { id: 'medium', name: 'Whisper Medium' },
+    { id: 'large-v3', name: 'Whisper Large v3' },
+  ],
+};
+
+export function getSTTModels(provider: STTProvider): STTModelInfo[] {
+  return STT_MODELS[provider] ?? [];
+}
+
+export function getDefaultSTTModel(provider: STTProvider): STTModelInfo | undefined {
+  const models = getSTTModels(provider);
+  return models.find(m => m.isDefault) ?? models[0];
+}
+
+// =============================================================================
+// Avatar Model Types
+// =============================================================================
+
+export interface AvatarModelInfo {
+  id: string;
+  name: string;
+  path: string;
+  thumbnail?: string;
+  isDefault?: boolean;
+}
+
+export const AVATAR_MODELS: AvatarModelInfo[] = [
+  { id: 'aglit', name: 'Aglit', path: '/models/aglit.vrm', isDefault: true },
+  // Mini avatar from: https://booth.pm/en/items/4188754
+  // License permits commercial use per terms:
+  // 【 OK / 許可 】
+  // ・色の変更や模様の書き込みなど、データ改変
+  // ・動画、配信、VirtualCast、VRchat、clusterなどでの使用
+  // ・商用利用（ご連絡をいただけると嬉しいです）
+  { id: 'mini', name: 'Mini', path: '/models/MINI.vrm' },
+];
+
+export function getAvatarModel(id: string | null | undefined): AvatarModelInfo | undefined {
+  if (!id) return AVATAR_MODELS.find(m => m.isDefault);
+  return AVATAR_MODELS.find(m => m.id === id);
+}
+
+export function getDefaultAvatarModel(): AvatarModelInfo {
+  return AVATAR_MODELS.find(m => m.isDefault) ?? AVATAR_MODELS[0];
+}
 
 /**
  * Get the list of models for a provider

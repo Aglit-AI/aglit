@@ -48,6 +48,8 @@ tags:
     description: Agent listing and metadata (user-only)
   - name: Auth
     description: Authentication (from base)
+  - name: Voice
+    description: Voice session (client audio capture, server processing)
 
 security:
   - oauth: []
@@ -241,6 +243,18 @@ paths:
 
   /session-assets/{agentId}/{sessionId}/{assetPath}:
     $ref: 'chat-api.openapi.yaml#/paths/~1session-assets~1%7BagentId%7D~1%7BsessionId%7D~1%7BassetPath%7D'
+
+  # ---------------------------------------------------------------------------
+  # Remote Camera (client-side camera capture)
+  # ---------------------------------------------------------------------------
+  /chats/{sessionId}/remote-camera/start:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-camera~1start'
+
+  /chats/{sessionId}/remote-camera/frames:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-camera~1frames'
+
+  /chats/{sessionId}/remote-camera/stop:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-camera~1stop'
 
   # Terminal and browser asset paths with nested directories
   /session-assets/{agentId}/{sessionId}/terminal-assets/{filename}:
@@ -703,3 +717,18 @@ paths:
                 $ref: '#/components/schemas/GetAgentResponse'
         '404':
           description: Agent not found
+
+  # ---------------------------------------------------------------------------
+  # Voice Session (client audio capture, server processing)
+  # ---------------------------------------------------------------------------
+  /voice/start:
+    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1start'
+
+  /voice/{voiceSessionId}/audio:
+    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1audio'
+
+  /voice/{voiceSessionId}/stream:
+    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1stream'
+
+  /voice/{voiceSessionId}/stop:
+    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1stop'

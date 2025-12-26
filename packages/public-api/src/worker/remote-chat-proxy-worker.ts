@@ -1485,7 +1485,11 @@ const resolveAuthenticatedUser = async (
   return null;
 };
 
-const setAgentContextCookie = (headers: Headers, agentId: string | null, isDev: boolean = false) => {
+const setAgentContextCookie = (
+  headers: Headers,
+  agentId: string | null,
+  isDev: boolean = false
+) => {
   if (!agentId) {
     return;
   }
@@ -1644,7 +1648,11 @@ const resolveAgentBaseUrl = async (
         agentsUrl,
         userEmail: authenticatedUser.email,
         hasSessionToken,
-        sessionTokenSource: remoteSessionHeader ? 'header' : remoteSessionCookie ? 'cookie' : 'none',
+        sessionTokenSource: remoteSessionHeader
+          ? 'header'
+          : remoteSessionCookie
+            ? 'cookie'
+            : 'none',
       });
       const agentResponse = await fetch(agentsUrl, {
         method: 'GET',
@@ -2013,8 +2021,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       ),
       hasAuthHeader: Boolean(
         c.req.header('Authorization') ??
-          c.req.header('authorization') ??
-          c.req.header('x-aglit-authorization')
+        c.req.header('authorization') ??
+        c.req.header('x-aglit-authorization')
       ),
     });
     return respondWithError(
@@ -2704,6 +2712,8 @@ export function applyRemoteChatRoutes(
     // Source and module paths
     targetApp.get('/src/*', viteProxyHandler);
     targetApp.get('/node_modules/*', viteProxyHandler);
+    // Static assets (models, etc.) from Vite public directory
+    targetApp.get('/models/*', viteProxyHandler);
 
     targetApp.onError((err, c) => {
       if (err instanceof HTTPException) {

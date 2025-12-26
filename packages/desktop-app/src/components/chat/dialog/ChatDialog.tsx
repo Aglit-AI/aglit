@@ -33,7 +33,6 @@ import {
 } from '@aglit-ai/types';
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
-import { rawApiCall } from '../../../api/desktop-api';
 import { systemTools } from '../../../generated/tool-client';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -68,6 +67,7 @@ import { ChatPublishDialog } from '../ChatPublishDialog';
 import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolDetailDialog } from '../ToolDetailDialog';
+import { AvatarModeContainer } from '../avatar';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
@@ -1993,8 +1993,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const chatDocOperationIds = useMemo(() => ['executeTool'], []);
 
-  const { recordingState, audioLevel, startRecording, stopRecording, setProcessing, setIdle } =
-    useAudioRecorder();
+  const { recordingState, audioLevel, startRecording, stopRecording, setIdle } = useAudioRecorder();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevSessionIdRef = useRef<string | null>(null);
@@ -2041,6 +2040,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
+  const [isAvatarMode, setIsAvatarMode] = useState(false);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(() => new Set());
   // Start frame timestamp for expanded live stream (used when clicking proof to jump to specific frame)
@@ -3170,55 +3170,48 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [showError]
   );
 
+  // State for continuous voice mode transcription (used for real-time display)
+  const [_voiceTranscription, setVoiceTranscription] = useState<string>('');
+
   const handleMicrophoneClick = useCallback(async () => {
     if (recordingState === 'idle') {
       try {
+        // Enter avatar mode and start live voice pipeline
+        // The pipeline handles: Mic → VAD → STT → LLM → TTS → Speaker
+        setIsAvatarMode(true);
+        setVoiceTranscription('');
         await startRecording();
       } catch (error) {
-        console.error('❌ Failed to start recording:', error);
-        alert(`Failed to start recording: ${error}`);
+        console.error('❌ Failed to start live chat:', error);
+        alert(`Failed to start live chat: ${error}`);
+        setIsAvatarMode(false);
       }
       return;
     }
 
     if (recordingState === 'recording') {
+      // User clicked stop - exit live voice mode
       try {
-        const audioBlob = await stopRecording();
-        if (!audioBlob) {
-          alert('No audio recorded');
-          setIdle();
-          return;
-        }
-        setProcessing();
-        const formData = new FormData();
-        formData.append('audio', audioBlob, 'recording.webm');
-        const result = await rawApiCall<{
-          success: boolean;
-          transcription?: { text: string };
-          error?: string;
-        }>({
-          method: 'POST',
-          path: '/chats/speech-to-text',
-          body: formData,
-          isFormData: true,
-        });
-        if (result.success && result.transcription) {
-          const transcribedText = result.transcription.text;
-          setMessage(prev => {
-            const trimmed = prev.trim();
-            return trimmed ? `${trimmed} ${transcribedText}` : transcribedText;
-          });
-        } else {
-          alert(`Transcription failed: ${result.error || 'Unknown error'}`);
-        }
+        await stopRecording();
+        setVoiceTranscription('');
+        setIsAvatarMode(false);
       } catch (error) {
-        console.error('❌ Failed to process recording:', error);
-        alert(`Failed to process recording: ${error}`);
+        console.error('❌ Failed to stop live chat:', error);
+        setIsAvatarMode(false);
       } finally {
         setIdle();
       }
     }
-  }, [recordingState, startRecording, stopRecording, setProcessing, setIdle, setMessage]);
+  }, [recordingState, startRecording, stopRecording, setIdle]);
+
+  // Handler to exit avatar mode
+  const handleExitAvatarMode = useCallback(() => {
+    setIsAvatarMode(false);
+    if (recordingState === 'recording') {
+      stopRecording();
+    }
+    setIdle();
+  }, [recordingState, stopRecording, setIdle]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -3600,53 +3593,69 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }`}
         >
           <div className="flex flex-1 min-h-0 flex-col gap-3">
-            <div ref={timelineContainerRef} className="flex flex-1 min-h-0 w-full overflow-y-auto">
-              <ChatTimeline
-                items={timelineItems}
-                session={sessionForTimeline}
-                latestAssistantMessage={latestAssistantMessage}
-                collapsedMessages={collapsedMessages}
-                onToggleMessageCollapsed={handleToggleMessageCollapsed}
-                expandedTools={expandedTools}
-                expandedArgs={expandedArgs}
-                onToggleToolExpanded={handleToggleToolExpanded}
-                onToggleArgsExpanded={handleToggleArgsExpanded}
-                pendingToolApproval={pendingToolApproval}
-                onApproveTool={toolId => handleApproveTool(toolId)}
-                onRejectTool={toolId => handleRejectTool(toolId).then(() => undefined)}
-                approvingToolId={approvingToolId}
-                formatTimestamp={formatTimestamp}
-                isStreaming={loading}
-                agentName={resolvedAgentName}
-                agentShortDescription={resolvedAgentDescription}
-                examplePhrases={examplePhrases}
-                onExamplePhraseSelect={onExamplePhraseSelect}
-                showExampleChipsInEmptyState={exampleChipsVisible}
-                onToolDialogToggle={setIsToolDialogOpen}
-                exampleCarouselVariant={exampleCarouselVariant}
-                isDialogOpen={isOpen}
-                onOpenApprovalDialog={
-                  pendingToolApproval && dismissedApprovalId === pendingToolApproval.id
-                    ? () => setDismissedApprovalId(null)
-                    : undefined
-                }
-                isSessionActive={isSessionActiveFlag}
-                wasSessionManuallyStopped={Boolean(wasManuallyStoppedSession)}
-                liveStreams={liveStreams}
-                resolveStreamById={timelineStreamResolver ?? undefined}
-                onLiveStreamPreviewOpen={handleReasoningStreamPreview}
-                onAssistantDialogOpen={
-                  sessionIdForStreams ? () => void reconnectSession() : undefined
-                }
-                isAgentModeEnabled={autoApproveTools}
-                onToggleAgentMode={() => {
-                  void handleAutoApproveChange(!autoApproveTools);
-                }}
-                userMessageSentCounter={userMessageSentCounter}
-                showHiddenMessages={showHiddenMessages}
-                onOpenTodoDialog={handleOpenTodoDialog}
-              />
-            </div>
+            {isAvatarMode ? (
+              <div className="flex flex-1 min-h-[400px] w-full">
+                <AvatarModeContainer
+                  sessionId={sessionId ?? ''}
+                  isRecording={recordingState === 'recording'}
+                  isProcessing={recordingState === 'processing'}
+                  audioLevel={audioLevel}
+                  streamingText={streamingOutput ?? undefined}
+                  onExitAvatarMode={handleExitAvatarMode}
+                />
+              </div>
+            ) : (
+              <div
+                ref={timelineContainerRef}
+                className="flex flex-1 min-h-0 w-full overflow-y-auto"
+              >
+                <ChatTimeline
+                  items={timelineItems}
+                  session={sessionForTimeline}
+                  latestAssistantMessage={latestAssistantMessage}
+                  collapsedMessages={collapsedMessages}
+                  onToggleMessageCollapsed={handleToggleMessageCollapsed}
+                  expandedTools={expandedTools}
+                  expandedArgs={expandedArgs}
+                  onToggleToolExpanded={handleToggleToolExpanded}
+                  onToggleArgsExpanded={handleToggleArgsExpanded}
+                  pendingToolApproval={pendingToolApproval}
+                  onApproveTool={toolId => handleApproveTool(toolId)}
+                  onRejectTool={toolId => handleRejectTool(toolId).then(() => undefined)}
+                  approvingToolId={approvingToolId}
+                  formatTimestamp={formatTimestamp}
+                  isStreaming={loading}
+                  agentName={resolvedAgentName}
+                  agentShortDescription={resolvedAgentDescription}
+                  examplePhrases={examplePhrases}
+                  onExamplePhraseSelect={onExamplePhraseSelect}
+                  showExampleChipsInEmptyState={exampleChipsVisible}
+                  onToolDialogToggle={setIsToolDialogOpen}
+                  exampleCarouselVariant={exampleCarouselVariant}
+                  isDialogOpen={isOpen}
+                  onOpenApprovalDialog={
+                    pendingToolApproval && dismissedApprovalId === pendingToolApproval.id
+                      ? () => setDismissedApprovalId(null)
+                      : undefined
+                  }
+                  isSessionActive={isSessionActiveFlag}
+                  wasSessionManuallyStopped={Boolean(wasManuallyStoppedSession)}
+                  liveStreams={liveStreams}
+                  resolveStreamById={timelineStreamResolver ?? undefined}
+                  onLiveStreamPreviewOpen={handleReasoningStreamPreview}
+                  onAssistantDialogOpen={
+                    sessionIdForStreams ? () => void reconnectSession() : undefined
+                  }
+                  isAgentModeEnabled={autoApproveTools}
+                  onToggleAgentMode={() => {
+                    void handleAutoApproveChange(!autoApproveTools);
+                  }}
+                  userMessageSentCounter={userMessageSentCounter}
+                  showHiddenMessages={showHiddenMessages}
+                  onOpenTodoDialog={handleOpenTodoDialog}
+                />
+              </div>
+            )}
           </div>
         </div>
       </div>

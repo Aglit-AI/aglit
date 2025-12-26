@@ -1,197 +1,203 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { chatAPI } from '../api/chat-api';
 
-type RecordingState = 'idle' | 'recording' | 'processing' | 'error';
+/**
+ * Pipecat Voice Pipeline States
+ * - idle: Pipeline not running
+ * - starting: Pipeline is initializing
+ * - recording: Pipeline is running, listening for speech (Silero VAD)
+ * - processing: Processing speech (STT → LLM → TTS)
+ * - error: Pipeline error occurred
+ */
+type RecordingState = 'idle' | 'starting' | 'recording' | 'processing' | 'error';
+
+interface PipecatEvent {
+  type:
+    | 'state_change'
+    | 'transcription'
+    | 'llm_response'
+    | 'tts_start'
+    | 'tts_end'
+    | 'error'
+    | 'log';
+  data?: any;
+  message?: string;
+}
+
+interface UseAudioRecorderOptions {
+  /** Agent ID to use for LLM responses */
+  agentId?: string;
+  /** API port (default: 49217) */
+  port?: number;
+  /** Enable debug logging */
+  debug?: boolean;
+  /** Callback when user speech is transcribed */
+  onTranscription?: (text: string) => void;
+  /** Callback when LLM responds */
+  onLLMResponse?: (text: string) => void;
+  /** Callback when TTS starts speaking */
+  onTTSStart?: () => void;
+  /** Callback when TTS finishes speaking */
+  onTTSEnd?: () => void;
+  /** Callback for pipeline events */
+  onEvent?: (event: PipecatEvent) => void;
+}
 
 interface UseAudioRecorderResult {
   recordingState: RecordingState;
   audioLevel: number; // 0-1 normalized audio level for visualization
   startRecording: () => Promise<void>;
-  stopRecording: () => Promise<Blob | null>;
+  stopRecording: () => Promise<null>;
   cancelRecording: () => void;
   setProcessing: () => void;
   setIdle: () => void;
   error: string | null;
+  /** Whether the user is currently speaking (VAD detected) */
+  isSpeaking: boolean;
 }
 
-export function useAudioRecorder(): UseAudioRecorderResult {
+/**
+ * Audio recorder hook using Pipecat voice pipeline
+ *
+ * Pipecat handles the full voice pipeline:
+ * - Silero VAD for accurate speech detection
+ * - Streaming STT via Aglit's Whisper endpoint
+ * - LLM responses via Aglit's agent API
+ * - Kokoro TTS for speech synthesis
+ *
+ * Audio is captured directly by the Python process (not browser),
+ * providing lower latency and better quality.
+ */
+export function useAudioRecorder(options: UseAudioRecorderOptions = {}): UseAudioRecorderResult {
+  const {
+    agentId = 'p1',
+    port = 49217,
+    debug = false,
+    // These callbacks will be used when SSE event streaming is implemented
+    onTranscription: _onTranscription,
+    onLLMResponse: _onLLMResponse,
+    onTTSStart: _onTTSStart,
+    onTTSEnd: _onTTSEnd,
+    onEvent: _onEvent,
+  } = options;
+
+  // Suppress unused variable warnings - these will be used with SSE events
+  void _onTranscription;
+  void _onLLMResponse;
+  void _onTTSStart;
+  void _onTTSEnd;
+  void _onEvent;
+
   const [recordingState, setRecordingState] = useState<RecordingState>('idle');
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const streamRef = useRef<MediaStream | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const animationFrameRef = useRef<number | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
 
-  // Clean up audio analysis on unmount
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const audioLevelIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Clean up on unmount
   useEffect(() => {
     return () => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
       }
-      if (audioContextRef.current) {
-        audioContextRef.current.close();
+      if (audioLevelIntervalRef.current) {
+        clearInterval(audioLevelIntervalRef.current);
       }
     };
   }, []);
 
-  const startAudioAnalysis = useCallback((stream: MediaStream) => {
-    try {
-      const audioContext = new AudioContext();
-      const analyser = audioContext.createAnalyser();
-      const source = audioContext.createMediaStreamSource(stream);
-
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.8;
-      source.connect(analyser);
-
-      audioContextRef.current = audioContext;
-      analyserRef.current = analyser;
-
-      const dataArray = new Uint8Array(analyser.frequencyBinCount);
-
-      const updateLevel = () => {
-        if (!analyserRef.current) return;
-
-        analyserRef.current.getByteFrequencyData(dataArray);
-
-        // Calculate average level from frequency data
-        let sum = 0;
-        for (let i = 0; i < dataArray.length; i++) {
-          sum += dataArray[i];
-        }
-        const average = sum / dataArray.length;
-        // Normalize to 0-1 range with some scaling for better visualization
-        const normalizedLevel = Math.min(1, average / 128);
-        setAudioLevel(normalizedLevel);
-
-        animationFrameRef.current = requestAnimationFrame(updateLevel);
-      };
-
-      updateLevel();
-    } catch (err) {
-      console.warn('Audio analysis not available:', err);
-    }
+  // Simulate audio level animation while recording (actual audio is in Python process)
+  const startAudioLevelSimulation = useCallback(() => {
+    let phase = 0;
+    audioLevelIntervalRef.current = setInterval(() => {
+      // Simulate natural speech-like audio levels
+      phase += 0.15;
+      const base = 0.3;
+      const variation = Math.sin(phase) * 0.2 + Math.sin(phase * 2.3) * 0.15 + Math.random() * 0.1;
+      setAudioLevel(Math.max(0, Math.min(1, base + variation)));
+    }, 50);
   }, []);
 
-  const stopAudioAnalysis = useCallback(() => {
-    if (animationFrameRef.current) {
-      cancelAnimationFrame(animationFrameRef.current);
-      animationFrameRef.current = null;
+  const stopAudioLevelSimulation = useCallback(() => {
+    if (audioLevelIntervalRef.current) {
+      clearInterval(audioLevelIntervalRef.current);
+      audioLevelIntervalRef.current = null;
     }
-    if (audioContextRef.current) {
-      audioContextRef.current.close();
-      audioContextRef.current = null;
-    }
-    analyserRef.current = null;
     setAudioLevel(0);
   }, []);
 
   const startRecording = useCallback(async () => {
     try {
       setError(null);
-      // Don't set to 'processing' immediately - this causes button lag
-      // setRecordingState('processing');
+      setRecordingState('starting');
 
-      if (
-        typeof navigator === 'undefined' ||
-        !navigator.mediaDevices ||
-        typeof navigator.mediaDevices.getUserMedia !== 'function'
-      ) {
-        const message = 'Microphone capture is not available in this environment.';
-        console.error('❌ Failed to start recording:', message, navigator?.mediaDevices);
-        setError(message);
-        setRecordingState('error');
-        throw new Error(message);
+      // Start live voice chat via API (uses chatAPI for e2e encryption)
+      const result = await chatAPI.fetchJson<{
+        success: boolean;
+        state?: string;
+        error?: string;
+      }>('POST', '/chats/live/start', { agentId, port, debug });
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to start live chat');
       }
 
-      // Request microphone access
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-
-      streamRef.current = stream;
-      chunksRef.current = [];
-
-      // Start audio analysis for visualization
-      startAudioAnalysis(stream);
-
-      // Create MediaRecorder with webm format
-      const mimeType = 'audio/webm;codecs=opus';
-      const mediaRecorder = new MediaRecorder(stream, {
-        mimeType: MediaRecorder.isTypeSupported(mimeType) ? mimeType : 'audio/webm',
-      });
-
-      mediaRecorderRef.current = mediaRecorder;
-
-      mediaRecorder.ondataavailable = event => {
-        if (event.data.size > 0) {
-          chunksRef.current.push(event.data);
-        }
-      };
-
-      mediaRecorder.start();
+      console.log('🎤 Live chat started');
       setRecordingState('recording');
+      startAudioLevelSimulation();
+
+      // Connect to SSE stream for pipeline events
+      // Note: In Electron, this would go through IPC
+      // For now, we poll status or rely on callbacks from the bridge
     } catch (err: any) {
-      console.error('❌ Failed to start recording:', err);
-      setError(err.message || 'Failed to access microphone');
+      console.error('❌ Failed to start pipecat:', err);
+      setError(err.message || 'Failed to start voice pipeline');
       setRecordingState('error');
       throw err;
     }
-  }, [startAudioAnalysis]);
+  }, [agentId, port, debug, startAudioLevelSimulation]);
 
-  const stopRecording = useCallback(async (): Promise<Blob | null> => {
-    return new Promise(resolve => {
-      const mediaRecorder = mediaRecorderRef.current;
+  const stopRecording = useCallback(async (): Promise<null> => {
+    try {
+      setRecordingState('processing');
+      stopAudioLevelSimulation();
 
-      if (!mediaRecorder || mediaRecorder.state === 'inactive') {
-        stopAudioAnalysis();
-        resolve(null);
-        return;
+      // Stop live voice chat via API (uses chatAPI for e2e encryption)
+      const result = await chatAPI.fetchJson<{
+        success: boolean;
+        error?: string;
+      }>('POST', '/chats/live/stop');
+
+      if (!result.success) {
+        console.warn('Failed to stop live chat:', result.error);
       }
 
-      mediaRecorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+      console.log('🎤 Live chat stopped');
+      setRecordingState('idle');
+      setIsSpeaking(false);
+    } catch (err: any) {
+      console.error('❌ Failed to stop pipecat:', err);
+      setError(err.message || 'Failed to stop voice pipeline');
+      setRecordingState('error');
+    }
 
-        // Clean up
-        if (streamRef.current) {
-          streamRef.current.getTracks().forEach(track => track.stop());
-          streamRef.current = null;
-        }
-
-        stopAudioAnalysis();
-        mediaRecorderRef.current = null;
-        chunksRef.current = [];
-
-        resolve(blob);
-      };
-
-      setRecordingState('processing');
-      mediaRecorder.stop();
-    });
-  }, [stopAudioAnalysis]);
+    return null;
+  }, [stopAudioLevelSimulation]);
 
   const cancelRecording = useCallback(() => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-    }
+    stopAudioLevelSimulation();
 
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
-      streamRef.current = null;
-    }
+    // Fire and forget stop request
+    chatAPI.fetchJson('POST', '/chats/live/stop').catch(err => {
+      console.warn('Failed to cancel live chat:', err);
+    });
 
-    stopAudioAnalysis();
-    mediaRecorderRef.current = null;
-    chunksRef.current = [];
     setRecordingState('idle');
     setError(null);
-  }, [stopAudioAnalysis]);
+    setIsSpeaking(false);
+  }, [stopAudioLevelSimulation]);
 
   const setProcessing = useCallback(() => {
     setRecordingState('processing');
@@ -210,5 +216,6 @@ export function useAudioRecorder(): UseAudioRecorderResult {
     setProcessing,
     setIdle,
     error,
+    isSpeaking,
   };
 }

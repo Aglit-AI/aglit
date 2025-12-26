@@ -35,6 +35,8 @@ tags:
     description: Sending and receiving messages
   - name: Streaming
     description: SSE streams for real-time updates
+  - name: Voice
+    description: Voice conversation (client audio capture, server processing)
   - name: Agents
     description: Agent configuration
   - name: Auth
@@ -260,11 +262,39 @@ components:
             - paused_action_created
             - queued_messages_updated
             - todos_updated
+            - remote_camera_request
         sessionId:
           $ref: '#/components/schemas/SessionId'
         data:
           type: object
       required: [type, sessionId]
+
+    RemoteCameraRequestEvent:
+      type: object
+      description: Event requesting remote camera capture from client
+      properties:
+        streamId:
+          type: string
+          description: Unique stream ID for this camera session
+        fps:
+          type: integer
+          description: Requested frames per second
+          minimum: 1
+          maximum: 30
+        width:
+          type: integer
+          description: Requested capture width
+        height:
+          type: integer
+          description: Requested capture height
+        label:
+          type: string
+          description: Display label for the camera stream
+        facingMode:
+          type: string
+          enum: [user, environment]
+          description: Preferred camera (user=front, environment=back)
+      required: [streamId]
 
     LiveStreamEvent:
       type: object
@@ -549,6 +579,193 @@ paths:
   # ---------------------------------------------------------------------------
   # Session Assets
   # ---------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
+  # Remote Camera (client-side camera capture)
+  # ---------------------------------------------------------------------------
+  /chats/{sessionId}/remote-camera/start:
+    post:
+      operationId: startRemoteCamera
+      summary: Start remote camera capture (client confirms camera access)
+      description: |
+        Called by the remote client after receiving a remote_camera_request event
+        and successfully obtaining camera permission from the user.
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID from the remote_camera_request event
+                deviceLabel:
+                  type: string
+                  description: User-friendly name of the selected camera device
+                fps:
+                  type: integer
+                  description: Actual FPS being captured
+                  minimum: 1
+                  maximum: 30
+                width:
+                  type: integer
+                  description: Actual capture width
+                height:
+                  type: integer
+                  description: Actual capture height
+              required: [streamId]
+      responses:
+        '200':
+          description: Remote camera started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  streamId:
+                    type: string
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /chats/{sessionId}/remote-camera/frames:
+    post:
+      operationId: uploadRemoteCameraFrame
+      summary: Upload a captured frame from remote camera
+      description: |
+        Called periodically by the remote client to upload captured camera frames.
+        Frames are validated for image content type and size limits.
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID for this camera stream
+                frame:
+                  type: string
+                  format: binary
+                  description: Image file (JPEG, PNG, or WebP)
+                timestamp:
+                  type: integer
+                  description: Capture timestamp (ms since epoch)
+                width:
+                  type: integer
+                  description: Frame width in pixels
+                height:
+                  type: integer
+                  description: Frame height in pixels
+              required: [streamId, frame]
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID for this camera stream
+                frame:
+                  type: string
+                  description: Base64-encoded image data (JPEG, PNG, or WebP)
+                timestamp:
+                  type: integer
+                  description: Capture timestamp (ms since epoch)
+                width:
+                  type: integer
+                  description: Frame width in pixels
+                height:
+                  type: integer
+                  description: Frame height in pixels
+              required: [streamId, frame]
+      responses:
+        '200':
+          description: Frame uploaded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  frameId:
+                    type: string
+        '400':
+          description: Invalid frame data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Frame too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /chats/{sessionId}/remote-camera/stop:
+    post:
+      operationId: stopRemoteCamera
+      summary: Stop remote camera capture
+      description: |
+        Called by the remote client when stopping camera capture,
+        either due to user action or camera disconnection.
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID to stop
+                reason:
+                  type: string
+                  enum: [user_stopped, permission_denied, device_disconnected, error]
+                  description: Reason for stopping
+              required: [streamId]
+      responses:
+        '200':
+          description: Remote camera stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  # ---------------------------------------------------------------------------
+  # Session Assets
+  # ---------------------------------------------------------------------------
   /session-assets/{agentId}/{sessionId}/live-streams/state.json:
     get:
       operationId: getLiveStreamState
@@ -597,3 +814,152 @@ paths:
       responses:
         '200':
           description: Asset file
+
+  # ---------------------------------------------------------------------------
+  # Voice Session (client-side audio capture, server-side processing)
+  # ---------------------------------------------------------------------------
+  /voice/start:
+    post:
+      operationId: startVoiceSession
+      summary: Initialize a voice conversation session
+      description: |
+        Start a new voice session for real-time voice conversation.
+        Client sends audio chunks, server handles VAD, STT, LLM, and TTS.
+      tags: [Voice]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sessionId:
+                  type: string
+                  description: Chat session ID for LLM context
+                agentId:
+                  type: string
+                  description: Agent ID to use
+                sampleRate:
+                  type: integer
+                  default: 16000
+                  description: Audio sample rate in Hz
+                language:
+                  type: string
+                  default: 'en'
+                  description: Language code for STT/TTS
+      responses:
+        '200':
+          description: Voice session initialized
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  voiceSessionId:
+                    type: string
+                    description: Unique ID for this voice session
+                  sampleRate:
+                    type: integer
+                required: [success, voiceSessionId]
+
+  /voice/{voiceSessionId}/audio:
+    post:
+      operationId: sendVoiceAudio
+      summary: Send audio chunk for processing
+      description: |
+        Send audio data captured from client microphone.
+        Server runs VAD (Silero) to detect speech and STT to transcribe.
+      tags: [Voice]
+      parameters:
+        - name: voiceSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                audio:
+                  type: string
+                  description: Base64-encoded audio data (WebM/Opus or WAV)
+                timestamp:
+                  type: integer
+                  description: Capture timestamp in milliseconds
+                isFinal:
+                  type: boolean
+                  default: false
+                  description: If true, signals end of speech segment
+              required: [audio]
+      responses:
+        '200':
+          description: Audio received and processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  speechDetected:
+                    type: boolean
+                    description: Whether VAD detected speech in this chunk
+                  transcription:
+                    type: string
+                    description: Present if speech segment was complete
+
+  /voice/{voiceSessionId}/stream:
+    get:
+      operationId: streamVoiceEvents
+      summary: SSE stream for voice session events
+      description: |
+        Server-Sent Events stream for real-time voice events:
+        - vad_start: Speech detected
+        - vad_end: Speech ended
+        - transcription: STT result
+        - llm_start: LLM processing started
+        - llm_chunk: LLM streaming token
+        - llm_end: LLM response complete
+        - tts_audio_chunk: Base64 audio chunk for playback
+        - tts_complete: TTS finished
+        - error: Processing error
+      tags: [Voice, Streaming]
+      parameters:
+        - name: voiceSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: SSE event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /voice/{voiceSessionId}/stop:
+    post:
+      operationId: stopVoiceSession
+      summary: Stop voice conversation session
+      tags: [Voice]
+      parameters:
+        - name: voiceSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Voice session stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean

@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 /**
  * ChatAPI - Unified API for chat operations across all contexts
  *
@@ -511,7 +512,10 @@ const makeRequest = async <T>(
 
     // Check if the error message contains an encrypted payload (key mismatch)
     const messageToCheck = typeof errorMessage === 'string' ? errorMessage : '';
-    if (messageToCheck.includes('_aglitEncrypted') || messageToCheck.includes('"algorithm":"AES-256-GCM"')) {
+    if (
+      messageToCheck.includes('_aglitEncrypted') ||
+      messageToCheck.includes('"algorithm":"AES-256-GCM"')
+    ) {
       console.warn('[ChatAPI] Error contains encrypted payload - encryption keys out of sync');
       // Dispatch event to trigger re-auth flow
       if (typeof window !== 'undefined') {
@@ -749,10 +753,18 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = this.getRoutePath(ChatApiEndpoint.UPDATE_CHAT_TITLE, { sessionId: targetSessionId });
-    return makeRequest<{ success: boolean }>(this.context, 'PUT', path, { title }, {
+    const path = this.getRoutePath(ChatApiEndpoint.UPDATE_CHAT_TITLE, {
       sessionId: targetSessionId,
     });
+    return makeRequest<{ success: boolean }>(
+      this.context,
+      'PUT',
+      path,
+      { title },
+      {
+        sessionId: targetSessionId,
+      }
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1100,7 +1112,9 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = this.getRoutePath(ChatApiEndpoint.GET_SESSION_QUEUE_USER, { sessionId: targetSessionId });
+    const path = this.getRoutePath(ChatApiEndpoint.GET_SESSION_QUEUE_USER, {
+      sessionId: targetSessionId,
+    });
     return makeRequest<{ position: number; total: number }>(this.context, 'GET', path, undefined, {
       sessionId: targetSessionId,
     });

@@ -1,15 +1,21 @@
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { CameraCaptureService } from '../../../../core/camera/camera-capture-service';
+import { RemoteCameraService } from '../../../../core/camera/remote-camera-service';
+import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 
 type CameraAction = 'list' | 'get' | 'create' | 'update' | 'delete';
+type CameraSource = 'desktop' | 'remote';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
 }
 
 export class CameraTool extends BaseTool {
-  constructor(private readonly cameraService: CameraCaptureService) {
+  constructor(
+    private readonly cameraService: CameraCaptureService,
+    private readonly remoteCameraService?: RemoteCameraService
+  ) {
     super();
   }
 
@@ -34,22 +40,32 @@ export class CameraTool extends BaseTool {
   }
 
   async execute(args: Record<string, any>, context?: ToolExecutionContext) {
-    if (process.platform !== 'darwin') {
-      return this.createErrorResult('Camera capture is only available on macOS.', {
-        windowId: 'system',
-      });
-    }
-
+    const source = (args.source as CameraSource) ?? 'desktop';
     const action = (args.action ?? args.operation) as CameraAction | undefined;
+
     if (!action) {
       return this.createErrorResult('action is required', { windowId: 'system' });
+    }
+
+    // Handle remote camera source
+    if (source === 'remote') {
+      return this.executeRemote(action, args, context);
+    }
+
+    // Desktop camera source (original behavior)
+    if (process.platform !== 'darwin') {
+      return this.createErrorResult('Desktop camera capture is only available on macOS.', {
+        windowId: 'system',
+      });
     }
 
     switch (action) {
       case 'list': {
         const includeDevices = args.includeDevices !== false;
         const cameras = includeDevices ? await this.cameraService.listDevices() : [];
-        const streams = this.cameraService.listStreams();
+        const desktopStreams = this.cameraService.listStreams();
+        const remoteStreams = this.remoteCameraService?.listStreams() ?? [];
+        const streams = [...desktopStreams, ...remoteStreams];
         const payload = { success: true, cameras, streams };
         return this.createSuccessResult(
           payload,
@@ -63,7 +79,9 @@ export class CameraTool extends BaseTool {
         if (!streamId) {
           return this.createErrorResult('streamId is required for get', { windowId: 'system' });
         }
-        const stream = this.cameraService.getStream(streamId);
+        // Check both desktop and remote streams
+        const stream =
+          this.cameraService.getStream(streamId) ?? this.remoteCameraService?.getStream(streamId);
         const success = Boolean(stream);
         const payload = {
           success,
@@ -73,7 +91,9 @@ export class CameraTool extends BaseTool {
         return this.createSuccessResult(
           payload,
           stream?.streamId ?? 'system',
-          stream ? `📷 Camera stream ${streamId} is active.` : `⚠️ Camera stream ${streamId} not found.`
+          stream
+            ? `📷 Camera stream ${streamId} is active.`
+            : `⚠️ Camera stream ${streamId} not found.`
         );
       }
 
@@ -126,7 +146,9 @@ export class CameraTool extends BaseTool {
         return this.createSuccessResult(
           payload,
           stream?.streamId ?? 'system',
-          stream ? `📷 Camera stream updated (${streamId}).` : `⚠️ Camera stream ${streamId} not found.`
+          stream
+            ? `📷 Camera stream updated (${streamId}).`
+            : `⚠️ Camera stream ${streamId} not found.`
         );
       }
 
@@ -145,7 +167,163 @@ export class CameraTool extends BaseTool {
         return this.createSuccessResult(
           payload,
           streamId,
-          stopped ? `📷 Camera stream stopped (${streamId}).` : `⚠️ Camera stream ${streamId} not found.`
+          stopped
+            ? `📷 Camera stream stopped (${streamId}).`
+            : `⚠️ Camera stream ${streamId} not found.`
+        );
+      }
+
+      default:
+        return assertNever(action);
+    }
+  }
+
+  /**
+   * Handle remote camera operations
+   * Requests the client's device camera instead of the desktop camera
+   */
+  private async executeRemote(
+    action: CameraAction,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ) {
+    if (!this.remoteCameraService) {
+      return this.createErrorResult('Remote camera service not available.', {
+        windowId: 'system',
+      });
+    }
+
+    switch (action) {
+      case 'list': {
+        // For remote, we can only list active streams (no device enumeration)
+        const streams = this.remoteCameraService.listStreams();
+        const payload = { success: true, cameras: [], streams };
+        return this.createSuccessResult(
+          payload,
+          'system',
+          `📷 Found ${streams.length} active remote camera stream(s).`
+        );
+      }
+
+      case 'get': {
+        const streamId = args.streamId as string | undefined;
+        if (!streamId) {
+          return this.createErrorResult('streamId is required for get', { windowId: 'system' });
+        }
+        const stream = this.remoteCameraService.getStream(streamId);
+        const success = Boolean(stream);
+        const payload = {
+          success,
+          stream: stream ?? null,
+          message: stream ? undefined : 'Stream not found',
+        };
+        return this.createSuccessResult(
+          payload,
+          stream?.streamId ?? 'system',
+          stream
+            ? `📷 Remote camera stream ${streamId} is ${stream.status}.`
+            : `⚠️ Remote camera stream ${streamId} not found.`
+        );
+      }
+
+      case 'create': {
+        if (!context?.agentId || !context?.sessionId) {
+          return this.createErrorResult('Camera streams require an active session.', {
+            windowId: 'system',
+          });
+        }
+
+        // Create a pending stream and emit event to client
+        const stream = await this.remoteCameraService.createPendingStream({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          fps: args.fps ?? 5,
+          width: args.width,
+          height: args.height,
+          label: args.label ?? 'Remote Camera',
+          facingMode: args.facingMode,
+        });
+
+        // Emit event to client requesting camera access
+        const eventEmitted = emitEventToSession(context.sessionId, {
+          type: 'remote_camera_request',
+          sessionId: context.sessionId,
+          data: {
+            streamId: stream.streamId,
+            fps: stream.fps,
+            width: stream.width,
+            height: stream.height,
+            label: stream.label,
+            facingMode: stream.facingMode,
+          },
+        });
+
+        if (!eventEmitted) {
+          // Clean up the pending stream if we couldn't notify the client
+          await this.remoteCameraService.stopStream(stream.streamId, 'error');
+          return this.createErrorResult(
+            'Failed to send remote camera request to client. Ensure the session is active.',
+            { windowId: 'system' }
+          );
+        }
+
+        const payload = {
+          success: true,
+          stream,
+          message:
+            'Remote camera request sent to client. Waiting for user to grant camera permission.',
+        };
+        return this.createSuccessResult(
+          payload,
+          stream.streamId,
+          `📷 Remote camera request sent (${stream.streamId}). Waiting for client to start capturing.`
+        );
+      }
+
+      case 'update': {
+        // Remote camera updates are limited - we can only update the label
+        const streamId = args.streamId as string | undefined;
+        if (!streamId) {
+          return this.createErrorResult('streamId is required for update', { windowId: 'system' });
+        }
+
+        const stream = this.remoteCameraService.getStream(streamId);
+        if (!stream) {
+          return this.createErrorResult('Stream not found', { windowId: 'system' });
+        }
+
+        // For remote streams, we can't change fps/resolution without restarting
+        // Just return the current stream info
+        const payload = {
+          success: true,
+          stream,
+          message:
+            'Remote camera streams cannot be updated. Delete and create a new stream instead.',
+        };
+        return this.createSuccessResult(
+          payload,
+          stream.streamId,
+          `📷 Remote camera streams cannot be updated. Use delete + create instead.`
+        );
+      }
+
+      case 'delete': {
+        const streamId = args.streamId as string | undefined;
+        if (!streamId) {
+          return this.createErrorResult('streamId is required for delete', { windowId: 'system' });
+        }
+
+        const stopped = await this.remoteCameraService.stopStream(streamId, 'user_stopped');
+        const payload = {
+          success: stopped,
+          message: stopped ? undefined : 'Stream not found',
+        };
+        return this.createSuccessResult(
+          payload,
+          streamId,
+          stopped
+            ? `📷 Remote camera stream stopped (${streamId}).`
+            : `⚠️ Remote camera stream ${streamId} not found.`
         );
       }
 

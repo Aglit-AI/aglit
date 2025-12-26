@@ -117,9 +117,7 @@ const toAgentSummary = (input: Agent | ApiAgent | null | undefined): ChatAgentSu
         ? withPicture.avatarUrl
         : null;
   // Extract security config with profile IDs
-  const inputSecurityConfig = (input as ApiAgent).securityConfig as
-    | AgentSecurityConfig
-    | undefined;
+  const inputSecurityConfig = (input as ApiAgent).securityConfig as AgentSecurityConfig | undefined;
   const securityConfig = inputSecurityConfig
     ? {
         browserProfileId: inputSecurityConfig.browserProfileId,
@@ -973,7 +971,6 @@ const snapshotToLiveStreamEvent = (
   };
 };
 
-
 /* eslint-disable no-control-regex */
 const sanitizeOutputText = (value: string): string =>
   value
@@ -1477,8 +1474,7 @@ export function useChatDialogController({
   // This prevents a flash of the stop button when loading historical sessions
   // where the SSE snapshot might briefly include the session before proper filtering.
   const storeSessionActiveStatus =
-    Boolean(storeActiveSession && storeActiveSession.status === 'active') &&
-    !storeSessionEnded;
+    Boolean(storeActiveSession && storeActiveSession.status === 'active') && !storeSessionEnded;
 
   useEffect(() => {
     if (!stopLatchActive) {
@@ -2011,7 +2007,6 @@ export function useChatDialogController({
     },
     [appendPendingMessages, rebuildConversationFromEvents, applySnapshotsToLiveStreamStore]
   );
-
 
   const hydrateSessionLiveStreams = useCallback(
     async (
@@ -2731,7 +2726,15 @@ export function useChatDialogController({
         return false;
       }
     },
-    [agentId, currentSession?.id, info, pendingToolApproval, pruneToolStreams, showError, storeSessionKey]
+    [
+      agentId,
+      currentSession?.id,
+      info,
+      pendingToolApproval,
+      pruneToolStreams,
+      showError,
+      storeSessionKey,
+    ]
   );
 
   const processStreamEvent = useCallback(
@@ -3618,6 +3621,32 @@ export function useChatDialogController({
           rebuildConversationFromEvents(trackedSessionId);
         }
       }
+
+      // Handle remote camera request event - dispatch to UI component
+      if (event.type === 'remote_camera_request') {
+        const eventData = (event as Record<string, any>)?.data ?? event;
+        if (eventData?.streamId) {
+          // Dispatch session-specific event for the remote camera component
+          window.dispatchEvent(
+            new CustomEvent(`aglit-session-event-${trackedSessionId}`, {
+              detail: {
+                type: 'remote_camera_request',
+                data: eventData,
+              },
+            })
+          );
+          // Also dispatch global event for components that listen globally
+          window.dispatchEvent(
+            new CustomEvent('aglit-remote-camera-request', {
+              detail: {
+                type: 'remote_camera_request',
+                data: eventData,
+                sessionId: trackedSessionId,
+              },
+            })
+          );
+        }
+      }
     },
     [
       hideToolEvents,
@@ -3697,7 +3726,12 @@ export function useChatDialogController({
           // Check if we're in remote chat context (has custom init path builder)
           const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
 
-          let init: { success?: boolean; sessionId?: string; provider?: string; model?: string | null };
+          let init: {
+            success?: boolean;
+            sessionId?: string;
+            provider?: string;
+            model?: string | null;
+          };
 
           if (isRemoteChat) {
             // Remote chat uses chatAPI which includes signing headers
@@ -4091,16 +4125,7 @@ export function useChatDialogController({
     } finally {
       setQueueSubmitting(false);
     }
-  }, [
-    agentId,
-    currentSession?.id,
-    info,
-    message,
-    sessionId,
-    sessionIdRef,
-    setMessage,
-    showError,
-  ]);
+  }, [agentId, currentSession?.id, info, message, sessionId, sessionIdRef, setMessage, showError]);
 
   useEffect(() => {
     if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current) {
@@ -4429,13 +4454,7 @@ export function useChatDialogController({
     } catch (error) {
       console.error('❌ [abortStreaming] Failed to stop session:', error);
     }
-  }, [
-    resolveStopChatPath,
-    resolvedAgent?.id,
-    agentId,
-    storeSessionKey,
-    markSessionStoppedLocally,
-  ]);
+  }, [resolveStopChatPath, resolvedAgent?.id, agentId, storeSessionKey, markSessionStoppedLocally]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
   const canSend = Boolean(message.trim()) && !effectiveLoading;

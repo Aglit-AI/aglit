@@ -1,8 +1,8 @@
-import React, { useMemo } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Loader2 } from 'lucide-react';
 
-type RecordingState = 'idle' | 'recording' | 'processing' | 'error';
+type RecordingState = 'idle' | 'starting' | 'recording' | 'processing' | 'error';
 
 interface VoiceWaveButtonProps {
   onClick: () => void;
@@ -12,6 +12,12 @@ interface VoiceWaveButtonProps {
   size?: number;
   className?: string;
 }
+
+// Base height multipliers for each bar (creates waveform shape - middle taller)
+const BASE_MULTIPLIERS = [0.4, 0.7, 1.0, 0.7, 0.4];
+
+// Phase offsets for each bar (creates wave-like motion)
+const PHASE_OFFSETS = [0, 0.5, 1.0, 1.5, 2.0];
 
 /**
  * Voice input button with animated waveform visualization
@@ -29,20 +35,43 @@ export function VoiceWaveButton({
   const isProcessing = recordingState === 'processing';
   const isIdle = recordingState === 'idle';
 
-  // Generate bar heights based on audio level with some randomization for visual interest
-  const barHeights = useMemo(() => {
+  // Animation state for smooth wave motion
+  const [barHeights, setBarHeights] = useState<number[]>([0.3, 0.5, 0.6, 0.5, 0.3]);
+  const animationRef = useRef<number>(0);
+  const timeRef = useRef<number>(0);
+
+  // Animate bars when recording
+  useEffect(() => {
     if (!isRecording) {
-      return [0.3, 0.3, 0.3, 0.3, 0.3];
+      cancelAnimationFrame(animationRef.current);
+      // Reset to idle waveform shape
+      setBarHeights(BASE_MULTIPLIERS.map(m => m * 0.5));
+      return;
     }
-    // Create varied heights based on audio level
-    const baseLevel = Math.max(0.2, audioLevel);
-    return [
-      baseLevel * (0.5 + Math.random() * 0.5),
-      baseLevel * (0.7 + Math.random() * 0.3),
-      baseLevel * (0.8 + Math.random() * 0.2),
-      baseLevel * (0.7 + Math.random() * 0.3),
-      baseLevel * (0.5 + Math.random() * 0.5),
-    ];
+
+    const animate = () => {
+      timeRef.current += 0.1;
+      const time = timeRef.current;
+
+      // Combine audio level with smooth sine wave animation
+      const smoothLevel = Math.max(0.3, audioLevel);
+
+      const newHeights = BASE_MULTIPLIERS.map((baseMultiplier, index) => {
+        // Create smooth wave motion with phase offset per bar
+        const waveOffset = Math.sin(time * 3 + PHASE_OFFSETS[index]) * 0.15;
+        // Audio reactive component
+        const audioComponent = smoothLevel * baseMultiplier;
+        // Combine: base height + wave motion + audio reactivity
+        return Math.max(0.2, Math.min(1.0, audioComponent + waveOffset));
+      });
+
+      setBarHeights(newHeights);
+      animationRef.current = requestAnimationFrame(animate);
+    };
+
+    animationRef.current = requestAnimationFrame(animate);
+
+    return () => cancelAnimationFrame(animationRef.current);
   }, [isRecording, audioLevel]);
 
   const buttonSize = size;
@@ -92,19 +121,26 @@ export function VoiceWaveButton({
       {/* Waveform bars */}
       {!isProcessing && (
         <div className="flex items-center justify-center gap-[2px]" style={{ gap: barGap }}>
-          {barHeights.map((height, index) => (
-            <div
-              key={index}
-              className={`rounded-full transition-all ${isRecording ? 'bg-white' : 'bg-slate-400'}`}
-              style={{
-                width: barWidth,
-                height: isIdle
-                  ? minBarHeight
-                  : Math.max(minBarHeight, Math.min(maxBarHeight, height * maxBarHeight)),
-                transition: isRecording ? 'height 50ms ease-out' : 'height 200ms ease-out',
-              }}
-            />
-          ))}
+          {barHeights.map((height, index) => {
+            // Always use varied heights - in idle, use base multipliers for waveform shape
+            const idleHeight = BASE_MULTIPLIERS[index] * minBarHeight * 1.5;
+            const activeHeight = Math.max(
+              minBarHeight,
+              Math.min(maxBarHeight, height * maxBarHeight)
+            );
+
+            return (
+              <div
+                key={index}
+                className={`rounded-full ${isRecording ? 'bg-white' : 'bg-slate-400'}`}
+                style={{
+                  width: barWidth,
+                  height: isIdle ? idleHeight : activeHeight,
+                  transition: isRecording ? 'height 50ms ease-out' : 'height 200ms ease-out',
+                }}
+              />
+            );
+          })}
         </div>
       )}
 

@@ -15,8 +15,27 @@ export {
   normalizeProviderInput,
   providerDisplayLabel,
   normalizeSessionProvider,
+  // TTS types and helpers
+  TTS_MODELS,
+  getTTSModels,
+  getDefaultTTSModel,
+  // STT types and helpers
+  STT_MODELS,
+  getSTTModels,
+  getDefaultSTTModel,
+  // Avatar types and helpers
+  AVATAR_MODELS,
+  getAvatarModel,
+  getDefaultAvatarModel,
 } from './provider-types';
-export type { ProviderModelInfo } from './provider-types';
+export type {
+  ProviderModelInfo,
+  TTSProvider,
+  TTSModelInfo,
+  STTProvider,
+  STTModelInfo,
+  AvatarModelInfo,
+} from './provider-types';
 
 // API types (core only, avoiding conflicts)
 export type {
@@ -209,11 +228,7 @@ export {
   matchRoute,
   getRoutesForContext,
 } from './generated/chat-api-types';
-export type {
-  RemoteAccessContext,
-  RouteDefinition,
-  RouteParams,
-} from './generated/chat-api-types';
+export type { RemoteAccessContext, RouteDefinition, RouteParams } from './generated/chat-api-types';
 
 // Subscription types
 export * from './subscription-types';
