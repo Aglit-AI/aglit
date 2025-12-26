@@ -33,13 +33,12 @@ import {
 } from '@aglit-ai/types';
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
-import { systemTools } from '../../../generated/tool-client';
 import { rawApiCall } from '../../../api/desktop-api';
-import { executeTool } from '../../../hooks/useToolsAPI';
-import type { ApiAgent } from '../../../types/api';
+import { systemTools } from '../../../generated/tool-client';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
+import { executeTool } from '../../../hooks/useToolsAPI';
 import { useAllTools } from '../../../hooks/useUser';
 import {
   deriveStreamTargetHints,
@@ -51,6 +50,7 @@ import { usePageStore } from '../../../stores/pageStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
@@ -1993,7 +1993,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const chatDocOperationIds = useMemo(() => ['executeTool'], []);
 
-  const { recordingState, startRecording, stopRecording, setProcessing, setIdle } =
+  const { recordingState, audioLevel, startRecording, stopRecording, setProcessing, setIdle } =
     useAudioRecorder();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -2758,7 +2758,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       try {
         const result = await executeTool({
           toolName: 'p1_chat',
-          args: { action: 'set_agent_mode', sessionId: targetSessionId, agentId, autoApproveTools: enabled },
+          args: {
+            action: 'set_agent_mode',
+            sessionId: targetSessionId,
+            agentId,
+            autoApproveTools: enabled,
+          },
           agentId,
           reason: 'UI: Update agent mode',
         });
@@ -3352,8 +3357,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const hasMinimizedStreams = minimizedStreams.length > 0;
 
   // Stop button: show when session is active or loading
-  const stopAvailable =
-    !sessionEnded && (isChatActive || loading || Boolean(pendingToolApproval));
+  const stopAvailable = !sessionEnded && (isChatActive || loading || Boolean(pendingToolApproval));
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -3703,6 +3707,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onAbort={stopAvailable ? abortStreaming : undefined}
           onMicrophoneClick={handleMicrophoneClick}
           recordingState={recordingState}
+          audioLevel={audioLevel}
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
           layout={inlineMode ? 'inline' : 'default'}
@@ -4066,8 +4071,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const shouldShowApprovalDialog = Boolean(
     effectivePendingApproval &&
-      !autoApproveTools &&
-      dismissedApprovalId !== effectivePendingApprovalId
+    !autoApproveTools &&
+    dismissedApprovalId !== effectivePendingApprovalId
   );
 
   const approvalPreview = useMemo<{

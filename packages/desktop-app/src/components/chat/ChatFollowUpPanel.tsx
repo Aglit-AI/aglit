@@ -26,12 +26,10 @@ import {
   ExternalLink,
   ListChecks,
   Loader2,
-  Mic,
   Monitor,
   Paperclip,
   Plus,
   Send,
-  Square,
   Upload,
   X,
   XCircle,
@@ -39,8 +37,12 @@ import {
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import { Dialog } from '../Dialog';
-import { FormattedToolRequestAndResponse, hasFormattedView } from './FormattedToolRequestAndResponse';
+import {
+  FormattedToolRequestAndResponse,
+  hasFormattedView,
+} from './FormattedToolRequestAndResponse';
 import { PastedContentInput } from './PastedContentInput';
+import { VoiceWaveButton } from './VoiceWaveButton';
 
 interface ProviderOption {
   value: Provider;
@@ -189,7 +191,9 @@ const TodoItemCard = memo(function TodoItemCard({
                 </span>
               )}
               {item.createdAt && (
-                <span className="text-slate-400/70 font-mono">{formatTimestamp(item.createdAt)}</span>
+                <span className="text-slate-400/70 font-mono">
+                  {formatTimestamp(item.createdAt)}
+                </span>
               )}
             </div>
           </div>
@@ -217,10 +221,7 @@ const TodoItemCard = memo(function TodoItemCard({
               className="cursor-pointer p-3"
             >
               {hasFormattedProof ? (
-                <FormattedToolRequestAndResponse
-                  execution={proofExecution}
-                  showResponse={true}
-                />
+                <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} />
               ) : (
                 <div className="text-xs text-slate-400 text-center py-2">
                   {item.proof.displayName || item.proof.toolName}
@@ -290,6 +291,7 @@ interface ChatFollowUpPanelProps {
   onAbort?: () => void;
   onMicrophoneClick: () => void;
   recordingState: RecordingState;
+  audioLevel?: number;
   onSendClick: () => void;
   followUpDisabled: boolean;
   followUpHelperText?: string;
@@ -344,6 +346,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   onAbort,
   onMicrophoneClick,
   recordingState,
+  audioLevel = 0,
   onSendClick,
   followUpDisabled,
   followUpHelperText,
@@ -773,20 +776,13 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                 </div>
               )}
             </div>
-            <button
+            <VoiceWaveButton
               onClick={onMicrophoneClick}
-              disabled={isSending || isStreaming || recordingState === 'processing'}
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-600/60 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                recordingState === 'recording'
-                  ? 'bg-red-600 text-white animate-pulse shadow-[0_0_20px_rgba(220,38,38,0.5)]'
-                  : 'bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
-              }`}
-              type="button"
-              aria-label={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
-              title={recordingState === 'recording' ? 'Stop recording' : 'Start voice input'}
-            >
-              {recordingState === 'recording' ? <Square size={14} /> : <Mic size={14} />}
-            </button>
+              disabled={isSending || isStreaming}
+              recordingState={recordingState}
+              audioLevel={audioLevel}
+              size={32}
+            />
           </div>
 
           {/* Input */}
@@ -833,7 +829,11 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
               aria-label="View checklist"
               title="View checklist"
             >
-              {queueing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ListChecks size={14} />}
+              {queueing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ListChecks size={14} />
+              )}
               {queuedPendingCount > 0 ? (
                 <span className="absolute -right-1 -top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full bg-sky-400 px-0.5 text-[10px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
                   {queuedPendingCount}
