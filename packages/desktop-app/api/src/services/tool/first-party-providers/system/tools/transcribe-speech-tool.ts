@@ -6,8 +6,8 @@ import * as path from 'path';
 import { CallToolResult } from '@aglit-ai/types';
 
 import { PathManager } from '../../../../../utils/path-manager';
-import { ToolExecutionContext } from '../../../../tool-provider-types';
-import { BaseTool } from '../../../base-tool';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseTool } from '../../base-tool';
 
 interface TranscriptionSegment {
   start: number;
@@ -72,6 +72,10 @@ export class TranscribeSpeechTool extends BaseTool {
 
   get name(): string {
     return 'p1_system_transcribe_speech';
+  }
+
+  get description(): string {
+    return 'Transcribe audio files to text using Whisper. Supports 99 languages with automatic language detection. Options include model size selection and speaker diarization for multi-speaker audio.';
   }
 
   get shortDescription(): string {
