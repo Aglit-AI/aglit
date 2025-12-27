@@ -78,6 +78,19 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         response.settings.chatModel.trim().length > 0
           ? response.settings.chatModel.trim()
           : null;
+      const providerSettings = response.settings.providerSettings as
+        | Record<string, unknown>
+        | undefined;
+      const avatarModel =
+        typeof providerSettings?.avatarModel === 'string' &&
+        providerSettings.avatarModel.trim().length > 0
+          ? providerSettings.avatarModel.trim()
+          : null;
+      const avatarScene =
+        typeof providerSettings?.avatarScene === 'string' &&
+        providerSettings.avatarScene.trim().length > 0
+          ? providerSettings.avatarScene.trim()
+          : null;
       const visionProvider =
         typeof response.settings.visionProvider === 'string'
           ? normalizeProviderInput(response.settings.visionProvider)
@@ -125,6 +138,8 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         chatModel: resolvedModel ?? undefined,
         visionProvider: resolvedVisionProvider ?? normalized,
         visionModel: resolvedVisionModel ?? undefined,
+        avatarModel: avatarModel ?? undefined,
+        avatarScene: avatarScene ?? undefined,
       };
     }
   } catch (error) {

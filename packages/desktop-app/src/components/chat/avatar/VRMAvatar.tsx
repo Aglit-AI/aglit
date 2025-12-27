@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { VRM, VRMHumanBoneName, VRMLoaderPlugin } from '@pixiv/three-vrm';
 import * as THREE from 'three';
@@ -187,6 +187,7 @@ export function VRMAvatar({
   const loadErrorRef = useRef<string | null>(null); // Track failed paths to prevent retry loops
   const hasLoggedAnimationRef = useRef(false);
   const hasAppliedIdlePoseRef = useRef(false);
+  const [isSceneReady, setIsSceneReady] = useState(false);
 
   // Scene modification refs
   const ambientLightRef = useRef<THREE.AmbientLight | null>(null);
@@ -292,7 +293,10 @@ export function VRMAvatar({
     // Initialize GLTF loader for model spawning
     gltfLoaderRef.current = new GLTFLoader();
 
+    setIsSceneReady(true);
+
     return () => {
+      setIsSceneReady(false);
       // Dispose spawned objects
       spawnedObjectsRef.current.forEach(obj => {
         scene.remove(obj);
@@ -600,9 +604,10 @@ export function VRMAvatar({
 
   // Apply background changes
   useEffect(() => {
-    if (!sceneRef.current || !sceneState?.background) return;
+    if (!isSceneReady || !sceneRef.current || !sceneState?.background) return;
 
     const scene = sceneRef.current;
+    const renderer = rendererRef.current;
     const { type, color, imageUrl } = sceneState.background;
 
     if (type === 'color' && color) {
@@ -612,6 +617,9 @@ export function VRMAvatar({
         backgroundTextureRef.current = null;
       }
       scene.background = parseHexColor(color);
+      if (renderer) {
+        renderer.setClearColor(parseHexColor(color), 1);
+      }
       console.log('[VRMAvatar] Applied background color:', color);
     } else if (type === 'image' && imageUrl && textureLoaderRef.current) {
       textureLoaderRef.current.load(
@@ -623,6 +631,9 @@ export function VRMAvatar({
           }
           backgroundTextureRef.current = texture;
           scene.background = texture;
+          if (renderer) {
+            renderer.setClearColor(0x000000, 1);
+          }
           console.log('[VRMAvatar] Applied background image');
         },
         undefined,
@@ -631,11 +642,11 @@ export function VRMAvatar({
         }
       );
     }
-  }, [sceneState?.background]);
+  }, [isSceneReady, sceneState?.background]);
 
   // Apply lighting changes
   useEffect(() => {
-    if (!sceneState?.lighting) return;
+    if (!isSceneReady || !sceneState?.lighting) return;
 
     const { ambient, directional } = sceneState.lighting;
 
@@ -665,11 +676,11 @@ export function VRMAvatar({
       }
       console.log('[VRMAvatar] Applied directional lighting:', directional);
     }
-  }, [sceneState?.lighting]);
+  }, [isSceneReady, sceneState?.lighting]);
 
   // Apply spawned objects
   useEffect(() => {
-    if (!sceneRef.current || !sceneState) return;
+    if (!isSceneReady || !sceneRef.current || !sceneState) return;
 
     const scene = sceneRef.current;
     const currentObjects = spawnedObjectsRef.current;
@@ -792,6 +803,10 @@ export function VRMAvatar({
           materialOptions.map = texture;
         }
 
+        if (objConfig.type === 'plane') {
+          materialOptions.side = THREE.DoubleSide;
+        }
+
         const material = new THREE.MeshStandardMaterial(materialOptions);
         mesh = new THREE.Mesh(geometry, material);
         mesh.name = id;
@@ -819,11 +834,11 @@ export function VRMAvatar({
         console.log('[VRMAvatar] Spawned object:', id, objConfig.type);
       }
     });
-  }, [sceneState?.spawnedObjects]);
+  }, [isSceneReady, sceneState?.spawnedObjects]);
 
   // Apply material modifications to avatar
   useEffect(() => {
-    if (!vrmRef.current || !sceneState?.materialModifications?.length) return;
+    if (!isSceneReady || !vrmRef.current || !sceneState?.materialModifications?.length) return;
 
     const vrm = vrmRef.current;
 
@@ -873,7 +888,7 @@ export function VRMAvatar({
 
       console.log(`[VRMAvatar] Modified ${matchCount} materials matching "${pattern}"`);
     });
-  }, [sceneState?.materialModifications]);
+  }, [isSceneReady, sceneState?.materialModifications]);
 
   // Handle resize
   useEffect(() => {

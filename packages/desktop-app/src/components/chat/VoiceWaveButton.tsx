@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { Loader2 } from 'lucide-react';
 
-type RecordingState = 'idle' | 'starting' | 'recording' | 'processing' | 'error';
+type RecordingState = 'idle' | 'starting' | 'connecting' | 'recording' | 'processing' | 'error';
 
 interface VoiceWaveButtonProps {
   onClick: () => void;

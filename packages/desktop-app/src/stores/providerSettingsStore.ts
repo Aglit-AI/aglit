@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getDefaultAvatarScene } from '@aglit-ai/types';
 import type { Provider, STTProvider, TTSProvider } from '@aglit-ai/types';
 import { fetchProviderSettings as fetchSettings } from '../utils/providerSettings';
 
@@ -20,6 +21,7 @@ interface ProviderSettingsState {
 
   // Avatar settings
   avatarModel: string | null;
+  avatarScene: string | null;
 
   isLoading: boolean;
   isInitialized: boolean;
@@ -46,6 +48,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>((set, get)
 
   // Avatar settings - defaults
   avatarModel: 'aglit',
+  avatarScene: getDefaultAvatarScene().id,
 
   isLoading: false,
   isInitialized: false,
@@ -72,6 +75,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>((set, get)
         sttModel: (settings as any).sttModel ?? 'base',
         // Avatar settings
         avatarModel: (settings as any).avatarModel ?? 'aglit',
+        avatarScene: (settings as any).avatarScene ?? getDefaultAvatarScene().id,
         isLoading: false,
         isInitialized: true,
         error: null,

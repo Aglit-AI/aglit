@@ -55,6 +55,8 @@ import {
   createRouteValidationMiddleware,
   initializeRouteCache,
 } from './utils/chat-api-route-validator.js';
+import { WebSocketServer } from 'ws';
+import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
 
 let cachedChatHistoryService: ChatHistoryService | null = null;
 let sessionsServiceResolutionLogged = false;
@@ -238,9 +240,7 @@ const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
         working = stripped;
       }
     }
-    return working
-      .replace(/^https?:\/\/[^/]+/i, '')
-      .replace(/^\/?~\/\.aglit-ai\/?/i, '');
+    return working.replace(/^https?:\/\/[^/]+/i, '').replace(/^\/?~\/\.aglit-ai\/?/i, '');
   };
 
   const tryExtract = (value: string): string | null => {
@@ -554,7 +554,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
   };
-
 
   const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
     createRemoteAccessPublicChatRouters();
@@ -1075,10 +1074,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const getMainServerPort = () => process.env.SERVER_PORT || process.env.PORT || '49117';
   const getMainServerUrl = () => `http://localhost:${getMainServerPort()}`;
 
-  const CHAT_API_PREFIXES = [
-    REMOTE_ACCESS_PREFIXES.public,
-    REMOTE_ACCESS_PREFIXES.user,
-  ];
+  const CHAT_API_PREFIXES = [REMOTE_ACCESS_PREFIXES.public, REMOTE_ACCESS_PREFIXES.user];
   const withChatApiPrefixes = (register: (prefix: string) => void) => {
     CHAT_API_PREFIXES.forEach(register);
   };
@@ -1435,8 +1431,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const isPublicScope =
-        typeof req.baseUrl === 'string' &&
-        req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public);
+        typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public);
       if (isPublicScope) {
         const ownerToken = getSessionOwnerTokenFromRequest(req);
         if (!ownerToken) {
@@ -1588,11 +1583,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
   // Register session-assets routes with proper middleware for each scope
-  app.use(
-    `${REMOTE_ACCESS_PREFIXES.public}/session-assets`,
-    requireApiKey,
-    sessionAssetsHandler
-  );
+  app.use(`${REMOTE_ACCESS_PREFIXES.public}/session-assets`, requireApiKey, sessionAssetsHandler);
   app.use(
     `${REMOTE_ACCESS_PREFIXES.user}/session-assets`,
     userChatSecurity,
@@ -2278,7 +2269,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
 
-    console.log(`🔄 [RemoteAccess] Tool ${action} for ${agentId}: toolExecutionId=${toolExecutionId}`);
+    console.log(
+      `🔄 [RemoteAccess] Tool ${action} for ${agentId}: toolExecutionId=${toolExecutionId}`
+    );
 
     // Execute p1_system_core tool with approve/reject action
     const toolBody = {
@@ -2641,12 +2634,37 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       server.headersTimeout = 0; // Disable headers timeout
       server.keepAliveTimeout = 0; // Disable keep-alive timeout
 
+      // Set up WebSocket server for voice streaming
+      const wss = new WebSocketServer({ noServer: true });
+      voiceWebSocketService.initialize(wss);
+
+      // Handle WebSocket upgrade requests
+      server.on('upgrade', (request, socket, head) => {
+        const url = new URL(request.url || '', `http://${request.headers.host}`);
+        const pathname = url.pathname;
+
+        // Voice WebSocket endpoint
+        if (
+          pathname === '/voice/ws' ||
+          pathname.startsWith('/remote-access/user/api/voice/ws') ||
+          pathname.startsWith('/remote-access/public/api/voice/ws')
+        ) {
+          wss.handleUpgrade(request, socket, head, ws => {
+            wss.emit('connection', ws, request);
+          });
+        } else {
+          // Not a recognized WebSocket endpoint
+          socket.destroy();
+        }
+      });
+
       console.log(`🌐 Remote Access Server running on http://${host}:${port}`);
       console.log(`📊 Health check: http://${host}:${port}/health`);
       console.log(`💬 Chat endpoint: http://${host}:${port}/chat`);
       console.log(`🌍 Public Agents: http://${host}:${port}/public-agents`);
       console.log(`💬 Remote Chats: http://${host}:${port}/public-chats`);
       console.log(`🔒 MCP endpoints: http://${host}:${port}/ (via subdomain routing)`);
+      console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
       console.log('⚠️  Cloudflare tunnel points directly to this server');
       console.log('⏱️  Server timeouts disabled for SSE streaming support');
       remoteAccessSvc?.markRemoteGatewayReady('ready');

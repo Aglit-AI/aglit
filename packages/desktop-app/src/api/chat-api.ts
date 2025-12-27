@@ -1013,6 +1013,16 @@ export class ChatAPI {
     return buildUrlForContext(this.context, path);
   }
 
+  /**
+   * Get a stream URL for any path.
+   * Used for voice WebSocket and other dynamic endpoints.
+   *
+   * @param path - The path (e.g., '/voice/ws')
+   */
+  getStreamUrl(path: string): string {
+    return buildUrlForContext(this.context, path);
+  }
+
   // ---------------------------------------------------------------------------
   // Request Headers
   // ---------------------------------------------------------------------------
@@ -1242,6 +1252,14 @@ export const chatAPI = {
 
   getProviderStreamUrl(agentId?: string | null): string {
     return getChatAPI().getProviderStreamUrl(agentId);
+  },
+
+  /**
+   * Get a stream URL for any path.
+   * Used for voice session SSE streams and other dynamic endpoints.
+   */
+  getStreamUrl(path: string): string {
+    return getChatAPI().getStreamUrl(path);
   },
 
   isRemote(): boolean {

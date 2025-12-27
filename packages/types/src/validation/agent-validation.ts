@@ -47,17 +47,16 @@ export interface PublishableProfileSummary {
  * This is the JSON metadata stored separately from the ZIP archive.
  * Extends core agent config fields and adds publishing-specific metadata.
  */
-export interface PublishableAgentInfo
-  extends Pick<
-    AgentConfigReference,
-    | 'name'
-    | 'picture'
-    | 'shortDescription'
-    | 'systemPrompt'
-    | 'categories'
-    | 'provider'
-    | 'startDirectory'
-  > {
+export interface PublishableAgentInfo extends Pick<
+  AgentConfigReference,
+  | 'name'
+  | 'picture'
+  | 'shortDescription'
+  | 'systemPrompt'
+  | 'categories'
+  | 'provider'
+  | 'startDirectory'
+> {
   /** Agent identifier (maps to AgentConfigReference.id) */
   agentId: string;
   /** Tool IDs the agent can use (optional for publishable info) */
@@ -66,6 +65,8 @@ export interface PublishableAgentInfo
   assets?: PublishableAsset[];
   /** Example phrases for using the agent */
   examplePhrases?: AgentExamplePhrase[];
+  /** Introduction phrases for voice mode */
+  introductionPhrases?: string[];
   /** Provider and model settings */
   providerSettings?: {
     chatProvider?: string;
@@ -104,6 +105,8 @@ const MAX_SYSTEM_PROMPT_LENGTH = 50000;
 const MAX_TOOL_COUNT = 200;
 const MAX_EXAMPLE_PHRASE_LENGTH = 200; // Increased from 50 to allow longer examples
 const MAX_EXAMPLE_COUNT = 20;
+const MAX_INTRO_PHRASE_LENGTH = 200;
+const MAX_INTRO_COUNT = 10;
 const MAX_CATEGORY_LENGTH = 64;
 const MAX_CATEGORY_COUNT = 10;
 const MAX_PROFILE_NAME_LENGTH = 128;
@@ -440,6 +443,29 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
     }
   }
 
+  // Introduction phrases
+  if (info.introductionPhrases) {
+    if (info.introductionPhrases.length > MAX_INTRO_COUNT) {
+      errors.push({
+        field: 'introductionPhrases',
+        message: `introductionPhrases exceeds maximum count of ${MAX_INTRO_COUNT}`,
+        code: 'TOO_LONG',
+      });
+    } else {
+      for (let i = 0; i < info.introductionPhrases.length; i++) {
+        const phrase = info.introductionPhrases[i];
+        if (phrase) {
+          const phraseError = validateDisplayString(
+            phrase,
+            `introductionPhrases[${i}]`,
+            MAX_INTRO_PHRASE_LENGTH
+          );
+          if (phraseError) errors.push(phraseError);
+        }
+      }
+    }
+  }
+
   // Security config
   if (info.securityConfig) {
     const { browserProfileId, terminalProfileId, desktopAppProfileId } = info.securityConfig;
@@ -572,6 +598,11 @@ export function validateAgentInfo(info: Partial<PublishableAgentInfo>): AgentVal
       .filter(p => p && p.phrase)
       .map(p => ({ phrase: sanitizeString(p.phrase, MAX_EXAMPLE_PHRASE_LENGTH) }));
   }
+  if (info.introductionPhrases) {
+    sanitized.introductionPhrases = info.introductionPhrases
+      .map(phrase => sanitizeString(phrase, MAX_INTRO_PHRASE_LENGTH))
+      .filter(Boolean);
+  }
   if (info.securityConfig) {
     sanitized.securityConfig = {
       browserProfileId: info.securityConfig.browserProfileId?.trim(),
@@ -629,6 +660,7 @@ export function extractPublishableInfo(
     systemPrompt?: string;
     toolIds?: string[];
     examplePhrases?: Array<{ phrase: string } | string>;
+    introductionPhrases?: string[];
     categories?: string[];
     securityConfig?: {
       browserProfileId?: string;
@@ -699,6 +731,9 @@ export function extractPublishableInfo(
     info.examplePhrases = agentConfig.examplePhrases.map(p =>
       typeof p === 'string' ? { phrase: p } : p
     );
+  }
+  if (agentConfig.introductionPhrases) {
+    info.introductionPhrases = agentConfig.introductionPhrases;
   }
   if (agentConfig.securityConfig) {
     info.securityConfig = agentConfig.securityConfig;

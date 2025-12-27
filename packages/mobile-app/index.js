@@ -1,5 +1,8 @@
 import { registerRootComponent } from 'expo';
+
 import App from './App';
+// Initialize i18n before rendering - must be imported early
+import './i18n';
 
 if (typeof ErrorUtils !== 'undefined' && ErrorUtils.setGlobalHandler) {
   const originalHandler = ErrorUtils.getGlobalHandler?.();

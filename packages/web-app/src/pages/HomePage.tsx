@@ -30,6 +30,7 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
+import { useTranslation } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../utils/rootAgentContext';
@@ -39,6 +40,7 @@ const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 const ROOT_AGENT_ID = 'root-agent';
 
 function MarketingHomePage() {
+  const { t } = useTranslation();
   const { user, isLoading: authLoading, signIn, signInWithApple, signOut, checkAuth } = useAuth();
   useStartupSplash(!authLoading);
   const navigate = useNavigate();
@@ -587,7 +589,7 @@ function MarketingHomePage() {
                         >
                           <span className="flex items-center gap-3">
                             <Bot className="h-5 w-5" />
-                            <span>Your Agents</span>
+                            <span>{t('home.agentsSection.title')}</span>
                           </span>
                           <ArrowRight className="h-4 w-4" />
                         </button>
@@ -596,7 +598,7 @@ function MarketingHomePage() {
 
                     <div>
                       <p className="mb-2 text-xs font-semibold uppercase tracking-[0.3em] text-blue-300/60">
-                        Build
+                        {t('home.build')}
                       </p>
                       <div className="space-y-2">
                         <button
@@ -606,7 +608,7 @@ function MarketingHomePage() {
                         >
                           <span className="flex items-center gap-3">
                             <Bot className="h-5 w-5" />
-                            <span>Agents</span>
+                            <span>{t('common.nav.agents')}</span>
                           </span>
                           <ArrowRight className="h-4 w-4" />
                         </button>
@@ -617,7 +619,7 @@ function MarketingHomePage() {
                         >
                           <span className="flex items-center gap-3">
                             <Wrench className="h-5 w-5" />
-                            <span>Tools</span>
+                            <span>{t('common.nav.tools')}</span>
                           </span>
                           <ArrowRight className="h-4 w-4" />
                         </button>
@@ -628,7 +630,7 @@ function MarketingHomePage() {
                         >
                           <span className="flex items-center gap-3">
                             <CalendarClock className="h-5 w-5" />
-                            <span>Tasks</span>
+                            <span>{t('common.nav.tasks')}</span>
                           </span>
                           <ArrowRight className="h-4 w-4" />
                         </button>
@@ -639,7 +641,7 @@ function MarketingHomePage() {
                         >
                           <span className="flex items-center gap-3">
                             <Globe className="h-5 w-5" />
-                            <span>Browsers</span>
+                            <span>{t('common.nav.browsers')}</span>
                           </span>
                           <ArrowRight className="h-4 w-4" />
                         </button>
@@ -650,7 +652,7 @@ function MarketingHomePage() {
                         >
                           <span className="flex items-center gap-3">
                             <Container className="h-5 w-5" />
-                            <span>Containers</span>
+                            <span>{t('common.nav.containers')}</span>
                           </span>
                           <ArrowRight className="h-4 w-4" />
                         </button>
@@ -669,7 +671,7 @@ function MarketingHomePage() {
                     >
                       <span className="flex items-center gap-3">
                         <LogOut className="h-5 w-5" />
-                        <span>Sign Out</span>
+                        <span>{t('common.auth.signOut')}</span>
                       </span>
                       <ArrowRight className="h-4 w-4" />
                     </button>
@@ -707,7 +709,7 @@ function MarketingHomePage() {
                             d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
                           />
                         </svg>
-                        <span>Sign in with Google</span>
+                        <span>{t('common.auth.signInWithGoogle')}</span>
                       </button>
                       {/* Apple Sign In Button - Black background with white logo */}
                       <button
@@ -718,7 +720,7 @@ function MarketingHomePage() {
                         <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
                           <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
                         </svg>
-                        <span>Sign in with Apple</span>
+                        <span>{t('common.auth.signInWithApple')}</span>
                       </button>
                     </div>
                   </>
@@ -883,7 +885,9 @@ function MarketingHomePage() {
                         <Sparkles className="relative h-4 w-4 transition-all duration-1000 group-hover:scale-125 group-hover:rotate-[360deg]" />
                         <span className="relative flex flex-col items-center leading-tight">
                           <span>Download for Mac</span>
-                          <span className="text-[10px] font-normal opacity-80 sm:text-xs">(Apple Silicon)</span>
+                          <span className="text-[10px] font-normal opacity-80 sm:text-xs">
+                            (Apple Silicon)
+                          </span>
                         </span>
                         <ArrowRight className="relative h-4 w-4 transition-all duration-700 group-hover:translate-x-2 group-hover:scale-125" />
                       </button>

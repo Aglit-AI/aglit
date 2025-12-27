@@ -33,9 +33,11 @@
   "dependencies": {
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
+    "i18next": "^24.2.3",
     "lucide-react": "^0.460.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "react-i18next": "^15.4.1",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.9.2"
   },

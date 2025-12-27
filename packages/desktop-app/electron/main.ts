@@ -1893,12 +1893,10 @@ async function initializeServices() {
         container.resolve<TerminalProfileService>(TerminalProfileService);
 
       // Register terminal support services before TerminalService (which depends on them)
-      const { TerminalSecurityService } = await import(
-        '../api/src/services/core/terminal/terminal-security-service'
-      );
-      const { TerminalBacklogService } = await import(
-        '../api/src/services/core/terminal/terminal-backlog-service'
-      );
+      const { TerminalSecurityService } =
+        await import('../api/src/services/core/terminal/terminal-security-service');
+      const { TerminalBacklogService } =
+        await import('../api/src/services/core/terminal/terminal-backlog-service');
       const terminalSecurityService =
         container.resolve<InstanceType<typeof TerminalSecurityService>>(TerminalSecurityService);
       const terminalBacklogService =
@@ -2234,7 +2232,7 @@ async function initializeServices() {
       // CSP middleware with wildcard for *.aglit.ai domains
       expressApp.use((req: any, res: any, next: any) => {
         const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: file: http://localhost:* aglit-ai:; media-src 'self' data: blob: http://localhost:* https: file: aglit-ai:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: file: http://localhost:* aglit-ai:; media-src 'self' data: blob: http://localhost:* https: file: aglit-ai:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
         res.setHeader('Content-Security-Policy', csp);
         if (DEBUG_LOGS) {
           console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
@@ -3112,7 +3110,39 @@ async function initializeServices() {
           console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
           console.log(`🔑 Domain verification: http://${host}:${port}/domains/*`);
           console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
+          console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
           console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
+
+          // Set up WebSocket server for voice streaming
+          try {
+            const { WebSocketServer } = require('ws');
+            const {
+              voiceWebSocketService,
+            } = require('../api/src/services/voice/voice-websocket-service');
+
+            const wss = new WebSocketServer({ noServer: true });
+            voiceWebSocketService.initialize(wss);
+
+            // Handle WebSocket upgrade requests
+            httpServer.on('upgrade', (request: any, socket: any, head: any) => {
+              const url = new URL(request.url || '', `http://${request.headers.host}`);
+              const pathname = url.pathname;
+
+              // Voice WebSocket endpoint
+              if (pathname === '/voice/ws') {
+                wss.handleUpgrade(request, socket, head, (ws: any) => {
+                  wss.emit('connection', ws, request);
+                });
+              } else {
+                // Not a recognized WebSocket endpoint
+                socket.destroy();
+              }
+            });
+
+            console.log('✅ Voice WebSocket server initialized');
+          } catch (wsError) {
+            console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);
+          }
 
           // Production startup validation
           if (!isDev) {

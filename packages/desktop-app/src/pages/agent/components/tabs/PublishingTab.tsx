@@ -1,12 +1,14 @@
+import type { ChatDialogMode } from '@/components/chat/dialog/types';
+
 import { ReactNode, useState } from 'react';
 
 import { Check, Copy, ExternalLink, Sparkles, Trash2, Upload } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
+import type { ApiAgent } from '../../../../types/api';
 import { ApiKeyGenerator } from '../shared/ApiKeyGenerator';
 import { RemoteChatLinkCard } from '../shared/RemoteChatLinkCard';
 import { ConnectorsTab } from './ConnectorsTab';
-import type { ApiAgent } from '../../../../types/api';
 
 interface PublishAction {
   label: string;
@@ -41,7 +43,7 @@ interface PublishingTabProps {
   localPublishState?: { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null;
   // Connectors props
   agent?: ApiAgent | null;
-  onLaunchAgent?: (agentId: string, message?: string) => void;
+  onLaunchAgent?: (agentId: string, message?: string, mode?: ChatDialogMode) => void;
 }
 
 export function PublishingTab({
@@ -141,9 +143,7 @@ export function PublishingTab({
         ],
     content: isLocalPublished ? (
       <div className="mt-3 rounded-lg border border-slate-200/60 bg-slate-50/50 p-3 dark:border-slate-700/60 dark:bg-slate-800/50 space-y-2">
-        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-          Share URL
-        </p>
+        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Share URL</p>
         <div
           className="break-all text-xs font-mono text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/60 rounded px-2 py-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
           onClick={handleCopyShareUrl}

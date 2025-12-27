@@ -1,51 +1,43 @@
 const base = import.meta.env.BASE_URL ?? '/';
 
 /**
- * Check if we're running in a remote chat context.
- * Remote chat pages can be detected by:
- * 1. __CHAT_MODE__ being set to 'public' or 'user'
- * 2. __AGENT_CONFIG__ being injected (indicates remote chat page)
- * 3. URL path containing '/remote-chat' or '/public-chat'
+ * Get the remote chat mode scope prefix.
+ * Returns the prefix for remote-access paths, or null if not in remote mode.
  */
-function isRemoteChatMode(): boolean {
-  if (typeof window === 'undefined') return false;
+function getRemoteScopePrefix(): string | null {
+  if (typeof window === 'undefined') return null;
 
-  // Check __CHAT_MODE__ first (most reliable)
   const chatMode = (window as any).__CHAT_MODE__;
-  if (chatMode === 'public' || chatMode === 'user') {
-    return true;
+  if (chatMode === 'user') {
+    return '/remote-access/user';
+  }
+  if (chatMode === 'public') {
+    return '/remote-access/public';
   }
 
-  // Check for injected agent config (indicates remote chat)
-  if ((window as any).__AGENT_CONFIG__ || (window as any).__AGENT_ID__) {
-    return true;
-  }
-
-  // Check URL path as fallback
-  const path = window.location?.pathname ?? '';
-  if (path.includes('/remote-chat') || path.includes('/public-chat')) {
-    return true;
-  }
-
-  return false;
+  return null;
 }
 
 export function getAssetPath(fileName: string): string {
-  const isRemote = isRemoteChatMode();
-  const effectiveBase = isRemote ? '/' : base;
+  const remotePrefix = getRemoteScopePrefix();
+
+  // In remote mode, assets are served under the scope prefix (e.g., /remote-access/user/)
+  if (remotePrefix) {
+    if (!fileName) {
+      return `${remotePrefix}/`;
+    }
+    const cleanFileName = fileName.startsWith('/') ? fileName.slice(1) : fileName;
+    return `${remotePrefix}/${cleanFileName}`;
+  }
+
+  // In local/desktop mode, use the Vite base URL
+  const effectiveBase = base;
 
   if (!fileName) {
     return effectiveBase;
   }
 
-  const result = effectiveBase.endsWith('/')
+  return effectiveBase.endsWith('/')
     ? `${effectiveBase}${fileName}`
     : `${effectiveBase}/${fileName}`;
-
-  // Debug logging for remote chat mode
-  if (isRemote && typeof console !== 'undefined') {
-    console.debug(`[getAssetPath] Remote mode: ${fileName} -> ${result}`);
-  }
-
-  return result;
 }

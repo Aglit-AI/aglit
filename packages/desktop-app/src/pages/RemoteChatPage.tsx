@@ -13,9 +13,10 @@ import analyticsService from '../analytics';
 import { getChatAPI } from '../api/chat-api';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
+import type { ChatDialogMode } from '../components/chat/dialog/types';
 import {
-  clearRemoteSessionToken,
   clearPublicChatAuthSessionId,
+  clearRemoteSessionToken,
   getPublicChatApiKey,
   getRemoteSessionClientId,
   getRemoteSessionId,
@@ -44,8 +45,8 @@ import {
   isEd25519Supported,
   storeKeyPair,
 } from '../utils/requestSigning';
-import { hasCryptoKey, storeApiKey } from '../utils/symmetricCrypto';
 import { buildSessionAssetUrl } from '../utils/sessionAssetUtils';
+import { hasCryptoKey, storeApiKey } from '../utils/symmetricCrypto';
 
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
@@ -309,6 +310,7 @@ export function RemoteChatPage() {
   const hasExplicitForkParamRef = useRef(false);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
+  const [chatModeParam, setChatModeParam] = useState<ChatDialogMode>('chat');
   const [sessionExampleFilterParam, setSessionExampleFilterParam] = useState<
     string | string[] | null
   >(null);
@@ -905,18 +907,22 @@ export function RemoteChatPage() {
           // Auto-retry after 5 seconds
           scheduleRetry();
         } else {
-          // Default behavior: show login dialog
+          // Default behavior: show login dialog or desktop unreachable error
           setIsAuthenticated(false);
           setRequiresTwoFactor(false);
           if (isPublicChat) {
             setShowLoginDialog(true);
+            // Only auto-retry for public chat - users can dismiss and retry manually
+            if (isNetworkError) {
+              scheduleRetry();
+            }
           } else {
+            // For user-remote mode, show desktop unreachable error
+            // Don't auto-retry to avoid infinite request spam when desktop is offline
+            // User can close the chat and try again from the mobile app's home screen
             const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
             setError(`${errorInfo.title} ${errorInfo.message}`);
             setShowLoginDialog(false);
-          }
-          if (isNetworkError) {
-            scheduleRetry();
           }
         }
       } finally {
@@ -1523,9 +1529,12 @@ export function RemoteChatPage() {
     setSessionContextParam(
       contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
     );
+    const modeParam = params.get('mode');
+    setChatModeParam(modeParam === 'speak' ? 'speak' : 'chat');
     const exampleFilters = params.getAll('examplePhraseFilter');
     console.log('[RemoteChatPage] Parsing URL params:', {
       url: window.location.href,
+      mode: modeParam,
       exampleFilters,
       allParams: Object.fromEntries(params.entries()),
     });
@@ -1996,6 +2005,7 @@ export function RemoteChatPage() {
               // Remote chat is a dedicated page; closing is a no-op.
             }}
             agentId={agentId}
+            mode={chatModeParam}
             initialMessage=""
             autoLaunch={false}
             onAutoLaunchComplete={() => {}}

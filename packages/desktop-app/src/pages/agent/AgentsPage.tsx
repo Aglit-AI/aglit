@@ -39,7 +39,9 @@ import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
+import type { ChatDialogMode } from '../../components/chat/dialog/types';
 import { DocsExamples } from '../../components/docs/DocsExamples';
+import { VoiceBarsIcon } from '../../components/icons/VoiceBarsIcon';
 import {
   ActionConfig,
   BaseListItem,
@@ -52,7 +54,6 @@ import {
 } from '../../components/layouts';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
 import { systemTools } from '../../generated/tool-client';
-import type { ApiAgent, ApiUpdateAgentRequest } from '../../types/api';
 import {
   agentKeys,
   deleteAgentMemories as deleteAgentMemoriesApi,
@@ -67,16 +68,17 @@ import {
 } from '../../hooks/useAgents';
 import type { AgentMemoriesResponse } from '../../hooks/useAgents';
 import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
+import { Task, useTasks } from '../../hooks/useTasks';
 import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
-import { Task, useTasks } from '../../hooks/useTasks';
 import { useAllTools } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import type { Agent } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
+import type { ApiAgent, ApiUpdateAgentRequest } from '../../types/api';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
 import { fetchProviderSettings } from '../../utils/providerSettings';
@@ -122,7 +124,8 @@ const toExamplePhrase = (input?: string | AgentExamplePhrase | null): AgentExamp
 
 const sanitizeExamplePhrases = (
   phrases: Array<string | AgentExamplePhrase | ApiAgentExamplePhrase>
-): AgentExamplePhrase[] => normalizeExamplePhraseList(phrases as Array<string | AgentExamplePhrase>);
+): AgentExamplePhrase[] =>
+  normalizeExamplePhraseList(phrases as Array<string | AgentExamplePhrase>);
 
 const getTaskAgentIds = (_task: Task): string[] => [];
 
@@ -484,7 +487,7 @@ interface PublishingTabContentProps {
   localPublishState?: { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null;
   // Connectors props
   item: Agent;
-  onLaunchAgent: (agentId: string, message?: string) => void;
+  onLaunchAgent: (agentId: string, message?: string, mode?: ChatDialogMode) => void;
 }
 
 const PublishingTabContent = ({
@@ -859,7 +862,7 @@ export function AgentsPage() {
   );
   const connectorsOnline = Boolean(
     currentAgentStatus?.remoteMcpEnabled &&
-      (currentAgentStatus?.tunnelUrl || currentAgentStatus?.remotePublicChatDomain)
+    (currentAgentStatus?.tunnelUrl || currentAgentStatus?.remotePublicChatDomain)
   );
   const renderTabOnlineIndicator = useCallback(
     () => (
@@ -1644,6 +1647,7 @@ export function AgentsPage() {
   const [_launchSessionModel, setLaunchSessionModel] = useState<string | undefined>(undefined);
   const [launchSessionInitialMessage, setLaunchSessionInitialMessage] = useState('');
   const [launchSessionAutoLaunch, setLaunchSessionAutoLaunch] = useState(false);
+  const [launchSessionMode, setLaunchSessionMode] = useState<ChatDialogMode>('chat');
   const [launchChatDialogKey, setLaunchChatDialogKey] = useState(0);
   const [launchSessionProviderArgs, _setLaunchSessionProviderArgs] = useState<string[]>([]);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
@@ -1671,6 +1675,7 @@ export function AgentsPage() {
     setLaunchSessionAgentId(null);
     setLaunchSessionInitialMessage('');
     setLaunchSessionAutoLaunch(false);
+    setLaunchSessionMode('chat');
   }, []);
 
   const handleLaunchAutoLaunchComplete = useCallback(() => {
@@ -1913,9 +1918,9 @@ export function AgentsPage() {
     if (!agentConfig?.toolIdToAgentSpecificToolContext) return allTools;
 
     return allTools.map(tool => {
-      const toolContext = agentConfig.toolIdToAgentSpecificToolContext?.[
-        tool.id
-      ] as AgentToolContext | undefined;
+      const toolContext = agentConfig.toolIdToAgentSpecificToolContext?.[tool.id] as
+        | AgentToolContext
+        | undefined;
       if (toolContext?.toolMetadata) {
         // Merge the enhanced schema data from agent's tool metadata
         return {
@@ -2002,8 +2007,7 @@ export function AgentsPage() {
       return value === true;
     });
 
-    const defaultReasonValue = (contexts.__default__ as AgentToolContext | undefined)
-      ?.reason;
+    const defaultReasonValue = (contexts.__default__ as AgentToolContext | undefined)?.reason;
     const defaultReasonState = (() => {
       if (defaultReasonValue === undefined) {
         return { required: false, explicit: false };
@@ -2055,9 +2059,7 @@ export function AgentsPage() {
               };
               mutated = true;
             }
-          } else if (
-            Object.prototype.hasOwnProperty.call(existing, 'requires_approval')
-          ) {
+          } else if (Object.prototype.hasOwnProperty.call(existing, 'requires_approval')) {
             const { requires_approval: _removed, ...rest } = existing;
             if (Object.keys(rest).length > 0) {
               next[toolId] = rest as AgentToolContext;
@@ -2378,10 +2380,15 @@ export function AgentsPage() {
         }
       });
 
-      const updatedAgent = await updateAgentTools(current.id, names, contextToPersist as Record<string, AgentToolContext>, {
-        toolTimeoutSeconds,
-        memoryEnabled,
-      });
+      const updatedAgent = await updateAgentTools(
+        current.id,
+        names,
+        contextToPersist as Record<string, AgentToolContext>,
+        {
+          toolTimeoutSeconds,
+          memoryEnabled,
+        }
+      );
       settoolIdToAgentSpecificToolContext(updatedAgent.toolIdToAgentSpecificToolContext || {});
       const updatedEvaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
         (updatedAgent.toolIds || []).includes(toolId)
@@ -2751,7 +2758,11 @@ export function AgentsPage() {
   );
 
   const handleLaunchAgent = useCallback(
-    async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
+    async (
+      agentId: string,
+      examplePhrase?: AgentExamplePhrase | string,
+      mode: ChatDialogMode = 'chat'
+    ) => {
       const agent = agents.find(a => a.id === agentId);
       const agentProvider = normalizeProviderInput(agent?.providerSettings?.chatProvider);
       const agentModel =
@@ -2771,6 +2782,7 @@ export function AgentsPage() {
       setLaunchSessionAgentId(agentId);
       setLaunchSessionInitialMessage(starterMessage);
       setLaunchSessionAutoLaunch(shouldAutoLaunch);
+      setLaunchSessionMode(mode);
       setLaunchChatDialogKey(prev => prev + 1);
 
       try {
@@ -2917,20 +2929,29 @@ export function AgentsPage() {
 
     const baseActions: ActionConfig[] = [
       {
-        id: 'launch',
-        label: 'Launch',
+        id: 'launch-chat',
+        label: 'Chat',
         variant: 'primary',
         size: 'md',
-        icon: <Sparkles size={16} />,
+        icon: <MessageSquare size={16} />,
         onClick: () => handleLaunchAgent(current.id),
-        tooltip: 'Start a new session with this agent',
+        tooltip: 'Start a chat session with this agent',
         dropdownActions: launchPhrases.map(phrase => ({
-          id: `launch-${phrase.phrase}`,
+          id: `launch-chat-${phrase.phrase}`,
           label: phrase.phrase,
           onClick: () => handleLaunchAgent(current.id, phrase),
           variant: 'outline',
           size: 'sm',
         })),
+      },
+      {
+        id: 'launch-speak',
+        label: 'Speak',
+        variant: 'secondary',
+        size: 'md',
+        icon: <VoiceBarsIcon className="h-4 w-4" />,
+        onClick: () => handleLaunchAgent(current.id, undefined, 'speak'),
+        tooltip: 'Start a live voice session with this agent',
       },
       {
         id: 'enhance',
@@ -3351,6 +3372,7 @@ export function AgentsPage() {
           initialMessage={launchSessionInitialMessage}
           autoLaunch={launchSessionAutoLaunch}
           onAutoLaunchComplete={handleLaunchAutoLaunchComplete}
+          mode={launchSessionMode}
           providerArgs={launchSessionProviderArgs}
         />
       )}
@@ -3570,8 +3592,8 @@ export function AgentsPage() {
                 <p className="text-xs text-slate-400">
                   When automating chat creation, pass a{' '}
                   <code className="font-mono text-[11px] text-sky-200">context</code> string to
-                  <code className="mx-1 font-mono text-[11px] text-sky-200">p1_chat</code> so
-                  the provider receives hidden guidance (the session docs in the chat header show a
+                  <code className="mx-1 font-mono text-[11px] text-sky-200">p1_chat</code> so the
+                  provider receives hidden guidance (the session docs in the chat header show a
                   verbatim payload).
                 </p>
                 <section className="space-y-2">

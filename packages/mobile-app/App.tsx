@@ -89,6 +89,16 @@ import {
   isEncryptedEnvelope,
   signRequest as signRequestWithKey,
 } from './crypto';
+import {
+  LANGUAGE_METADATA,
+  type LanguagePreference,
+  type PrimaryLanguageCode,
+  SYSTEM_LANGUAGE,
+  getDeviceLanguage,
+  getLanguagePreference,
+  setLanguagePreference,
+  useTranslation,
+} from './i18n';
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
@@ -586,6 +596,7 @@ type ActiveChatTarget = {
   sessionId?: string;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
+  mode?: 'chat' | 'speak' | null;
 };
 
 const ROOT_AGENT_CONTEXT_IDS = {
@@ -768,10 +779,69 @@ const formatRelativeTime = (isoString: string) => {
   }`;
 };
 
+const VoiceBarsIcon = ({
+  size = 16,
+  color = '#f8fafc',
+  strokeWidth = 2,
+}: {
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Line
+      x1="4"
+      y1="14"
+      x2="4"
+      y2="10"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+    />
+    <Line
+      x1="8"
+      y1="16"
+      x2="8"
+      y2="8"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+    />
+    <Line
+      x1="12"
+      y1="18"
+      x2="12"
+      y2="6"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+    />
+    <Line
+      x1="16"
+      y1="16"
+      x2="16"
+      y2="8"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+    />
+    <Line
+      x1="20"
+      y1="14"
+      x2="20"
+      y2="10"
+      stroke={color}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+    />
+  </Svg>
+);
+
 type ChatPathOptions = {
   sessionId?: string | null;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
+  mode?: 'chat' | 'speak' | null;
 };
 
 const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
@@ -785,9 +855,12 @@ const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): Ch
 };
 
 const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) => {
-  const { context, examplePhraseFilter } = options;
+  const { context, examplePhraseFilter, mode } = options;
   if (typeof context === 'string' && context.trim().length > 0) {
     params.set('context', context.trim());
+  }
+  if (mode === 'speak' || mode === 'chat') {
+    params.set('mode', mode);
   }
   if (!examplePhraseFilter) {
     return;
@@ -986,6 +1059,7 @@ const LogoBadge = ({ variant = 'hero' }: { variant?: LogoBadgeVariant }) => (
 );
 
 export default function App(): React.JSX.Element {
+  const { t } = useTranslation();
   const renderCount = useRef(0);
   const accessTokenRef = useRef<string | null>(null);
   const [accessTokenVersion, setAccessTokenVersion] = useState(0);
@@ -1098,6 +1172,8 @@ export default function App(): React.JSX.Element {
   const [providerSettingsLoading, setProviderSettingsLoading] = useState(false);
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
+  const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
   const refreshingRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -1342,6 +1418,24 @@ export default function App(): React.JSX.Element {
       void loadProviderSettings();
     }
   }, [showAccountDrawer, hasSession, loadProviderSettings]);
+
+  // Load language preference when account drawer opens
+  useEffect(() => {
+    if (showAccountDrawer) {
+      void getLanguagePreference().then(setLanguagePref);
+    }
+  }, [showAccountDrawer]);
+
+  // Handle language change
+  const handleLanguageChange = useCallback(async (newPref: LanguagePreference) => {
+    try {
+      await setLanguagePreference(newPref);
+      setLanguagePref(newPref);
+      setShowLanguageDropdown(false);
+    } catch (error) {
+      console.error('[Language] Failed to change language:', error);
+    }
+  }, []);
 
   // Register for push notifications when user has a session
   useEffect(() => {
@@ -1784,7 +1878,7 @@ export default function App(): React.JSX.Element {
           style={[styles.accountDrawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}
         >
           <View style={styles.accountDrawerHeader}>
-            <Text style={styles.accountDrawerTitle}>Account</Text>
+            <Text style={styles.accountDrawerTitle}>{t('common.nav.profile')}</Text>
             <TouchableOpacity style={styles.menuCloseButton} onPress={closeAccountDrawer}>
               <X size={22} color="#94a3b8" strokeWidth={2.2} />
             </TouchableOpacity>
@@ -1812,7 +1906,7 @@ export default function App(): React.JSX.Element {
                   <Settings size={16} color="#38bdf8" strokeWidth={2.2} />
                   <Text style={styles.providerSettingsTitle}>Provider API</Text>
                   {providerSettingsLoading && (
-                    <Text style={styles.providerLoadingText}>Loading...</Text>
+                    <Text style={styles.providerLoadingText}>{t('common.status.loading')}</Text>
                   )}
                 </View>
                 <Text style={styles.providerSettingsDescription}>
@@ -2032,6 +2126,85 @@ export default function App(): React.JSX.Element {
                 </View>
               </View>
 
+              {/* Language Section */}
+              <View style={styles.providerSection}>
+                <Text style={styles.providerSectionLabel}>{t('settings.language')}</Text>
+                <Text style={[styles.providerFieldLabel, { marginBottom: 8, opacity: 0.7 }]}>
+                  {t('settings.languageDescription')}
+                </Text>
+                <View style={styles.providerDropdownContainer}>
+                  <TouchableOpacity
+                    style={styles.providerDropdown}
+                    onPress={() => setShowLanguageDropdown(!showLanguageDropdown)}
+                  >
+                    <Text style={styles.providerDropdownText}>
+                      {languagePreference === SYSTEM_LANGUAGE
+                        ? t('settings.languageSystem')
+                        : (LANGUAGE_METADATA[languagePreference as PrimaryLanguageCode]
+                            ?.nativeName ?? languagePreference)}
+                    </Text>
+                    <ChevronDown
+                      size={16}
+                      color="#94a3b8"
+                      strokeWidth={2.2}
+                      style={{
+                        transform: [{ rotate: showLanguageDropdown ? '180deg' : '0deg' }],
+                      }}
+                    />
+                  </TouchableOpacity>
+                  {showLanguageDropdown && (
+                    <View style={styles.providerDropdownMenu}>
+                      {/* System Default Option */}
+                      <TouchableOpacity
+                        style={styles.providerDropdownItem}
+                        onPress={() => handleLanguageChange(SYSTEM_LANGUAGE)}
+                      >
+                        <View>
+                          <Text style={styles.providerDropdownItemText}>
+                            {t('settings.languageSystem')}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.providerDropdownItemText,
+                              { fontSize: 11, opacity: 0.6 },
+                            ]}
+                          >
+                            {LANGUAGE_METADATA[getDeviceLanguage()]?.nativeName ??
+                              getDeviceLanguage()}
+                          </Text>
+                        </View>
+                        {languagePreference === SYSTEM_LANGUAGE && (
+                          <Check size={16} color="#38bdf8" strokeWidth={2.2} />
+                        )}
+                      </TouchableOpacity>
+                      {/* Language Options */}
+                      {Object.entries(LANGUAGE_METADATA).map(([code, meta]) => (
+                        <TouchableOpacity
+                          key={code}
+                          style={styles.providerDropdownItem}
+                          onPress={() => handleLanguageChange(code as PrimaryLanguageCode)}
+                        >
+                          <View>
+                            <Text style={styles.providerDropdownItemText}>{meta.nativeName}</Text>
+                            <Text
+                              style={[
+                                styles.providerDropdownItemText,
+                                { fontSize: 11, opacity: 0.6 },
+                              ]}
+                            >
+                              {meta.englishName}
+                            </Text>
+                          </View>
+                          {languagePreference === code && (
+                            <Check size={16} color="#38bdf8" strokeWidth={2.2} />
+                          )}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              </View>
+
               {/* Data Section */}
               <View style={styles.dataSection}>
                 <View style={styles.dataSectionHeader}>
@@ -2048,7 +2221,9 @@ export default function App(): React.JSX.Element {
                   {isDeletingAccount ? (
                     <ActivityIndicator size="small" color="#fee2e2" />
                   ) : (
-                    <Text style={styles.deleteAccountButtonText}>Delete Account</Text>
+                    <Text style={styles.deleteAccountButtonText}>
+                      {t('settings.deleteAccount')}
+                    </Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -2059,7 +2234,7 @@ export default function App(): React.JSX.Element {
           <View style={styles.accountDrawerFooter}>
             <TouchableOpacity style={styles.signOutButton} onPress={handleAccountSignOut}>
               <LogOut size={18} color="#38bdf8" strokeWidth={2.2} />
-              <Text style={styles.signOutButtonLabel}>Sign Out</Text>
+              <Text style={styles.signOutButtonLabel}>{t('common.auth.signOut')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -2397,6 +2572,7 @@ export default function App(): React.JSX.Element {
           sessionId: activeChat.sessionId,
           context: activeChat.context,
           examplePhraseFilter: activeChat.examplePhraseFilter,
+          mode: activeChat.mode ?? undefined,
         });
 
         console.log('[chatHtml] Fetching HTML from:', chatUrl);
@@ -2434,6 +2610,7 @@ export default function App(): React.JSX.Element {
           sessionId: activeChat.sessionId,
           context: activeChat.context,
           examplePhraseFilter: activeChat.examplePhraseFilter,
+          mode: activeChat.mode ?? undefined,
         });
         setChatHtmlContent(sanitized);
       } catch (error) {
@@ -2469,6 +2646,7 @@ export default function App(): React.JSX.Element {
       sessionId: activeChat.sessionId,
       context: activeChat.context,
       examplePhraseFilter: activeChat.examplePhraseFilter,
+      mode: activeChat.mode ?? undefined,
     });
     const source = headers.Authorization ? { uri, headers } : { uri };
     console.log('[chatSource] Fallback to URL loading:', source.uri);
@@ -2507,6 +2685,7 @@ export default function App(): React.JSX.Element {
     // Without these, the WebView would use unprefixed paths like /chats/... instead of /remote-access/user/api/chats/...
     try {
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
+      window.__AGLIT_MOBILE_CLIENT__ = true; // Flag for mobile-specific UI adaptations
       console.log('[aglit-mobile] Set remote access API base path');
     } catch (error) {
       console.warn('aglit-mobile-bridge-globals-error', error);
@@ -3837,7 +4016,7 @@ true;
 
   const deleteAccount = useCallback(async () => {
     if (!hasSession) {
-      Alert.alert('Sign in required', 'You need to sign in before deleting your account.');
+      Alert.alert(t('settings.signInRequired'), t('settings.signInRequiredToDelete'));
       return;
     }
     if (isDeletingAccount) {
@@ -3905,23 +4084,30 @@ true;
     } finally {
       setIsDeletingAccount(false);
     }
-  }, [hasSession, isDeletingAccount, buildAuthHeaders, refreshAccessTokenSafely, clearAuthState]);
+  }, [
+    hasSession,
+    isDeletingAccount,
+    buildAuthHeaders,
+    refreshAccessTokenSafely,
+    clearAuthState,
+    t,
+  ]);
 
   const confirmDeleteAccount = useCallback(() => {
     if (!hasSession) {
-      Alert.alert('Sign in required', 'You need to sign in before deleting your account.');
+      Alert.alert(t('settings.signInRequired'), t('settings.signInRequiredToDelete'));
       return;
     }
 
-    Alert.alert(
-      'Delete your account?',
-      'This permanently deletes your Aglit account, removes all published agent configs, and cancels your subscription at the end of the current billing period.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete account', style: 'destructive', onPress: () => void deleteAccount() },
-      ]
-    );
-  }, [deleteAccount, hasSession]);
+    Alert.alert(t('settings.deleteAccountTitle'), t('settings.deleteAccountMessage'), [
+      { text: t('common.action.cancel'), style: 'cancel' },
+      {
+        text: t('settings.deleteAccount'),
+        style: 'destructive',
+        onPress: () => void deleteAccount(),
+      },
+    ]);
+  }, [deleteAccount, hasSession, t]);
 
   const AGENT_BUILDER_ID = 'agent-builder';
   const TASK_BUILDER_ID = 'task-builder';
@@ -5008,21 +5194,55 @@ true;
     void loadChats(CHAT_FETCH_LIMIT, { reset: true });
   }, [loadAgents, loadChats]);
 
-  // Request challenge once when dialog opens
+  // Request challenge once when dialog opens (but not for "Desktop Unreachable" case)
+  // When desktop is unreachable, we don't auto-request a challenge since it will just fail
+  // and cause infinite request spam. User must manually press "Retry" to try again.
+  const isDialogForDesktopUnreachable =
+    agentsError === DESKTOP_UNREACHABLE || chatsError === DESKTOP_UNREACHABLE;
+
   useEffect(() => {
-    if (
+    // Don't auto-request if:
+    // - Dialog is not open
+    // - Already requested once (ref guard)
+    // - Already have a challenge
+    // - Currently loading
+    // - Desktop is unreachable (would just fail)
+    // - Previous request already failed (twoFactorError is set)
+    const shouldRequest =
       showAnywhereAccessDialog &&
       !autoTwoFactorRequestedRef.current &&
       !twoFactorChallenge &&
-      !isTwoFactorLoading
-    ) {
+      !isTwoFactorLoading &&
+      !isDialogForDesktopUnreachable &&
+      !twoFactorError; // Don't retry if previous request already failed
+
+    console.log('[2FA-Effect] Running:', {
+      showAnywhereAccessDialog,
+      autoTwoFactorRequested: autoTwoFactorRequestedRef.current,
+      hasTwoFactorChallenge: !!twoFactorChallenge,
+      isTwoFactorLoading,
+      isDialogForDesktopUnreachable,
+      hasTwoFactorError: !!twoFactorError,
+      shouldRequest,
+    });
+
+    if (shouldRequest) {
+      console.log('[2FA-Effect] Calling requestTwoFactorChallenge');
       autoTwoFactorRequestedRef.current = true;
       void requestTwoFactorChallenge();
     }
+
     if (!showAnywhereAccessDialog) {
       autoTwoFactorRequestedRef.current = false;
     }
-  }, [showAnywhereAccessDialog, twoFactorChallenge, isTwoFactorLoading, requestTwoFactorChallenge]);
+  }, [
+    showAnywhereAccessDialog,
+    twoFactorChallenge,
+    isTwoFactorLoading,
+    requestTwoFactorChallenge,
+    isDialogForDesktopUnreachable,
+    twoFactorError,
+  ]);
 
   // Reset loading states when returning from chat modal to fix stuck indicators
   const prevActiveChatRef = useRef(activeChat);
@@ -5195,7 +5415,7 @@ true;
   const isOnLastChatPage = reachedLastLoadedChatPage && !hasMoreChatsAvailable;
 
   const openAgentChat = useCallback(
-    (agent: AgentSummary) => {
+    (agent: AgentSummary, mode: 'chat' | 'speak' = 'chat') => {
       console.log('[openAgentChat] opening agent:', agent.id, agent.name);
       // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
       const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
@@ -5203,19 +5423,24 @@ true;
         agentId: agent.id,
         title: agent.name,
         examplePhraseFilter,
+        mode,
       });
     },
     [queueActiveChat]
   );
 
-  const openRootAgentChat = useCallback(() => {
-    console.log('[openRootAgentChat] opening root agent with hero filter');
-    queueActiveChat({
-      agentId: ROOT_AGENT_ID,
-      title: ROOT_AGENT_NAME,
-      examplePhraseFilter: 'hero',
-    });
-  }, [queueActiveChat]);
+  const openRootAgentChat = useCallback(
+    (mode: 'chat' | 'speak' = 'chat') => {
+      console.log('[openRootAgentChat] opening root agent with hero filter');
+      queueActiveChat({
+        agentId: ROOT_AGENT_ID,
+        title: ROOT_AGENT_NAME,
+        examplePhraseFilter: 'hero',
+        mode,
+      });
+    },
+    [queueActiveChat]
+  );
 
   const openConversationChat = useCallback(
     (conversation: ConversationSummary) => {
@@ -5297,7 +5522,7 @@ true;
       <SlideOver visible={showNavDrawer} onClose={closeNavDrawer} side="left" width={drawerWidth}>
         <View style={[styles.drawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}>
           <View style={styles.drawerHeader}>
-            <Text style={styles.drawerTitle}>Chats</Text>
+            <Text style={styles.drawerTitle}>{t('common.nav.chat')}</Text>
             <View style={styles.drawerHeaderActions}>
               {/* TODO: Stop All and Approval buttons hidden until 2FA signing is implemented for mobile
               <TouchableOpacity
@@ -5438,14 +5663,14 @@ true;
                 ) : !isSearching ? (
                   <View style={styles.menuEmpty}>
                     <Search size={24} color="#64748b" />
-                    <Text style={styles.menuEmptyTitle}>No results</Text>
+                    <Text style={styles.menuEmptyTitle}>{t('common.empty.noResults')}</Text>
                     <Text style={styles.menuEmptyBody}>No conversations match "{searchQuery}"</Text>
                   </View>
                 ) : null
               ) : chatsLoading ? (
                 <View style={styles.menuLoader}>
                   <ActivityIndicator size="small" color="#38bdf8" />
-                  <Text style={styles.menuLoaderLabel}>Loading chats…</Text>
+                  <Text style={styles.menuLoaderLabel}>{t('mobile.loadingChats')}</Text>
                 </View>
               ) : chatsError ? (
                 <TouchableOpacity
@@ -5471,10 +5696,8 @@ true;
                 </TouchableOpacity>
               ) : paginatedChats.length === 0 ? (
                 <View style={styles.menuEmpty}>
-                  <Text style={styles.menuEmptyTitle}>No conversations yet</Text>
-                  <Text style={styles.menuEmptyBody}>
-                    Start a chat from the Build section to see it appear here.
-                  </Text>
+                  <Text style={styles.menuEmptyTitle}>{t('mobile.noConversationsYet')}</Text>
+                  <Text style={styles.menuEmptyBody}>{t('mobile.startConversation')}</Text>
                 </View>
               ) : (
                 <>
@@ -5611,18 +5834,15 @@ true;
           <View style={styles.modalOverlay}>
             <TouchableWithoutFeedback>
               <View style={styles.confirmDialog}>
-                <Text style={styles.confirmDialogTitle}>Stop All Sessions</Text>
-                <Text style={styles.confirmDialogMessage}>
-                  This will immediately cancel every running session and clear pending tool
-                  approvals. Are you sure you want to continue?
-                </Text>
+                <Text style={styles.confirmDialogTitle}>{t('mobile.stopAllTitle')}</Text>
+                <Text style={styles.confirmDialogMessage}>{t('mobile.stopAllMessage')}</Text>
                 <View style={styles.confirmDialogActions}>
                   <TouchableOpacity
                     style={styles.confirmDialogCancelButton}
                     onPress={() => setShowStopAllConfirm(false)}
                     disabled={isStoppingAll}
                   >
-                    <Text style={styles.confirmDialogCancelText}>Cancel</Text>
+                    <Text style={styles.confirmDialogCancelText}>{t('common.action.cancel')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[
@@ -5635,7 +5855,7 @@ true;
                     {isStoppingAll ? (
                       <ActivityIndicator size="small" color="#fff" />
                     ) : (
-                      <Text style={styles.confirmDialogConfirmText}>Stop All Sessions</Text>
+                      <Text style={styles.confirmDialogConfirmText}>{t('mobile.stopAll')}</Text>
                     )}
                   </TouchableOpacity>
                 </View>
@@ -5680,7 +5900,7 @@ true;
             <TouchableWithoutFeedback>
               <View style={styles.approvalDialogContainer}>
                 <View style={styles.approvalDialogHeader}>
-                  <Text style={styles.approvalDialogTitle}>Pending Approvals</Text>
+                  <Text style={styles.approvalDialogTitle}>{t('mobile.pendingApprovals')}</Text>
                   <TouchableOpacity
                     style={styles.menuCloseButton}
                     onPress={() => setShowApprovalDialog(false)}
@@ -5691,7 +5911,7 @@ true;
 
                 {pendingApprovals.length === 0 ? (
                   <View style={styles.approvalEmptyState}>
-                    <Text style={styles.approvalEmptyText}>No pending approvals.</Text>
+                    <Text style={styles.approvalEmptyText}>{t('mobile.noPendingApprovals')}</Text>
                   </View>
                 ) : (
                   <>
@@ -5920,7 +6140,9 @@ true;
                   {isTwoFactorLoading && !twoFactorChallenge ? (
                     <View style={styles.twoFactorLoadingContainer}>
                       <ActivityIndicator size="small" color="#60a5fa" />
-                      <Text style={styles.twoFactorLoadingText}>Connecting to desktop...</Text>
+                      <Text style={styles.twoFactorLoadingText}>
+                        {t('mobile.connectingToDesktop')}
+                      </Text>
                     </View>
                   ) : (
                     <>
@@ -5937,7 +6159,7 @@ true;
                                 isTwoFactorLoading && styles.twoFactorResendButtonTextDisabled,
                               ]}
                             >
-                              {isTwoFactorLoading ? 'SENDING...' : 'SEND NEW CODE'}
+                              {isTwoFactorLoading ? t('mobile.sending') : t('mobile.sendNewCode')}
                             </Text>
                           </TouchableOpacity>
                         </View>
@@ -6074,7 +6296,12 @@ true;
                 sharedCookiesEnabled
                 scrollEnabled
                 bounces={false}
-                originWhitelist={['https://*', 'http://*', 'about:blank']}
+                originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
+                // Allow blob URL access for 3D model textures
+                allowUniversalAccessFromFileURLs={true}
+                allowFileAccess={true}
+                allowFileAccessFromFileURLs={true}
+                mixedContentMode="always"
                 setSupportMultipleWindows={false}
                 overScrollMode="never"
                 contentInsetAdjustmentBehavior="never"
@@ -6333,7 +6560,9 @@ true;
                                 d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
                               />
                             </Svg>
-                            <Text style={styles.googleButtonLabel}>Sign in with Google</Text>
+                            <Text style={styles.googleButtonLabel}>
+                              {t('common.auth.signInWithGoogle')}
+                            </Text>
                           </>
                         )}
                       </View>
@@ -6358,7 +6587,9 @@ true;
                                   d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"
                                 />
                               </Svg>
-                              <Text style={styles.appleButtonLabel}>Sign in with Apple</Text>
+                              <Text style={styles.appleButtonLabel}>
+                                {t('common.auth.signInWithApple')}
+                              </Text>
                             </>
                           )}
                         </View>
@@ -6368,11 +6599,11 @@ true;
 
                   <View style={styles.legalRow}>
                     <TouchableOpacity onPress={handleTermsPress}>
-                      <Text style={styles.legalLink}>Terms of Service</Text>
+                      <Text style={styles.legalLink}>{t('settings.terms')}</Text>
                     </TouchableOpacity>
                     <Text style={styles.legalSeparator}>•</Text>
                     <TouchableOpacity onPress={handlePrivacyPress}>
-                      <Text style={styles.legalLink}>Privacy</Text>
+                      <Text style={styles.legalLink}>{t('settings.privacy')}</Text>
                     </TouchableOpacity>
                   </View>
                   <View style={styles.footerCopyrightContainer}>
@@ -6470,7 +6701,7 @@ true;
                 ) : agentsLoading ? (
                   <View style={styles.agentsMessage}>
                     <ActivityIndicator size="small" color="#38bdf8" />
-                    <Text style={styles.menuLoaderLabel}>Loading agents…</Text>
+                    <Text style={styles.menuLoaderLabel}>{t('mobile.loadingAgents')}</Text>
                   </View>
                 ) : agentsError ? (
                   <TouchableOpacity
@@ -6550,29 +6781,64 @@ true;
                                         'Ready to help anywhere.'}
                                     </Text>
                                   </View>
-                                  <TouchableOpacity
-                                    style={[
-                                      styles.agentLaunchButton,
-                                      isRestoringSession && styles.agentLaunchButtonDisabled,
-                                    ]}
-                                    onPress={() => openAgentChat(agent)}
-                                    disabled={isRestoringSession}
-                                    activeOpacity={0.9}
-                                  >
-                                    <LinearGradient
-                                      colors={
-                                        isRestoringSession
-                                          ? ['#1e3a8a', '#1d4ed8']
-                                          : ['#38bdf8', '#2563eb', '#4f46e5']
-                                      }
-                                      start={{ x: 0, y: 0 }}
-                                      end={{ x: 1, y: 1 }}
-                                      style={styles.agentLaunchGradient}
+                                  <View style={styles.agentLaunchRow}>
+                                    <TouchableOpacity
+                                      style={[
+                                        styles.agentLaunchButton,
+                                        styles.agentLaunchButtonHalf,
+                                        isRestoringSession && styles.agentLaunchButtonDisabled,
+                                      ]}
+                                      onPress={() => openAgentChat(agent, 'chat')}
+                                      disabled={isRestoringSession}
+                                      activeOpacity={0.9}
                                     >
-                                      <Text style={styles.agentLaunchButtonLabel}>Launch</Text>
-                                      <SparklesIcon size={16} color="#f8fafc" strokeWidth={2.2} />
-                                    </LinearGradient>
-                                  </TouchableOpacity>
+                                      <LinearGradient
+                                        colors={
+                                          isRestoringSession
+                                            ? ['#1e3a8a', '#1d4ed8']
+                                            : ['#38bdf8', '#2563eb', '#4f46e5']
+                                        }
+                                        start={{ x: 0, y: 0 }}
+                                        end={{ x: 1, y: 1 }}
+                                        style={styles.agentLaunchGradient}
+                                      >
+                                        <MessageSquare
+                                          size={16}
+                                          color="#f8fafc"
+                                          strokeWidth={2.2}
+                                        />
+                                        <Text style={styles.agentLaunchButtonLabel}>Chat</Text>
+                                      </LinearGradient>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                      style={[
+                                        styles.agentLaunchButton,
+                                        styles.agentLaunchButtonHalf,
+                                        isRestoringSession && styles.agentLaunchButtonDisabled,
+                                      ]}
+                                      onPress={() => openAgentChat(agent, 'speak')}
+                                      disabled={isRestoringSession}
+                                      activeOpacity={0.9}
+                                    >
+                                      <LinearGradient
+                                        colors={
+                                          isRestoringSession
+                                            ? ['#0f172a', '#1e293b']
+                                            : ['#0f172a', '#1e293b']
+                                        }
+                                        start={{ x: 0, y: 0 }}
+                                        end={{ x: 1, y: 1 }}
+                                        style={styles.agentLaunchGradient}
+                                      >
+                                        <VoiceBarsIcon
+                                          size={16}
+                                          color="#f8fafc"
+                                          strokeWidth={2.2}
+                                        />
+                                        <Text style={styles.agentLaunchButtonLabel}>Speak</Text>
+                                      </LinearGradient>
+                                    </TouchableOpacity>
+                                  </View>
                                 </View>
                               ))}
                             </View>
@@ -7703,6 +7969,13 @@ const styles = StyleSheet.create({
     elevation: 6,
     overflow: 'hidden',
     alignSelf: 'stretch',
+  },
+  agentLaunchRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  agentLaunchButtonHalf: {
+    flex: 1,
   },
   agentLaunchButtonDisabled: {
     shadowOpacity: 0,

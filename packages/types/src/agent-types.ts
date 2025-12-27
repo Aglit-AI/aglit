@@ -7,6 +7,7 @@ import type {
   AgentToolContext,
   AgentTool,
 } from './generated/tool-schemas';
+import type { LocalizedString } from './tools/tools';
 
 // Re-export legacy aliases for backwards compatibility
 export type AgentAsset = AgentAssetDef;
@@ -176,11 +177,15 @@ export type ApiKey = components['schemas']['ApiKey'];
 /**
  * Persisted configuration for an agent, including metadata, tools, and security posture.
  */
-export interface AgentConfig
-  extends Omit<
-      AgentConfigReference,
-      'toolIds' | 'toolIdToAgentSpecificToolContext' | 'examplePhrases' | 'provider' | 'model'
-    > {
+export interface AgentConfig extends Omit<
+  AgentConfigReference,
+  | 'toolIds'
+  | 'toolIdToAgentSpecificToolContext'
+  | 'examplePhrases'
+  | 'introductionPhrases'
+  | 'provider'
+  | 'model'
+> {
   /** Stable identifier for the agent (UUID). */
   id: string;
   /** Ordered list of tool IDs enabled for this agent. */
@@ -238,6 +243,12 @@ export interface AgentConfig
 
   /** Longer description shown in detail views. */
   description?: string;
+
+  /** Localized agent names by language code (optional). */
+  localizedName?: LocalizedString;
+  /** Localized agent descriptions by language code (optional). */
+  localizedDescription?: LocalizedString;
+
   /** When true, hide this agent from standard UI listings. */
   hidden?: boolean;
   /** When true, the agent can be managed but cannot be launched. */
@@ -251,6 +262,8 @@ export interface AgentConfig
 
   /** Example queries users can click to start interacting with the agent. */
   examplePhrases?: AgentExamplePhrase[];
+  /** Short greetings used when entering voice mode. */
+  introductionPhrases?: string[];
 
   /** Optional grouped provider/model settings. */
   providerModelSettings?: ProviderModelSettings;

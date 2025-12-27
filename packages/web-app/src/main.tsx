@@ -2,6 +2,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 
 import App from './App.tsx';
+// Initialize i18n before rendering - must be imported early
+import './i18n';
 import './index.css';
 import { setupGlobalFetchInterceptor } from './utils/fetchWithAuth.ts';
 

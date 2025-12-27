@@ -25,8 +25,11 @@ export {
   getDefaultSTTModel,
   // Avatar types and helpers
   AVATAR_MODELS,
+  AVATAR_SCENES,
   getAvatarModel,
   getDefaultAvatarModel,
+  getAvatarScene,
+  getDefaultAvatarScene,
 } from './provider-types';
 export type {
   ProviderModelInfo,
@@ -35,6 +38,7 @@ export type {
   STTProvider,
   STTModelInfo,
   AvatarModelInfo,
+  AvatarSceneInfo,
 } from './provider-types';
 
 // API types (core only, avoiding conflicts)
@@ -289,3 +293,6 @@ export type {
   NullableProviderModelSettings,
   UpdateUserSettingsRequest,
 } from './user-settings-types';
+
+// Internationalization (i18n) - centralized translations and language utilities
+export * from './i18n';

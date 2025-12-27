@@ -352,10 +352,16 @@ def transcribe_audio(
     full_text = []
 
     for segment in segments:
+        # Skip segments with high no_speech probability (likely noise)
+        if hasattr(segment, 'no_speech_prob') and segment.no_speech_prob > 0.7:
+            continue
+
         seg_data = {
             "start": segment.start,
             "end": segment.end,
-            "text": segment.text.strip()
+            "text": segment.text.strip(),
+            "no_speech_prob": getattr(segment, 'no_speech_prob', None),
+            "avg_logprob": getattr(segment, 'avg_logprob', None),
         }
 
         if word_timestamps and segment.words:

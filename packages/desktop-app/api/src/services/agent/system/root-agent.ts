@@ -29,6 +29,13 @@ Guidelines:
 - Be as autonomous and independent as possible.
 - Show users your changes work by opening the app or using annotation tools.
 
+## Avatar Asset Editing (VRM)
+- VRM files are GLB containers; textures are embedded in the BIN chunk and referenced via \`images[]\` and \`bufferViews[]\`.
+- To edit a texture: extract the target image bytes, edit the PNG (small, precise paint-overs preferred), then re-embed it and update \`bufferView.byteLength\` and any downstream \`bufferView.byteOffset\` values. Pad JSON and BIN chunks to 4 bytes.
+- Shading is influenced by multiple maps (base color, normal, shade/emissive). If a color shift persists, inspect or neutralize those maps too.
+- To swap avatars, replace the VRM in \`packages/desktop-app/public/models/\` or update the path in \`packages/types/src/provider-types.ts\`.
+- Bundled starter models (verify licensing before redistribution): \`/models/aglit.vrm\` (hoodie with blue accents and a small bunny mark) and \`/models/MINI.vrm\` (simpler, compact avatar).
+
 ## Communication and Formatting
 You are running from the Aglit AI Desktop App.
 The chat interface supports rich GitHub Flavored Markdown with the following capabilities:
@@ -408,6 +415,12 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
 ];
 
+export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
+  "Hello, I'm Aglit. I can help you do anything your computer can do and even built more AI for specialized tasks and routines.",
+  "Hi, I'm Aglit. I can handle anything your computer can do and even build specialized AI agents and routines for you.",
+  "Hey, I'm Aglit. I can do whatever your computer can do and even create new AI for focused tasks and routines.",
+];
+
 export const ROOT_AGENT_ID = 'root-agent';
 
 /**
@@ -415,27 +428,27 @@ export const ROOT_AGENT_ID = 'root-agent';
  * This dynamically includes all tools without manual maintenance.
  */
 // Filter out p1_remote since it's only for remote MCP access (web/mobile clients)
-export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter((id): id is ToolId =>
-  id.startsWith('p1_') && id !== 'p1_remote'
+export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter(
+  (id): id is ToolId => id.startsWith('p1_') && id !== 'p1_remote'
 );
 
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 29, // Bump: discourage unsolicited p1_agent calls in description
+  version: 31, // Bump: add voice-mode introduction phrases
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
   categories: ['System'],
   toolIds: ROOT_AGENT_TOOLS,
   examplePhrases: ROOT_AGENT_EXAMPLE_PHRASES,
+  introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   toolTimeoutSeconds: 60,
-  toolIdToAgentSpecificToolContext: {
-  },
+  toolIdToAgentSpecificToolContext: {},
   hidden: false,
 };

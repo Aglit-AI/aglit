@@ -91,6 +91,11 @@ p1_agent:
             items:
               $ref: '#/$defs/P1AgentExamplePhrase'
             description: Example phrases
+          introductionPhrases:
+            type: array
+            items:
+              type: string
+            description: Introduction phrases for voice mode
           toolTimeoutSeconds:
             type: [number, 'null']
             description: Tool timeout in seconds
@@ -138,6 +143,10 @@ p1_agent:
             type: array
             items:
               $ref: '#/$defs/P1AgentExamplePhrase'
+          introductionPhrases:
+            type: array
+            items:
+              type: string
           toolTimeoutSeconds:
             type: [number, 'null']
 
@@ -173,6 +182,10 @@ p1_agent:
             type: array
             items:
               $ref: '#/$defs/P1AgentExamplePhrase'
+          introductionPhrases:
+            type: array
+            items:
+              type: string
           toolTimeoutSeconds:
             type: [number, 'null']
           remoteMcpEnabled:
@@ -768,6 +781,9 @@ p1_agent:
           avatarModel:
             type: string
             description: VRM avatar model ID
+          avatarScene:
+            type: string
+            description: Avatar scene preset ID
 
       AgentConfigDef:
         type: object

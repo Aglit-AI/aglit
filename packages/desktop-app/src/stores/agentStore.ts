@@ -54,12 +54,13 @@ export interface Agent {
   maxToolResponseSize?: number | null;
   maxThinkingChain?: number | null;
   // Provider from API
-  provider?: 'claude' | 'codex' | 'gemini' | 'qwen';
+  provider?: 'claude' | 'codex' | 'gemini' | 'qwen' | 'mock';
   // Complex fields with proper UI types
   toolIdToAgentSpecificToolContext?: Partial<Record<string, AgentToolContext>>;
   providerSettings?: ProviderModelSettings;
   securityConfig?: AgentSecurityConfig;
   examplePhrases?: AgentExamplePhrase[];
+  introductionPhrases?: string[];
   assets?: AgentAsset[];
   importSource?: {
     agentId?: string;
@@ -125,6 +126,13 @@ const normalizeExamplePhrases = (
       ? { phrase: example.phrase, tags: [...example.tags] }
       : { phrase: example.phrase }
   );
+};
+
+const normalizeIntroductionPhrases = (phrases: unknown): string[] => {
+  if (!Array.isArray(phrases)) {
+    return [];
+  }
+  return phrases.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
 };
 
 const normalizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAsset[] => {
@@ -204,7 +212,10 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
     }
     const rawAgents = result.data.agents ?? [];
     const agents: Agent[] = (rawAgents as Array<{ id?: string; [key: string]: unknown }>)
-      .filter((agent): agent is { id: string; [key: string]: unknown } => typeof agent.id === 'string' && agent.id.length > 0)
+      .filter(
+        (agent): agent is { id: string; [key: string]: unknown } =>
+          typeof agent.id === 'string' && agent.id.length > 0
+      )
       .map(agent => mapAgentConfigToAgent(agent as unknown as ApiAgent & { id: string }));
     // Deduplicate by id to avoid duplicates after migrations
     const seen = new Set<string>();
@@ -318,6 +329,9 @@ const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
     examplePhrases: normalizeExamplePhrases(
       agent.examplePhrases as Array<string | AgentExamplePhrase> | undefined
     ),
+    introductionPhrases: normalizeIntroductionPhrases(
+      (agent as { introductionPhrases?: unknown }).introductionPhrases
+    ),
     assets: normalizeAgentAssets(agent.assets as AgentAsset[] | undefined),
     importSource: agent.importSource,
   };
@@ -356,6 +370,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       toolIds: [],
       toolIdToAgentSpecificToolContext: {},
       examplePhrases: [],
+      introductionPhrases: [],
       assets: [],
       scope,
     };

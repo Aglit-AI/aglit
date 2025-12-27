@@ -212,6 +212,17 @@ async function runPythonScript<T>(
 
     let stdout = '';
     let stderr = '';
+    let killed = false;
+
+    // Timeout after 30 seconds to prevent hanging
+    const timeout = setTimeout(() => {
+      if (!killed) {
+        killed = true;
+        python.kill('SIGTERM');
+        console.warn('⚠️ [WhisperBridge] Python process timed out after 30s');
+        resolve({ error: 'Transcription timed out' });
+      }
+    }, 30000);
 
     python.stdout.setEncoding('utf8');
     python.stdout.on('data', chunk => {
@@ -293,6 +304,26 @@ export interface WhisperTranscriptionResult {
 export interface TranscribeOptions {
   model?: 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo';
   language?: string;
+  /** Enable speaker diarization (identifies different speakers) */
+  diarize?: boolean;
+  /** Number of speakers (if known) - helps clustering accuracy */
+  numSpeakers?: number;
+}
+
+export interface WhisperSpeakerSegment {
+  start: number;
+  end: number;
+  text: string;
+  speaker: string; // e.g., "SPEAKER_00"
+}
+
+export interface WhisperDiarizedResult {
+  text: string; // Full text with [SPEAKER_XX]: prefixes
+  language?: string;
+  speakers: string[]; // List of unique speakers
+  speaker_count: number;
+  segments: WhisperSpeakerSegment[];
+  diarization_backend?: string;
 }
 
 /**
@@ -306,6 +337,11 @@ export async function transcribeAudio(
   audioPath: string,
   options: TranscribeOptions = {}
 ): Promise<WhisperInvocationResult<WhisperTranscriptionResult>> {
+  console.log(
+    `🎤 [WhisperBridge] transcribeAudio called with path: ${audioPath}, options:`,
+    options
+  );
+
   const args = [audioPath];
 
   if (options.model) {
@@ -316,7 +352,37 @@ export async function transcribeAudio(
     args.push('--language', options.language);
   }
 
-  return runPythonScript<WhisperTranscriptionResult>({ args });
+  const result = await runPythonScript<WhisperTranscriptionResult>({ args });
+  console.log(`🎤 [WhisperBridge] transcribeAudio result:`, JSON.stringify(result));
+  return result;
+}
+
+/**
+ * Transcribe audio with speaker diarization (identifies who said what)
+ *
+ * @param audioPath - Path to audio file
+ * @param options - Transcription options including diarization settings
+ * @returns Diarized result with speaker-labeled segments
+ */
+export async function transcribeAudioWithDiarization(
+  audioPath: string,
+  options: TranscribeOptions = {}
+): Promise<WhisperInvocationResult<WhisperDiarizedResult>> {
+  const args = [audioPath, '--diarize-local']; // Use local diarization (no API needed)
+
+  if (options.model) {
+    args.push('--model', options.model);
+  }
+
+  if (options.language) {
+    args.push('--language', options.language);
+  }
+
+  if (options.numSpeakers) {
+    args.push('--num-speakers', String(options.numSpeakers));
+  }
+
+  return runPythonScript<WhisperDiarizedResult>({ args });
 }
 
 /**

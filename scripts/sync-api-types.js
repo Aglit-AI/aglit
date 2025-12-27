@@ -109,8 +109,56 @@ function mergeSpecFiles() {
   // 4. Add components section
   const schemasFile = path.join(componentsDir, 'schemas.yaml');
   if (fs.existsSync(schemasFile)) {
-    merged += '\n';
-    merged += fs.readFileSync(schemasFile, 'utf-8');
+    const schemasContent = fs.readFileSync(schemasFile, 'utf-8');
+    const schemasDoc = yaml.parse(schemasContent);
+    const providerModelSettingsRef =
+      schemasDoc?.components?.schemas?.ProviderModelSettings?.$ref;
+
+    if (providerModelSettingsRef) {
+      const toolSchemaPath = path.join(
+        rootDir,
+        'packages/types/schema/tool-schemas/system/agent.yaml'
+      );
+      const toolSchemaDoc = yaml.parse(fs.readFileSync(toolSchemaPath, 'utf-8'));
+      const defs = toolSchemaDoc?.p1_agent?.outputSchema?.$defs;
+      const providerModelSettings = defs?.ProviderModelSettings;
+
+      if (!providerModelSettings) {
+        throw new Error(
+          '[sync-api-types] ProviderModelSettings not found in tool schema: ' + toolSchemaPath
+        );
+      }
+
+      // Copy ProviderModelSettings and its referenced types
+      schemasDoc.components.schemas.ProviderModelSettings = providerModelSettings;
+
+      // Copy referenced types (Provider, TTSProvider, STTProvider)
+      const referencedTypes = ['Provider', 'TTSProvider', 'STTProvider'];
+      for (const typeName of referencedTypes) {
+        if (defs?.[typeName]) {
+          schemasDoc.components.schemas[typeName] = defs[typeName];
+        }
+      }
+
+      // Rewrite $ref paths from #/$defs/X to #/components/schemas/X
+      const rewriteRefs = (obj) => {
+        if (!obj || typeof obj !== 'object') return;
+        for (const key of Object.keys(obj)) {
+          if (key === '$ref' && typeof obj[key] === 'string' && obj[key].startsWith('#/$defs/')) {
+            obj[key] = obj[key].replace('#/$defs/', '#/components/schemas/');
+          } else if (typeof obj[key] === 'object') {
+            rewriteRefs(obj[key]);
+          }
+        }
+      };
+      rewriteRefs(schemasDoc.components.schemas.ProviderModelSettings);
+
+      merged += '\n';
+      merged += yaml.stringify(schemasDoc);
+    } else {
+      merged += '\n';
+      merged += schemasContent;
+    }
   }
 
   // Write merged file

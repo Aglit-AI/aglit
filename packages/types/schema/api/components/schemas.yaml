@@ -552,29 +552,7 @@ components:
           type: string
 
     ProviderModelSettings:
-      type: object
-      additionalProperties: false
-      properties:
-        chatProvider:
-          $ref: '#/components/schemas/Provider'
-        chatModel:
-          type: string
-        visionProvider:
-          $ref: '#/components/schemas/Provider'
-        visionModel:
-          type: string
-        ttsProvider:
-          $ref: '#/components/schemas/TTSProvider'
-        ttsModel:
-          type: string
-        ttsVoice:
-          type: string
-        sttProvider:
-          $ref: '#/components/schemas/STTProvider'
-        sttModel:
-          type: string
-        avatarModel:
-          type: string
+      $ref: 'tool-schemas/system/agent.yaml#/p1_agent/inputSchema/$defs/ProviderModelSettings'
 
     AgentToolContext:
       type: object
@@ -871,7 +849,7 @@ components:
 
     Provider:
       type: string
-      enum: [claude, codex, gemini, qwen]
+      enum: [claude, codex, gemini, qwen, mock]
 
     TTSProvider:
       type: string

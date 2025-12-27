@@ -33,6 +33,7 @@ import {
   MessageSquare,
   Settings,
   Sparkles,
+  VoiceBars,
   Wrench,
   X,
 } from '../components/icons';
@@ -45,6 +46,17 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
+import {
+  LANGUAGE_METADATA,
+  type LanguagePreference,
+  type PrimaryLanguageCode,
+  SYSTEM_LANGUAGE,
+  getBrowserLanguage,
+  getLanguageOptions,
+  getLanguagePreference,
+  setLanguagePreference,
+  useTranslation,
+} from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
 import {
   clearRemoteSession,
@@ -244,6 +256,33 @@ export function AppPortalHomePage() {
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
+  // Language preference state
+  const { t } = useTranslation();
+  const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
+  const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
+  const languageOptions = useMemo(() => getLanguageOptions(), []);
+  const browserLanguage = useMemo(() => getBrowserLanguage(), []);
+
+  // Load language preference on mount
+  useEffect(() => {
+    setLanguagePref(getLanguagePreference());
+  }, []);
+
+  const handleLanguageChange = useCallback((preference: LanguagePreference) => {
+    setLanguagePref(preference);
+    setLanguagePreference(preference);
+    setShowLanguageDropdown(false);
+  }, []);
+
+  const currentLanguageLabel = useMemo(() => {
+    if (languagePreference === SYSTEM_LANGUAGE) {
+      const browserMeta = LANGUAGE_METADATA[browserLanguage];
+      return `${t('settings.languageSystem')} (${browserMeta?.nativeName || browserLanguage})`;
+    }
+    const meta = LANGUAGE_METADATA[languagePreference as PrimaryLanguageCode];
+    return meta?.nativeName || languagePreference;
+  }, [languagePreference, browserLanguage, t]);
+
   // Only wait for auth to complete before showing the page
   // Agents and chats sections have their own loading indicators
   useStartupSplash(!authLoading);
@@ -395,9 +434,7 @@ export function AppPortalHomePage() {
           agentId: conversation.agentId,
           agentName: conversation.agentName,
           title:
-            stripPastedTags(conversation.title ?? '') ||
-            conversation.agentName ||
-            'Untitled chat',
+            stripPastedTags(conversation.title ?? '') || conversation.agentName || 'Untitled chat',
           preview: conversation.preview ?? null,
           lastActivity: conversation.lastActivity ?? new Date().toISOString(),
         }));
@@ -409,10 +446,7 @@ export function AppPortalHomePage() {
           return bTime - aTime;
         });
 
-        const totalCount =
-          typeof data?.totalCount === 'number'
-            ? data.totalCount
-            : rawList.length;
+        const totalCount = typeof data?.totalCount === 'number' ? data.totalCount : rawList.length;
 
         setChats(summaries);
         setTotalChatCount(totalCount);
@@ -424,12 +458,11 @@ export function AppPortalHomePage() {
           error instanceof Error
             ? error.message
             : 'Unable to load recent chats. Please try again later.';
-        const resolvedMessage =
-          requiresSetup
-            ? DEVICE_SETUP_REQUIRED
-            : status >= 500
-              ? formatDesktopUnreachableError()
-              : message;
+        const resolvedMessage = requiresSetup
+          ? DEVICE_SETUP_REQUIRED
+          : status >= 500
+            ? formatDesktopUnreachableError()
+            : message;
         if (!incremental) {
           setChatsError(resolvedMessage);
           setChats([]);
@@ -485,7 +518,7 @@ export function AppPortalHomePage() {
     totalChatPages,
   ]);
 
-  const openAgentChat = useCallback((agent: AgentSummary) => {
+  const openAgentChat = useCallback((agent: AgentSummary, mode: 'chat' | 'speak' = 'chat') => {
     if (!agent.id) {
       return;
     }
@@ -496,6 +529,7 @@ export function AppPortalHomePage() {
       const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
         context: contextPayload.sessionContext,
         examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+        mode,
       });
       const targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
       window.location.assign(targetUrl);
@@ -504,7 +538,10 @@ export function AppPortalHomePage() {
 
     // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
     const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
-    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(agent.id, { examplePhraseFilter })}`;
+    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(agent.id, {
+      examplePhraseFilter,
+      mode,
+    })}`;
     window.location.assign(targetUrl);
   }, []);
 
@@ -674,7 +711,9 @@ export function AppPortalHomePage() {
     void loadChatsRef.current(CHAT_FETCH_LIMIT, { reset: true });
     // Notify mobile WebView of completion
     if (typeof window !== 'undefined' && (window as any).ReactNativeWebView?.postMessage) {
-      (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'anywhereAccessComplete' }));
+      (window as any).ReactNativeWebView.postMessage(
+        JSON.stringify({ type: 'anywhereAccessComplete' })
+      );
     }
   }, []);
 
@@ -712,7 +751,9 @@ export function AppPortalHomePage() {
       }
 
       // For other reasons or after repair attempt, clear keys and show setup
-      console.log('[AppPortalHomePage] Remote session auth required - clearing keys and showing setup');
+      console.log(
+        '[AppPortalHomePage] Remote session auth required - clearing keys and showing setup'
+      );
       clearRemoteSession();
       void clearEncryptionKey().catch(err => {
         console.warn('[AppPortalHomePage] Failed to clear encryption key:', err);
@@ -1104,8 +1145,7 @@ export function AppPortalHomePage() {
           chatModel: settings.chatModel !== undefined ? settings.chatModel : modelName,
           visionProvider:
             settings.visionProvider !== undefined ? settings.visionProvider : visionProvider,
-          visionModel:
-            settings.visionModel !== undefined ? settings.visionModel : visionModelName,
+          visionModel: settings.visionModel !== undefined ? settings.visionModel : visionModelName,
         };
 
         const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
@@ -1340,9 +1380,9 @@ export function AppPortalHomePage() {
                           </div>
                           <div className="flex-1">
                             <p className="text-sm font-semibold text-slate-100">
-                            {stripPastedTags(conversation.title ?? '') ||
-                              conversation.agentName ||
-                              'Untitled chat'}
+                              {stripPastedTags(conversation.title ?? '') ||
+                                conversation.agentName ||
+                                'Untitled chat'}
                             </p>
                             <p className="mt-1 line-clamp-2 text-sm text-slate-400">
                               {stripPastedTags(conversation.preview || '') ||
@@ -1544,9 +1584,7 @@ export function AppPortalHomePage() {
                               className="flex w-full items-center justify-between px-4 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
                             >
                               <span>{model.name}</span>
-                              {modelName === model.id && (
-                                <Check className="h-4 w-4 text-sky-400" />
-                              )}
+                              {modelName === model.id && <Check className="h-4 w-4 text-sky-400" />}
                             </button>
                           ))}
                         </div>
@@ -1653,6 +1691,67 @@ export function AppPortalHomePage() {
                   </div>
                 </div>
 
+                {/* Language Section */}
+                <div className="space-y-3 rounded-2xl border border-slate-600/40 bg-slate-900/60 p-4">
+                  <div className="flex items-center gap-2">
+                    <Globe className="h-4 w-4 text-sky-400" />
+                    <h3 className="text-sm font-semibold text-slate-100">
+                      {t('settings.language')}
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-400">{t('settings.languageDescription')}</p>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
+                      className="flex w-full items-center justify-between rounded-xl border border-slate-600/60 bg-slate-800/60 px-4 py-2.5 text-sm text-slate-200 transition hover:border-slate-500/60"
+                    >
+                      <span>{currentLanguageLabel}</span>
+                      <ChevronDown
+                        className={`h-4 w-4 text-slate-400 transition ${showLanguageDropdown ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                    {showLanguageDropdown && (
+                      <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-xl border border-slate-600/60 bg-slate-800 py-1 shadow-lg">
+                        {/* System Default Option */}
+                        <button
+                          type="button"
+                          onClick={() => handleLanguageChange(SYSTEM_LANGUAGE)}
+                          className="flex w-full items-center justify-between px-4 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                        >
+                          <span className="flex flex-col items-start">
+                            <span>{t('settings.languageSystem')}</span>
+                            <span className="text-xs text-slate-400">
+                              {t('settings.languageSystemDescription')}
+                            </span>
+                          </span>
+                          {languagePreference === SYSTEM_LANGUAGE && (
+                            <Check className="h-4 w-4 text-sky-400" />
+                          )}
+                        </button>
+                        <div className="my-1 border-t border-slate-700/60" />
+                        {/* Language Options */}
+                        {languageOptions.map(option => (
+                          <button
+                            key={option.code}
+                            type="button"
+                            onClick={() => handleLanguageChange(option.code)}
+                            className="flex w-full items-center justify-between px-4 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                          >
+                            <span className="flex flex-col items-start">
+                              <span>{option.nativeName}</span>
+                              <span className="text-xs text-slate-400">{option.englishName}</span>
+                            </span>
+                            {languagePreference === option.code && (
+                              <Check className="h-4 w-4 text-sky-400" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 {/* Data Section */}
                 <div className="space-y-3 rounded-2xl border border-slate-600/40 bg-slate-900/60 p-4">
                   <p className="text-sm font-semibold text-slate-100">Data</p>
@@ -1665,7 +1764,6 @@ export function AppPortalHomePage() {
                     {isDeletingAccount ? 'Deleting account…' : 'Delete Account'}
                   </button>
                 </div>
-
               </div>
             ) : (
               <div className="space-y-3">
@@ -2048,14 +2146,24 @@ export function AppPortalHomePage() {
                                   'Ready to help anywhere you need it.'}
                               </p>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => openAgentChat(agent)}
-                              className="mt-5 inline-flex items-center justify-center gap-2 rounded-2xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
-                            >
-                              Launch
-                              <Sparkles className="h-4 w-4" />
-                            </button>
+                            <div className="mt-5 grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openAgentChat(agent, 'chat')}
+                                className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
+                              >
+                                <MessageSquare className="h-4 w-4" />
+                                Chat
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openAgentChat(agent, 'speak')}
+                                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700/70 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-12px_rgba(15,23,42,0.8)] transition hover:-translate-y-[1px] hover:border-slate-500/70 hover:bg-slate-900"
+                              >
+                                <VoiceBars className="h-4 w-4" />
+                                Speak
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>

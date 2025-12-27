@@ -155,6 +155,17 @@ export default defineConfig(async ({ mode }) => {
           changeOrigin: true,
           secure: false,
         },
+        '/voice': {
+          target: `http://localhost:${serverPort}`,
+          changeOrigin: true,
+          secure: false,
+          ws: true, // Enable WebSocket proxying
+        },
+        '/chats': {
+          target: `http://localhost:${serverPort}`,
+          changeOrigin: true,
+          secure: false,
+        },
       },
     },
     build: {

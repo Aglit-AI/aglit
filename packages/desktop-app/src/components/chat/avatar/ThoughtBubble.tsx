@@ -2,7 +2,13 @@ import { useEffect, useState } from 'react';
 
 interface ThoughtBubbleProps {
   text: string;
-  position?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  position?:
+    | 'top-left'
+    | 'top-center'
+    | 'top-right'
+    | 'above-head-left'
+    | 'bottom-left'
+    | 'bottom-right';
   isVisible?: boolean;
   maxLength?: number;
 }
@@ -40,7 +46,9 @@ export function ThoughtBubble({
 
   const positionClasses = {
     'top-left': 'top-4 left-4',
+    'top-center': 'top-4 left-1/2 -translate-x-1/2',
     'top-right': 'top-4 right-4',
+    'above-head-left': 'top-4 left-[30%]', // To the left of avatar head (avatar is centered)
     'bottom-left': 'bottom-24 left-4',
     'bottom-right': 'bottom-24 right-4',
   };
@@ -77,8 +85,10 @@ export function ThoughtBubble({
           </span>
         )}
 
-        {/* Tail bubble decorations */}
-        <div className="absolute -bottom-3 right-8 flex gap-1">
+        {/* Tail bubble decorations - position based on bubble location */}
+        <div
+          className={`absolute -bottom-3 flex gap-1 ${position === 'top-center' ? 'left-1/2 -translate-x-1/2' : position === 'above-head-left' ? 'right-4' : position.includes('left') ? 'left-8' : 'right-8'}`}
+        >
           <div className="w-3 h-3 bg-white rounded-full shadow" />
           <div className="w-2 h-2 bg-white rounded-full shadow mt-2" />
         </div>

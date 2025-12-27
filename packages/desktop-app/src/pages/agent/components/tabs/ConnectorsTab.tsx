@@ -1,3 +1,4 @@
+import type { ChatDialogMode } from '@/components/chat/dialog/types';
 import { getAssetPath } from '@/utils/assets';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -5,20 +6,20 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Provider } from '@aglit-ai/types';
 import { Plug, Server, Terminal } from 'lucide-react';
 
-import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { typedApi } from '../../../../api/desktop-api';
-import { executeTool } from '../../../../hooks/useToolsAPI';
+import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
+import { executeTool } from '../../../../hooks/useToolsAPI';
 import { useUserContext } from '../../../../hooks/useUser';
 import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
 import { useAgentStore } from '../../../../stores/agentStore';
 import { useThemeStore } from '../../../../stores/themeStore';
+import type { ApiAgent } from '../../../../types/api';
 import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
 import { ClaudeDesktopConnectorSection } from './connectors/ClaudeDesktopConnectorSection';
 import { CliConnectorSection } from './connectors/CliConnectorSection';
 import { RemoteConnectorSection } from './connectors/RemoteConnectorSection';
 import { StdIoConnectorSection } from './connectors/StdIoConnectorSection';
-import type { ApiAgent } from '../../../../types/api';
 
 type MCPProvider = 'mcp' | 'stdio';
 
@@ -34,7 +35,7 @@ type ConnectorProvider =
 
 interface ConnectorsTabProps {
   item: ApiAgent;
-  onLaunchAgent: (agentId: string, message?: string) => void;
+  onLaunchAgent: (agentId: string, message?: string, mode?: ChatDialogMode) => void;
 }
 
 interface InstallationInfoResponse {
@@ -55,7 +56,8 @@ interface InstallationInfoResponse {
 export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: ConnectorsTabProps) {
   // Provider state
   const [activeMCPProvider, setActiveMCPProvider] = useState<MCPProvider>('mcp');
-  const [activeConnectorProvider, setActiveConnectorProvider] = useState<ConnectorProvider>('gemini-code');
+  const [activeConnectorProvider, setActiveConnectorProvider] =
+    useState<ConnectorProvider>('gemini-code');
 
   // Provider config states
   type ConfigStatus = 'idle' | 'configuring' | 'success' | 'error';
@@ -174,7 +176,11 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       }
       setStatus('configuring');
       try {
-        const response = await typedApi.post('/system/connectors/{providerId}/launch-terminal', { agentId: agent.id, agentName: agent.name ?? agent.id }, { params: { providerId: provider } });
+        const response = await typedApi.post(
+          '/system/connectors/{providerId}/launch-terminal',
+          { agentId: agent.id, agentName: agent.name ?? agent.id },
+          { params: { providerId: provider } }
+        );
 
         if (response?.success) {
           setStatus('success');
@@ -234,7 +240,9 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
     const fetchInstallationInfo = async () => {
       setInstallationInfoLoading(true);
       try {
-        const response = await typedApi.get('/system/installation-info') as InstallationInfoResponse;
+        const response = (await typedApi.get(
+          '/system/installation-info'
+        )) as InstallationInfoResponse;
 
         if (cancelled) {
           return;
@@ -416,7 +424,6 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       console.error('Failed to disable MCP:', error);
     }
   }, [agent?.id, refreshAgents]);
-
 
   const getMCPProviderIcon = (provider: MCPProvider) => {
     switch (provider) {
@@ -1019,7 +1026,6 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
                 emptyMessage="Unable to locate the packaged Qwen CLI. We will fall back to the global `qwen` binary if available."
               />
             )}
-
           </div>
         </div>
       </DetailSectionCard>

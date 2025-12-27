@@ -2168,6 +2168,63 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   let currentAgentBaseUrl = agentBaseUrl;
   let tunnelRefreshAttempted = false;
 
+  // Handle WebSocket upgrade requests (e.g., /voice/ws)
+  const upgradeHeader = c.req.header('Upgrade');
+  if (upgradeHeader?.toLowerCase() === 'websocket') {
+    const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
+    const target = new URL(`${proxyAgentOrigin}${forwardedPath}${url.search}`);
+    if (agentId && !target.searchParams.has('agentId')) {
+      target.searchParams.set('agentId', agentId);
+    }
+    const targetUrl = target.toString();
+
+    console.log('[RemoteChatProxy] WebSocket upgrade request', {
+      targetUrl,
+      forwardedPath,
+    });
+
+    try {
+      // Forward the WebSocket upgrade to the tunnel
+      // Cloudflare Workers handle WebSocket by passing through the upgrade
+      const wsResponse = await fetch(targetUrl, {
+        headers: c.req.raw.headers,
+      });
+
+      if (wsResponse.status === 101) {
+        // WebSocket upgrade successful - return the response directly
+        console.log('[RemoteChatProxy] WebSocket upgrade successful');
+        return wsResponse;
+      }
+
+      console.warn('[RemoteChatProxy] WebSocket upgrade failed', {
+        status: wsResponse.status,
+        statusText: wsResponse.statusText,
+      });
+      return respondWithError(
+        c,
+        {
+          status: wsResponse.status,
+          code: 'websocket_upgrade_failed',
+          title: 'WebSocket connection failed',
+          message: 'Could not establish WebSocket connection to your desktop.',
+        },
+        nonce
+      );
+    } catch (error) {
+      console.error('[RemoteChatProxy] WebSocket proxy error:', error);
+      return respondWithError(
+        c,
+        {
+          status: 502,
+          code: 'websocket_proxy_error',
+          title: 'WebSocket proxy error',
+          message: 'Failed to connect WebSocket to your desktop.',
+        },
+        nonce
+      );
+    }
+  }
+
   while (true) {
     const allowTunnelRefreshRetry = !tunnelRefreshAttempted;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');

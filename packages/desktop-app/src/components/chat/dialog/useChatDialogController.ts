@@ -129,6 +129,12 @@ const toAgentSummary = (input: Agent | ApiAgent | null | undefined): ChatAgentSu
   const inputProviderSettings = (input as ApiAgent).providerSettings as
     | ProviderModelSettings
     | undefined;
+  const rawIntroductionPhrases = (input as { introductionPhrases?: unknown }).introductionPhrases;
+  const introductionPhrases = Array.isArray(rawIntroductionPhrases)
+    ? rawIntroductionPhrases
+        .map(entry => (typeof entry === 'string' ? entry.trim() : ''))
+        .filter(Boolean)
+    : [];
   const rawToolIds = Array.isArray((input as ApiAgent).toolIds)
     ? (input as ApiAgent).toolIds
     : undefined;
@@ -143,6 +149,7 @@ const toAgentSummary = (input: Agent | ApiAgent | null | undefined): ChatAgentSu
     description: input.description,
     picture: resolvedPicture,
     examplePhrases: input.examplePhrases ?? [],
+    introductionPhrases,
     version: typeof inputVersion === 'number' ? inputVersion : null,
     toolIds,
     securityConfig,

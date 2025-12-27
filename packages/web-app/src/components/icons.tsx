@@ -197,6 +197,17 @@ export const MessageSquare = forwardRef<SVGSVGElement, IconProps>(
 );
 MessageSquare.displayName = 'MessageSquare';
 
+export const VoiceBars = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
+  <svg ref={ref} {...svgProps} className={cn('lucide lucide-voice-bars', className)} {...props}>
+    <line x1="4" y1="14" x2="4" y2="10" />
+    <line x1="8" y1="16" x2="8" y2="8" />
+    <line x1="12" y1="18" x2="12" y2="6" />
+    <line x1="16" y1="16" x2="16" y2="8" />
+    <line x1="20" y1="14" x2="20" y2="10" />
+  </svg>
+));
+VoiceBars.displayName = 'VoiceBars';
+
 export const Search = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-search', className)} {...props}>
     <circle cx="11" cy="11" r="8" />

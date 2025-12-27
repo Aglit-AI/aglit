@@ -1,4 +1,15 @@
 import {
+  LANGUAGE_METADATA,
+  type LanguagePreference,
+  type PrimaryLanguageCode,
+  SYSTEM_LANGUAGE,
+  getLanguageOptions,
+  getLanguagePreference,
+  getSystemLanguage,
+  setLanguagePreference,
+  useTranslation,
+} from '@/i18n';
+import {
   type DependencySetupStatus,
   type ProviderSetupStatus,
   type SetupStepKey,
@@ -23,12 +34,15 @@ import {
   AlertOctagon,
   Bot,
   CalendarClock,
+  Check,
   CheckCircle,
+  ChevronDown,
   // ChevronLeft,
   // ChevronRight,
   Container as ContainerIcon,
   Download,
   Earth,
+  Globe,
   Home,
   Puzzle,
   Settings,
@@ -39,9 +53,9 @@ import {
   Wrench,
 } from 'lucide-react';
 
+import { typedApi } from '../api/desktop-api';
 import { getApiUrl } from '../config/api';
 import { systemTools } from '../generated/tool-client';
-import { typedApi } from '../api/desktop-api';
 import { useAutoUpdater } from '../hooks/useAutoUpdater';
 import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
@@ -77,6 +91,7 @@ export const Sidebar = memo(function Sidebar({
   collapsed = false,
   onToggleCollapse,
 }: SidebarProps) {
+  const { t } = useTranslation();
   usePerformanceMonitor('Sidebar');
   useWhyDidYouUpdate('Sidebar', {
     onNavigate,
@@ -109,7 +124,14 @@ export const Sidebar = memo(function Sidebar({
   });
 
   // Memoize agent IDs as a stable string to prevent useEffect loops
-  const agentIdsKey = React.useMemo(() => agents.map(a => a.id).sort().join(','), [agents]);
+  const agentIdsKey = React.useMemo(
+    () =>
+      agents
+        .map(a => a.id)
+        .sort()
+        .join(','),
+    [agents]
+  );
   const agentIds = React.useMemo(() => agentIdsKey.split(',').filter(Boolean), [agentIdsKey]);
 
   // Track if we've already refreshed for this set of agents
@@ -177,6 +199,33 @@ export const Sidebar = memo(function Sidebar({
   const [actionableNotificationsEnabled, setActionableNotificationsEnabled] = React.useState(false);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = React.useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = React.useState(false);
+
+  // Language preference state
+  const [languagePreference, setLanguagePref] = React.useState<LanguagePreference>(SYSTEM_LANGUAGE);
+  const [showLanguageDropdown, setShowLanguageDropdown] = React.useState(false);
+  const languageOptions = React.useMemo(() => getLanguageOptions(), []);
+  const systemLanguage = React.useMemo(() => getSystemLanguage(), []);
+
+  // Load language preference on mount
+  React.useEffect(() => {
+    setLanguagePref(getLanguagePreference());
+  }, []);
+
+  const handleLanguageChange = React.useCallback((preference: LanguagePreference) => {
+    setLanguagePref(preference);
+    setLanguagePreference(preference);
+    setShowLanguageDropdown(false);
+  }, []);
+
+  const currentLanguageLabel = React.useMemo(() => {
+    if (languagePreference === SYSTEM_LANGUAGE) {
+      const systemMeta = LANGUAGE_METADATA[systemLanguage];
+      return `${t('settings.languageSystem')} (${systemMeta?.nativeName || systemLanguage})`;
+    }
+    const meta = LANGUAGE_METADATA[languagePreference as PrimaryLanguageCode];
+    return meta?.nativeName || languagePreference;
+  }, [languagePreference, systemLanguage, t]);
+
   const formatBugTimestamp = (value?: string | null): string => {
     if (!value) {
       return 'Unknown';
@@ -856,8 +905,8 @@ export const Sidebar = memo(function Sidebar({
             <SidebarNavButton
               collapsed={collapsed}
               icon={Home}
-              label="Home"
-              title={collapsed ? 'Home' : undefined}
+              label={t('common.nav.home')}
+              title={collapsed ? t('common.nav.home') : undefined}
               active={isActiveView('home')}
               onClick={() => onNavigate?.('home')}
               className="hover:-translate-y-[1px]"
@@ -865,8 +914,8 @@ export const Sidebar = memo(function Sidebar({
             <SidebarNavButton
               collapsed={collapsed}
               icon={Bot}
-              label="Agents"
-              title={collapsed ? 'Agents' : undefined}
+              label={t('common.nav.agents')}
+              title={collapsed ? t('common.nav.agents') : undefined}
               active={isActiveView('agents')}
               onClick={() => onNavigate?.('agents')}
               className="hover:-translate-y-[1px]"
@@ -881,7 +930,7 @@ export const Sidebar = memo(function Sidebar({
             />
             <SidebarCollapsibleSection
               collapsed={collapsed}
-              label="Tools"
+              label={t('common.nav.tools')}
               icon={Wrench}
               expanded={toolsExpanded}
               onToggle={() => {
@@ -908,15 +957,15 @@ export const Sidebar = memo(function Sidebar({
             <SidebarNavButton
               collapsed={collapsed}
               icon={CalendarClock}
-              label="Tasks"
-              title={collapsed ? 'Tasks' : undefined}
+              label={t('common.nav.tasks')}
+              title={collapsed ? t('common.nav.tasks') : undefined}
               active={isActiveView('tasks')}
               onClick={() => onNavigate?.('tasks')}
               className="hover:-translate-y-[1px]"
             />
             <SidebarCollapsibleSection
               collapsed={collapsed}
-              label="Security"
+              label={t('common.nav.security')}
               icon={Shield}
               expanded={securityExpanded}
               onToggle={() => {
@@ -990,7 +1039,8 @@ export const Sidebar = memo(function Sidebar({
                     );
 
                     if (result.success && result.data && 'conversation' in result.data) {
-                      const conversation = result.data.conversation as unknown as SessionConversation;
+                      const conversation = result.data
+                        .conversation as unknown as SessionConversation;
                       const normalizedProvider = normalizeSessionProvider(
                         conversation.sessionContext?.providerSettings?.chatProvider
                       );
@@ -1047,7 +1097,7 @@ export const Sidebar = memo(function Sidebar({
                 <>
                   <div className="min-w-0 flex-1 text-left">
                     <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                      {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
+                      {user ? `${user.firstName} ${user.lastName}` : t('common.auth.guest')}
                     </div>
                     <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
                       {subscription.plan === 'Free'
@@ -1073,7 +1123,7 @@ export const Sidebar = memo(function Sidebar({
       <Dialog
         isOpen={showUserModal}
         onClose={closeSettings}
-        title="Settings"
+        title={t('settings.title')}
         maxWidth="2xl"
         headerContent={null}
       >
@@ -1099,7 +1149,7 @@ export const Sidebar = memo(function Sidebar({
               </div>
               <div>
                 <h3 className="text-lg font-semibold text-blue-100">
-                  {user ? `${user.firstName} ${user.lastName}` : 'Guest'}
+                  {user ? `${user.firstName} ${user.lastName}` : t('common.auth.guest')}
                 </h3>
                 <p className="text-sm text-blue-100/70">
                   {user
@@ -1114,7 +1164,7 @@ export const Sidebar = memo(function Sidebar({
                                 ? 'Enterprise'
                                 : 'Free'
                       } Plan • ${user.email}`
-                    : 'Not signed in'}
+                    : t('common.auth.notSignedIn')}
                 </p>
               </div>
             </div>
@@ -1179,7 +1229,7 @@ export const Sidebar = memo(function Sidebar({
                 onClick={handleSignOut}
                 className="px-3 py-2 text-xs font-medium text-blue-100 bg-slate-800/50 hover:bg-slate-800/70 border border-blue-400/30 rounded-lg transition-colors"
               >
-                Sign out
+                {t('common.auth.signOut')}
               </button>
             )}
           </div>
@@ -1187,8 +1237,8 @@ export const Sidebar = memo(function Sidebar({
           {/* Settings Tabs */}
           <div className="flex border-b border-blue-400/30 overflow-x-auto">
             {[
-              { id: 'account' as const, label: 'Account' },
-              { id: 'system' as const, label: 'System' },
+              { id: 'account' as const, label: t('common.nav.profile') },
+              { id: 'system' as const, label: t('settings.general') },
             ].map(tab => (
               <button
                 key={tab.id}
@@ -1506,6 +1556,74 @@ export const Sidebar = memo(function Sidebar({
                     >
                       {visionProvider ? 'Change Vision Provider' : 'Setup Vision Provider'}
                     </button>
+                  </div>
+                </div>
+
+                {/* Language Card */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
+                      <Globe size={16} className="text-slate-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">{t('settings.language')}</p>
+                      <p className="text-[11px] text-slate-400">
+                        {t('settings.languageDescription')}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
+                      className="flex w-full items-center justify-between rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/70"
+                    >
+                      <span>{currentLanguageLabel}</span>
+                      <ChevronDown
+                        size={14}
+                        className={`text-slate-400 transition ${showLanguageDropdown ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                    {showLanguageDropdown && (
+                      <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-lg border border-slate-600/40 bg-slate-800 py-1 shadow-lg">
+                        {/* System Default Option */}
+                        <button
+                          type="button"
+                          onClick={() => handleLanguageChange(SYSTEM_LANGUAGE)}
+                          className="flex w-full items-center justify-between px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                        >
+                          <span className="flex flex-col items-start">
+                            <span>{t('settings.languageSystem')}</span>
+                            <span className="text-[11px] text-slate-400">
+                              {t('settings.languageSystemDescription')}
+                            </span>
+                          </span>
+                          {languagePreference === SYSTEM_LANGUAGE && (
+                            <Check size={14} className="text-sky-400" />
+                          )}
+                        </button>
+                        <div className="my-1 border-t border-slate-700/60" />
+                        {/* Language Options */}
+                        {languageOptions.map(option => (
+                          <button
+                            key={option.code}
+                            type="button"
+                            onClick={() => handleLanguageChange(option.code)}
+                            className="flex w-full items-center justify-between px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                          >
+                            <span className="flex flex-col items-start">
+                              <span>{option.nativeName}</span>
+                              <span className="text-[11px] text-slate-400">
+                                {option.englishName}
+                              </span>
+                            </span>
+                            {languagePreference === option.code && (
+                              <Check size={14} className="text-sky-400" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 

@@ -6,9 +6,11 @@ p1_avatar:
   displayName: Avatar
   categories: [System, Avatar]
   description: |
-    Control the 3D VRM avatar's expressions, emotions, and animations.
-    Use this to make the avatar express emotions, play animations, or speak text aloud during conversation.
-    The avatar will visually respond to these commands in real-time.
+    Control the 3D VRM avatar's expressions, emotions, animations, and scene environment.
+    Use this to make the avatar express emotions, play animations, speak text aloud,
+    or modify the 3D scene (background, lighting, spawn objects, change materials).
+    The avatar and scene will visually respond to these commands in real-time.
+    Scene modifications persist across session reopens.
   inputSchema:
     type: object
     additionalProperties: false
@@ -16,7 +18,7 @@ p1_avatar:
     properties:
       action:
         type: string
-        enum: [emotion, animation, speak, look_at, custom]
+        enum: [emotion, animation, speak, look_at, custom, set_background, set_lighting, spawn_object, remove_object, modify_material]
         description: |
           Type of avatar action to perform:
           - emotion: Express an emotion via facial blend shapes
@@ -24,6 +26,11 @@ p1_avatar:
           - speak: Speak text aloud via TTS with lip sync
           - look_at: Direct avatar's gaze to a target position
           - custom: Set custom VRM blend shape values
+          - set_background: Change the scene background color or image
+          - set_lighting: Adjust scene lighting (ambient, directional)
+          - spawn_object: Add a 3D object to the scene
+          - remove_object: Remove a spawned object from the scene
+          - modify_material: Change avatar mesh material properties (e.g., clothing color)
       emotion:
         type: string
         enum: [neutral, happy, sad, angry, surprised, thinking, confused]
@@ -79,6 +86,162 @@ p1_avatar:
           Duration in seconds for the action.
           For animations, this controls playback length.
           For emotions, this controls transition/hold time.
+      background:
+        type: object
+        description: |
+          Background configuration (for action=set_background).
+        properties:
+          type:
+            type: string
+            enum: [color, image]
+            description: Type of background - solid color or image
+          color:
+            type: string
+            description: |
+              Hex color string (e.g., "#1e293b" or "0x1e293b") for type=color.
+              Supports 6-digit hex with optional # prefix.
+          imageUrl:
+            type: string
+            description: |
+              URL or data URI of the background image for type=image.
+              Supports http/https URLs or base64 data URIs.
+        required: [type]
+      lighting:
+        type: object
+        description: |
+          Lighting configuration (for action=set_lighting).
+        properties:
+          ambient:
+            type: object
+            description: Ambient light settings
+            properties:
+              color:
+                type: string
+                description: Hex color for ambient light (default "#ffffff")
+              intensity:
+                type: number
+                minimum: 0
+                maximum: 2
+                description: Ambient light intensity (0-2, default 0.5)
+          directional:
+            type: object
+            description: Directional light settings
+            properties:
+              color:
+                type: string
+                description: Hex color for directional light (default "#ffffff")
+              intensity:
+                type: number
+                minimum: 0
+                maximum: 3
+                description: Directional light intensity (0-3, default 1)
+              position:
+                type: object
+                description: Light direction/position
+                properties:
+                  x:
+                    type: number
+                  y:
+                    type: number
+                  z:
+                    type: number
+      object:
+        type: object
+        description: |
+          Object configuration (for action=spawn_object or remove_object).
+        properties:
+          id:
+            type: string
+            description: |
+              Unique identifier for the object. Required for remove_object.
+              If not provided for spawn_object, a random ID will be generated.
+          type:
+            type: string
+            enum: [box, sphere, cylinder, plane, model]
+            description: |
+              Type of object to spawn:
+              - box: A cube/box primitive
+              - sphere: A sphere primitive
+              - cylinder: A cylinder primitive
+              - plane: A flat plane (for floors, screens, etc.)
+              - model: Load a 3D model from URL (GLTF/GLB format)
+          modelUrl:
+            type: string
+            description: URL to GLTF/GLB model (required when type=model)
+          position:
+            type: object
+            description: Position in 3D space
+            properties:
+              x:
+                type: number
+                description: X position (default 0)
+              y:
+                type: number
+                description: Y position (default 0)
+              z:
+                type: number
+                description: Z position (default 0)
+          scale:
+            type: object
+            description: Scale of the object
+            properties:
+              x:
+                type: number
+                description: X scale (default 1)
+              y:
+                type: number
+                description: Y scale (default 1)
+              z:
+                type: number
+                description: Z scale (default 1)
+          rotation:
+            type: object
+            description: Rotation in radians
+            properties:
+              x:
+                type: number
+                description: X rotation in radians
+              y:
+                type: number
+                description: Y rotation in radians
+              z:
+                type: number
+                description: Z rotation in radians
+          color:
+            type: string
+            description: Hex color for the object material (e.g., "#ff0000")
+          texture:
+            type: string
+            description: URL or data URI for object texture
+      material:
+        type: object
+        description: |
+          Material modification (for action=modify_material).
+          Targets avatar mesh materials by name pattern.
+        properties:
+          meshPattern:
+            type: string
+            description: |
+              Pattern to match mesh names (case-insensitive).
+              Examples: "hair", "skin", "clothes", "body"
+          color:
+            type: string
+            description: New hex color for the material
+          opacity:
+            type: number
+            minimum: 0
+            maximum: 1
+            description: Material opacity (0 = transparent, 1 = opaque)
+          metalness:
+            type: number
+            minimum: 0
+            maximum: 1
+            description: Metalness factor for PBR materials
+          roughness:
+            type: number
+            minimum: 0
+            maximum: 1
+            description: Roughness factor for PBR materials
   outputSchema:
     type: object
     properties:
@@ -97,4 +260,18 @@ p1_avatar:
       audioDuration:
         type: number
         description: Duration of generated audio in seconds (for action=speak)
+      objectId:
+        type: string
+        description: ID of the spawned object (for action=spawn_object)
+      background:
+        type: object
+        description: Applied background settings (for action=set_background)
+      lighting:
+        type: object
+        description: Applied lighting settings (for action=set_lighting)
+      modifiedMeshes:
+        type: array
+        items:
+          type: string
+        description: Names of meshes that were modified (for action=modify_material)
     required: [success, action]

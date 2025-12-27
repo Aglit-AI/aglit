@@ -1,15 +1,59 @@
 import { CallToolResult } from '../api';
 import { UserConnection } from './auth';
+import type { PrimaryLanguageCode } from '../i18n/language-codes';
 
-export interface ExtendedTool {
-  id: string;
+/**
+ * Localized string map - stores translations keyed by language code.
+ * English is the default/fallback and should be in the `name`/`description` field.
+ *
+ * @example
+ * {
+ *   ko: '브라우저 세션',
+ *   ja: 'ブラウザセッション',
+ *   zh: '浏览器会话',
+ * }
+ */
+export type LocalizedString = Partial<Record<PrimaryLanguageCode, string>>;
+
+/**
+ * Interface for entities that support localized name and description.
+ */
+export interface Localizable {
+  /** Default name (English) */
   name: string;
+  /** Default description (English) */
   description: string;
+  /** Localized names by language code (optional) */
+  localizedName?: LocalizedString;
+  /** Localized descriptions by language code (optional) */
+  localizedDescription?: LocalizedString;
+}
+
+/**
+ * Get localized name for an entity.
+ * Falls back to default name if translation not available.
+ */
+export function getLocalizedName(entity: Localizable, lang: PrimaryLanguageCode): string {
+  return entity.localizedName?.[lang] ?? entity.name;
+}
+
+/**
+ * Get localized description for an entity.
+ * Falls back to default description if translation not available.
+ */
+export function getLocalizedDescription(entity: Localizable, lang: PrimaryLanguageCode): string {
+  return entity.localizedDescription?.[lang] ?? entity.description;
+}
+
+export interface ExtendedTool extends Localizable {
+  id: string;
   categories: string[];
   providerId: string;
   requiresAuth: boolean;
   inputSchema?: ToolInputSchema;
   outputSchema?: ToolOutputSchema;
+  /** Localized category names (optional) */
+  localizedCategories?: LocalizedString[];
 }
 
 export interface ToolInputSchema {

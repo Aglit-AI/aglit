@@ -39,6 +39,7 @@ import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useAllTools } from '../../../hooks/useUser';
+import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
 import {
   deriveStreamTargetHints,
   findStreamForToolPreview,
@@ -1366,6 +1367,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     messagePlaceholder,
     isOpen,
     agentId,
+    mode = 'chat',
     useOverlayChrome = false,
     useCardChrome = true,
     layout = 'desktop',
@@ -1993,7 +1995,63 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const chatDocOperationIds = useMemo(() => ['executeTool'], []);
 
-  const { recordingState, audioLevel, startRecording, stopRecording, setIdle } = useAudioRecorder();
+  // Voice transcription state for displaying what user says
+  const [voiceTranscription, setVoiceTranscription] = useState<string | null>(null);
+  // Voice LLM response for displaying assistant responses
+  const [voiceAssistantResponse, setVoiceAssistantResponse] = useState<string | null>(null);
+
+  // TTS audio playback for voice responses
+  const {
+    queueAudio: queueTTSAudio,
+    stopPlayback: stopTTSPlayback,
+    isPlaying: isTTSPlaying,
+  } = useVoicePlayback({
+    debug: true,
+  });
+
+  // Effective session ID for voice recording
+  const voiceSessionId = currentSession?.id ?? sessionId ?? null;
+
+  // Debug: Log agentId for voice recording
+  useEffect(() => {
+    console.log('🎤 [ChatDialog] Voice agentId:', agentId, 'voiceSessionId:', voiceSessionId);
+  }, [agentId, voiceSessionId]);
+
+  const {
+    recordingState,
+    audioLevel,
+    startRecording,
+    stopRecording,
+    setIdle,
+    error: voiceError,
+    speakerSegments,
+  } = useAudioRecorder({
+    sessionId: voiceSessionId ?? undefined,
+    agentId, // Required prop - validation is done in handleMicrophoneClick
+    debug: true,
+    onTranscription: text => {
+      console.log('🎤 Voice transcription:', text);
+      setVoiceTranscription(text);
+      // Clear previous assistant response when new transcription comes in
+      setVoiceAssistantResponse(null);
+    },
+    onLLMResponse: text => {
+      console.log('🤖 LLM response:', text);
+      setVoiceAssistantResponse(text);
+    },
+    onTTSAudio: audioData => {
+      console.log('🔊 TTS audio received:', audioData.byteLength, 'bytes');
+      queueTTSAudio(audioData);
+    },
+    onEvent: event => {
+      // Handle interrupt - stop TTS playback when user starts speaking
+      if (event.type === 'interrupt') {
+        console.log('🛑 Interrupt detected - stopping TTS playback');
+        stopTTSPlayback();
+        setVoiceAssistantResponse(null);
+      }
+    },
+  });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevSessionIdRef = useRef<string | null>(null);
@@ -2040,7 +2098,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
-  const [isAvatarMode, setIsAvatarMode] = useState(false);
+  const [isAvatarMode, setIsAvatarMode] = useState(() => mode === 'speak');
+  const autoSpeakStartRef = useRef(false);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(() => new Set());
   // Start frame timestamp for expanded live stream (used when clicking proof to jump to specific frame)
@@ -3170,20 +3229,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [showError]
   );
 
-  // State for continuous voice mode transcription (used for real-time display)
-  const [_voiceTranscription, setVoiceTranscription] = useState<string>('');
-
   const handleMicrophoneClick = useCallback(async () => {
     if (recordingState === 'idle') {
+      // Validate agentId before starting voice chat
+      if (!agentId || agentId.trim().length === 0) {
+        console.error('❌ [handleMicrophoneClick] Cannot start voice chat - no agentId');
+        showError('Cannot start voice chat: No agent selected');
+        return;
+      }
+
       try {
         // Enter avatar mode and start live voice pipeline
         // The pipeline handles: Mic → VAD → STT → LLM → TTS → Speaker
         setIsAvatarMode(true);
-        setVoiceTranscription('');
+        setVoiceTranscription(null);
         await startRecording();
       } catch (error) {
         console.error('❌ Failed to start live chat:', error);
-        alert(`Failed to start live chat: ${error}`);
+        showError(`Failed to start live chat: ${error}`);
         setIsAvatarMode(false);
       }
       return;
@@ -3193,7 +3256,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // User clicked stop - exit live voice mode
       try {
         await stopRecording();
-        setVoiceTranscription('');
+        stopTTSPlayback();
+        setVoiceTranscription(null);
         setIsAvatarMode(false);
       } catch (error) {
         console.error('❌ Failed to stop live chat:', error);
@@ -3202,16 +3266,38 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setIdle();
       }
     }
-  }, [recordingState, startRecording, stopRecording, setIdle]);
+  }, [agentId, recordingState, startRecording, stopRecording, stopTTSPlayback, setIdle, showError]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      autoSpeakStartRef.current = false;
+      return;
+    }
+
+    if (mode !== 'speak') {
+      autoSpeakStartRef.current = false;
+      if (isAvatarMode) {
+        setIsAvatarMode(false);
+      }
+      return;
+    }
+
+    if (!autoSpeakStartRef.current && recordingState === 'idle') {
+      autoSpeakStartRef.current = true;
+      void handleMicrophoneClick();
+    }
+  }, [handleMicrophoneClick, isAvatarMode, isOpen, mode, recordingState]);
 
   // Handler to exit avatar mode
   const handleExitAvatarMode = useCallback(() => {
     setIsAvatarMode(false);
     if (recordingState === 'recording') {
       stopRecording();
+      stopTTSPlayback();
     }
     setIdle();
-  }, [recordingState, stopRecording, setIdle]);
+    setVoiceTranscription(null);
+  }, [recordingState, stopRecording, stopTTSPlayback, setIdle]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -3599,9 +3685,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   sessionId={sessionId ?? ''}
                   isRecording={recordingState === 'recording'}
                   isProcessing={recordingState === 'processing'}
+                  isTTSPlaying={isTTSPlaying}
                   audioLevel={audioLevel}
                   streamingText={streamingOutput ?? undefined}
                   onExitAvatarMode={handleExitAvatarMode}
+                  voiceTranscription={voiceTranscription}
+                  speakerSegments={speakerSegments}
+                  voiceAssistantResponse={voiceAssistantResponse}
+                  voiceError={voiceError}
+                  agentName={resolvedAgentName}
+                  examplePhrases={examplePhrases}
+                  showExamplePhrases={exampleChipsVisible}
+                  suggestedFollowUps={followUpSuggestions}
+                  onSuggestionSelect={handleFollowUpSuggestionClick}
                 />
               </div>
             ) : (

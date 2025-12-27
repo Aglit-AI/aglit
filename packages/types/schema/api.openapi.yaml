@@ -3033,9 +3033,6 @@ paths:
 
 
 components:
-  # --------------------------------------------------------------------------
-  # PARAMETERS
-  # --------------------------------------------------------------------------
   parameters:
     AgentId:
       name: agentId
@@ -3044,8 +3041,7 @@ components:
       schema:
         type: string
       description: Unique agent identifier
-      example: "root-agent"
-
+      example: root-agent
     SessionId:
       name: sessionId
       in: path
@@ -3054,7 +3050,6 @@ components:
         type: string
       description: Chat session identifier
       example: "{{sessionId}}"
-
     ToolId:
       name: toolId
       in: path
@@ -3063,7 +3058,6 @@ components:
         type: string
       description: Tool identifier
       example: "{{toolId}}"
-
     ProfileId:
       name: profileId
       in: path
@@ -3072,35 +3066,25 @@ components:
         type: string
       description: Profile identifier
       example: "{{profileId}}"
-
-  # --------------------------------------------------------------------------
-  # RESPONSES
-  # --------------------------------------------------------------------------
   responses:
     NotFound:
       description: Resource not found
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
-
+            $ref: "#/components/schemas/ErrorResponse"
     BadRequest:
       description: Invalid request
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
-
+            $ref: "#/components/schemas/ErrorResponse"
     ServerError:
       description: Internal server error
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
-
-  # --------------------------------------------------------------------------
-  # SECURITY SCHEMES
-  # --------------------------------------------------------------------------
+            $ref: "#/components/schemas/ErrorResponse"
   securitySchemes:
     TwoFactorSession:
       type: apiKey
@@ -3110,7 +3094,6 @@ components:
         Two-factor authenticated session token. Obtained by successfully
         verifying a 2FA challenge via POST /remote-access/user/api/chats/auth.
         Can also be passed via the `aglit_remote_session` cookie.
-
     PublicChatSession:
       type: apiKey
       in: cookie
@@ -3118,13 +3101,11 @@ components:
       description: |
         Public chat session cookie. Set after successful API key authentication
         via POST /remote-access/public/api/chats/auth.
-
     ApiKeyHeader:
       type: apiKey
       in: header
       name: x-api-key
       description: API key for public chat authentication
-
     RequestSignature:
       type: apiKey
       in: header
@@ -3133,7 +3114,6 @@ components:
         HMAC signature for request integrity verification.
         Required for sessions with signing keys registered.
         Sign: body + nonce using Ed25519.
-
     RequestNonce:
       type: apiKey
       in: header
@@ -3141,39 +3121,35 @@ components:
       description: |
         Unique nonce for replay prevention.
         Must be unique per request within a 5-minute window.
-
-  # --------------------------------------------------------------------------
-  # SCHEMAS
-  # --------------------------------------------------------------------------
   schemas:
-    # Common schemas
     SuccessResponse:
       type: object
-      required: [success]
+      required:
+        - success
       properties:
         success:
           type: boolean
         message:
           type: string
-
     ErrorResponse:
       type: object
-      required: [error]
+      required:
+        - error
       properties:
         error:
           type: string
         details:
           type: string
-
-    # MCP Tool Execution schemas
     CallToolRequest:
       type: object
-      required: [params]
+      required:
+        - params
       description: MCP-compliant tool execution request
       properties:
         params:
           type: object
-          required: [name]
+          required:
+            - name
           properties:
             name:
               type: string
@@ -3203,7 +3179,6 @@ components:
               type: string
             terminal:
               type: string
-
     CallToolResponse:
       type: object
       properties:
@@ -3219,10 +3194,17 @@ components:
               type: integer
             message:
               type: string
-
     LiveStream:
       type: object
-      required: [streamId, appId, appName, windowId, windowName, timestamp, sessionId, agentId]
+      required:
+        - streamId
+        - appId
+        - appName
+        - windowId
+        - windowName
+        - timestamp
+        - sessionId
+        - agentId
       properties:
         streamId:
           type: string
@@ -3256,7 +3238,10 @@ components:
             additionalProperties: true
         status:
           type: string
-          enum: [running, ended, error]
+          enum:
+            - running
+            - ended
+            - error
         annotations:
           type: array
           items:
@@ -3271,24 +3256,29 @@ components:
           type: string
         type:
           type: string
-
-    # Remote Session schemas
     RemoteSessionSummary:
       type: object
-      required: [sessions, challenges]
+      required:
+        - sessions
+        - challenges
       properties:
         sessions:
           type: array
           items:
-            $ref: '#/components/schemas/RemoteClientSession'
+            $ref: "#/components/schemas/RemoteClientSession"
         challenges:
           type: array
           items:
-            $ref: '#/components/schemas/RemoteTwoFactorChallenge'
-
+            $ref: "#/components/schemas/RemoteTwoFactorChallenge"
     RemoteClientSession:
       type: object
-      required: [sessionId, userEmail, deviceFingerprint, deviceLabel, createdAt, status]
+      required:
+        - sessionId
+        - userEmail
+        - deviceFingerprint
+        - deviceLabel
+        - createdAt
+        - status
       properties:
         sessionId:
           type: string
@@ -3368,10 +3358,17 @@ components:
         encryptionKeyAlgorithm:
           type: string
           nullable: true
-
     RemoteTwoFactorChallenge:
       type: object
-      required: [challengeId, userEmail, deviceFingerprint, deviceLabel, createdAt, expiresAt, attempts, status]
+      required:
+        - challengeId
+        - userEmail
+        - deviceFingerprint
+        - deviceLabel
+        - createdAt
+        - expiresAt
+        - attempts
+        - status
       properties:
         challengeId:
           type: string
@@ -3410,12 +3407,11 @@ components:
         lastAttemptAt:
           type: string
           nullable: true
-
-    # Agent schemas
     Agent:
       type: object
       additionalProperties: false
-      required: [id]
+      required:
+        - id
       properties:
         id:
           type: string
@@ -3448,23 +3444,23 @@ components:
         codeFilePath:
           type: string
         securityConfig:
-          $ref: '#/components/schemas/AgentSecurityConfig'
+          $ref: "#/components/schemas/AgentSecurityConfig"
         toolIdToAgentSpecificToolContext:
           type: object
           additionalProperties:
-            $ref: '#/components/schemas/AgentToolContext'
+            $ref: "#/components/schemas/AgentToolContext"
         providerSettings:
-          $ref: '#/components/schemas/ProviderModelSettings'
+          $ref: "#/components/schemas/ProviderModelSettings"
         providerModelSettings:
-          $ref: '#/components/schemas/ProviderModelSettings'
+          $ref: "#/components/schemas/ProviderModelSettings"
         examplePhrases:
           type: array
           items:
-            $ref: '#/components/schemas/AgentExamplePhrase'
+            $ref: "#/components/schemas/AgentExamplePhrase"
         assets:
           type: array
           items:
-            $ref: '#/components/schemas/AgentAsset'
+            $ref: "#/components/schemas/AgentAsset"
         toolTimeoutSeconds:
           type: integer
           nullable: true
@@ -3508,7 +3504,7 @@ components:
         enablePublicChatByDefault:
           type: boolean
         provider:
-          $ref: '#/components/schemas/Provider'
+          $ref: "#/components/schemas/Provider"
         createdAt:
           type: string
           format: date-time
@@ -3516,8 +3512,7 @@ components:
           type: string
           format: date-time
         importSource:
-          $ref: '#/components/schemas/ImportSource'
-
+          $ref: "#/components/schemas/ImportSource"
     ImportSource:
       type: object
       description: Tracks the source of an imported resource (agent, profile, tool).
@@ -3527,7 +3522,8 @@ components:
           description: Public or store-facing agent ID from the source.
         externalAgentId:
           type: string
-          description: Original agent ID inside the source archive (if different from agentId).
+          description: Original agent ID inside the source archive (if different from
+            agentId).
         externalVersion:
           type: integer
           description: Agent version from the source archive.
@@ -3538,11 +3534,11 @@ components:
         sourceUrl:
           type: string
           description: Original URL from which the resource was imported.
-
     AgentExamplePhrase:
       type: object
       additionalProperties: false
-      required: [phrase]
+      required:
+        - phrase
       properties:
         phrase:
           type: string
@@ -3550,11 +3546,14 @@ components:
           type: array
           items:
             type: string
-
     AgentAsset:
       type: object
       additionalProperties: false
-      required: [id, type, label, uri]
+      required:
+        - id
+        - type
+        - label
+        - uri
       properties:
         id:
           type: string
@@ -3570,46 +3569,57 @@ components:
           type: string
         size:
           type: integer
-
     AgentSecurityConfig:
       type: object
       additionalProperties: false
       properties:
         mode:
           type: string
-          enum: [real-machine]
+          enum:
+            - real-machine
         browserProfileId:
           type: string
         terminalProfileId:
           type: string
         desktopAppProfileId:
           type: string
-
     ProviderModelSettings:
       type: object
-      additionalProperties: false
+      description: Provider and model configuration for chat, vision, TTS, STT, and avatar
       properties:
         chatProvider:
-          $ref: '#/components/schemas/Provider'
+          $ref: "#/components/schemas/Provider"
+          description: Provider for chat/text completions
         chatModel:
           type: string
+          description: Model ID for chat completions
         visionProvider:
-          $ref: '#/components/schemas/Provider'
+          $ref: "#/components/schemas/Provider"
+          description: Provider for vision/multimodal tasks
         visionModel:
           type: string
+          description: Model ID for vision tasks
         ttsProvider:
-          $ref: '#/components/schemas/TTSProvider'
+          $ref: "#/components/schemas/TTSProvider"
+          description: Provider for text-to-speech
         ttsModel:
           type: string
+          description: Model ID for TTS
         ttsVoice:
           type: string
+          description: Voice ID for TTS
         sttProvider:
-          $ref: '#/components/schemas/STTProvider'
+          $ref: "#/components/schemas/STTProvider"
+          description: Provider for speech-to-text
         sttModel:
           type: string
+          description: Model ID for STT
         avatarModel:
           type: string
-
+          description: VRM avatar model ID
+        avatarScene:
+          type: string
+          description: Avatar scene preset ID
     AgentToolContext:
       type: object
       additionalProperties: false
@@ -3628,10 +3638,10 @@ components:
             type: string
         category:
           type: string
-
     CreateAgentRequest:
       type: object
-      required: [name]
+      required:
+        - name
       properties:
         name:
           type: string
@@ -3662,23 +3672,23 @@ components:
         codeFilePath:
           type: string
         securityConfig:
-          $ref: '#/components/schemas/AgentSecurityConfig'
+          $ref: "#/components/schemas/AgentSecurityConfig"
         toolIdToAgentSpecificToolContext:
           type: object
           additionalProperties:
-            $ref: '#/components/schemas/AgentToolContext'
+            $ref: "#/components/schemas/AgentToolContext"
         providerSettings:
-          $ref: '#/components/schemas/ProviderModelSettings'
+          $ref: "#/components/schemas/ProviderModelSettings"
         providerModelSettings:
-          $ref: '#/components/schemas/ProviderModelSettings'
+          $ref: "#/components/schemas/ProviderModelSettings"
         examplePhrases:
           type: array
           items:
-            $ref: '#/components/schemas/AgentExamplePhrase'
+            $ref: "#/components/schemas/AgentExamplePhrase"
         assets:
           type: array
           items:
-            $ref: '#/components/schemas/AgentAsset'
+            $ref: "#/components/schemas/AgentAsset"
         remoteMcpEnabled:
           type: boolean
         remotePublicChatEnabled:
@@ -3722,8 +3732,7 @@ components:
         startDirectory:
           type: string
         provider:
-          $ref: '#/components/schemas/Provider'
-
+          $ref: "#/components/schemas/Provider"
     UpdateAgentRequest:
       type: object
       properties:
@@ -3756,23 +3765,23 @@ components:
         codeFilePath:
           type: string
         securityConfig:
-          $ref: '#/components/schemas/AgentSecurityConfig'
+          $ref: "#/components/schemas/AgentSecurityConfig"
         toolIdToAgentSpecificToolContext:
           type: object
           additionalProperties:
-            $ref: '#/components/schemas/AgentToolContext'
+            $ref: "#/components/schemas/AgentToolContext"
         providerSettings:
-          $ref: '#/components/schemas/ProviderModelSettings'
+          $ref: "#/components/schemas/ProviderModelSettings"
         providerModelSettings:
-          $ref: '#/components/schemas/ProviderModelSettings'
+          $ref: "#/components/schemas/ProviderModelSettings"
         examplePhrases:
           type: array
           items:
-            $ref: '#/components/schemas/AgentExamplePhrase'
+            $ref: "#/components/schemas/AgentExamplePhrase"
         assets:
           type: array
           items:
-            $ref: '#/components/schemas/AgentAsset'
+            $ref: "#/components/schemas/AgentAsset"
         remoteMcpEnabled:
           type: boolean
         remotePublicChatEnabled:
@@ -3816,8 +3825,7 @@ components:
         startDirectory:
           type: string
         provider:
-          $ref: '#/components/schemas/Provider'
-
+          $ref: "#/components/schemas/Provider"
     AgentStatus:
       type: object
       additionalProperties: true
@@ -3847,10 +3855,14 @@ components:
           nullable: true
         remoteAccessEnabled:
           type: boolean
-
     AgentMemoriesResponse:
       type: object
-      required: [text, updatedAt, sizeBytes, byteLimit, memoryEnabled]
+      required:
+        - text
+        - updatedAt
+        - sizeBytes
+        - byteLimit
+        - memoryEnabled
       properties:
         text:
           type: string
@@ -3864,11 +3876,14 @@ components:
           type: integer
         memoryEnabled:
           type: boolean
-
     ApiKey:
       type: object
       additionalProperties: true
-      required: [id, key, name, createdAt]
+      required:
+        - id
+        - key
+        - name
+        - createdAt
       properties:
         id:
           type: string
@@ -3882,12 +3897,14 @@ components:
         lastUsed:
           type: string
           format: date-time
-
-
     TruncatedApiKey:
       type: object
       additionalProperties: true
-      required: [id, key, name, createdAt]
+      required:
+        - id
+        - key
+        - name
+        - createdAt
       properties:
         id:
           type: string
@@ -3902,23 +3919,25 @@ components:
         lastUsed:
           type: string
           format: date-time
-
     Provider:
       type: string
-      enum: [claude, codex, gemini, qwen]
-
+      enum:
+        - claude
+        - codex
+        - gemini
+        - qwen
+        - mock
+      description: Supported AI providers
     TTSProvider:
       type: string
-      enum: [kokoro]
+      enum:
+        - kokoro
       description: Text-to-Speech providers
-
     STTProvider:
       type: string
-      enum: [whisper]
+      enum:
+        - whisper
       description: Speech-to-Text providers
-
-    # LOCAL API ONLY - Do not use for remote access routes
-    # For remote access, use PublicChatInitInput or UserChatInitInput
     InitSessionRequest:
       type: object
       description: |
@@ -3927,15 +3946,12 @@ components:
         - UserChatInitInput (user chat - query param)
       properties:
         provider:
-          $ref: '#/components/schemas/Provider'
+          $ref: "#/components/schemas/Provider"
         model:
           type: string
         context:
           type: string
           description: Optional session context string
-
-    # LOCAL API ONLY - Do not use for remote access routes
-    # For remote access, use PublicChatInitResponse or UserChatInitResponse
     InitSessionResponse:
       type: object
       additionalProperties: true
@@ -3943,7 +3959,8 @@ components:
         LOCAL API ONLY. For remote access routes, use:
         - PublicChatInitResponse (public chat)
         - UserChatInitResponse (user chat)
-      required: [sessionId]
+      required:
+        - sessionId
       properties:
         success:
           type: boolean
@@ -3959,17 +3976,23 @@ components:
         agentVersion:
           type: number
           nullable: true
-
-    # Chat schemas
     SystemBugReport:
       type: object
-      required: [id, bug, recordedAt, source]
+      required:
+        - id
+        - bug
+        - recordedAt
+        - source
       properties:
         id:
           type: string
         bug:
           type: object
-          required: [name, description, date, stacktrace]
+          required:
+            - name
+            - description
+            - date
+            - stacktrace
           properties:
             name:
               type: string
@@ -3983,7 +4006,9 @@ components:
           type: string
         source:
           type: string
-          enum: [agent-finalize, user-submitted]
+          enum:
+            - agent-finalize
+            - user-submitted
         agentId:
           type: string
         agentName:
@@ -4000,10 +4025,11 @@ components:
           type: string
         reporterName:
           type: string
-
     ConversationSummary:
       type: object
-      required: [id, agentId]
+      required:
+        - id
+        - agentId
       properties:
         id:
           type: string
@@ -4034,13 +4060,22 @@ components:
           type: string
         status:
           type: string
-          enum: [active, paused, completed]
+          enum:
+            - active
+            - paused
+            - completed
         sessionContext:
           type: object
-
     SearchResult:
       type: object
-      required: [id, sessionId, agentId, title, snippet, lastActivity, score]
+      required:
+        - id
+        - sessionId
+        - agentId
+        - title
+        - snippet
+        - lastActivity
+        - score
       properties:
         id:
           type: string
@@ -4057,10 +4092,12 @@ components:
           format: date-time
         score:
           type: number
-
     Conversation:
       type: object
-      required: [id, agentId, messages]
+      required:
+        - id
+        - agentId
+        - messages
       properties:
         id:
           type: string
@@ -4078,7 +4115,7 @@ components:
         messages:
           type: array
           items:
-            $ref: '#/components/schemas/Message'
+            $ref: "#/components/schemas/Message"
         toolExecutions:
           type: array
           items:
@@ -4110,16 +4147,21 @@ components:
           type: array
           items:
             type: object
-
     Message:
       type: object
-      required: [role, content]
+      required:
+        - role
+        - content
       properties:
         id:
           type: string
         role:
           type: string
-          enum: [user, assistant, system, tool]
+          enum:
+            - user
+            - assistant
+            - system
+            - tool
         content:
           oneOf:
             - type: string
@@ -4137,10 +4179,12 @@ components:
           type: array
           items:
             type: object
-
     Todo:
       type: object
-      required: [id, content, status]
+      required:
+        - id
+        - content
+        - status
       properties:
         id:
           type: string
@@ -4148,7 +4192,11 @@ components:
           type: string
         status:
           type: string
-          enum: [pending, in_progress, completed, cancelled]
+          enum:
+            - pending
+            - in_progress
+            - completed
+            - cancelled
         activeForm:
           type: string
         createdAt:
@@ -4157,11 +4205,11 @@ components:
         completedAt:
           type: string
           format: date-time
-
-    # Tool schemas
     Tool:
       type: object
-      required: [id, name]
+      required:
+        - id
+        - name
       properties:
         id:
           type: string
@@ -4195,20 +4243,24 @@ components:
         updatedAt:
           type: string
           format: date-time
-
     ListToolsResponse:
       type: object
-      required: [tools, unavailableTools, total, available, unavailable]
+      required:
+        - tools
+        - unavailableTools
+        - total
+        - available
+        - unavailable
       properties:
         tools:
           type: array
           items:
-            $ref: '#/components/schemas/Tool'
+            $ref: "#/components/schemas/Tool"
         unavailableTools:
           type: array
           items:
             allOf:
-              - $ref: '#/components/schemas/Tool'
+              - $ref: "#/components/schemas/Tool"
               - type: object
                 properties:
                   reason:
@@ -4216,22 +4268,28 @@ components:
         customTools:
           type: array
           items:
-            $ref: '#/components/schemas/CustomToolApiModel'
+            $ref: "#/components/schemas/CustomToolApiModel"
         total:
           type: integer
         available:
           type: integer
         unavailable:
           type: integer
-
     CustomToolApiModel:
       type: object
-      required: [id, tool, createdAt, updatedAt, testCases, version, isLatest]
+      required:
+        - id
+        - tool
+        - createdAt
+        - updatedAt
+        - testCases
+        - version
+        - isLatest
       properties:
         id:
           type: string
         tool:
-          $ref: '#/components/schemas/StoredToolDefinition'
+          $ref: "#/components/schemas/StoredToolDefinition"
         createdAt:
           type: string
           format: date-time
@@ -4256,10 +4314,10 @@ components:
               type: string
             relativePath:
               type: string
-
     StoredToolDefinition:
       type: object
-      required: [name]
+      required:
+        - name
       additionalProperties: true
       properties:
         id:
@@ -4306,33 +4364,33 @@ components:
         configuration:
           type: object
           additionalProperties: true
-
     CreateToolRequest:
       type: object
-      required: [tool]
+      required:
+        - tool
       properties:
         tool:
-          $ref: '#/components/schemas/StoredToolDefinition'
+          $ref: "#/components/schemas/StoredToolDefinition"
         testCases:
           type: array
           items:
             type: object
             additionalProperties: true
-
     UpdateToolRequest:
       type: object
       properties:
         tool:
-          $ref: '#/components/schemas/StoredToolDefinition'
+          $ref: "#/components/schemas/StoredToolDefinition"
         testCases:
           type: array
           items:
             type: object
             additionalProperties: true
-
     ToolVersion:
       type: object
-      required: [version, createdAt]
+      required:
+        - version
+        - createdAt
       properties:
         version:
           type: integer
@@ -4343,7 +4401,6 @@ components:
         createdAt:
           type: string
           format: date-time
-
     ToolMetadata:
       type: object
       properties:
@@ -4361,11 +4418,16 @@ components:
         updatedAt:
           type: string
           format: date-time
-
-    # Browser Profile schemas
     BrowserProfile:
       type: object
-      required: [id, name, description, createdAt, updatedAt, isActive, settings]
+      required:
+        - id
+        - name
+        - description
+        - createdAt
+        - updatedAt
+        - isActive
+        - settings
       additionalProperties: true
       properties:
         id:
@@ -4375,7 +4437,7 @@ components:
         description:
           type: string
         settings:
-          $ref: '#/components/schemas/BrowserProfileSettings'
+          $ref: "#/components/schemas/BrowserProfileSettings"
         createdAt:
           type: string
           format: date-time
@@ -4397,7 +4459,6 @@ components:
         importSource:
           type: object
           additionalProperties: true
-
     BrowserProfileSettings:
       type: object
       additionalProperties: true
@@ -4425,10 +4486,16 @@ components:
         sessionOptions:
           type: object
           additionalProperties: true
-
     TerminalProfile:
       type: object
-      required: [id, name, description, createdAt, updatedAt, isActive, settings]
+      required:
+        - id
+        - name
+        - description
+        - createdAt
+        - updatedAt
+        - isActive
+        - settings
       additionalProperties: true
       properties:
         id:
@@ -4455,10 +4522,15 @@ components:
           type: boolean
         version:
           type: integer
-
     DesktopAppProfile:
       type: object
-      required: [id, name, createdAt, updatedAt, isActive, settings]
+      required:
+        - id
+        - name
+        - createdAt
+        - updatedAt
+        - isActive
+        - settings
       additionalProperties: true
       properties:
         id:
@@ -4483,15 +4555,13 @@ components:
         version:
           type: integer
         settings:
-          $ref: '#/components/schemas/DesktopAppProfileSettings'
-
+          $ref: "#/components/schemas/DesktopAppProfileSettings"
     DesktopAppProfileSettings:
       type: object
       additionalProperties: true
       properties:
         securitySettings:
-          $ref: '#/components/schemas/DesktopAppSecuritySettings'
-
+          $ref: "#/components/schemas/DesktopAppSecuritySettings"
     DesktopAppSecuritySettings:
       type: object
       additionalProperties: true
@@ -4501,18 +4571,17 @@ components:
           items:
             type: string
           description: List of allowed bundle IDs or "*" wildcard
-
     CreateBrowserProfileRequest:
       type: object
-      required: [name]
+      required:
+        - name
       properties:
         name:
           type: string
         description:
           type: string
         settings:
-          $ref: '#/components/schemas/BrowserProfileSettings'
-
+          $ref: "#/components/schemas/BrowserProfileSettings"
     UpdateBrowserProfileRequest:
       type: object
       properties:
@@ -4521,8 +4590,7 @@ components:
         description:
           type: string
         settings:
-          $ref: '#/components/schemas/BrowserProfileSettings'
-
+          $ref: "#/components/schemas/BrowserProfileSettings"
     BrowserSession:
       type: object
       properties:
@@ -4539,10 +4607,10 @@ components:
           format: date-time
         url:
           type: string
-
     BrowserLaunchResponse:
       type: object
-      required: [success]
+      required:
+        - success
       properties:
         success:
           type: boolean
@@ -4583,12 +4651,17 @@ components:
           type: object
         stats:
           type: object
-
-    # Task schemas
     Task:
       type: object
       additionalProperties: true
-      required: [id, name, status, trigger, sequence, createdAt, updatedAt]
+      required:
+        - id
+        - name
+        - status
+        - trigger
+        - sequence
+        - createdAt
+        - updatedAt
       properties:
         id:
           type: string
@@ -4602,13 +4675,16 @@ components:
             type: string
         status:
           type: string
-          enum: [draft, active, paused]
+          enum:
+            - draft
+            - active
+            - paused
         trigger:
           type: array
           items:
-            $ref: '#/components/schemas/TaskTrigger'
+            $ref: "#/components/schemas/TaskTrigger"
         sequence:
-          $ref: '#/components/schemas/TaskSequenceGraph'
+          $ref: "#/components/schemas/TaskSequenceGraph"
         nextRunAt:
           type: string
           format: date-time
@@ -4621,11 +4697,14 @@ components:
         updatedAt:
           type: string
           format: date-time
-
     TaskRun:
       type: object
       additionalProperties: true
-      required: [id, taskId, status, startedAt]
+      required:
+        - id
+        - taskId
+        - status
+        - startedAt
       properties:
         id:
           type: string
@@ -4633,7 +4712,12 @@ components:
           type: string
         status:
           type: string
-          enum: [pending, running, succeeded, failed, cancelled]
+          enum:
+            - pending
+            - running
+            - succeeded
+            - failed
+            - cancelled
         startedAt:
           type: string
           format: date-time
@@ -4650,36 +4734,42 @@ components:
         actionSnapshot:
           type: object
           additionalProperties: true
-
     TaskRunDetail:
       allOf:
-        - $ref: '#/components/schemas/TaskRun'
+        - $ref: "#/components/schemas/TaskRun"
         - type: object
           properties:
             logs:
               type: array
               items:
-                $ref: '#/components/schemas/TaskRunLogEntry'
-
+                $ref: "#/components/schemas/TaskRunLogEntry"
     TaskRunLogEntry:
       type: object
-      required: [timestamp, level, message]
+      required:
+        - timestamp
+        - level
+        - message
       properties:
         timestamp:
           type: string
         level:
           type: string
-          enum: [info, warn, error]
+          enum:
+            - info
+            - warn
+            - error
         message:
           type: string
         metadata:
           type: object
           additionalProperties: true
-
     CreateTaskRequest:
       type: object
       additionalProperties: true
-      required: [name, trigger, sequence]
+      required:
+        - name
+        - trigger
+        - sequence
       properties:
         name:
           type: string
@@ -4692,13 +4782,15 @@ components:
         trigger:
           type: array
           items:
-            $ref: '#/components/schemas/TaskTrigger'
+            $ref: "#/components/schemas/TaskTrigger"
         sequence:
-          $ref: '#/components/schemas/TaskSequenceGraph'
+          $ref: "#/components/schemas/TaskSequenceGraph"
         status:
           type: string
-          enum: [draft, active, paused]
-
+          enum:
+            - draft
+            - active
+            - paused
     UpdateTaskRequest:
       type: object
       additionalProperties: true
@@ -4713,34 +4805,46 @@ components:
             type: string
         status:
           type: string
-          enum: [draft, active, paused]
+          enum:
+            - draft
+            - active
+            - paused
         trigger:
           type: array
           items:
-            $ref: '#/components/schemas/TaskTrigger'
+            $ref: "#/components/schemas/TaskTrigger"
         sequence:
-          $ref: '#/components/schemas/TaskSequenceGraph'
+          $ref: "#/components/schemas/TaskSequenceGraph"
         nextRunAt:
           type: string
           format: date-time
           nullable: true
-
     TaskTrigger:
       oneOf:
-        - $ref: '#/components/schemas/TimeBasedTrigger'
-        - $ref: '#/components/schemas/WebhookTrigger'
-
+        - $ref: "#/components/schemas/TimeBasedTrigger"
+        - $ref: "#/components/schemas/WebhookTrigger"
     TimeBasedTrigger:
       type: object
       additionalProperties: false
-      required: [type, frequency, startDate, timeOfDay, timezone]
+      required:
+        - type
+        - frequency
+        - startDate
+        - timeOfDay
+        - timezone
       properties:
         type:
           type: string
-          enum: [time]
+          enum:
+            - time
         frequency:
           type: string
-          enum: [once, daily, weekly, monthly, custom]
+          enum:
+            - once
+            - daily
+            - weekly
+            - monthly
+            - custom
         startDate:
           type: string
         timeOfDay:
@@ -4755,30 +4859,33 @@ components:
             maximum: 6
         cronExpression:
           type: string
-
     WebhookTrigger:
       type: object
       additionalProperties: false
-      required: [type, eventType]
+      required:
+        - type
+        - eventType
       properties:
         type:
           type: string
-          enum: [webhook]
+          enum:
+            - webhook
         eventType:
           type: string
-
     TaskSequenceGraph:
       type: object
       additionalProperties: false
-      required: [tool]
+      required:
+        - tool
       properties:
         tool:
-          $ref: '#/components/schemas/ToolActionNode'
-
+          $ref: "#/components/schemas/ToolActionNode"
     TaskActionNodeBase:
       type: object
       additionalProperties: false
-      required: [id, type]
+      required:
+        - id
+        - type
       properties:
         id:
           type: string
@@ -4788,20 +4895,23 @@ components:
           type: string
         description:
           type: string
-
     ToolActionNode:
       allOf:
-        - $ref: '#/components/schemas/TaskActionNodeBase'
+        - $ref: "#/components/schemas/TaskActionNodeBase"
         - type: object
-          required: [type, config]
+          required:
+            - type
+            - config
           properties:
             type:
               type: string
-              enum: [call-tool]
+              enum:
+                - call-tool
             config:
               type: object
               additionalProperties: false
-              required: [toolId]
+              required:
+                - toolId
               properties:
                 toolId:
                   type: string
@@ -4821,18 +4931,22 @@ components:
                 metadata:
                   type: object
                   additionalProperties: true
-
     TaskActionNode:
-      $ref: '#/components/schemas/ToolActionNode'
-
+      $ref: "#/components/schemas/ToolActionNode"
     RecordTaskRunRequest:
       type: object
       additionalProperties: true
-      required: [status]
+      required:
+        - status
       properties:
         status:
           type: string
-          enum: [pending, running, succeeded, failed, cancelled]
+          enum:
+            - pending
+            - running
+            - succeeded
+            - failed
+            - cancelled
         startedAt:
           type: string
           format: date-time
@@ -4852,11 +4966,16 @@ components:
         logs:
           type: array
           items:
-            $ref: '#/components/schemas/TaskRunLogEntry'
-
+            $ref: "#/components/schemas/TaskRunLogEntry"
     ToolMetricsSummary:
       type: object
-      required: [toolId, volume, errorCount, p99LatencyMs, avgLatencyMs, lastInvocation]
+      required:
+        - toolId
+        - volume
+        - errorCount
+        - p99LatencyMs
+        - avgLatencyMs
+        - lastInvocation
       properties:
         toolId:
           type: string
@@ -4881,13 +5000,15 @@ components:
         lastInvocation:
           type: integer
           nullable: true
-
-    # --------------------------------------------------------------------------
-    # SYSTEM SCHEMAS
-    # --------------------------------------------------------------------------
     DependencyItemStatus:
       type: object
-      required: [id, name, description, required, isInstalled, installerAvailable]
+      required:
+        - id
+        - name
+        - description
+        - required
+        - isInstalled
+        - installerAvailable
       properties:
         id:
           type: string
@@ -4901,10 +5022,13 @@ components:
           type: boolean
         installerAvailable:
           type: boolean
-
     ApplicationInfo:
       type: object
-      required: [name, appId, frontmost, windows]
+      required:
+        - name
+        - appId
+        - frontmost
+        - windows
       properties:
         name:
           type: string
@@ -4923,10 +5047,15 @@ components:
                 type: string
               visible:
                 type: boolean
-
     AgentEvaluationItem:
       type: object
-      required: [id, targetType, targetId, evaluation, createdAt, addressed]
+      required:
+        - id
+        - targetType
+        - targetId
+        - evaluation
+        - createdAt
+        - addressed
       properties:
         id:
           type: string
@@ -4949,25 +5078,29 @@ components:
         metadata:
           type: object
           additionalProperties: true
-
     SystemSettings:
       type: object
       additionalProperties: true
       properties:
         llmProvider:
           type: string
-          enum: [anthropic, openai, google]
+          enum:
+            - anthropic
+            - openai
+            - google
         anywhereAccessEnabled:
           type: boolean
         defaultModel:
           type: string
         theme:
           type: string
-
     RemoteSession:
       type: object
       additionalProperties: true
-      required: [sessionId, deviceName, lastActiveAt]
+      required:
+        - sessionId
+        - deviceName
+        - lastActiveAt
       properties:
         sessionId:
           type: string
@@ -4985,7 +5118,6 @@ components:
           type: string
         isCurrentSession:
           type: boolean
-
     UpdateUserSettingsRequest:
       type: object
       additionalProperties: true
@@ -5001,15 +5133,11 @@ components:
         notifications:
           type: object
           additionalProperties: true
-
-    # --------------------------------------------------------------------------
-    # REMOTE ACCESS SCHEMAS
-    # --------------------------------------------------------------------------
-
-    # Common remote access error
     RemoteAccessError:
       type: object
-      required: [success, error]
+      required:
+        - success
+        - error
       properties:
         success:
           type: boolean
@@ -5020,10 +5148,14 @@ components:
           type: string
         details:
           type: string
-
     RemoteAccessWebhookResponse:
       type: object
-      required: [success, receivedAt, eventType, matchedTaskIds, matchedCount]
+      required:
+        - success
+        - receivedAt
+        - eventType
+        - matchedTaskIds
+        - matchedCount
       properties:
         success:
           type: boolean
@@ -5038,10 +5170,12 @@ components:
             type: string
         matchedCount:
           type: integer
-
     CancelTaskResponse:
       type: object
-      required: [success, taskId, cancelled]
+      required:
+        - success
+        - taskId
+        - cancelled
       properties:
         success:
           type: boolean
@@ -5051,8 +5185,6 @@ components:
           type: boolean
         message:
           type: string
-
-    # Public Chat Auth
     PublicChatAuthRequest:
       type: object
       properties:
@@ -5063,10 +5195,11 @@ components:
           type: boolean
           description: Enable symmetric encryption for the session
           default: false
-
     PublicChatAuthResponse:
       type: object
-      required: [authenticated, requiresApiKey]
+      required:
+        - authenticated
+        - requiresApiKey
       properties:
         authenticated:
           type: boolean
@@ -5084,10 +5217,11 @@ components:
         keyHint:
           type: string
           description: Hint for the encryption key (when crypto is enabled)
-
     PublicChatAuthError:
       type: object
-      required: [error, message]
+      required:
+        - error
+        - message
       properties:
         error:
           type: string
@@ -5099,11 +5233,12 @@ components:
             - public_chat_disabled
         message:
           type: string
-
-    # User Chat Auth with Two-Factor
     UserChatTwoFactorVerifyRequest:
       type: object
-      required: [challengeId, code, encryptionPublicKey]
+      required:
+        - challengeId
+        - code
+        - encryptionPublicKey
       properties:
         challengeId:
           type: string
@@ -5119,14 +5254,16 @@ components:
           description: Unique identifier for the client instance
         signingPublicKey:
           type: string
-          description: Base64-encoded Ed25519 public key (SPKI DER format) for request signing
+          description: Base64-encoded Ed25519 public key (SPKI DER format) for request
+            signing
         encryptionPublicKey:
           type: string
           description: Base64-encoded ECDH P-256 public key (SPKI DER format) for encryption
-
     UserChatAuthResponse:
       type: object
-      required: [authenticated, requiresTwoFactor]
+      required:
+        - authenticated
+        - requiresTwoFactor
       properties:
         authenticated:
           type: boolean
@@ -5140,9 +5277,9 @@ components:
           nullable: true
           description: Session token (only returned on successful 2FA verification)
         challenge:
-          $ref: '#/components/schemas/TwoFactorChallenge'
+          $ref: "#/components/schemas/TwoFactorChallenge"
         reason:
-          $ref: '#/components/schemas/RemoteSessionFailureReason'
+          $ref: "#/components/schemas/RemoteSessionFailureReason"
         message:
           type: string
         signingKeyRegistered:
@@ -5157,7 +5294,6 @@ components:
         retryable:
           type: boolean
           description: Whether the client should retry with a fresh nonce
-
     TwoFactorChallenge:
       type: object
       nullable: true
@@ -5175,7 +5311,6 @@ components:
         expiresAt:
           type: string
           format: date-time
-
     RemoteSessionFailureReason:
       type: string
       enum:
@@ -5192,11 +5327,11 @@ components:
         - no_encryption_key
         - encryption_key_missing
         - internal_error
-
-    # Remote conversation summary (sanitized for remote access)
     RemoteConversationSummary:
       type: object
-      required: [id, agentId]
+      required:
+        - id
+        - agentId
       properties:
         id:
           type: string
@@ -5214,8 +5349,7 @@ components:
         hasPendingApproval:
           type: boolean
         sessionContext:
-          $ref: '#/components/schemas/SanitizedSessionContext'
-
+          $ref: "#/components/schemas/SanitizedSessionContext"
     SanitizedSessionContext:
       type: object
       description: Non-sensitive session context for remote access
@@ -5228,11 +5362,11 @@ components:
           type: boolean
         channel:
           type: string
-
-    # Remote agent summary
     RemoteAgentSummary:
       type: object
-      required: [id, name]
+      required:
+        - id
+        - name
       properties:
         id:
           type: string
@@ -5255,11 +5389,13 @@ components:
         remotePublicChatDomain:
           type: string
           nullable: true
-
-    # Active session snapshot for streaming
     ActiveSessionSnapshot:
       type: object
-      required: [sessionId, agentId, startTime, status]
+      required:
+        - sessionId
+        - agentId
+        - startTime
+        - status
       properties:
         sessionId:
           type: string
@@ -5274,19 +5410,15 @@ components:
           format: date-time
         status:
           type: string
-          enum: [running, paused, completed, error]
+          enum:
+            - running
+            - paused
+            - completed
+            - error
         provider:
           type: string
         model:
           type: string
-
-    # =========================================================================
-    # PUBLIC CHAT INPUTS (NO agentId - resolved from subdomain ONLY)
-    # =========================================================================
-    # SECURITY: These schemas are for PUBLIC chat routes where agent ID is
-    # resolved exclusively from the subdomain/domain. NO agentId parameter.
-    # DO NOT add agentId to any PublicChat* schema.
-
     PublicChatInitInput:
       type: object
       description: |
@@ -5295,19 +5427,19 @@ components:
         DO NOT add agentId field - public chat uses subdomain resolution.
       properties:
         provider:
-          $ref: '#/components/schemas/Provider'
+          $ref: "#/components/schemas/Provider"
         model:
           type: string
         context:
           type: object
-
     PublicChatInitResponse:
       type: object
       additionalProperties: true
       description: |
         Response for public chat session initialization.
         SECURITY: This is for PUBLIC chat routes only (subdomain resolution).
-      required: [sessionId]
+      required:
+        - sessionId
       properties:
         success:
           type: boolean
@@ -5323,14 +5455,6 @@ components:
         agentVersion:
           type: number
           nullable: true
-
-    # =========================================================================
-    # USER CHAT INPUTS (WITH agentId - query parameter for app.aglit.ai)
-    # =========================================================================
-    # These schemas are for USER chat routes accessed via app.aglit.ai where
-    # the user must specify which agent they want to interact with.
-    # ALL UserChat* input schemas MUST include agentId as a required field.
-
     UserChatInitInput:
       type: object
       description: |
@@ -5339,19 +5463,19 @@ components:
         This is a SEPARATE schema from PublicChatInitInput for type safety.
       properties:
         provider:
-          $ref: '#/components/schemas/Provider'
+          $ref: "#/components/schemas/Provider"
         model:
           type: string
         context:
           type: object
-
     UserChatInitResponse:
       type: object
       additionalProperties: true
       description: |
         Response for user chat session initialization.
         This is for USER chat routes only (app.aglit.ai with query param).
-      required: [sessionId]
+      required:
+        - sessionId
       properties:
         success:
           type: boolean
@@ -5367,35 +5491,33 @@ components:
         agentVersion:
           type: number
           nullable: true
-
-    # Combined query+body input types for TypeScript type generation
-    # These represent the FULL input including query params
-
     UserChatInitFullInput:
       type: object
       description: |
         Full input for user chat session initialization.
         Includes agentId (query param) + body params.
         SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId]
+      required:
+        - agentId
       properties:
         agentId:
           type: string
           description: Agent identifier (required query parameter for user chat routes)
         provider:
-          $ref: '#/components/schemas/Provider'
+          $ref: "#/components/schemas/Provider"
         model:
           type: string
         context:
           type: object
-
     UserChatSessionFullInput:
       type: object
       description: |
         Full input for user chat session operations.
         Includes agentId (query param) + sessionId (path param).
         SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId, sessionId]
+      required:
+        - agentId
+        - sessionId
       properties:
         agentId:
           type: string
@@ -5403,14 +5525,14 @@ components:
         sessionId:
           type: string
           description: Chat session identifier (path parameter)
-
     UserChatAuthFullInput:
       type: object
       description: |
         Full input for user chat authentication operations.
         Includes agentId (query param) + optional resetChallenge.
         SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId]
+      required:
+        - agentId
       properties:
         agentId:
           type: string
@@ -5419,14 +5541,14 @@ components:
           type: boolean
           description: Force a new 2FA challenge even if one exists
           default: false
-
     UserChatListFullInput:
       type: object
       description: |
         Full input for listing user chat sessions.
         Includes agentId (query param) + optional limit.
         SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId]
+      required:
+        - agentId
       properties:
         agentId:
           type: string
@@ -5437,14 +5559,15 @@ components:
           default: 50
           minimum: 1
           maximum: 200
-
     UserChatSearchFullInput:
       type: object
       description: |
         Full input for searching user chat sessions.
         Includes agentId (query param) + search params.
         SECURITY: agentId is REQUIRED for all user chat operations.
-      required: [agentId, q]
+      required:
+        - agentId
+        - q
       properties:
         agentId:
           type: string
@@ -5459,26 +5582,33 @@ components:
           default: 20
           minimum: 1
           maximum: 100
-
-    # ==========================================================================
-    # OAUTH SCHEMAS
-    # ==========================================================================
-
     OAuthProvider:
       type: string
-      enum: [google, apple]
+      enum:
+        - google
+        - apple
       description: OAuth provider type
-
     Plan:
       type: string
-      enum: [Free, Pro, Business, Enterprise]
+      enum:
+        - Free
+        - Pro
+        - Business
+        - Enterprise
       description: Subscription plan tier
-
     OAuthUser:
       type: object
       additionalProperties: false
       description: Authenticated user from OAuth
-      required: [id, userId, email, firstName, lastName, createdAt, updatedAt, provider]
+      required:
+        - id
+        - userId
+        - email
+        - firstName
+        - lastName
+        - createdAt
+        - updatedAt
+        - provider
       properties:
         id:
           type: string
@@ -5500,12 +5630,12 @@ components:
           type: string
           format: date-time
         provider:
-          $ref: '#/components/schemas/OAuthProvider'
+          $ref: "#/components/schemas/OAuthProvider"
         picture:
           type: string
           description: Profile picture URL
         plan:
-          $ref: '#/components/schemas/Plan'
+          $ref: "#/components/schemas/Plan"
         subscriptionID:
           type: string
         planExpirationDate:
@@ -5517,15 +5647,13 @@ components:
           type: boolean
         runInVirtualMachine:
           type: boolean
-
     OAuthUserResponse:
       type: object
       additionalProperties: false
       description: Response from /oauth/user endpoint
       properties:
         user:
-          $ref: '#/components/schemas/OAuthUser'
-
+          $ref: "#/components/schemas/OAuthUser"
     OAuthAuthUrlResponse:
       type: object
       additionalProperties: false
@@ -5538,7 +5666,6 @@ components:
           type: string
         message:
           type: string
-
     DeleteAccountRequest:
       type: object
       additionalProperties: false
@@ -5546,7 +5673,6 @@ components:
         source:
           type: string
           description: Source of the deletion request (e.g., desktop-app)
-
     DeleteAccountResponse:
       type: object
       additionalProperties: false
@@ -5563,23 +5689,21 @@ components:
           type: boolean
         subscriptionCancellationError:
           type: string
-
-    # ==========================================================================
-    # SUBSCRIPTION SCHEMAS
-    # ==========================================================================
-
     UserSubscriptionData:
       type: object
       additionalProperties: false
       description: User subscription information
-      required: [subscriptionID, userID, plan]
+      required:
+        - subscriptionID
+        - userID
+        - plan
       properties:
         subscriptionID:
           type: string
         userID:
           type: string
         plan:
-          $ref: '#/components/schemas/Plan'
+          $ref: "#/components/schemas/Plan"
         planExpirationDate:
           type: integer
           description: Epoch timestamp
@@ -5589,21 +5713,24 @@ components:
           type: boolean
         isExpired:
           type: boolean
-
     SubscriptionStatusResponse:
       type: object
       additionalProperties: false
       description: Response from /subscriptions/status endpoint
-      required: [subscription]
+      required:
+        - subscription
       properties:
         subscription:
-          $ref: '#/components/schemas/UserSubscriptionData'
-
+          $ref: "#/components/schemas/UserSubscriptionData"
     SubscriptionReceipt:
       type: object
       additionalProperties: false
       description: Payment receipt information
-      required: [userID, creationTime, receiptURL, invoiceID]
+      required:
+        - userID
+        - creationTime
+        - receiptURL
+        - invoiceID
       properties:
         userID:
           type: string
@@ -5614,23 +5741,23 @@ components:
           type: string
         invoiceID:
           type: string
-
     SubscriptionReceiptsResponse:
       type: object
       additionalProperties: false
       description: Response from /subscriptions/receipts endpoint
-      required: [receipts]
+      required:
+        - receipts
       properties:
         receipts:
           type: array
           items:
-            $ref: '#/components/schemas/SubscriptionReceipt'
-
+            $ref: "#/components/schemas/SubscriptionReceipt"
     SubscriptionCheckoutRequest:
       type: object
       additionalProperties: false
       description: Request to create a checkout session
-      required: [plan]
+      required:
+        - plan
       properties:
         plan:
           type: string
@@ -5641,7 +5768,6 @@ components:
         seatQuantity:
           type: integer
           description: Number of seats when adding seats
-
     SubscriptionCheckoutResponse:
       type: object
       additionalProperties: false
@@ -5665,11 +5791,6 @@ components:
         message:
           type: string
           description: Additional message
-
-    # ==========================================================================
-    # TOOL PROVIDER SCHEMAS
-    # ==========================================================================
-
     ToolProviderAuthConfig:
       type: object
       additionalProperties: false
@@ -5687,7 +5808,6 @@ components:
           type: array
           items:
             type: string
-
     ToolProviderCLIConfig:
       type: object
       additionalProperties: false
@@ -5695,7 +5815,9 @@ components:
       properties:
         provider:
           type: string
-          enum: [codex, claude]
+          enum:
+            - codex
+            - claude
         command:
           type: string
         args:
@@ -5708,12 +5830,14 @@ components:
             type: string
         projectPath:
           type: string
-
     MCPTool:
       type: object
       additionalProperties: false
       description: Tool exposed by an MCP provider
-      required: [id, name, description]
+      required:
+        - id
+        - name
+        - description
       properties:
         id:
           type: string
@@ -5735,12 +5859,15 @@ components:
           type: object
         requiresAuth:
           type: boolean
-
     ToolProvider:
       type: object
       additionalProperties: false
       description: MCP server/tool provider configuration
-      required: [id, name, requiresAuth, status]
+      required:
+        - id
+        - name
+        - requiresAuth
+        - status
       properties:
         id:
           type: string
@@ -5756,12 +5883,20 @@ components:
           type: boolean
         authType:
           type: string
-          enum: [oauth, api_key, basic, none]
+          enum:
+            - oauth
+            - api_key
+            - basic
+            - none
         authConfig:
-          $ref: '#/components/schemas/ToolProviderAuthConfig'
+          $ref: "#/components/schemas/ToolProviderAuthConfig"
         status:
           type: string
-          enum: [connected, disconnected, error, authenticating]
+          enum:
+            - connected
+            - disconnected
+            - error
+            - authenticating
         lastConnected:
           type: string
           format: date-time
@@ -5774,15 +5909,18 @@ components:
         tools:
           type: array
           items:
-            $ref: '#/components/schemas/MCPTool'
+            $ref: "#/components/schemas/MCPTool"
         connectionType:
           type: string
-          enum: [http, sse, streamable-http, stdio]
+          enum:
+            - http
+            - sse
+            - streamable-http
+            - stdio
         cliConfig:
-          $ref: '#/components/schemas/ToolProviderCLIConfig'
+          $ref: "#/components/schemas/ToolProviderCLIConfig"
         source:
           type: string
-
     ToolProviderStatusSummary:
       type: object
       additionalProperties: false
@@ -5798,46 +5936,48 @@ components:
           type: integer
         authenticating:
           type: integer
-
     ToolProvidersResponse:
       type: object
       additionalProperties: false
       description: Response from GET /tool-providers
-      required: [success]
+      required:
+        - success
       properties:
         success:
           type: boolean
         providers:
           type: array
           items:
-            $ref: '#/components/schemas/ToolProvider'
+            $ref: "#/components/schemas/ToolProvider"
         total:
           type: integer
         error:
           type: string
-
     ToolProviderStatusSummaryResponse:
       type: object
       additionalProperties: false
       description: Response from GET /tool-providers/status/summary
-      required: [success]
+      required:
+        - success
       properties:
         success:
           type: boolean
         summary:
-          $ref: '#/components/schemas/ToolProviderStatusSummary'
+          $ref: "#/components/schemas/ToolProviderStatusSummary"
         error:
           type: string
-
     CreateToolProviderRequest:
       type: object
       additionalProperties: false
       description: Request to create a new tool provider
-      required: [name]
+      required:
+        - name
       properties:
         connectionType:
           type: string
-          enum: [http, stdio]
+          enum:
+            - http
+            - stdio
         name:
           type: string
         url:
@@ -5854,24 +5994,26 @@ components:
           type: string
         cliProvider:
           type: string
-          enum: [codex, claude]
-
+          enum:
+            - codex
+            - claude
     ToolProviderMutationResponse:
       type: object
       additionalProperties: false
       description: Response from tool provider mutation operations
-      required: [success]
+      required:
+        - success
       properties:
         success:
           type: boolean
         error:
           type: string
-
     ToolProviderOAuthResponse:
       type: object
       additionalProperties: false
       description: Response from POST /tool-providers/{providerId}/oauth
-      required: [success]
+      required:
+        - success
       properties:
         success:
           type: boolean

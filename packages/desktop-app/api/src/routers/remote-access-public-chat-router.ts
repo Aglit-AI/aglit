@@ -19,6 +19,7 @@ import {
   type EncryptedPayloadEnvelope,
 } from '../services/remote/session-crypto.js';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
+import { addVoiceRoutes } from './voice-subrouter.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
@@ -1465,6 +1466,16 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
     securityMiddleware: remoteChatSecurity,
     cryptoMiddleware: publicChatCryptoMiddleware,
     validateSessionOwner: requirePublicSessionOwner,
+    logPrefix: 'PublicChat',
+    getAgentId: req => req.agentId,
+  });
+
+  // ============================================================================
+  // Voice Session Endpoints (client-side audio capture, server-side processing)
+  // ============================================================================
+  addVoiceRoutes(apiRouter, {
+    securityMiddleware: remoteChatSecurity,
+    cryptoMiddleware: publicChatCryptoMiddleware,
     logPrefix: 'PublicChat',
     getAgentId: req => req.agentId,
   });

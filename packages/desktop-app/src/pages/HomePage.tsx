@@ -1,7 +1,10 @@
 import analyticsService from '@/analytics';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import type { ChatDialogMode } from '@/components/chat/dialog/types';
+import { VoiceBarsIcon } from '@/components/icons/VoiceBarsIcon';
 import { executeTool } from '@/hooks/useToolsAPI';
+import { useTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
@@ -26,6 +29,7 @@ import {
   CalendarClock,
   ChevronRight,
   Globe,
+  MessageSquare,
   Smartphone,
   Sparkles,
   Wrench,
@@ -48,20 +52,23 @@ const AgentCard = memo(function AgentCard({
   onLaunchAgent,
   onNavigateToAgent,
   examplePhraseTagFilter,
+  defaultDescription,
 }: {
   agent: Agent;
   onLaunchAgent: (
     agentId: string,
     examplePhrase?: AgentExamplePhrase | string,
-    options?: LaunchOptions
+    options?: LaunchOptions,
+    mode?: ChatDialogMode
   ) => void;
   onNavigateToAgent: (agentId: string) => void;
   examplePhraseTagFilter?: string | string[] | null;
+  defaultDescription: string;
 }) {
   const trimmedDescription = agent.shortDescription?.trim() || agent.description?.trim();
   const displayDescription = trimmedDescription
     ? `${trimmedDescription.slice(0, 160)}${trimmedDescription.length > 160 ? '…' : ''}`
-    : 'Ready to help anywhere you need it.';
+    : defaultDescription;
 
   const launchOptions = useMemo<LaunchOptions | undefined>(() => {
     if (typeof examplePhraseTagFilter === 'undefined') {
@@ -85,19 +92,30 @@ const AgentCard = memo(function AgentCard({
         </button>
         <p className="text-sm text-slate-300 line-clamp-3">{displayDescription}</p>
       </div>
-      <button
-        type="button"
-        onClick={() => onLaunchAgent(agent.id, undefined, launchOptions)}
-        className="mt-5 inline-flex items-center justify-center gap-2 rounded-2xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
-      >
-        Launch
-        <Sparkles size={14} />
-      </button>
+      <div className="mt-5 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'chat')}
+          className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
+        >
+          <MessageSquare size={14} />
+          Chat
+        </button>
+        <button
+          type="button"
+          onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'speak')}
+          className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-600/60 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900"
+        >
+          <VoiceBarsIcon className="h-3.5 w-3.5" />
+          Speak
+        </button>
+      </div>
     </article>
   );
 });
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
+  const { t } = useTranslation();
   usePerformanceMonitor('HomePage');
   useWhyDidYouUpdate('HomePage', { onNavigateToAgents });
 
@@ -152,6 +170,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const preferredModelRef = useRef<string | undefined>(undefined);
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
+  const [sessionMode, setSessionMode] = useState<ChatDialogMode>('chat');
   const [chatDialogKey, setChatDialogKey] = useState(0);
   const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(
     null
@@ -188,6 +207,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
+      setSessionMode('chat');
       setChatDialogKey(prev => prev + 1);
       setShowChatDialog(true);
     } catch (error) {
@@ -213,6 +233,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
+      setSessionMode('chat');
       setChatDialogKey(prev => prev + 1);
       setShowChatDialog(true);
     } catch (error) {
@@ -233,6 +254,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
+      setSessionMode('chat');
       setChatDialogKey(prev => prev + 1);
       setShowChatDialog(true);
     } catch (error) {
@@ -249,6 +271,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionInitialMessage('');
     setSessionAutoLaunch(false);
     setSessionInitialSession(null);
+    setSessionMode('chat');
     applyRootAgentContext(null);
   }, [applyRootAgentContext]);
 
@@ -278,8 +301,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           const agentStatuses = result.data.agentStatuses ?? {};
           const statusMap: Record<string, boolean> = {};
           agents.forEach(agent => {
-            statusMap[agent.id] =
-              agentStatuses[agent.id]?.remoteAccessEnabled ?? false;
+            statusMap[agent.id] = agentStatuses[agent.id]?.remoteAccessEnabled ?? false;
           });
 
           setRemoteConfigStatus(statusMap);
@@ -363,6 +385,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionInitialSession(pendingNavigation.session);
     setSessionInitialMessage('');
     setSessionAutoLaunch(false);
+    setSessionMode('chat');
     setChatDialogKey(prev => prev + 1);
     setShowChatDialog(true);
     consumeNavigation();
@@ -372,7 +395,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     async (
       agentId: string,
       examplePhrase?: AgentExamplePhrase | string,
-      options?: LaunchOptions
+      options?: LaunchOptions,
+      mode: ChatDialogMode = 'chat'
     ) => {
       const phraseObject = normalizeExamplePhrase(examplePhrase);
       const starterMessage = phraseObject?.phrase || '';
@@ -389,6 +413,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         const { provider, model } = await fetchPreferredProvider();
         setSessionProvider(provider);
         setSessionModel(model);
+        setSessionMode(mode);
 
         analyticsService.trackEvent('agent_launched', {
           agent_id: agentId,
@@ -412,6 +437,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         // Fallback: use current provider ref if fetch fails
         setSessionProvider(preferredProviderRef.current);
         setSessionModel(preferredModelRef.current);
+        setSessionMode(mode);
         if (agentId !== AGLIT_ASSISTANT_ID) {
           applyRootAgentContext(null);
         }
@@ -496,7 +522,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 {BUILDER_SHORTCUT_COPY['build-agents'].description}
               </p>
               <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
-                <span>Build</span>
+                <span>{t('home.build')}</span>
                 <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
               </div>
             </button>
@@ -517,7 +543,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 {BUILDER_SHORTCUT_COPY['build-tools'].description}
               </p>
               <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
-                <span>Build</span>
+                <span>{t('home.build')}</span>
                 <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
               </div>
             </button>
@@ -538,7 +564,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 {BUILDER_SHORTCUT_COPY['build-tasks'].description}
               </p>
               <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
-                <span>Build</span>
+                <span>{t('home.build')}</span>
                 <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
               </div>
             </button>
@@ -568,7 +594,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   onClick={onNavigateToAgents}
                   className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-3 py-1.5 text-xs font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
                 >
-                  Build your first agent
+                  {t('home.emptyAgents.buildFirst')}
                   <span aria-hidden>→</span>
                 </button>
               </div>
@@ -582,6 +608,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   onLaunchAgent={handleLaunchAgent}
                   onNavigateToAgent={handleNavigateToAgent}
                   examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
+                  defaultDescription={t('home.defaultAgentDescription')}
                 />
               ))}
             </div>
@@ -594,6 +621,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     onLaunchAgent={handleLaunchAgent}
                     onNavigateToAgent={handleNavigateToAgent}
                     examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
+                    defaultDescription={t('home.defaultAgentDescription')}
                   />
                 </div>
               ))}
@@ -613,8 +641,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm text-slate-200 leading-relaxed">
-                Enable <span className="font-semibold text-sky-300">Anywhere Access</span> to use
-                Aglit Assistant and all your agents from mobile and web.
+                {t('home.anywhereAccess.enablePrompt')}
               </p>
               <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
                 <Smartphone className="h-3 w-3" />
@@ -623,11 +650,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
-                  onClick={(e) => e.stopPropagation()}
+                  onClick={e => e.stopPropagation()}
                 >
-                  Download our iOS app
-                </a>
-                {' '}for the best mobile experience.
+                  {t('home.anywhereAccess.downloadApp')}
+                </a>{' '}
+                {t('home.anywhereAccess.bestExperience')}
               </p>
             </div>
           </button>
@@ -645,6 +672,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           autoLaunch={sessionAutoLaunch}
           onAutoLaunchComplete={handleAutoLaunchComplete}
           initialSession={sessionInitialSession}
+          mode={sessionMode}
           sessionContext={sessionContext}
           examplePhraseTagFilter={sessionExampleTagFilter || undefined}
         />

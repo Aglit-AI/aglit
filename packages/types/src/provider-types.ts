@@ -126,6 +126,12 @@ export interface AvatarModelInfo {
   isDefault?: boolean;
 }
 
+export interface AvatarSceneInfo {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+}
+
 export const AVATAR_MODELS: AvatarModelInfo[] = [
   { id: 'aglit', name: 'Aglit', path: '/models/aglit.vrm', isDefault: true },
   // Mini avatar from: https://booth.pm/en/items/4188754
@@ -137,6 +143,10 @@ export const AVATAR_MODELS: AvatarModelInfo[] = [
   { id: 'mini', name: 'Mini', path: '/models/MINI.vrm' },
 ];
 
+export const AVATAR_SCENES: AvatarSceneInfo[] = [
+  { id: 'office-anime', name: 'Office (Anime)', isDefault: true },
+];
+
 export function getAvatarModel(id: string | null | undefined): AvatarModelInfo | undefined {
   if (!id) return AVATAR_MODELS.find(m => m.isDefault);
   return AVATAR_MODELS.find(m => m.id === id);
@@ -144,6 +154,15 @@ export function getAvatarModel(id: string | null | undefined): AvatarModelInfo |
 
 export function getDefaultAvatarModel(): AvatarModelInfo {
   return AVATAR_MODELS.find(m => m.isDefault) ?? AVATAR_MODELS[0];
+}
+
+export function getAvatarScene(id: string | null | undefined): AvatarSceneInfo | undefined {
+  if (!id) return AVATAR_SCENES.find(scene => scene.isDefault);
+  return AVATAR_SCENES.find(scene => scene.id === id);
+}
+
+export function getDefaultAvatarScene(): AvatarSceneInfo {
+  return AVATAR_SCENES.find(scene => scene.isDefault) ?? AVATAR_SCENES[0];
 }
 
 /**

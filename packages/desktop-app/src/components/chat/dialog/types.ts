@@ -9,6 +9,8 @@ import type { ApiAgent } from '../../../types/api';
 
 export const ROOT_AGENT_ID = 'root-agent';
 
+export type ChatDialogMode = 'chat' | 'speak';
+
 export type StreamPreferences = {
   browser: boolean;
   app: boolean;
@@ -35,6 +37,7 @@ export type ChatDialogProps = {
   isOpen: boolean;
   onClose: () => void;
   agentId: string;
+  mode?: ChatDialogMode;
   initialMessage?: string;
   autoLaunch?: boolean;
   onAutoLaunchComplete?: () => void;
@@ -79,6 +82,7 @@ export type ChatAgentSummary = {
   description?: string;
   picture?: string | null;
   examplePhrases?: AgentExamplePhrase[];
+  introductionPhrases?: string[];
   version?: number | null;
   toolIds?: ToolId[];
   /** Security config with profile IDs for browser, terminal, and desktop app */

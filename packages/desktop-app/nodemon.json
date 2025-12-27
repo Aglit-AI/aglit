@@ -4,9 +4,11 @@
     "scripts/**/*",
     "./api/src/**/*",
     "./cli/src/**/*",
-    "../types/src/**/*"
+    "../types/src/**/*",
+    "dist-dev/**/*",
+    "public/models/**/*"
   ],
-  "ext": "ts",
+  "ext": "ts,tsx,js,jsx,json,css,html,vrm,gltf,glb,png,jpg,jpeg,svg",
   "ignore": [
     "node_modules/**/*",
     "dist-electron/**/*",

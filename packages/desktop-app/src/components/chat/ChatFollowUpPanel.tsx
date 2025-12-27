@@ -265,7 +265,7 @@ const TodoItemCard = memo(function TodoItemCard({
   );
 });
 
-type RecordingState = 'idle' | 'starting' | 'recording' | 'processing' | 'error';
+type RecordingState = 'idle' | 'starting' | 'connecting' | 'recording' | 'processing' | 'error';
 
 interface ChatFollowUpPanelProps {
   providerOptions: ProviderOption[];
