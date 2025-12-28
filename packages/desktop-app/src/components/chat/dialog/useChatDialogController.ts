@@ -1160,6 +1160,7 @@ type ChatDialogController = {
     pendingApprovalOverride?: SessionPausedAction
   ) => Promise<boolean>;
   handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
+  sendVoiceMessage: (text: string) => Promise<void>;
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
   clearErrorBanner: () => void;
@@ -3168,6 +3169,16 @@ export function useChatDialogController({
                 : (previous?.approvalStatus ?? undefined),
           };
         });
+
+        // Dispatch tool_start event for avatar animations
+        window.dispatchEvent(
+          new CustomEvent(`aglit-session-event-${trackedSessionId}`, {
+            detail: {
+              type: 'tool_start',
+              data: toolData,
+            },
+          })
+        );
         return;
       }
 
@@ -3274,6 +3285,16 @@ export function useChatDialogController({
                 : baseRecord.approvalStatus,
           };
         });
+
+        // Dispatch tool_complete/tool_error event for avatar animations
+        window.dispatchEvent(
+          new CustomEvent(`aglit-session-event-${trackedSessionId}`, {
+            detail: {
+              type: phase === 'error' ? 'tool_error' : 'tool_complete',
+              data: toolData,
+            },
+          })
+        );
 
         // Don't set loading=false here! The session may still be running.
         // Tool completion doesn't mean the session is done - there could be more tools
@@ -3684,12 +3705,14 @@ export function useChatDialogController({
       suppressUserMessageLog?: boolean;
       recordUserMessage?: boolean;
       attachments?: AttachmentPayload[] | null;
+      voiceMode?: boolean;
     }) => {
       const {
         message: userMessage,
         suppressUserMessageLog = false,
         recordUserMessage = true,
         attachments,
+        voiceMode = false,
       } = payload;
       const trimmed = userMessage.trim();
       if (!trimmed) {
@@ -3993,6 +4016,8 @@ export function useChatDialogController({
             enableDesktopStream: shouldEnableDesktopStream,
             enableBrowserStreaming: streamPreferences.browser,
             enableDesktopStreaming: shouldEnableDesktopStream,
+            // Voice mode prompts LLM to use speak tool for responses
+            ...(voiceMode ? { voiceMode: true } : {}),
           },
           signal: controller.signal,
           onStart: streamId => {
@@ -4086,6 +4111,21 @@ export function useChatDialogController({
       });
     },
     [resolvedAgent?.name, agentId, handleStream, message]
+  );
+
+  // Send a voice transcription as a chat message (bypasses message state)
+  // Passes voiceMode: true so the LLM knows to use the speak tool
+  const sendVoiceMessage = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
+        voiceMode: true,
+      });
+    },
+    [resolvedAgent?.name, agentId, handleStream]
   );
 
   const handleQueueMessage = useCallback(async () => {
@@ -4543,6 +4583,7 @@ export function useChatDialogController({
     handleApproveTool,
     handleRejectTool,
     handleSendMessage,
+    sendVoiceMessage,
     handleExamplePhraseClick,
     resetAndClose,
     clearErrorBanner,

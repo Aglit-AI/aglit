@@ -14,6 +14,8 @@ interface UseVoicePlaybackOptions {
 interface UseVoicePlaybackResult {
   /** Whether audio is currently playing */
   isPlaying: boolean;
+  /** Current audio level for lip sync (0-1) */
+  audioLevel: number;
   /** Play audio from ArrayBuffer (WAV format) */
   playAudio: (audioData: ArrayBuffer) => Promise<void>;
   /** Queue audio for playback */
@@ -41,12 +43,15 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   const { volume: initialVolume = 1, debug = false, onPlaybackStart, onPlaybackEnd } = options;
 
   const [isPlaying, setIsPlaying] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [volume, setVolumeState] = useState(initialVolume);
 
   // Refs
   const audioContextRef = useRef<AudioContext | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const animationFrameRef = useRef<number | null>(null);
   const audioQueueRef = useRef<ArrayBuffer[]>([]);
   const isProcessingRef = useRef(false);
   const currentSourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -75,13 +80,21 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       const ctx = new AudioContext();
       audioContextRef.current = ctx;
 
+      // Create analyser node for audio level detection (for lip sync)
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyserRef.current = analyser;
+
       // Create gain node for volume control
       const gainNode = ctx.createGain();
       gainNode.gain.value = volume;
+
+      // Connect: source -> analyser -> gainNode -> destination
+      analyser.connect(gainNode);
       gainNode.connect(ctx.destination);
       gainNodeRef.current = gainNode;
 
-      log('AudioContext initialized');
+      log('AudioContext initialized with analyser');
       return ctx;
     } catch (err: any) {
       console.error('❌ Failed to create AudioContext:', err);
@@ -90,9 +103,45 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     }
   }, [log, volume]);
 
+  // Update audio level from analyser (for lip sync)
+  const updateAudioLevel = useCallback(() => {
+    if (!analyserRef.current) {
+      log('updateAudioLevel: no analyser');
+      setAudioLevel(0);
+      return;
+    }
+
+    const analyser = analyserRef.current;
+    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteFrequencyData(dataArray);
+
+    // Calculate RMS level
+    let sum = 0;
+    for (let i = 0; i < dataArray.length; i++) {
+      sum += dataArray[i] * dataArray[i];
+    }
+    const rms = Math.sqrt(sum / dataArray.length) / 255;
+
+    // Debug: log audio level periodically
+    if (rms > 0.01) {
+      log('Audio level:', rms.toFixed(3));
+    }
+
+    setAudioLevel(rms);
+
+    // Continue animation loop while playing
+    if (isProcessingRef.current) {
+      animationFrameRef.current = requestAnimationFrame(updateAudioLevel);
+    }
+  }, [log]);
+
   // Clean up on unmount
   useEffect(() => {
     return () => {
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
       if (currentSourceRef.current) {
         try {
           currentSourceRef.current.stop();
@@ -105,6 +154,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
         audioContextRef.current = null;
       }
       gainNodeRef.current = null;
+      analyserRef.current = null;
       audioQueueRef.current = [];
     };
   }, []);
@@ -130,6 +180,8 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     if (!isPlaying) {
       setIsPlaying(true);
       onPlaybackStart?.();
+      // Start audio level updates for lip sync
+      animationFrameRef.current = requestAnimationFrame(updateAudioLevel);
     }
 
     while (audioQueueRef.current.length > 0) {
@@ -146,8 +198,13 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
 
     isProcessingRef.current = false;
     setIsPlaying(false);
+    setAudioLevel(0);
+    if (animationFrameRef.current) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
+    }
     onPlaybackEnd?.();
-  }, [ensureAudioContext, isPlaying, log, onPlaybackStart, onPlaybackEnd]);
+  }, [ensureAudioContext, isPlaying, log, onPlaybackStart, onPlaybackEnd, updateAudioLevel]);
 
   // Play a single audio buffer
   const playBuffer = useCallback(
@@ -161,8 +218,10 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
         source.buffer = audioBuffer;
         currentSourceRef.current = source;
 
-        // Connect through gain node for volume control
-        if (gainNodeRef.current) {
+        // Connect source -> analyser (for lip sync) -> gainNode -> destination
+        if (analyserRef.current) {
+          source.connect(analyserRef.current);
+        } else if (gainNodeRef.current) {
           source.connect(gainNodeRef.current);
         } else {
           source.connect(ctx.destination);
@@ -215,6 +274,12 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   const stopPlayback = useCallback(() => {
     log('Stopping playback');
 
+    // Stop audio level updates
+    if (animationFrameRef.current) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
+    }
+
     // Stop current source
     if (currentSourceRef.current) {
       try {
@@ -229,6 +294,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     audioQueueRef.current = [];
     isProcessingRef.current = false;
     setIsPlaying(false);
+    setAudioLevel(0);
   }, [log]);
 
   // Set volume
@@ -243,6 +309,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
 
   return {
     isPlaying,
+    audioLevel,
     playAudio,
     queueAudio,
     stopPlayback,

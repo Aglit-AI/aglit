@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
+import { useTranslation } from '@/i18n';
 
 import {
   getRemoteSessionClientId,
@@ -131,6 +132,7 @@ interface RemoteTwoFactorPageProps {
  * keypair generation and uses the provided key instead.
  */
 export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwoFactorPageProps) {
+  const { t } = useTranslation();
   const twoFactorCodeInputId = useId();
   const clientInstanceIdRef = useRef(getRemoteSessionClientId());
   const deviceLabelRef = useRef<string | null>(null);
@@ -244,7 +246,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         }
       } catch (error) {
         console.error('[RemoteTwoFactor] Session validation failed:', error);
-        setTwoFactorError('Failed to connect. Please check your connection and try again.');
+        setTwoFactorError(t('security.twoFactor.connectionFailed'));
       } finally {
         setIsInitializing(false);
       }
@@ -315,7 +317,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
       setTwoFactorCode('');
     } catch (error) {
       console.error('[RemoteTwoFactor] Failed to request new code:', error);
-      setTwoFactorError('Failed to request a new code. Please try again.');
+      setTwoFactorError(t('security.twoFactor.requestNewCodeFailed'));
     } finally {
       setRequestingNewCode(false);
     }
@@ -331,7 +333,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
 
       const digits = twoFactorCode.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
       if (digits.length !== TWO_FACTOR_CODE_LENGTH) {
-        setTwoFactorError('Enter the 6-digit code shown on your desktop.');
+        setTwoFactorError(t('security.twoFactor.enterSixDigitCode'));
         return;
       }
 
@@ -385,13 +387,13 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             '[RemoteTwoFactor] Failed to generate encryption keypair:',
             encryptionError
           );
-          setTwoFactorError('Unable to create encryption keys in this browser.');
+          setTwoFactorError(t('security.twoFactor.encryptionKeysError'));
           setVerifyingTwoFactor(false);
           return;
         }
 
         if (!encryptionKeyPair) {
-          setTwoFactorError('Encryption support is required to continue.');
+          setTwoFactorError(t('security.twoFactor.encryptionRequired'));
           setVerifyingTwoFactor(false);
           return;
         }
@@ -455,7 +457,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             !payload.serverEncryptionPublicKey ||
             typeof payload.serverEncryptionPublicKey !== 'string'
           ) {
-            setTwoFactorError('Server did not provide encryption key material.');
+            setTwoFactorError(t('security.twoFactor.serverKeyError'));
             setVerifyingTwoFactor(false);
             return;
           }
@@ -497,7 +499,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               console.log('[RemoteTwoFactor] Stored device encryption keypair');
             } catch (storeError) {
               console.error('[RemoteTwoFactor] Failed to store encryption keypair:', storeError);
-              setTwoFactorError('Unable to store encryption keys for this session.');
+              setTwoFactorError(t('security.twoFactor.storeKeysError'));
               setVerifyingTwoFactor(false);
               return;
             }
@@ -529,20 +531,20 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
 
         const reason = payload?.reason ?? null;
         if (reason === 'invalid_code') {
-          setTwoFactorError(payload?.message ?? 'Invalid code. Please try again.');
+          setTwoFactorError(payload?.message ?? t('security.twoFactor.invalidCode'));
         } else if (
           reason === 'challenge_expired' ||
           reason === 'challenge_not_found' ||
           reason === 'challenge_revoked'
         ) {
-          setTwoFactorError(payload?.message ?? 'Code expired. Request a new one.');
+          setTwoFactorError(payload?.message ?? t('security.twoFactor.codeExpired'));
           void runSessionValidation({ silent: true });
         } else {
-          setTwoFactorError(payload?.message ?? 'Unable to verify the code. Please try again.');
+          setTwoFactorError(payload?.message ?? t('security.twoFactor.verificationFailed'));
         }
       } catch (error) {
         console.error('Failed to verify two-factor code:', error);
-        setTwoFactorError('Unable to verify the code. Check your connection and try again.');
+        setTwoFactorError(t('security.twoFactor.verificationFailed'));
       } finally {
         setVerifyingTwoFactor(false);
       }
@@ -564,7 +566,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
       <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black py-8 text-blue-100">
         <div className="flex items-center gap-3 rounded-2xl border border-blue-400/40 bg-blue-500/10 px-6 py-4 text-sm text-blue-100/80">
           <Loader2 className="h-5 w-5 animate-spin" />
-          Connecting...
+          {t('security.twoFactor.connecting')}
         </div>
       </div>
     );
@@ -580,15 +582,15 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               <CheckCircle2 className="h-7 w-7" />
             </span>
             <div className="space-y-2">
-              <h1 className="text-xl font-semibold text-green-50">Device Verified</h1>
+              <h1 className="text-xl font-semibold text-green-50">{t('security.twoFactor.deviceVerified')}</h1>
               <p className="text-sm text-green-200/70">
-                Your device is now authorized for Anywhere Access.
+                {t('security.twoFactor.deviceAuthorized')}
               </p>
             </div>
           </div>
           {!isMobileEmbed.current && (
             <p className="text-center text-xs text-blue-200/60">
-              You can close this window and return to your app.
+              {t('security.twoFactor.closeWindow')}
             </p>
           )}
         </div>
@@ -605,9 +607,9 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             <ShieldCheck className="h-5 w-5" />
           </span>
           <div className="space-y-1">
-            <h1 className="text-xl font-semibold text-blue-50">Verify this device</h1>
+            <h1 className="text-xl font-semibold text-blue-50">{t('security.twoFactor.verifyDevice')}</h1>
             <p className="text-xs text-blue-200/70">
-              Enter the one-time code shown on your desktop app to continue.
+              {t('security.twoFactor.enterCodeDescription')}
             </p>
           </div>
         </div>
@@ -620,7 +622,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
                   htmlFor={twoFactorCodeInputId}
                   className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70"
                 >
-                  6-digit code
+                  {t('security.twoFactor.sixDigitCode')}
                 </label>
                 <button
                   type="button"
@@ -628,7 +630,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
                   disabled={verifyingTwoFactor || requestingNewCode}
                   className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.2em] text-blue-200/80 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {requestingNewCode ? 'Sending…' : 'Send new code'}
+                  {requestingNewCode ? t('security.twoFactor.sending') : t('security.twoFactor.sendNewCode')}
                 </button>
               </div>
               <input
@@ -648,18 +650,18 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
 
             <div className="space-y-2">
               <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
-                Device name
+                {t('security.twoFactor.deviceName')}
               </label>
               <input
                 type="text"
-                placeholder="Friendly name for this device"
+                placeholder={t('security.twoFactor.deviceNamePlaceholder')}
                 value={twoFactorDeviceLabel}
                 onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
                 disabled={verifyingTwoFactor}
                 className="w-full rounded-2xl border border-blue-400/30 bg-slate-950/60 px-4 py-2.5 text-sm text-blue-100 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60"
               />
               <p className="text-[11px] text-blue-200/60">
-                This name appears in the desktop app when approving remote devices.
+                {t('security.twoFactor.deviceNameHelp')}
               </p>
             </div>
 
@@ -677,23 +679,22 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               {verifyingTwoFactor ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Verifying…
+                  {t('security.twoFactor.verifying')}
                 </>
               ) : (
-                'Verify & Connect'
+                t('security.twoFactor.verifyAndConnect')
               )}
             </button>
           </form>
         ) : (
           <div className="flex items-center gap-3 rounded-2xl border border-blue-400/40 bg-blue-500/10 px-4 py-3 text-sm text-blue-100/80">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Waiting for a code from your desktop app…
+            {t('security.twoFactor.waitingForCode')}
           </div>
         )}
 
         <p className="text-[11px] text-blue-200/60">
-          Need the code? Open the Aglit desktop app and look for the Anywhere Access approval
-          dialog.
+          {t('security.twoFactor.needCode')}
         </p>
       </div>
     </div>

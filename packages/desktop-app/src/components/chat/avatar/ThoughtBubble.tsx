@@ -64,28 +64,28 @@ export function ThoughtBubble({
     >
       {/* Bubble */}
       <div className="relative bg-white rounded-2xl px-4 py-3 shadow-lg">
-        {/* Content */}
-        <p className="text-slate-700 text-sm leading-relaxed">{displayText}</p>
+        {/* Content with inline thinking dots */}
+        <p className="text-slate-700 text-sm leading-relaxed">
+          {displayText}
+          {text.endsWith('...') && (
+            <span className="inline-flex gap-0.5 ml-1 align-middle">
+              <span
+                className="w-1 h-1 bg-slate-400 rounded-full animate-bounce"
+                style={{ animationDelay: '0ms', animationDuration: '0.6s' }}
+              />
+              <span
+                className="w-1 h-1 bg-slate-400 rounded-full animate-bounce"
+                style={{ animationDelay: '100ms', animationDuration: '0.6s' }}
+              />
+              <span
+                className="w-1 h-1 bg-slate-400 rounded-full animate-bounce"
+                style={{ animationDelay: '200ms', animationDuration: '0.6s' }}
+              />
+            </span>
+          )}
+        </p>
 
-        {/* Thinking indicator dots */}
-        {text.endsWith('...') && (
-          <span className="inline-flex gap-1 ml-1">
-            <span
-              className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce"
-              style={{ animationDelay: '0ms' }}
-            />
-            <span
-              className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce"
-              style={{ animationDelay: '150ms' }}
-            />
-            <span
-              className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce"
-              style={{ animationDelay: '300ms' }}
-            />
-          </span>
-        )}
-
-        {/* Tail bubble decorations - position based on bubble location */}
+        {/* Tail bubble decorations */}
         <div
           className={`absolute -bottom-3 flex gap-1 ${position === 'top-center' ? 'left-1/2 -translate-x-1/2' : position === 'above-head-left' ? 'right-4' : position.includes('left') ? 'left-8' : 'right-8'}`}
         >

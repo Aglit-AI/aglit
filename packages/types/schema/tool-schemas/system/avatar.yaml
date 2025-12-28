@@ -11,6 +11,10 @@ p1_avatar:
     or modify the 3D scene (background, lighting, spawn objects, change materials).
     The avatar and scene will visually respond to these commands in real-time.
     Scene modifications persist across session reopens.
+
+    The mimic action enables real-time motion capture from the user's device camera,
+    capturing face expressions (52 blendshapes), body pose, and hand movements.
+    Recorded movements can be saved and replayed as custom avatar animations.
   inputSchema:
     type: object
     additionalProperties: false
@@ -18,7 +22,7 @@ p1_avatar:
     properties:
       action:
         type: string
-        enum: [emotion, animation, speak, look_at, custom, set_background, set_lighting, spawn_object, remove_object, modify_material]
+        enum: [emotion, animation, speak, look_at, custom, set_background, set_lighting, spawn_object, remove_object, modify_material, mimic]
         description: |
           Type of avatar action to perform:
           - emotion: Express an emotion via facial blend shapes
@@ -31,6 +35,7 @@ p1_avatar:
           - spawn_object: Add a 3D object to the scene
           - remove_object: Remove a spawned object from the scene
           - modify_material: Change avatar mesh material properties (e.g., clothing color)
+          - mimic: Mirror user's movements via device camera (face, body, hands)
       emotion:
         type: string
         enum: [neutral, happy, sad, angry, surprised, thinking, confused]
@@ -242,6 +247,52 @@ p1_avatar:
             minimum: 0
             maximum: 1
             description: Roughness factor for PBR materials
+      mimicMode:
+        type: string
+        enum: [start, stop, record, playback, list_recordings, delete_recording]
+        description: |
+          Mimic operation mode (for action=mimic):
+          - start: Begin real-time motion capture from user's camera
+          - stop: Stop active mimic session
+          - record: Start recording movements (also starts capture if not active)
+          - playback: Play back a saved recording
+          - list_recordings: List available motion recordings
+          - delete_recording: Delete a saved recording
+      recordingId:
+        type: string
+        description: |
+          Recording identifier (for action=mimic with mode=playback or delete_recording).
+          For mode=record, optionally provide a custom ID; otherwise auto-generated.
+      recordingName:
+        type: string
+        description: |
+          Human-readable name for the recording (for mode=record).
+          Defaults to timestamp if not provided.
+      facingMode:
+        type: string
+        enum: [user, environment]
+        description: |
+          Camera facing mode for mimic capture:
+          - user: Front-facing camera (selfie mode, default)
+          - environment: Back-facing camera
+      trackFace:
+        type: boolean
+        default: true
+        description: |
+          Enable face tracking with 52 ARKit-compatible blendshapes.
+          Tracks eyebrows, eyes, jaw, mouth, cheeks, and nose.
+      trackPose:
+        type: boolean
+        default: true
+        description: |
+          Enable upper body pose tracking.
+          Tracks spine, shoulders, arms, and head orientation.
+      trackHands:
+        type: boolean
+        default: true
+        description: |
+          Enable hand tracking with individual finger positions.
+          Tracks 21 landmarks per hand.
   outputSchema:
     type: object
     properties:
@@ -274,4 +325,36 @@ p1_avatar:
         items:
           type: string
         description: Names of meshes that were modified (for action=modify_material)
+      streamId:
+        type: string
+        description: Active mimic stream ID (for action=mimic with mode=start or record)
+      recordingId:
+        type: string
+        description: Recording ID (for action=mimic with mode=record)
+      recordings:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            duration:
+              type: number
+              description: Duration in seconds
+            fps:
+              type: number
+            createdAt:
+              type: string
+              format: date-time
+            frameCount:
+              type: integer
+        description: List of available recordings (for action=mimic with mode=list_recordings)
+      isMimicking:
+        type: boolean
+        description: Whether mimic capture is currently active
+      isRecording:
+        type: boolean
+        description: Whether recording is currently active
     required: [success, action]

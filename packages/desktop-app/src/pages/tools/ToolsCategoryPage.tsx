@@ -1,4 +1,5 @@
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import { useTranslation } from '@/i18n';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -1009,6 +1010,7 @@ interface ToolsCategoryPageProps {
 }
 
 function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
+  const { t } = useTranslation();
   const toast = useToast();
   const { data: agents = [] } = useAgents();
   const isMcpCategory = category === 'mcp';
@@ -2445,13 +2447,13 @@ const preferredModelRef = useRef<string | undefined>(undefined);
   // Filter pills configuration - dynamically generated from available categories
   const filters: FilterPill[] = categoriesAndCounts.categories.map((categoryId: string) => {
     const labelMap: Record<string, string> = {
-      all: 'All',
-      Browser: 'Browser',
-      App: 'App',
-      Terminal: 'Terminal',
-      builtin: 'Built In',
-      custom: 'Custom',
-      mcp: 'MCP',
+      all: t('common.filter.all'),
+      Browser: t('toolManagement.categories.browser'),
+      App: t('toolManagement.categories.app'),
+      Terminal: t('toolManagement.categories.terminal'),
+      builtin: t('toolManagement.categories.builtin'),
+      custom: t('toolManagement.categories.custom'),
+      mcp: t('toolManagement.categories.mcp'),
     };
 
     return {
@@ -2560,7 +2562,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
         return [
           {
             id: 'invoke',
-            label: isTesting ? 'Invoking...' : 'Invoke',
+            label: isTesting ? t('common.status.invoking') : t('common.action.invoke'),
             variant: 'primary',
             icon: <Play size={16} />,
             loading: isTesting,
@@ -2584,7 +2586,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
   if (selectedTool) {
     leftFooterActions.push({
       id: 'revert',
-      label: 'Revert',
+      label: t('common.action.revert'),
       variant: 'secondary',
       onClick: () => {
         handleCombinedRevert();
@@ -2595,7 +2597,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     if (selectedTool.isCustom) {
       leftFooterActions.push({
         id: 'delete',
-        label: 'Delete',
+        label: t('common.action.delete'),
         variant: 'danger',
         icon: <Trash2 size={16} />,
         onClick: handleDelete,
@@ -2608,7 +2610,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     ? [
         {
           id: 'save',
-          label: 'Save Changes',
+          label: t('common.action.saveChanges'),
           variant: 'primary',
           onClick: () => {
             handleCombinedSave();
@@ -2627,7 +2629,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     const baseTabs: TabConfig[] = [
       {
         id: 'details',
-        label: 'Details',
+        label: t('toolManagement.tabs.details'),
         icon: <FileText size={16} />,
         component: DetailsTabContent,
         additionalProps: {
@@ -2639,7 +2641,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       },
       {
         id: 'implementation',
-        label: 'Implementation',
+        label: t('toolManagement.tabs.implementation'),
         icon: <Code size={16} />,
         component: implementationTabRenderer,
         additionalProps: {
@@ -2649,7 +2651,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       },
       {
         id: 'input',
-        label: 'Input',
+        label: t('toolManagement.tabs.input'),
         icon: <SlidersHorizontal size={16} />,
         component: InputTabContent,
         additionalProps: {
@@ -2659,7 +2661,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       },
       {
         id: 'output',
-        label: 'Output',
+        label: t('toolManagement.tabs.output'),
         icon: <SlidersHorizontal size={16} />,
         component: OutputTabContent,
         additionalProps: {
@@ -2669,7 +2671,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       },
       {
         id: 'versions',
-        label: 'Versions',
+        label: t('toolManagement.tabs.versions'),
         icon: <History size={16} />,
         component: VersionsTabContent,
       },
@@ -2679,7 +2681,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     if (formState && selectedTool.isCustom) {
       baseTabs.splice(2, 0, {
         id: 'security',
-        label: 'Security',
+        label: t('toolManagement.tabs.security'),
         icon: <Shield size={16} />,
         component: SecurityTabContent,
         additionalProps: {
@@ -2702,6 +2704,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     implementationTabRenderer,
     openBrowserProfileManager,
     openTerminalProfileManager,
+    t,
   ]);
 
   const handleInvokeFromServer = React.useCallback((tool: ExtendedToolListItem) => {
@@ -2709,7 +2712,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
     setIsTestModalOpen(true);
   }, []);
 
-  const createButtonText = isMcpCategory ? 'Integrate' : 'Create';
+  const createButtonText = isMcpCategory ? t('common.action.integrate') : t('common.action.create');
   const createAction = isMcpCategory
     ? handleMcpSettings
     : () => {
@@ -2720,9 +2723,9 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       type="button"
       onClick={() => setIsMetricsDialogOpen(true)}
       className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:text-slate-100 hover:bg-slate-900 hover:border-slate-500/60"
-      title="View tool metrics"
+      title={t('toolManagement.viewMetrics')}
     >
-      <BarChart3 size={14} /> Metrics
+      <BarChart3 size={14} /> {t('toolManagement.metrics')}
     </button>
   );
   const docsButtonNode = (
@@ -2761,7 +2764,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       error={error}
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
-      searchPlaceholder="Search MCP servers..."
+      searchPlaceholder={t('toolManagement.searchMcpServers')}
       filters={filters}
       activeFilter={filter}
       onFilterChange={filterId => setFilter(filterId as ToolFilter)}
@@ -2769,10 +2772,10 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       pageTitle={pageCopy.title}
       pageDescription={pageCopy.description}
       titleAction={titleActionsNode}
-      emptyStateTitle="No MCP providers configured"
-      emptyStateDescription="Connect a provider to view its tools"
-      noResultsTitle="No matching MCP providers"
-      noResultsDescription="Adjust your search to find providers"
+      emptyStateTitle={t('toolManagement.noMcpProviders')}
+      emptyStateDescription={t('toolManagement.connectProviderToView')}
+      noResultsTitle={t('toolManagement.noMatchingMcpProviders')}
+      noResultsDescription={t('toolManagement.adjustSearchProviders')}
     />
   ) : (
     <SearchList
@@ -2783,7 +2786,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       error={error}
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
-      searchPlaceholder="Search tools..."
+      searchPlaceholder={t('toolManagement.searchTools')}
       filters={filters}
       activeFilter={filter}
       onFilterChange={filterId => setFilter(filterId as ToolFilter)}
@@ -2791,10 +2794,10 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       pageTitle={pageCopy.title}
       pageDescription={pageCopy.description}
       titleAction={titleActionsNode}
-      emptyStateTitle="No tools match your filters"
-      emptyStateDescription="Adjust search or filters to find tools"
-      noResultsTitle="No tools match your filters"
-      noResultsDescription="Adjust search or filters to find tools"
+      emptyStateTitle={t('toolManagement.noToolsMatchFilters')}
+      emptyStateDescription={t('toolManagement.adjustSearchFilters')}
+      noResultsTitle={t('toolManagement.noToolsMatchFilters')}
+      noResultsDescription={t('toolManagement.adjustSearchFilters')}
     />
   );
 
@@ -2807,13 +2810,13 @@ const preferredModelRef = useRef<string | undefined>(undefined);
               {selectedServer.name}
             </h2>
             <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-              {selectedServer.toolCount} tool{selectedServer.toolCount === 1 ? '' : 's'} connected
+              {t('toolManagement.toolsConnected', { count: selectedServer.toolCount })}
             </p>
           </div>
           <div className="flex-1 overflow-y-auto p-6 space-y-4">
             {selectedServerTools.length === 0 ? (
               <div className="flex h-full items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
-                No tools available for this provider yet.
+                {t('toolManagement.noToolsForProvider')}
               </div>
             ) : (
               selectedServerTools.map(tool => (
@@ -2827,7 +2830,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
                         {tool.displayName || tool.name}
                       </div>
                       <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 line-clamp-2">
-                        {tool.description || 'No description provided'}
+                        {tool.description || t('toolManagement.noDescription')}
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -2839,7 +2842,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
                         onClick={() => handleInvokeFromServer(tool)}
                         className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-sky-500"
                       >
-                        <Play size={14} /> Invoke
+                        <Play size={14} /> {t('common.action.invoke')}
                       </button>
                     </div>
                   </div>
@@ -2850,7 +2853,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
         </>
       ) : (
         <div className="flex h-full items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
-          Connect an MCP provider to view its tools.
+          {t('toolManagement.connectMcpProvider')}
         </div>
       )}
     </div>
@@ -2860,11 +2863,11 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       item={selectedTool}
       tabs={tabs}
       actions={actions}
-      title={selectedTool?.displayName || selectedTool?.name || 'Details'}
+      title={selectedTool?.displayName || selectedTool?.name || t('toolManagement.details')}
       subtitle={
         selectedTool?.shortDescription ||
         selectedTool?.description ||
-        'Tool information and testing'
+        t('toolManagement.toolInfoAndTesting')
       }
       quickActions={
         selectedTool?.isCustom
@@ -2873,13 +2876,13 @@ const preferredModelRef = useRef<string | undefined>(undefined);
                 id: 'clone',
                 icon: <Copy size={14} />,
                 onClick: handleCloneTool,
-                title: 'Clone tool',
+                title: t('toolManagement.cloneTool'),
               },
             ]
           : []
       }
-      emptyStateTitle="Select a tool to view details"
-      emptyStateDescription="Choose a tool from the list to view details"
+      emptyStateTitle={t('toolManagement.selectToolToView')}
+      emptyStateDescription={t('toolManagement.chooseToolFromList')}
       footerLeftActions={leftFooterActions}
       footerRightActions={rightFooterActions}
       footerClassName="bg-slate-950/60 border-t border-slate-800"

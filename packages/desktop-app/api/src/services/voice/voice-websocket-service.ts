@@ -2,27 +2,28 @@
  * Voice WebSocket Service
  *
  * Real-time bidirectional voice streaming over WebSocket.
+ * This service handles ONLY audio capture, VAD, and STT.
+ * LLM and TTS are handled by the client via the regular chat API.
  *
  * Protocol:
  * - Client sends: Binary audio frames (PCM 16-bit, mono, 16kHz)
- * - Server sends: JSON messages for events + binary for TTS audio
+ * - Server sends: JSON messages for events
  *
  * Message types (JSON):
- * - { type: 'config', sampleRate: 16000, language: 'en', sessionId: '...', agentId: '...', diarize: true }
+ * - { type: 'config', sampleRate: 16000, language: 'en', sessionId: '...', agentId: '...' }
  * - { type: 'vad_start' } - Speech detected
  * - { type: 'vad_end' } - Speech ended
  * - { type: 'transcription', text: '...', speakers?: SpeakerTranscription[], speakerCount: number }
  *   - speakers: Array of { speaker: 'SPEAKER_00', text: '...', start: 0.0, end: 1.5 }
- * - { type: 'llm_start' }
- * - { type: 'llm_chunk', text: '...' }
- * - { type: 'llm_end', text: '...' }
- * - { type: 'tts_start' }
- * - { type: 'tts_end' }
+ * - { type: 'interrupt' } - User speaking while processing (barge-in)
  * - { type: 'error', message: '...' }
  *
- * Binary messages:
- * - Client → Server: Raw PCM audio
- * - Server → Client: WAV audio chunks for TTS playback
+ * Client Flow:
+ * 1. Receive 'transcription' event
+ * 2. Call regular chat sendMessage API with transcription text
+ * 3. Streaming response shows in thought bubble
+ * 4. When p1_system speak tool executes, play TTS audio
+ * 5. On 'interrupt' event, cancel current session and stop TTS
  */
 
 import { WebSocket, WebSocketServer } from 'ws';
@@ -31,22 +32,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
-import { container } from 'tsyringe';
 import {
   transcribeAudio,
   transcribeAudioWithDiarization,
   TranscribeOptions,
   WhisperSpeakerSegment,
 } from '../whisper-bridge.js';
-import {
-  speak,
-  speakAndPlay,
-  getVoiceForLanguage,
-} from '../tool/first-party-providers/system/tools/kokoro-bridge.js';
-import { invokeSession, InvokeSessionOptions } from '../chat/chat-orchestrator-service.js';
-import { loadConversationHistory } from '../tool/first-party-providers/system/tools/chat-history-service.js';
-import { AgentManagementService } from '../agent/agent-management-service.js';
-import { ROOT_AGENT_ID, ROOT_AGENT_INTRODUCTION_PHRASES } from '../agent/system/root-agent.js';
 
 // Debug file logging for voice websocket
 const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-ws.log');
@@ -71,11 +62,11 @@ const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 2; // 16-bit PCM
 
 export interface VoiceWebSocketConfig {
-  sessionId?: string; // Optional - will be created lazily on first transcription
-  agentId: string;
+  sessionId?: string; // Chat session ID for context
+  agentId?: string; // Optional - for context only, not used for LLM
   language?: string;
   sampleRate?: number;
-  /** Enable speaker diarization (default: true) */
+  /** Enable speaker diarization (default: false for faster response) */
   diarize?: boolean;
 }
 
@@ -98,14 +89,8 @@ interface VoiceSession {
   lastSpeechTime: number;
   silenceCheckInterval: NodeJS.Timeout | null;
   isProcessing: boolean;
-  /** Chat session ID for LLM context - generated lazily on first transcription */
-  chatSessionId: string | null;
-  /** Whether assistant is currently speaking (TTS playing) */
-  isAssistantSpeaking: boolean;
   /** Buffer for interrupt audio (collected while processing) */
   interruptBuffer: Buffer[];
-  /** Whether an introduction phrase has been sent */
-  introSent: boolean;
 }
 
 class VoiceWebSocketService {
@@ -149,10 +134,7 @@ class VoiceWebSocketService {
       lastSpeechTime: 0,
       silenceCheckInterval: null,
       isProcessing: false,
-      chatSessionId: null,
-      isAssistantSpeaking: false,
       interruptBuffer: [],
-      introSent: false,
     };
 
     this.sessions.set(sessionId, session);
@@ -209,19 +191,7 @@ class VoiceWebSocketService {
           diarize: msg.diarize === true, // Default to false for faster response
         };
         console.log(`🎤 [VoiceWS] Config updated:`, session.config);
-
-        // Warn if no agentId is configured
-        if (!session.config.agentId || session.config.agentId.trim().length === 0) {
-          console.warn('⚠️ [VoiceWS] No agentId provided in config - LLM responses will fail');
-          this.sendJson(session.ws, {
-            type: 'warning',
-            message:
-              'No agent ID configured. Voice transcription will work but LLM responses will fail.',
-          });
-        }
-
         this.sendJson(session.ws, { type: 'config_ack', config: session.config });
-        void this.maybeSendIntroduction(session);
         break;
 
       case 'stop':
@@ -250,15 +220,17 @@ class VoiceWebSocketService {
     const isSpeech = energy > VAD_SPEECH_THRESHOLD;
     const isSilence = energy < VAD_SILENCE_THRESHOLD;
 
-    // Handle interruption: user speaking while assistant is speaking/processing
-    if (isSpeech && (session.isProcessing || session.isAssistantSpeaking)) {
+    // Handle interruption: user speaking while STT is processing
+    // Note: Client tracks if assistant is speaking (TTS playing) and should
+    // send 'interrupt' command or stop sending audio during TTS playback
+    if (isSpeech && session.isProcessing) {
       // Collect interrupt audio
       session.interruptBuffer.push(audioData);
 
-      // If we have significant speech during assistant turn, trigger interrupt
+      // If we have significant speech during processing, trigger interrupt
       if (session.interruptBuffer.length > 5) {
         // ~100ms of speech
-        console.log(`🎤 [VoiceWS] Interrupt detected! User speaking over assistant`);
+        console.log(`🎤 [VoiceWS] Interrupt detected! User speaking during processing`);
         this.sendJson(session.ws, { type: 'interrupt', timestamp: Date.now() });
 
         // Move interrupt buffer to main buffer for processing
@@ -268,7 +240,6 @@ class VoiceWebSocketService {
         session.isSpeaking = true;
         session.speechStartTime = Date.now();
         session.lastSpeechTime = Date.now();
-        session.isAssistantSpeaking = false;
         // Note: isProcessing will be handled by the current processing completing
 
         // Start silence checking for the new utterance
@@ -378,135 +349,6 @@ class VoiceWebSocketService {
   }
 
   /**
-   * Send transcription to LLM and get response
-   */
-  private async sendToLLM(session: VoiceSession, transcription: string): Promise<string | null> {
-    const agentId = session.config.agentId;
-
-    if (!agentId || agentId.trim().length === 0) {
-      console.error('❌ [VoiceWS] No agentId configured - cannot send to LLM');
-      this.sendJson(session.ws, {
-        type: 'error',
-        message: 'No agent ID configured. Please restart voice chat.',
-      });
-      return null;
-    }
-
-    // Lazily create chat session ID if not provided
-    if (!session.chatSessionId) {
-      session.chatSessionId = session.config.sessionId || `voice-${session.id}`;
-      console.log(`🎤 [VoiceWS] Created chat session: ${session.chatSessionId}`);
-    }
-
-    try {
-      this.sendJson(session.ws, { type: 'llm_start' });
-
-      // Send to LLM via the chat orchestrator
-      const invokeOptions: InvokeSessionOptions = {
-        agentId,
-        sessionId: session.chatSessionId,
-        provider: 'claude', // Default provider - could be made configurable
-        query: transcription,
-        recordUserMessage: true,
-        isSubInvocation: true, // Don't trigger notifications
-      };
-
-      voiceLog(
-        `🎤 [VoiceWS] Sending to LLM: "${transcription.substring(0, 50)}..." with agentId: ${agentId}, sessionId: ${session.chatSessionId}`
-      );
-
-      const success = await invokeSession(invokeOptions);
-      voiceLog(`🎤 [VoiceWS] invokeSession returned: ${success}`);
-
-      if (!success) {
-        voiceLog('❌ [VoiceWS] LLM invocation failed');
-        this.sendJson(session.ws, { type: 'error', message: 'LLM invocation failed' });
-        return null;
-      }
-
-      // Read the last assistant message from conversation history
-      const history = loadConversationHistory({
-        agentId,
-        sessionId: session.chatSessionId,
-        limit: 10,
-      });
-
-      // Find the last assistant message
-      let llmResponse: string | null = null;
-      for (let i = history.length - 1; i >= 0; i--) {
-        if (history[i].role === 'assistant' && history[i].content?.trim()) {
-          llmResponse = history[i].content.trim();
-          break;
-        }
-      }
-
-      if (!llmResponse) {
-        voiceLog('⚠️ [VoiceWS] No assistant response found in history');
-        this.sendJson(session.ws, { type: 'error', message: 'No response from LLM' });
-        return null;
-      }
-
-      voiceLog(`🎤 [VoiceWS] LLM response: "${llmResponse.substring(0, 100)}..."`);
-
-      // Send the full response
-      this.sendJson(session.ws, {
-        type: 'llm_end',
-        text: llmResponse,
-        timestamp: Date.now(),
-      });
-
-      return llmResponse;
-    } catch (error: any) {
-      voiceLog('❌ [VoiceWS] LLM error:', error);
-      this.sendJson(session.ws, { type: 'error', message: `LLM error: ${error.message}` });
-      return null;
-    }
-  }
-
-  private async maybeSendIntroduction(session: VoiceSession): Promise<void> {
-    if (session.introSent) {
-      return;
-    }
-    const agentId = session.config.agentId;
-    if (!agentId || agentId.trim().length === 0) {
-      return;
-    }
-
-    let introductionPhrases: string[] = [];
-    try {
-      if (container.isRegistered('AgentManagementService')) {
-        const agentService = container.resolve<AgentManagementService>('AgentManagementService');
-        const agent = await agentService.getAgent(agentId).catch(() => null);
-        const raw = (agent as { introductionPhrases?: unknown } | null)?.introductionPhrases;
-        if (Array.isArray(raw)) {
-          introductionPhrases = raw
-            .map(entry => (typeof entry === 'string' ? entry.trim() : ''))
-            .filter(Boolean);
-        }
-      } else if (agentId === ROOT_AGENT_ID) {
-        introductionPhrases = [...ROOT_AGENT_INTRODUCTION_PHRASES];
-      }
-    } catch (error) {
-      console.warn('⚠️ [VoiceWS] Failed to resolve introduction phrases:', error);
-      return;
-    }
-
-    if (introductionPhrases.length === 0) {
-      return;
-    }
-
-    const phrase = introductionPhrases[Math.floor(Math.random() * introductionPhrases.length)];
-    if (!phrase) {
-      return;
-    }
-
-    session.introSent = true;
-    this.sendJson(session.ws, { type: 'llm_start' });
-    this.sendJson(session.ws, { type: 'llm_end', text: phrase, timestamp: Date.now() });
-    await this.generateTTSResponse(session, phrase, { playLocally: true });
-  }
-
-  /**
    * Process accumulated audio through STT
    */
   private async processAccumulatedAudio(session: VoiceSession): Promise<void> {
@@ -606,13 +448,15 @@ class VoiceWebSocketService {
         // Ignore
       }
 
-      if (!transcription) {
-        voiceLog('🎤 [VoiceWS] Empty transcription, skipping');
+      // Filter out empty or very short transcriptions (likely noise/silence)
+      if (!transcription || transcription.length < 2) {
+        voiceLog('🎤 [VoiceWS] Empty/short transcription, skipping:', JSON.stringify(transcription));
         session.isProcessing = false;
         return;
       }
 
       // Send transcription with speaker segments if available
+      // Client will handle sending this to the chat API
       this.sendJson(session.ws, {
         type: 'transcription',
         text: transcription,
@@ -622,88 +466,14 @@ class VoiceWebSocketService {
         timestamp: Date.now(),
       });
 
-      voiceLog(`🎤 [VoiceWS] Transcription: "${transcription}"`);
-
-      // Send transcription to LLM and get response
-      voiceLog(`🎤 [VoiceWS] Sending to LLM...`);
-      const llmResponse = await this.sendToLLM(session, transcription);
-      voiceLog(
-        `🎤 [VoiceWS] LLM response received: "${llmResponse?.substring(0, 100) || 'null'}..."`
-      );
-
-      if (llmResponse) {
-        // Generate TTS from LLM response
-        voiceLog(`🎤 [VoiceWS] Generating TTS...`);
-        await this.generateTTSResponse(session, llmResponse);
-        voiceLog(`🎤 [VoiceWS] TTS complete`);
-      } else {
-        voiceLog(`🎤 [VoiceWS] No LLM response, skipping TTS`);
-      }
+      voiceLog(`🎤 [VoiceWS] Transcription sent to client: "${transcription}"`);
+      // Client will now call the chat API with this transcription
+      // LLM response streaming and TTS via p1_system speak tool are handled client-side
     } catch (error: any) {
       voiceLog('❌ [VoiceWS] Processing error:', error);
       this.sendJson(session.ws, { type: 'error', message: error.message });
     } finally {
       session.isProcessing = false;
-    }
-  }
-
-  /**
-   * Generate TTS audio and stream to client
-   */
-  private async generateTTSResponse(
-    session: VoiceSession,
-    text: string,
-    options: { playLocally?: boolean } = {}
-  ): Promise<void> {
-    try {
-      session.isAssistantSpeaking = true;
-      this.sendJson(session.ws, { type: 'tts_start' });
-
-      const { voice, lang } = getVoiceForLanguage(session.config.language || 'en');
-
-      const ttsResult = await speak({
-        text,
-        voice,
-        lang,
-        speed: 1.1,
-      });
-
-      if (ttsResult.error) {
-        voiceLog(`❌ [VoiceWS] TTS error: ${ttsResult.error}`);
-        session.isAssistantSpeaking = false;
-        this.sendJson(session.ws, { type: 'error', message: ttsResult.error });
-        return;
-      }
-
-      // Read and send the WAV file as binary
-      if (ttsResult.outputPath && fs.existsSync(ttsResult.outputPath)) {
-        const audioData = fs.readFileSync(ttsResult.outputPath);
-
-        // Send as binary WebSocket message
-        if (session.ws.readyState === WebSocket.OPEN) {
-          session.ws.send(audioData);
-        }
-
-        // Clean up
-        try {
-          fs.unlinkSync(ttsResult.outputPath);
-        } catch (e) {
-          // Ignore
-        }
-      }
-
-      this.sendJson(session.ws, { type: 'tts_end' });
-
-      if (options.playLocally) {
-        void speakAndPlay({ text, voice, lang, speed: 1.1 }).catch(error => {
-          console.warn('⚠️ [VoiceWS] Local speak failed:', error);
-        });
-      }
-    } catch (error: any) {
-      console.error('❌ [VoiceWS] TTS error:', error);
-      this.sendJson(session.ws, { type: 'error', message: error.message });
-    } finally {
-      session.isAssistantSpeaking = false;
     }
   }
 

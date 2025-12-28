@@ -438,7 +438,7 @@ function MarketingHomePage() {
                   type="button"
                   onClick={() => setShowCompactMenu(true)}
                   className="relative flex h-10 w-10 items-center justify-center rounded-full border border-blue-400/20 bg-blue-500/10 text-blue-200/80 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300"
-                  aria-label="Open navigation"
+                  aria-label={t('webApp.openNavigation')}
                 >
                   <MessageSquare className="h-5 w-5" />
                   {user && hasRemoteAccess && (
@@ -463,7 +463,7 @@ function MarketingHomePage() {
                     className="flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300"
                   >
                     <LogIn className="h-4 w-4" />
-                    <span>Sign In</span>
+                    <span>{t('common.auth.signIn')}</span>
                   </button>
                 )}
               </div>
@@ -474,7 +474,7 @@ function MarketingHomePage() {
                     type="button"
                     onClick={() => setShowCompactMenu(true)}
                     className="relative flex h-10 w-10 items-center justify-center rounded-full border border-blue-400/20 bg-blue-500/10 text-blue-200/80 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300"
-                    aria-label="Open navigation menu"
+                    aria-label={t('webApp.openNavigationMenu')}
                   >
                     <MessageSquare className="h-5 w-5" />
                     {user && hasRemoteAccess && (
@@ -492,7 +492,7 @@ function MarketingHomePage() {
                       className="flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-4 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:text-sm"
                     >
                       <LogIn className="h-4 w-4" />
-                      <span>Sign In</span>
+                      <span>{t('common.auth.signIn')}</span>
                     </button>
                   ) : (
                     <div className="relative user-menu-container">
@@ -546,7 +546,7 @@ function MarketingHomePage() {
               type="button"
               onClick={() => setShowCompactMenu(false)}
               className="absolute -top-3 -right-3 flex h-8 w-8 items-center justify-center rounded-full border border-blue-400/30 bg-slate-900/90 text-blue-200/80 shadow-lg transition-colors duration-200 hover:border-blue-400/60 hover:text-white"
-              aria-label="Close menu"
+              aria-label={t('webApp.closeMenu')}
             >
               <X className="h-4 w-4" />
             </button>
@@ -575,7 +575,7 @@ function MarketingHomePage() {
                         >
                           <span className="flex items-center gap-3">
                             <MessageSquare className="h-5 w-5" />
-                            <span>Your Chats</span>
+                            <span>{t('webApp.yourChats')}</span>
                           </span>
                           <ArrowRight className="h-4 w-4" />
                         </button>
@@ -868,7 +868,7 @@ function MarketingHomePage() {
                     className="inline-flex w-full max-w-[280px] items-center justify-center gap-2 rounded-full border border-cyan-300/40 bg-cyan-500/15 px-5 py-3 text-sm font-semibold text-cyan-100 transition-all duration-300 backdrop-blur-md hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white"
                   >
                     <Sparkles className="h-5 w-5" />
-                    <span>Login to continue</span>
+                    <span>{t('webApp.loginToContinue')}</span>
                   </button>
                 ) : (
                   <>
@@ -884,7 +884,7 @@ function MarketingHomePage() {
                         </div>
                         <Sparkles className="relative h-4 w-4 transition-all duration-1000 group-hover:scale-125 group-hover:rotate-[360deg]" />
                         <span className="relative flex flex-col items-center leading-tight">
-                          <span>Download for Mac</span>
+                          <span>{t('webApp.downloadForMac')}</span>
                           <span className="text-[10px] font-normal opacity-80 sm:text-xs">
                             (Apple Silicon)
                           </span>
@@ -896,14 +896,14 @@ function MarketingHomePage() {
                         disabled
                         className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-6 py-3 text-sm font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:px-8 sm:py-4 sm:text-base"
                       >
-                        <span>Windows (Soon)</span>
+                        <span>{t('webApp.windowsSoon')}</span>
                       </button>
                       <button
                         type="button"
                         disabled
                         className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-6 py-3 text-sm font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:px-8 sm:py-4 sm:text-base"
                       >
-                        <span>Linux (Soon)</span>
+                        <span>{t('webApp.linuxSoon')}</span>
                       </button>
                     </div>
                     <p className="mt-3 text-xs text-center text-blue-100/70 sm:text-sm">

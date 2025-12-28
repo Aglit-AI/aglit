@@ -608,6 +608,13 @@ paths:
           application/json:
             schema:
               type: object
+              properties:
+                sessionId:
+                  type: string
+                  description: The chat session ID
+                voiceMode:
+                  type: boolean
+                  description: Whether the session is running in voice mode
       responses:
         '200':
           description: SSE stream

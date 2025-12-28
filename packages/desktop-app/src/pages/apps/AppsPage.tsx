@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Clock, Info, Plus, RefreshCw, RotateCcw, Save, Settings, Shield, Trash2 } from 'lucide-react';
 
+import { useTranslation } from '@/i18n';
+
 import { Dialog } from '../../components/Dialog';
 import {
   BaseListItem,
@@ -40,6 +42,7 @@ interface DesktopAppProfile extends BaseListItem {
 }
 
 export function AppsPage() {
+  const { t } = useTranslation();
   const toast = useToast();
   const [profiles, setProfiles] = useState<DesktopAppProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -87,8 +90,8 @@ export function AppsPage() {
         return {
           ...profile,
           tags: [
-            ...(isManaged ? [{ id: 'managed', name: 'System', color: 'sky' }] : []),
-            ...(isFullAccess ? [{ id: 'full', name: 'Full Access', color: 'emerald' }] : []),
+            ...(isManaged ? [{ id: 'managed', name: t('profiles.apps.system'), color: 'sky' }] : []),
+            ...(isFullAccess ? [{ id: 'full', name: t('profiles.apps.fullAccess'), color: 'emerald' }] : []),
           ],
         };
       });
@@ -117,7 +120,7 @@ export function AppsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     loadProfiles();
@@ -145,7 +148,7 @@ export function AppsPage() {
     });
   }, [profiles, searchQuery]);
 
-  const filters: FilterPill[] = [{ id: 'all', label: 'All', count: filteredProfiles.length }];
+  const filters: FilterPill[] = [{ id: 'all', label: t('common.action.all'), count: filteredProfiles.length }];
 
   // Group profiles
   const profileSections = useMemo(() => {
@@ -162,24 +165,24 @@ export function AppsPage() {
 
     const sections = [];
     if (managed.length > 0) {
-      sections.push({ id: 'system', label: 'System Defaults', items: managed });
+      sections.push({ id: 'system', label: t('profiles.apps.systemDefaults'), items: managed });
     }
     if (custom.length > 0) {
-      sections.push({ id: 'custom', label: 'Custom Profiles', items: custom });
+      sections.push({ id: 'custom', label: t('profiles.apps.customProfiles'), items: custom });
     }
 
     return sections;
-  }, [filteredProfiles]);
+  }, [filteredProfiles, t]);
 
   const handleDeleteProfile = useCallback(async () => {
     if (!selectedProfile) return;
 
     if (isManaged) {
-      toast.error('Cannot delete system-managed profiles');
+      toast.error(t('profiles.status.cannotDeleteManaged'));
       return;
     }
 
-    if (!confirm(`Are you sure you want to delete "${selectedProfile.name}"?`)) {
+    if (!confirm(t('profiles.apps.confirmDelete', { name: selectedProfile.name }))) {
       return;
     }
 
@@ -194,20 +197,20 @@ export function AppsPage() {
         throw new Error(result.error || 'Failed to delete profile');
       }
 
-      toast.success(`Profile "${selectedProfile.name}" deleted`);
+      toast.success(t('profiles.status.profileDeleted', { name: selectedProfile.name }));
       setSelectedProfileId(null);
       await loadProfiles();
     } catch (error) {
       console.error('Failed to delete profile:', error);
-      toast.error(`Failed to delete profile`);
+      toast.error(t('profiles.status.deleteFailed'));
     } finally {
       setIsDeleting(false);
     }
-  }, [selectedProfile, isManaged, loadProfiles, toast]);
+  }, [selectedProfile, isManaged, loadProfiles, toast, t]);
 
   const handleCreateProfile = useCallback(async () => {
     if (!newProfileName.trim()) {
-      toast.error('Profile name is required');
+      toast.error(t('profiles.status.nameRequired'));
       return;
     }
 
@@ -217,7 +220,7 @@ export function AppsPage() {
       .filter(Boolean);
 
     if (allowedAppIds.length === 0) {
-      toast.error('At least one allowed app ID is required (e.g., "*" for all)');
+      toast.error(t('profiles.status.appIdRequired'));
       return;
     }
 
@@ -237,7 +240,7 @@ export function AppsPage() {
         throw new Error(result.error || 'Failed to create profile');
       }
 
-      toast.success(`Profile "${newProfileName}" created`);
+      toast.success(t('profiles.status.profileCreated', { name: newProfileName }));
       setShowCreateModal(false);
       setNewProfileName('');
       setNewProfileDescription('');
@@ -245,11 +248,11 @@ export function AppsPage() {
       await loadProfiles();
     } catch (error) {
       console.error('Failed to create profile:', error);
-      toast.error('Failed to create profile');
+      toast.error(t('profiles.status.createFailed'));
     } finally {
       setIsCreating(false);
     }
-  }, [newProfileName, newProfileDescription, newProfileAllowedApps, loadProfiles, toast]);
+  }, [newProfileName, newProfileDescription, newProfileAllowedApps, loadProfiles, toast, t]);
 
   const handleUpdateProfile = useCallback(
     async (
@@ -307,15 +310,15 @@ export function AppsPage() {
         }
       }
 
-      toast.success('All app sessions closed successfully');
+      toast.success(t('profiles.status.allAppsClosed'));
       setShowSettingsModal(false);
     } catch (error) {
       console.error('Failed to close all apps:', error);
-      toast.error('Failed to close all app sessions');
+      toast.error(t('profiles.status.closeAppsFailed'));
     } finally {
       setIsClosingAllApps(false);
     }
-  }, [selectedProfileId, profiles, toast]);
+  }, [selectedProfileId, profiles, toast, t]);
 
   // Wrapper component for the Sessions tab
   const SessionsTabContent = useCallback(
@@ -339,7 +342,7 @@ export function AppsPage() {
     () => [
       {
         id: 'details',
-        label: 'Details',
+        label: t('profiles.apps.tabs.details'),
         icon: <Info size={16} />,
         component: ProfileInfoTab,
         additionalProps: {
@@ -353,13 +356,13 @@ export function AppsPage() {
       },
       {
         id: 'sessions',
-        label: 'Sessions',
+        label: t('profiles.apps.tabs.sessions'),
         icon: <Clock size={16} />,
         component: SessionsTabContent,
       },
       {
         id: 'security',
-        label: 'App Access',
+        label: t('profiles.apps.tabs.appAccess'),
         icon: <Shield size={16} />,
         component: AppAccessSettingsTab,
         additionalProps: {
@@ -372,7 +375,7 @@ export function AppsPage() {
         },
       },
     ],
-    [handleUpdateProfile, isManaged, loadProfiles, resetSignal, saveSignal, SessionsTabContent]
+    [handleUpdateProfile, isManaged, loadProfiles, resetSignal, saveSignal, SessionsTabContent, t]
   );
 
   // Header actions (empty - all actions in footer now)
@@ -397,7 +400,7 @@ export function AppsPage() {
     ? [
         {
           id: 'reset',
-          label: 'Reset Changes',
+          label: t('common.action.resetChanges'),
           variant: 'secondary',
           icon: <RotateCcw size={16} />,
           onClick: handleFooterReset,
@@ -405,7 +408,7 @@ export function AppsPage() {
         },
         {
           id: 'delete',
-          label: isDeleting ? 'Deleting...' : 'Delete Profile',
+          label: isDeleting ? t('common.status.deleting') : t('profiles.apps.deleteProfile'),
           variant: 'danger',
           icon: <Trash2 size={16} />,
           onClick: () => {
@@ -415,7 +418,7 @@ export function AppsPage() {
         },
         {
           id: 'save',
-          label: isSaving ? 'Saving...' : 'Save Changes',
+          label: isSaving ? t('common.status.saving') : t('common.action.saveChanges'),
           variant: 'primary',
           icon: <Save size={16} />,
           onClick: handleFooterSave,
@@ -433,7 +436,7 @@ export function AppsPage() {
               <button
                 onClick={() => setShowCreateModal(true)}
                 className="p-1.5 text-slate-500 hover:text-slate-300 hover:bg-slate-700 rounded transition-colors"
-                title="Create Profile"
+                title={t('profiles.apps.createProfile')}
               >
                 <Plus size={16} />
               </button>
@@ -441,14 +444,14 @@ export function AppsPage() {
                 onClick={handleRefresh}
                 disabled={isRefreshing || loading}
                 className="p-1.5 text-slate-500 hover:text-slate-300 hover:bg-slate-700 rounded transition-colors disabled:opacity-50"
-                title="Refresh"
+                title={t('common.action.refresh')}
               >
                 <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} />
               </button>
               <button
                 onClick={() => setShowSettingsModal(true)}
                 className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-                title="App Settings"
+                title={t('profiles.apps.appSettings')}
               >
                 <Settings size={16} />
               </button>
@@ -460,26 +463,26 @@ export function AppsPage() {
           loading={loading}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search profiles..."
+          searchPlaceholder={t('profiles.apps.searchPlaceholder')}
           filters={filters}
           activeFilter="all"
           onFilterChange={() => {}}
-          pageTitle="Apps"
-          pageDescription="Desktop app profiles for agent access control"
-          emptyStateTitle="No profiles found"
-          emptyStateDescription="Create a profile to control which apps agents can access"
-          noResultsTitle="No profiles match your search"
-          noResultsDescription="Try a different search term"
+          pageTitle={t('profiles.apps.pageTitle')}
+          pageDescription={t('profiles.apps.pageDescription')}
+          emptyStateTitle={t('profiles.apps.emptyStateTitle')}
+          emptyStateDescription={t('profiles.apps.emptyStateDescription')}
+          noResultsTitle={t('profiles.apps.noResultsTitle')}
+          noResultsDescription={t('profiles.apps.noResultsDescription')}
         />
 
         <DetailView
           item={selectedProfile}
           tabs={tabs}
           actions={actions}
-          title={selectedProfile?.name || 'Profile Details'}
-          subtitle={isManaged ? 'System Default' : 'Custom Profile'}
-          emptyStateTitle="Select a profile"
-          emptyStateDescription="Choose a profile to view its settings"
+          title={selectedProfile?.name || t('profiles.apps.profileDetails')}
+          subtitle={isManaged ? t('profiles.apps.systemDefault') : t('profiles.apps.customProfile')}
+          emptyStateTitle={t('profiles.apps.selectProfile')}
+          emptyStateDescription={t('profiles.apps.selectProfileDescription')}
           onBack={() => setSelectedProfileId(null)}
           footerLeftActions={footerLeftActions}
         />
@@ -488,31 +491,31 @@ export function AppsPage() {
       <Dialog
         isOpen={showCreateModal}
         onClose={() => setShowCreateModal(false)}
-        title="Create App Profile"
+        title={t('profiles.apps.createAppProfile')}
         maxWidth="sm"
       >
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400 mb-1">
-              Profile Name *
+              {t('profiles.apps.profileNameLabel')}
             </label>
             <input
               type="text"
               value={newProfileName}
               onChange={e => setNewProfileName(e.target.value)}
-              placeholder="e.g., Finance Apps Only"
+              placeholder={t('profiles.apps.profileNamePlaceholder')}
               className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400 mb-1">
-              Description
+              {t('profiles.apps.descriptionLabel')}
             </label>
             <textarea
               value={newProfileDescription}
               onChange={e => setNewProfileDescription(e.target.value)}
-              placeholder="Describe what this profile is for..."
+              placeholder={t('profiles.apps.descriptionPlaceholder')}
               rows={2}
               className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 resize-none"
             />
@@ -520,18 +523,17 @@ export function AppsPage() {
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400 mb-1">
-              Allowed App IDs *
+              {t('profiles.apps.allowedAppIdsLabel')}
             </label>
             <input
               type="text"
               value={newProfileAllowedApps}
               onChange={e => setNewProfileAllowedApps(e.target.value)}
-              placeholder="browser, com.apple.Safari, * (for all)"
+              placeholder={t('profiles.apps.allowedAppIdsPlaceholder')}
               className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
             />
             <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-              Comma-separated list. Use "*" for full access or bundle IDs
-              like "com.apple.Safari"
+              {t('profiles.apps.allowedAppIdsHint')}
             </p>
           </div>
 
@@ -541,7 +543,7 @@ export function AppsPage() {
               onClick={() => setShowCreateModal(false)}
               className="rounded-xl border border-neutral-300 dark:border-slate-600 px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-slate-700 transition-colors duration-200"
             >
-              Cancel
+              {t('common.action.cancel')}
             </button>
             <button
               type="button"
@@ -549,7 +551,7 @@ export function AppsPage() {
               disabled={isCreating || !newProfileName.trim() || !newProfileAllowedApps.trim()}
               className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isCreating ? 'Creating...' : 'Create Profile'}
+              {isCreating ? t('common.status.creating') : t('profiles.apps.createProfile')}
             </button>
           </div>
         </div>
@@ -559,17 +561,18 @@ export function AppsPage() {
       <Dialog
         isOpen={showSettingsModal}
         onClose={() => setShowSettingsModal(false)}
-        title="App Settings"
+        title={t('profiles.apps.appSettings')}
         maxWidth="sm"
       >
         <div className="space-y-4">
           <div className="rounded-xl border border-neutral-200 dark:border-slate-700/60 p-4">
             <h4 className="text-sm font-medium text-neutral-900 dark:text-white mb-2">
-              Close All Apps
+              {t('profiles.apps.closeAllApps')}
             </h4>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-3">
-              Close all apps that were opened by agents
-              {selectedProfileId ? ' for this profile' : ' across all profiles'}.
+              {selectedProfileId
+                ? t('profiles.apps.closeAllAppsDescriptionProfile')
+                : t('profiles.apps.closeAllAppsDescriptionAll')}
             </p>
             <button
               type="button"
@@ -577,7 +580,7 @@ export function AppsPage() {
               disabled={isClosingAllApps}
               className="w-full rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isClosingAllApps ? 'Closing...' : 'Close All Apps'}
+              {isClosingAllApps ? t('common.status.closing') : t('profiles.apps.closeAllApps')}
             </button>
           </div>
 
@@ -587,7 +590,7 @@ export function AppsPage() {
               onClick={() => setShowSettingsModal(false)}
               className="rounded-xl border border-neutral-300 dark:border-slate-600 px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-slate-700 transition-colors duration-200"
             >
-              Close
+              {t('common.action.close')}
             </button>
           </div>
         </div>

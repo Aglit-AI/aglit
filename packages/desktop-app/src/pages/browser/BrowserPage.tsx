@@ -1,4 +1,5 @@
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import { useTranslation } from '@/i18n';
 
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -226,6 +227,7 @@ const SessionHistoryTabContent = ({
 }) => <SessionHistoryTab item={item as any} onProfileStateChange={onProfileStateChange} />;
 
 export function BrowserPage() {
+  const { t } = useTranslation();
   const toast = useToast();
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -293,10 +295,10 @@ export function BrowserPage() {
   const browserApiBaseUrl = useMemo(() => `http://localhost:${serverPortHint}`, [serverPortHint]);
   const browserDocTabs = useMemo<Array<{ id: typeof browserDocsTab; label: string }>>(
     () => [
-      { id: 'overview', label: 'Overview' },
+      { id: 'overview', label: t('profiles.browser.usageOverview') },
       { id: 'apis', label: 'APIs' },
     ],
-    []
+    [t]
   );
   const browserProfileOperationIds = useMemo(
     () => ['createBrowserProfile', 'getBrowserProfile', 'updateBrowserProfile'],
@@ -307,21 +309,21 @@ export function BrowserPage() {
     () => [
       {
         key: 'details',
-        label: 'Details',
-        description: 'Describe the profile’s purpose and core workflows.',
+        label: t('profiles.browser.details'),
+        description: t('profiles.browser.explainProfile'),
       },
       {
         key: 'security',
-        label: 'Policies',
-        description: 'Outline security guardrails and data handling rules.',
+        label: t('common.nav.security'),
+        description: t('profiles.browser.sandboxControls'),
       },
       {
         key: 'build',
-        label: 'Review',
-        description: 'Confirm the configuration before creating the profile.',
+        label: t('common.action.confirm'),
+        description: t('profiles.browser.usageOverview'),
       },
     ],
-    []
+    [t]
   );
 
   const creationStepOrder = useMemo(
@@ -463,44 +465,44 @@ export function BrowserPage() {
       return (
         <div className="space-y-4">
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">Profile name</label>
+            <label className="block text-sm font-semibold text-neutral-100">{t('agents.name')}</label>
             <input
               type="text"
               value={creationDetails.name}
               onChange={(event: ChangeEvent<HTMLInputElement>) =>
                 updateCreationDetails('name', event.target.value)
               }
-              placeholder="New Browser Profile"
+              placeholder={t('profiles.browser.newProfile')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
             />
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">Description</label>
+            <label className="block text-sm font-semibold text-neutral-100">{t('agents.description')}</label>
             <textarea
               value={creationDetails.description}
               onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
                 updateCreationDetails('description', event.target.value)
               }
               rows={4}
-              placeholder="Explain what this profile unlocks (e.g., staging admin access, analytics dashboards, partner tooling)."
+              placeholder={t('profiles.browser.explainProfile')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
             />
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">Categories</label>
+            <label className="block text-sm font-semibold text-neutral-100">{t('tools.categories')}</label>
             <input
               type="text"
               value={creationDetails.categories}
               onChange={(event: ChangeEvent<HTMLInputElement>) =>
                 updateCreationDetails('categories', event.target.value)
               }
-              placeholder="Security, Internal Tools"
+              placeholder={t('profiles.browser.categoriesPlaceholder')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
             />
             <p className="text-xs text-neutral-500">
-              Optional. Comma-separated list used for tagging and grouping.
+              {t('profiles.browser.categoriesPlaceholder')}
             </p>
           </div>
         </div>
@@ -511,7 +513,7 @@ export function BrowserPage() {
       return (
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-2 lg:col-span-1">
-            <label className="block text-sm font-semibold text-neutral-100">Allowed origins</label>
+            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.status.allowedOrigins')}</label>
             <textarea
               value={creationDetails.allowedOrigins}
               onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
@@ -522,12 +524,12 @@ export function BrowserPage() {
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
             <p className="text-xs text-neutral-500">
-              Optional. One origin per line; wildcards are supported.
+              {t('profiles.status.allowedOriginsHelp')}
             </p>
           </div>
 
           <div className="space-y-2 lg:col-span-1">
-            <label className="block text-sm font-semibold text-neutral-100">Blocked origins</label>
+            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.status.blockedOrigins')}</label>
             <textarea
               value={creationDetails.blockedOrigins}
               onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
@@ -538,13 +540,13 @@ export function BrowserPage() {
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-rose-400 focus:outline-none focus:ring-1 focus:ring-rose-400"
             />
             <p className="text-xs text-neutral-500">
-              Optional. These values map directly to browser security settings.
+              {t('profiles.status.blockedOriginsHelp')}
             </p>
           </div>
 
           <div className="lg:col-span-2 space-y-2">
             <label className="block text-sm font-semibold text-neutral-100">
-              Session data policy
+              {t('profiles.status.sessionDataPolicy')}
             </label>
             <div className="flex flex-wrap gap-3">
               <button
@@ -556,7 +558,7 @@ export function BrowserPage() {
                     : 'border-white/10 bg-white/5 text-neutral-200 hover:border-sky-300/60 hover:text-sky-100'
                 }`}
               >
-                Shared workspace data
+                {t('profiles.status.sharedWorkspaceData')}
               </button>
               <button
                 type="button"
@@ -567,18 +569,17 @@ export function BrowserPage() {
                     : 'border-white/10 bg-white/5 text-neutral-200 hover:border-amber-300/60 hover:text-amber-100'
                 }`}
               >
-                Isolated session data
+                {t('profiles.status.isolatedSessionData')}
               </button>
             </div>
             <p className="text-xs text-neutral-500">
-              Choose whether browser storage and cookies should persist across flows or reset each
-              time.
+              {t('profiles.status.sessionDataPolicyHelp')}
             </p>
           </div>
 
           <div className="lg:col-span-2 space-y-2">
             <label className="block text-sm font-semibold text-neutral-100">
-              Additional security or implementation notes
+              {t('profiles.status.additionalNotes')}
             </label>
             <textarea
               value={creationDetails.additionalNotes}
@@ -586,7 +587,7 @@ export function BrowserPage() {
                 updateCreationDetails('additionalNotes', event.target.value)
               }
               rows={4}
-              placeholder="Mention credentials, secret management, MFA requirements, or capture notes to remember."
+              placeholder={t('profiles.container.secretsHandling')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
             />
           </div>
@@ -597,15 +598,13 @@ export function BrowserPage() {
     return (
       <div className="space-y-4">
         <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-sm text-neutral-200">
-          Review the configuration below before creating the browser profile. Make sure everything
-          looks correct.
+          {t('profiles.status.reviewConfiguration')}
         </div>
         <pre className="max-h-64 overflow-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 text-xs text-sky-100">
           {creationSummaryJson}
         </pre>
         <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-xs text-neutral-400">
-          The profile will be created with these settings. Add final context above if something is
-          missing.
+          {t('profiles.status.profileWillBeCreated')}
         </div>
       </div>
     );
@@ -692,14 +691,14 @@ export function BrowserPage() {
         return next;
       });
       setSelectedProfileId(createdProfile.id);
-      toast.success('Browser profile created.');
+      toast.success(t('profiles.status.profileCreated'));
     } else {
       await loadProfiles();
     }
-  }, [creationSummaryPayload, loadProfiles, setProfiles, setSelectedProfileId, toast]);
+  }, [creationSummaryPayload, loadProfiles, setProfiles, setSelectedProfileId, t, toast]);
 
   const handleQuickCreateBrowserProfile = useCallback(async () => {
-    const baseName = 'New Browser Profile';
+    const baseName = t('profiles.browser.newProfile');
     const existingNames = new Set(profiles.map(profile => profile.name));
     let candidateName = baseName;
     let suffix = 2;
@@ -715,7 +714,7 @@ export function BrowserPage() {
       );
 
       if (!result.success || !result.data) {
-        throw new Error(result.error || 'Failed to create browser profile');
+        throw new Error(result.error || t('profiles.status.failedToCreateProfile'));
       }
 
       const data = result.data as { profile?: BrowserProfile };
@@ -729,15 +728,15 @@ export function BrowserPage() {
           return next;
         });
         setSelectedProfileId(createdProfile.id);
-        toast.success('Browser profile created.');
+        toast.success(t('profiles.status.profileCreated'));
       } else {
         await loadProfiles();
       }
     } catch (error) {
       console.error('Failed to create browser profile:', error);
-      toast.error('Failed to create browser profile. Please try again.');
+      toast.error(t('profiles.status.failedToCreateProfile'));
     }
-  }, [loadProfiles, profiles, setProfiles, setSelectedProfileId, toast]);
+  }, [loadProfiles, profiles, setProfiles, setSelectedProfileId, t, toast]);
 
   // Load profiles on component mount
   useEffect(() => {
@@ -901,7 +900,7 @@ export function BrowserPage() {
     () => [
       {
         id: 'info',
-        label: 'Details',
+        label: t('profiles.browser.details'),
         icon: <Info size={16} />,
         component: ProfileInfoTabContent,
         additionalProps: {
@@ -915,7 +914,7 @@ export function BrowserPage() {
       },
       {
         id: 'security',
-        label: 'Security',
+        label: t('common.nav.security'),
         icon: <Shield size={16} />,
         component: SecuritySettingsTabContent,
         additionalProps: {
@@ -929,7 +928,7 @@ export function BrowserPage() {
       },
       {
         id: 'history',
-        label: 'Sessions',
+        label: t('profiles.browser.sessionHistory'),
         icon: <History size={16} />,
         component: SessionHistoryTabContent,
         additionalProps: {
@@ -948,6 +947,7 @@ export function BrowserPage() {
       profileSaveSignal,
       securitySaveSignal,
       isSelectedProfileDefault,
+      t,
     ]
   );
 
@@ -969,13 +969,13 @@ export function BrowserPage() {
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
       } else {
-        const errorMessage = result.error || 'Failed to launch browser profile.';
-        console.error('❌ Failed to launch browser profile:', errorMessage);
+        const errorMessage = result.error || t('profiles.status.failedToLaunchProfile');
+        console.error('Failed to launch browser profile:', errorMessage);
         toast.error(errorMessage);
       }
     } catch (error) {
       console.error('Failed to launch browser profile:', error);
-      toast.error('Failed to launch browser profile. Ensure the VM agent is reachable.');
+      toast.error(t('profiles.status.failedToLaunchProfile'));
     } finally {
       setLaunchingProfiles(prev => {
         const newSet = new Set(prev);
@@ -989,12 +989,12 @@ export function BrowserPage() {
     if (!selectedProfile) return;
 
     if (selectedProfile.isDefault) {
-      toast.error('Default browser profiles cannot be deleted.');
+      toast.error(t('profiles.status.cannotDeleteDefaultProfile'));
       return;
     }
 
     if (
-      confirm('Are you sure you want to delete this browser profile? This action cannot be undone.')
+      confirm(t('common.confirm.delete'))
     ) {
       try {
         const result = await systemTools.browserProfile(
@@ -1003,7 +1003,7 @@ export function BrowserPage() {
         );
 
         if (!result.success) {
-          throw new Error(result.error || 'Failed to delete browser profile');
+          throw new Error(result.error || t('profiles.status.failedToDeleteProfile'));
         }
 
         // Remove from local state
@@ -1012,7 +1012,7 @@ export function BrowserPage() {
         // Clear selection
         setSelectedProfileId(null);
       } catch {
-        toast.error('Failed to delete browser profile.');
+        toast.error(t('profiles.status.failedToDeleteProfile'));
       }
     }
   };
@@ -1022,7 +1022,7 @@ export function BrowserPage() {
     ? [
         {
           id: 'launch',
-          label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch',
+          label: launchingProfiles.has(selectedProfile.id) ? t('profiles.status.launching') : t('common.action.launch'),
           variant: 'primary',
           icon: <Globe size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
@@ -1097,7 +1097,7 @@ export function BrowserPage() {
       );
 
       if (!result.success || !result.data) {
-        throw new Error(result.error || 'Failed to clone browser profile');
+        throw new Error(result.error || t('profiles.status.failedToCloneProfile'));
       }
 
       const data = result.data as { profile?: BrowserProfile };
@@ -1111,13 +1111,13 @@ export function BrowserPage() {
           return next;
         });
         setSelectedProfileId(createdProfile.id);
-        toast.success('Browser profile cloned.');
+        toast.success(t('profiles.status.profileCloned'));
       } else {
         await loadProfiles();
       }
     } catch (error) {
       console.error('Failed to clone browser profile:', error);
-      toast.error('Failed to clone browser profile.');
+      toast.error(t('profiles.status.failedToCloneProfile'));
     } finally {
       setCloneProfileLoading(false);
     }
@@ -1127,6 +1127,7 @@ export function BrowserPage() {
     selectedProfile,
     setProfiles,
     setSelectedProfileId,
+    t,
     toast,
   ]);
   const handleCreationPrimary = useCallback(async () => {
@@ -1141,7 +1142,7 @@ export function BrowserPage() {
         closeCreationFlow();
       } catch (error) {
         console.error('Failed to create browser profile from creation flow:', error);
-        toast.error('Failed to create browser profile. Please try again.');
+        toast.error(t('profiles.status.failedToCreateProfile'));
       } finally {
         setCreationSaving(false);
       }
@@ -1154,6 +1155,7 @@ export function BrowserPage() {
     creationSaving,
     handleCreationNext,
     isOnFinalCreationStep,
+    t,
     toast,
   ]);
 
@@ -1170,12 +1172,12 @@ export function BrowserPage() {
   const handleEnhanceProfile = useCallback(
     async (examplePhrase?: AgentExamplePhrase | string) => {
       if (!selectedProfile) {
-        toast.error('Select a browser profile first.');
+        toast.error(t('profiles.status.selectProfileFirst'));
         return;
       }
 
       if (selectedProfile.isDefault) {
-        toast.info('Default browser profiles cannot be enhanced.');
+        toast.info(t('profiles.status.cannotEnhanceDefaultProfile'));
         return;
       }
 
@@ -1194,7 +1196,7 @@ export function BrowserPage() {
         console.error('Failed to prepare browser profile builder session:', error);
         setEnhanceProvider(preferredProviderRef.current);
         setEnhanceSessionModel(preferredModelRef.current);
-        toast.error('Unable to resolve preferred provider. Using fallback settings.');
+        toast.error(t('profiles.status.unableToResolveProvider'));
       }
 
       const defaultMessage = applyBrowserContext();
@@ -1209,6 +1211,7 @@ export function BrowserPage() {
       preferredModelRef,
       preferredProviderRef,
       selectedProfile,
+      t,
       toast,
     ]
   );
@@ -1253,11 +1256,11 @@ export function BrowserPage() {
         }
       }
 
-      toast.success('All browser sessions closed successfully');
+      toast.success(t('profiles.status.allBrowsersClosed'));
       setShowSettingsModal(false);
     } catch (error) {
       console.error('Failed to close all browsers:', error);
-      toast.error('Failed to close all browser sessions');
+      toast.error(t('profiles.status.failedToCloseAllBrowsers'));
     } finally {
       setIsClosingAllBrowsers(false);
     }
@@ -1267,7 +1270,7 @@ export function BrowserPage() {
     ? [
         {
           id: 'reset',
-          label: 'Reset Changes',
+          label: t('common.action.reset'),
           variant: 'secondary',
           icon: <RotateCcw size={16} />,
           onClick: handleFooterReset,
@@ -1276,14 +1279,14 @@ export function BrowserPage() {
         },
         {
           id: 'delete',
-          label: 'Delete Profile',
+          label: t('common.action.delete'),
           variant: 'danger',
           icon: <Trash2 size={16} />,
           onClick: () => {
             void handleDeleteProfile();
           },
           disabled: isSelectedProfileDefault || profileInfoSaving || securitySaving,
-          tooltip: isSelectedProfileDefault ? 'Default profiles cannot be deleted' : undefined,
+          tooltip: isSelectedProfileDefault ? t('profiles.status.cannotDeleteDefaultProfile') : undefined,
         },
       ]
     : [];
@@ -1292,7 +1295,7 @@ export function BrowserPage() {
     ? [
         {
           id: 'save',
-          label: 'Save Changes',
+          label: t('common.action.save'),
           variant: 'primary',
           onClick: handleFooterSave,
           disabled: !hasUnsavedChanges || isSelectedProfileDefault,
@@ -1309,7 +1312,7 @@ export function BrowserPage() {
             <button
               onClick={() => setShowSettingsModal(true)}
               className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-              title="Browser Settings"
+              title={t('profiles.browser.browserSettings')}
             >
               <Settings size={16} />
             </button>
@@ -1320,32 +1323,32 @@ export function BrowserPage() {
           loading={loading}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search profiles..."
+          searchPlaceholder={t('common.action.search')}
           filters={filters}
           activeFilter="all"
           onFilterChange={() => {}}
           onCreateAction={handleQuickCreateBrowserProfile}
-          createButtonText="Create"
+          createButtonText={t('common.action.create')}
           pageTitle={BUILDER_SHORTCUT_COPY['build-browsers'].title}
           pageDescription={BUILDER_SHORTCUT_COPY['build-browsers'].description}
           titleAction={
             <DocsButton onClick={handleOpenBrowserDocs} />
           }
-          emptyStateTitle="No browser profiles yet"
-          emptyStateDescription="Create your first browser profile"
-          noResultsTitle="No profiles match your search"
-          noResultsDescription="Try a different search term"
+          emptyStateTitle={t('profiles.status.noProfilesYet')}
+          emptyStateDescription={t('profiles.status.createFirstProfile')}
+          noResultsTitle={t('common.empty.noResults')}
+          noResultsDescription={t('common.empty.tryDifferentSearch')}
         />
 
         <DetailView
           item={selectedProfile}
           tabs={tabs}
           actions={actions}
-          title={selectedProfile?.name || 'Details'}
+          title={selectedProfile?.name || t('profiles.browser.details')}
           subtitle={
             selectedProfile
               ? selectedProfile.description ||
-                'Add context so teammates know when to use this profile.'
+                t('profiles.browser.explainProfile')
               : undefined
           }
           quickActions={
@@ -1357,14 +1360,14 @@ export function BrowserPage() {
                     onClick: () => {
                       void handleCloneProfile();
                     },
-                    title: 'Clone browser profile',
+                    title: t('profiles.status.cloneProfile'),
                     disabled: cloneProfileLoading,
                   },
                 ]
               : []
           }
-          emptyStateTitle="Select a browser profile to view details"
-          emptyStateDescription="Create a new profile or choose one from the list"
+          emptyStateTitle={t('profiles.status.selectProfileToView')}
+          emptyStateDescription={t('profiles.status.createOrChooseProfile')}
           footerLeftActions={leftFooterActions}
           footerRightActions={rightFooterActions}
           onBack={() => setSelectedProfileId(null)}
@@ -1463,7 +1466,7 @@ export function BrowserPage() {
       <Dialog
         isOpen={isCreationFlowOpen}
         onClose={closeCreationFlow}
-        title="Create Browser Profile"
+        title={t('profiles.browser.createBrowserProfile')}
         maxWidth="4xl"
         showCloseButton
       >
@@ -1497,7 +1500,7 @@ export function BrowserPage() {
                   : 'border-white/20 text-neutral-200 hover:border-white/40 hover:text-white'
               }`}
             >
-              Back
+              {t('common.action.back')}
             </button>
 
             <GradientButton
@@ -1505,10 +1508,10 @@ export function BrowserPage() {
               disabled={!canProceed || creationSaving}
             >
               {creationSaving
-                ? 'Creating...'
+                ? t('common.status.processing')
                 : isOnFinalCreationStep
-                  ? 'Create Browser Profile'
-                  : 'Next'}
+                  ? t('profiles.browser.createBrowserProfile')
+                  : t('common.action.next')}
             </GradientButton>
           </div>
         </div>
@@ -1531,17 +1534,16 @@ export function BrowserPage() {
       <Dialog
         isOpen={showSettingsModal}
         onClose={() => setShowSettingsModal(false)}
-        title="Browser Settings"
+        title={t('profiles.browser.browserSettings')}
         maxWidth="sm"
       >
         <div className="space-y-6 text-slate-200">
           <div className="rounded-2xl border border-blue-300/30 bg-slate-900/70 p-5 shadow-inner">
             <h4 className="text-sm font-semibold text-slate-100 mb-2 uppercase tracking-wide">
-              Close All Browser Sessions
+              {t('profiles.status.closeAllBrowserSessions')}
             </h4>
             <p className="text-sm text-slate-300/80 leading-relaxed mb-5">
-              Closing all browser sessions will terminate every active agent window, including any
-              forked instances. This action cannot be undone.
+              {t('profiles.status.closeAllBrowsersWarning')}
             </p>
             <button
               type="button"
@@ -1550,7 +1552,7 @@ export function BrowserPage() {
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_25px_rgba(225,29,72,0.45)] transition-all duration-200 hover:shadow-[0_0_35px_rgba(225,29,72,0.65)] disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Trash2 size={16} />
-              {isClosingAllBrowsers ? 'Closing...' : 'Close All Browsers'}
+              {isClosingAllBrowsers ? t('profiles.status.closing') : t('profiles.status.closeAllBrowsers')}
             </button>
           </div>
 
@@ -1560,7 +1562,7 @@ export function BrowserPage() {
               onClick={() => setShowSettingsModal(false)}
               className="rounded-xl border border-slate-600/70 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800/70 transition-colors duration-200"
             >
-              Close
+              {t('common.action.close')}
             </button>
           </div>
         </div>

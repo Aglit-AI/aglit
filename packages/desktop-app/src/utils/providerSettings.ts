@@ -13,6 +13,7 @@ type ProviderSettings = ProviderModelSettings & {
   chatModel?: string;
   visionProvider: Provider;
   visionModel?: string;
+  avatarScene?: string;
 };
 
 const DEFAULT_PROVIDER: Provider = 'gemini';

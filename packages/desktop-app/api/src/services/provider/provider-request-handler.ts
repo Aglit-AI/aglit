@@ -3,13 +3,13 @@ import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types';
 import type {
   AgentConfig,
   Provider,
   ProviderModelSettings,
   SessionSecuritySnapshot,
 } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
@@ -23,9 +23,6 @@ import {
   buildSystemPromptWithAssets,
   type OpenAppInfo,
 } from '../agent/agent-system-prompt-service';
-import type { BrowserProfileService } from '../profile/browser-profile-service';
-import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
-import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
@@ -46,6 +43,9 @@ import type { DesktopService } from '../core/desktop-automation-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
+import type { BrowserProfileService } from '../profile/browser-profile-service';
+import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
+import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import { SystemSettingsService } from '../system-settings-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -535,8 +535,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
     try {
       const { agentId } = req.params;
-      const { query, sessionId, streamId, suppressUserMessageLog, reconnect, isRecoverySession } =
-        req.body ?? {};
+      const {
+        query,
+        sessionId,
+        streamId,
+        suppressUserMessageLog,
+        reconnect,
+        isRecoverySession,
+        voiceMode,
+      } = req.body ?? {};
 
       const queuedMessageId =
         typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
@@ -912,6 +919,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             `🤖 [ProviderInvocationRouter] Agent mode enabled for session ${actualSessionId}`
           );
         }
+      }
+
+      if (voiceMode === true) {
+        const voiceModePrompt = [
+          'VOICE MODE: The user is interacting through speech. You should be more vocal and use the system speak tool to communicate your thougths organically. All other messages will appear as thought bubbles that the user might not notice..'
+        ].join('\n');
+        systemPromptForSession = systemPromptForSession
+          ? `${systemPromptForSession}\n\n${voiceModePrompt}`
+          : voiceModePrompt;
       }
 
       const sessionContextForPrompt =

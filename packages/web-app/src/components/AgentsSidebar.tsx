@@ -3,6 +3,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '../i18n';
 import { useAuth } from '../hooks/useAuth';
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { buildUserChatPath } from '../utils/chatPaths';
@@ -40,6 +41,7 @@ const ROOT_AGENT_FALLBACK: Agent = {
 };
 
 export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -133,7 +135,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
         <div className="flex items-center justify-between p-6 border-b border-blue-400/20">
           <div className="flex items-center gap-3">
             <BotIcon className="w-5 h-5 text-blue-400" />
-            <h2 className="text-xl font-bold text-white">Your Agents</h2>
+            <h2 className="text-xl font-bold text-white">{t('webApp.yourAgents')}</h2>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-gray-800 rounded-lg transition-colors">
             <X className="w-5 h-5 text-gray-400" />
@@ -145,7 +147,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
           {isLoading ? (
             <div className="flex items-center justify-center py-16">
               <Loader2 className="w-8 h-8 animate-spin text-blue-400" />
-              <span className="ml-3 text-gray-400">Loading agents...</span>
+              <span className="ml-3 text-gray-400">{t('webApp.loadingAgents')}</span>
             </div>
           ) : error ? (
             <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-6 text-center">
@@ -166,7 +168,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
             </div>
           ) : agents.length === 0 ? (
             <div className="text-center py-16">
-              <h3 className="text-lg font-semibold text-gray-300 mb-3">No Remote Agents Found</h3>
+              <h3 className="text-lg font-semibold text-gray-300 mb-3">{t('webApp.noRemoteAgentsFound')}</h3>
               <p className="text-sm text-gray-500">
                 Enable Anywhere Access for an agent in the desktop app to see it here.
               </p>

@@ -3,6 +3,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RemoteSessionSummary, RemoteTwoFactorChallenge } from '@aglit-ai/types';
 import { Copy } from 'lucide-react';
 
+import { useTranslation } from '@/i18n';
+
 // Load debug tools
 import analyticsService from './analytics';
 import { typedApi } from './api/desktop-api';
@@ -84,6 +86,7 @@ const resolveSkipSetupFlag = (): boolean => {
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
 export default function App() {
+  const { t } = useTranslation();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -1062,17 +1065,15 @@ export default function App() {
         <Dialog
           isOpen={Boolean(activeChallenge && activeChallenge.code)}
           onClose={handleDismissChallenge}
-          title="Approve remote device"
+          title={t('dialogs.remoteDevice.title')}
           maxWidth="sm"
         >
           {activeChallenge ? (
             <div className="space-y-6">
               <p className="text-sm text-blue-100/80 leading-relaxed">
-                Enter this code on{' '}
-                <span className="font-semibold text-blue-50">
-                  {activeChallenge.deviceLabel || 'the remote device'}
-                </span>{' '}
-                to approve Anywhere Access.
+                {t('dialogs.remoteDevice.enterCode', {
+                  device: activeChallenge.deviceLabel || t('dialogs.remoteDevice.theRemoteDevice'),
+                })}
               </p>
               <div className="flex items-center gap-3">
                 <div className="flex-1 rounded-2xl border border-blue-500/40 bg-slate-950/80 px-4 py-4 text-center text-4xl font-semibold tracking-[0.45em] text-blue-100">
@@ -1082,25 +1083,25 @@ export default function App() {
                   type="button"
                   onClick={handleCopyChallengeCode}
                   className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-blue-400/40 bg-slate-900/70 text-blue-100 transition hover:border-blue-300 hover:text-white"
-                  title="Copy code"
+                  title={t('common.action.copy')}
                 >
                   <Copy className="h-4 w-4" />
                 </button>
               </div>
               <div className="space-y-1 text-xs text-blue-200/70">
                 <p>
-                  User email:{' '}
+                  {t('dialogs.remoteDevice.userEmail')}:{' '}
                   <span className="font-medium text-blue-50">{activeChallenge.userEmail}</span>
                 </p>
                 <p>
-                  Device:{' '}
+                  {t('dialogs.remoteDevice.device')}:{' '}
                   <span className="font-medium text-blue-50">
-                    {activeChallenge.deviceLabel || 'Unnamed device'}
+                    {activeChallenge.deviceLabel || t('dialogs.remoteDevice.unnamedDevice')}
                   </span>
                 </p>
                 {activeChallenge.userAgentSummary ? (
                   <p>
-                    Client:{' '}
+                    {t('dialogs.remoteDevice.client')}:{' '}
                     <span className="font-medium text-blue-50">
                       {activeChallenge.userAgentSummary}
                     </span>
@@ -1113,14 +1114,14 @@ export default function App() {
                   onClick={handleDismissChallenge}
                   className="inline-flex items-center justify-center rounded-full border border-slate-600/60 px-4 py-2 text-xs font-medium text-blue-100 transition hover:bg-slate-800/70"
                 >
-                  Hide
+                  {t('common.action.hide')}
                 </button>
                 <button
                   type="button"
                   onClick={handleCancelChallenge}
                   className="inline-flex items-center justify-center rounded-full border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-100 transition hover:border-red-400/60 hover:bg-red-500/20"
                 >
-                  Cancel code
+                  {t('dialogs.remoteDevice.cancelCode')}
                 </button>
               </div>
             </div>
@@ -1131,42 +1132,36 @@ export default function App() {
           isOpen={pendingNavigationView !== null}
           onClose={handleCancelNavigation}
           onConfirm={handleConfirmNavigation}
-          title="Discard Changes?"
+          title={t('dialogs.unsavedChanges.title')}
           message={unsavedChangesMessage}
-          confirmText="Leave Page"
-          cancelText="Stay Here"
+          confirmText={t('dialogs.unsavedChanges.leavePage')}
+          cancelText={t('dialogs.unsavedChanges.stayHere')}
         />
 
         {/* Chrome JavaScript from Apple Events Setup Dialog */}
         <Dialog
           isOpen={showChromeJsSetupDialog}
           onClose={handleCloseChromeJsSetup}
-          title="Browser Automation Setup"
+          title={t('dialogs.browserAutomation.title')}
           maxWidth="lg"
         >
           <div className="space-y-4">
             <p className="text-sm text-blue-100/80 leading-relaxed">
-              In Chrome, go to <span className="font-semibold text-blue-50">View → Developer</span>{' '}
-              and click{' '}
-              <span className="font-semibold text-blue-50">
-                "Allow JavaScript from Apple Events"
-              </span>{' '}
-              to enable it (checkmark should appear).
+              {t('dialogs.browserAutomation.instructions')}
             </p>
             <p className="text-sm text-blue-100/80 leading-relaxed">
-              Press <span className="font-semibold text-blue-50">"Setup"</span> below to open Chrome
-              and find this menu.
+              {t('dialogs.browserAutomation.pressSetup')}
             </p>
             <div className="rounded-lg overflow-hidden border border-blue-400/20">
               <img
                 src="/chrome-js-apple-events.png"
-                alt="Chrome Developer menu showing 'Allow JavaScript from Apple Events' option"
+                alt={t('dialogs.browserAutomation.imageAlt')}
                 className="w-full"
               />
             </div>
             <div className="flex items-center justify-between pt-4 border-t border-blue-400/20">
               {chromeJsPolling && (
-                <p className="text-xs text-blue-100/60">Waiting for setting to be enabled...</p>
+                <p className="text-xs text-blue-100/60">{t('dialogs.browserAutomation.waiting')}</p>
               )}
               <div className="flex-1" />
               <button
@@ -1175,7 +1170,7 @@ export default function App() {
                 disabled={chromeJsPolling}
                 className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {chromeJsPolling ? 'Checking...' : 'Setup'}
+                {chromeJsPolling ? t('common.status.checking') : t('common.action.setup')}
               </button>
             </div>
           </div>

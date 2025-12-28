@@ -666,6 +666,107 @@ const collectFollowUpSuggestions = (
   };
 };
 
+const extractSpeakAudioInfo = (
+  value: unknown,
+  visited: Set<unknown> = new Set()
+): { audioPath: string; playedLocally: boolean } | null => {
+  if (!value) {
+    return null;
+  }
+
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const nested = extractSpeakAudioInfo(entry, visited);
+      if (nested) {
+        return nested;
+      }
+    }
+    return null;
+  }
+
+  if (typeof value !== 'object') {
+    return null;
+  }
+
+  if (visited.has(value)) {
+    return null;
+  }
+  visited.add(value);
+
+  const record = value as Record<string, unknown>;
+  if (typeof record.audioPath === 'string') {
+    return {
+      audioPath: record.audioPath,
+      playedLocally: record.playedLocally === true,
+    };
+  }
+
+  const nestedSources: unknown[] = [
+    record._meta,
+    record.result,
+    record.response,
+    record.data,
+    record.payload,
+  ];
+
+  if (Array.isArray(record.content)) {
+    nestedSources.push(record.content);
+  }
+
+  for (const source of nestedSources) {
+    if (!source) {
+      continue;
+    }
+    const nested = extractSpeakAudioInfo(source, visited);
+    if (nested) {
+      return nested;
+    }
+  }
+
+  return null;
+};
+
+const resolveSpeakAudioFromExecution = (
+  execution: ToolExecutionRecord
+): { audioPath: string; playedLocally: boolean } | null => {
+  const rawResolvedId =
+    typeof execution.metadata?.resolvedToolId === 'string'
+      ? execution.metadata.resolvedToolId
+      : execution.toolName;
+  let normalizedId = normalizeToolIdentifier(rawResolvedId);
+  if (!normalizedId) {
+    normalizedId = normalizeToolIdentifier(execution.toolName);
+  }
+
+  const isSpeakTool =
+    normalizedId === 'p1_system_speak' ||
+    (normalizedId === 'p1_system' && execution.arguments?.action === 'speak') ||
+    (normalizedId === 'p1_avatar' && execution.arguments?.action === 'speak');
+  if (!isSpeakTool) {
+    return null;
+  }
+
+  const candidateSources: unknown[] = [
+    execution.result,
+    execution.metadata,
+    (execution as any)._meta,
+    (execution as any).fullToolData,
+    (execution as any).fullToolData?.response,
+    (execution as any).fullToolData?.response?._meta,
+    (execution as any).fullToolData?.response?._meta?.result,
+    (execution as any).fullToolData?.response?.content,
+  ];
+
+  for (const source of candidateSources) {
+    const resolved = extractSpeakAudioInfo(source);
+    if (resolved) {
+      return resolved;
+    }
+  }
+
+  return null;
+};
+
 function stripPrependedSystemPrompt(content: string | undefined | null): {
   text: string;
   stripped: boolean;
@@ -1406,6 +1507,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleApproveTool,
     handleRejectTool,
     handleSendMessage,
+    sendVoiceMessage,
     handleExamplePhraseClick,
     resetAndClose,
     abortStreaming,
@@ -1639,6 +1741,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }),
     [sessionProfileIds, fetchedProfiles]
   );
+  const [showAvatarApprovalDialog, setShowAvatarApprovalDialog] = useState(false);
 
   const sessionIdForStreams = useMemo(
     () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
@@ -1674,12 +1777,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (dismissedApprovalId !== null) {
         setDismissedApprovalId(null);
       }
+      if (showAvatarApprovalDialog) {
+        setShowAvatarApprovalDialog(false);
+      }
       return;
     }
     if (dismissedApprovalId && dismissedApprovalId !== effectivePendingApprovalId) {
       setDismissedApprovalId(null);
     }
-  }, [dismissedApprovalId, effectivePendingApprovalId]);
+  }, [dismissedApprovalId, effectivePendingApprovalId, showAvatarApprovalDialog]);
 
   const timelineStreamResolver = useMemo(() => {
     if (!sessionIdForStreams) {
@@ -1999,15 +2105,45 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [voiceTranscription, setVoiceTranscription] = useState<string | null>(null);
   // Voice LLM response for displaying assistant responses
   const [voiceAssistantResponse, setVoiceAssistantResponse] = useState<string | null>(null);
+  // Last user message sent via chat (shown briefly in avatar mode like transcription)
+  const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
+  const lastUserMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // TTS audio playback for voice responses
   const {
     queueAudio: queueTTSAudio,
     stopPlayback: stopTTSPlayback,
     isPlaying: isTTSPlaying,
+    audioLevel: ttsAudioLevel,
   } = useVoicePlayback({
     debug: true,
   });
+  const playedSpeakAudioRef = useRef<Set<string>>(new Set());
+
+  const playTTSAudioFromUrl = useCallback(
+    async (audioPath: string) => {
+      const resolved =
+        resolveSessionAssetSrc([audioPath]) ??
+        (audioPath.startsWith('/session-assets/') ? audioPath : null);
+      if (!resolved) {
+        console.warn('⚠️ [ChatDialog] Speak audio path is not a session asset:', audioPath);
+        return;
+      }
+
+      try {
+        const response = await fetch(resolved);
+        if (!response.ok) {
+          console.warn('⚠️ [ChatDialog] Failed to fetch speak audio:', response.status);
+          return;
+        }
+        const audioBuffer = await response.arrayBuffer();
+        queueTTSAudio(audioBuffer);
+      } catch (error) {
+        console.warn('⚠️ [ChatDialog] Failed to play speak audio:', error);
+      }
+    },
+    [queueTTSAudio]
+  );
 
   // Effective session ID for voice recording
   const voiceSessionId = currentSession?.id ?? sessionId ?? null;
@@ -2029,29 +2165,46 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId: voiceSessionId ?? undefined,
     agentId, // Required prop - validation is done in handleMicrophoneClick
     debug: true,
+    isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
     onTranscription: text => {
-      console.log('🎤 Voice transcription:', text);
-      setVoiceTranscription(text);
+      const trimmed = text.trim();
+      // Ignore empty or very short transcriptions (likely noise/silence)
+      if (!trimmed || trimmed.length < 2) {
+        console.log('🎤 Ignoring empty/short transcription:', JSON.stringify(text));
+        return;
+      }
+      console.log('🎤 Voice transcription:', trimmed);
+      setVoiceTranscription(trimmed);
       // Clear previous assistant response when new transcription comes in
       setVoiceAssistantResponse(null);
-    },
-    onLLMResponse: text => {
-      console.log('🤖 LLM response:', text);
-      setVoiceAssistantResponse(text);
-    },
-    onTTSAudio: audioData => {
-      console.log('🔊 TTS audio received:', audioData.byteLength, 'bytes');
-      queueTTSAudio(audioData);
+      // Send transcription to chat API (same as typing and pressing Enter)
+      void sendVoiceMessage(trimmed);
     },
     onEvent: event => {
-      // Handle interrupt - stop TTS playback when user starts speaking
+      // Handle interrupt - stop TTS, abort current session, clear state
       if (event.type === 'interrupt') {
-        console.log('🛑 Interrupt detected - stopping TTS playback');
+        console.log('🛑 Interrupt detected - stopping TTS and aborting session');
         stopTTSPlayback();
+        void abortStreaming();
         setVoiceAssistantResponse(null);
       }
     },
   });
+
+  useEffect(() => {
+    const executions = currentSession?.toolExecutions ?? [];
+    for (const execution of executions) {
+      if (!execution?.id || playedSpeakAudioRef.current.has(execution.id)) {
+        continue;
+      }
+      const audioInfo = resolveSpeakAudioFromExecution(execution);
+      if (!audioInfo || !audioInfo.audioPath || audioInfo.playedLocally) {
+        continue;
+      }
+      playedSpeakAudioRef.current.add(execution.id);
+      void playTTSAudioFromUrl(audioInfo.audioPath);
+    }
+  }, [currentSession?.toolExecutions, playTTSAudioFromUrl]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevSessionIdRef = useRef<string | null>(null);
@@ -2085,7 +2238,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [timelineItems]
   );
 
+  const [isAvatarMode, setIsAvatarMode] = useState(() => mode === 'speak');
+
   const exampleChipsVisible = useMemo(() => {
+    // Always show example chips in avatar mode
+    if (isAvatarMode) {
+      return true;
+    }
     if (loading) {
       return false;
     }
@@ -2093,12 +2252,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return false;
     }
     return timelineItems.length === 0;
-  }, [loading, streamingOutput, timelineItems.length]);
+  }, [isAvatarMode, loading, streamingOutput, timelineItems.length]);
 
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
-  const [isAvatarMode, setIsAvatarMode] = useState(() => mode === 'speak');
+
+  // Clear avatar approval dialog when exiting avatar mode
+  useEffect(() => {
+    if (!isAvatarMode && showAvatarApprovalDialog) {
+      setShowAvatarApprovalDialog(false);
+    }
+  }, [isAvatarMode, showAvatarApprovalDialog]);
+
+  const introSpokenRef = useRef(false);
   const autoSpeakStartRef = useRef(false);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(() => new Set());
@@ -2514,6 +2681,48 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [handleExamplePhraseClick]
   );
 
+  const handleAvatarApproveTool = useCallback(() => {
+    if (!effectivePendingApproval) {
+      return;
+    }
+    void handleApproveTool(effectivePendingApproval.id, {
+      pendingApproval: effectivePendingApproval,
+    });
+  }, [effectivePendingApproval, handleApproveTool]);
+
+  const handleAvatarRejectTool = useCallback(() => {
+    if (!effectivePendingApproval) {
+      return;
+    }
+    setShowRejectReasonDialog(true);
+  }, [effectivePendingApproval]);
+
+  const handleAvatarViewApprovalDetails = useCallback(() => {
+    if (!effectivePendingApproval) {
+      return;
+    }
+    setDismissedApprovalId(null);
+    setShowAvatarApprovalDialog(true);
+  }, [effectivePendingApproval]);
+
+  // Called when avatar finishes walking in and is ready for intro phrase
+  // The intro phrase selection and TTS is now handled inside AvatarModeContainer
+  const handleAvatarIntroReady = useCallback(() => {
+    console.log('🎭 [ChatDialog] handleAvatarIntroReady called');
+    // Intro phrases are now handled in AvatarModeContainer
+  }, []);
+
+  const avatarApprovalLoadingState = useMemo(() => {
+    const pendingId = effectivePendingApproval?.id ?? null;
+    if (!pendingId) {
+      return { isApproving: false, isRejecting: false };
+    }
+    return {
+      isApproving: approvingToolId === pendingId,
+      isRejecting: rejectingToolId === pendingId,
+    };
+  }, [approvingToolId, effectivePendingApproval?.id, rejectingToolId]);
+
   // Callback for viewing a tool execution from todo proof
   // Opens the corresponding live stream at the frame where the tool was executed
   const handleViewProof = useCallback(
@@ -2854,6 +3063,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ]
   );
 
+  const handleAvatarApproveAllTools = useCallback(() => {
+    void handleAutoApproveChange(true);
+  }, [handleAutoApproveChange]);
+
   const handleDeleteChat = useCallback(async () => {
     const targetSessionId = currentSession?.id ?? sessionId ?? null;
     if (!targetSessionId) {
@@ -3053,6 +3266,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setWaveSignal(prev => prev + 1);
     }
 
+    // Show user message briefly in avatar mode (like voice transcription)
+    if (isAvatarMode && trimmedMessage) {
+      // Clear any existing timer
+      if (lastUserMessageTimerRef.current) {
+        clearTimeout(lastUserMessageTimerRef.current);
+      }
+      setLastUserMessage(trimmedMessage);
+      // Clear after 5 seconds
+      lastUserMessageTimerRef.current = setTimeout(() => {
+        setLastUserMessage(null);
+      }, 5000);
+    }
+
     setUserMessageSentCounter(prev => prev + 1);
     // Clear attachment immediately for responsive UI feedback - payload is already captured
     clearPendingAttachment();
@@ -3066,6 +3292,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     pendingAttachmentSummary,
     readAttachmentAsBase64,
     showError,
+    isAvatarMode,
   ]);
 
   const handleQueue = useCallback(async () => {
@@ -3243,6 +3470,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // The pipeline handles: Mic → VAD → STT → LLM → TTS → Speaker
         setIsAvatarMode(true);
         setVoiceTranscription(null);
+        // Intro phrase will be played after avatar finishes walking in (via onIntroReady callback)
         await startRecording();
       } catch (error) {
         console.error('❌ Failed to start live chat:', error);
@@ -3266,7 +3494,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setIdle();
       }
     }
-  }, [agentId, recordingState, startRecording, stopRecording, stopTTSPlayback, setIdle, showError]);
+  }, [
+    agentId,
+    agent?.introductionPhrases,
+    playTTSAudioFromUrl,
+    recordingState,
+    startRecording,
+    stopRecording,
+    stopTTSPlayback,
+    setIdle,
+    showError,
+    voiceSessionId,
+  ]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -3282,11 +3521,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
+    // Wait for agentId to be loaded before auto-starting voice chat
+    if (!agentId || agentId.trim().length === 0) {
+      return;
+    }
+
     if (!autoSpeakStartRef.current && recordingState === 'idle') {
       autoSpeakStartRef.current = true;
       void handleMicrophoneClick();
     }
-  }, [handleMicrophoneClick, isAvatarMode, isOpen, mode, recordingState]);
+  }, [agentId, handleMicrophoneClick, isAvatarMode, isOpen, mode, recordingState]);
 
   // Handler to exit avatar mode
   const handleExitAvatarMode = useCallback(() => {
@@ -3297,6 +3541,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     setIdle();
     setVoiceTranscription(null);
+    introSpokenRef.current = false;
   }, [recordingState, stopRecording, stopTTSPlayback, setIdle]);
 
   useEffect(() => {
@@ -3686,10 +3931,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   isRecording={recordingState === 'recording'}
                   isProcessing={recordingState === 'processing'}
                   isTTSPlaying={isTTSPlaying}
-                  audioLevel={audioLevel}
+                  audioLevel={isTTSPlaying ? ttsAudioLevel : audioLevel}
                   streamingText={streamingOutput ?? undefined}
                   onExitAvatarMode={handleExitAvatarMode}
                   voiceTranscription={voiceTranscription}
+                  lastUserMessage={lastUserMessage}
                   speakerSegments={speakerSegments}
                   voiceAssistantResponse={voiceAssistantResponse}
                   voiceError={voiceError}
@@ -3698,6 +3944,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   showExamplePhrases={exampleChipsVisible}
                   suggestedFollowUps={followUpSuggestions}
                   onSuggestionSelect={handleFollowUpSuggestionClick}
+                  pendingToolApproval={effectivePendingApproval}
+                  isAgentModeEnabled={autoApproveTools}
+                  isApproving={avatarApprovalLoadingState.isApproving}
+                  isRejecting={avatarApprovalLoadingState.isRejecting}
+                  onApprovePendingTool={handleAvatarApproveTool}
+                  onRejectPendingTool={handleAvatarRejectTool}
+                  onApproveAllTools={handleAvatarApproveAllTools}
+                  onViewApprovalDetails={handleAvatarViewApprovalDetails}
+                  onIntroReady={handleAvatarIntroReady}
+                  introductionPhrases={agent?.introductionPhrases}
+                  agentId={agentId}
+                  onPlayTTS={playTTSAudioFromUrl}
                 />
               </div>
             ) : (
@@ -4177,7 +4435,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const shouldShowApprovalDialog = Boolean(
     effectivePendingApproval &&
     !autoApproveTools &&
-    dismissedApprovalId !== effectivePendingApprovalId
+    dismissedApprovalId !== effectivePendingApprovalId &&
+    (!isAvatarMode || showAvatarApprovalDialog)
   );
 
   const approvalPreview = useMemo<{
@@ -4333,6 +4592,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setDismissedApprovalId(effectivePendingApprovalId);
     }
     setStickyPendingApproval(null);
+    setShowAvatarApprovalDialog(false);
   }, [effectivePendingApprovalId]);
 
   // Build mock execution for approval dialog

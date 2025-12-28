@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import {
   BUILDER_SHORTCUT_COPY,
   RemoteClientSession,
@@ -87,37 +88,40 @@ const formatCountryName = (countryCode?: string | null): string | null => {
   }
 };
 
-const formatLocationLabel = (location?: RemoteSessionLocation | null): string => {
-  if (!location) {
-    return 'Unknown location';
-  }
+const formatLocationLabel = (location: RemoteSessionLocation): string => {
   const parts = [location.city, location.region, formatCountryName(location.country)]
     .filter(part => typeof part === 'string' && part.trim().length > 0)
     .map(part => part!.trim());
   if (parts.length > 0) {
     return parts.join(', ');
   }
-  return formatCountryName(location.country) ?? 'Unknown location';
+  return formatCountryName(location.country) ?? '';
 };
 
 const hasLocationCoordinates = (location?: RemoteSessionLocation | null): boolean => {
   return typeof location?.latitude === 'number' && typeof location?.longitude === 'number';
 };
 
-const buildLocationDetails = (session: RemoteClientSession) => {
+const buildLocationDetails = (
+  session: RemoteClientSession,
+  t: (key: string, params?: Record<string, string | number>) => string
+) => {
   const details: { label: string; value: string }[] = [];
   if (session.ipAddress && session.ipAddress.trim().length > 0) {
-    details.push({ label: 'Last known IP', value: session.ipAddress.trim() });
+    details.push({ label: t('security.sessions.lastKnownIp'), value: session.ipAddress.trim() });
   }
   if (session.location?.timezone) {
-    details.push({ label: 'Timezone', value: session.location.timezone });
+    details.push({ label: t('security.sessions.timezone'), value: session.location.timezone });
   }
   if (typeof session.location?.accuracyRadiusKm === 'number') {
-    details.push({ label: 'Accuracy radius', value: `${session.location.accuracyRadiusKm} km` });
+    details.push({
+      label: t('security.sessions.accuracyRadius'),
+      value: t('security.sessions.accuracyRadiusValue', { km: session.location.accuracyRadiusKm }),
+    });
   }
   if (hasLocationCoordinates(session.location)) {
     details.push({
-      label: 'Coordinates',
+      label: t('security.sessions.coordinates'),
       value: `${session.location!.latitude!.toFixed(2)}, ${session.location!.longitude!.toFixed(2)}`,
     });
   }
@@ -143,18 +147,21 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
   onCancelChallenge,
   cancellingChallengeId,
 }) => {
+  const { t } = useTranslation();
   const session = item.session;
-  const locationLabel = formatLocationLabel(session.location);
+  const locationLabel = session.location
+    ? formatLocationLabel(session.location) || t('security.sessions.unknownLocation')
+    : t('security.sessions.unknownLocation');
   const deviceChallenges = challenges.filter(
     challenge => challenge.deviceFingerprint === session.deviceFingerprint
   );
-  const locationDetails = buildLocationDetails(session);
+  const locationDetails = buildLocationDetails(session, t);
 
   return (
     <div className="space-y-6 py-6">
       <DetailSectionCard
-        title="Device location"
-        description="Approximate city based on the most recent IP we saw from this device."
+        title={t('security.sessions.deviceLocation')}
+        description={t('security.sessions.deviceLocationDescription')}
       >
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-lg font-semibold text-blue-100">
@@ -163,9 +170,14 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
           </div>
           <div className="rounded-2xl border border-slate-800/60 bg-slate-950/60 p-4 text-sm text-slate-300">
             <p>
-              {session.ipAddress ? `Last IP ${session.ipAddress}` : 'IP address unavailable yet.'}
+              {session.ipAddress
+                ? t('security.sessions.lastIp', { ip: session.ipAddress })
+                : t('security.sessions.ipUnavailable')}
               {session.lastAccessedAt || session.createdAt ? (
-                <> · Last active {formatDateTime(session.lastAccessedAt ?? session.createdAt)}</>
+                <>
+                  {' '}
+                  · {t('security.sessions.lastActiveTime', { time: formatDateTime(session.lastAccessedAt ?? session.createdAt) })}
+                </>
               ) : null}
             </p>
             {locationDetails.length > 0 ? (
@@ -178,16 +190,16 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
           </div>
           <p className="text-[11px] text-slate-500">
             {session.location?.resolvedAt
-              ? `Location updated ${formatDateTime(session.location.resolvedAt)}`
-              : 'Location updates after the device reconnects from a public network.'}
+              ? t('security.sessions.locationUpdated', { time: formatDateTime(session.location.resolvedAt) })
+              : t('security.sessions.locationUpdatesOnReconnect')}
           </p>
         </div>
       </DetailSectionCard>
 
       {deviceChallenges.length > 0 && (
         <DetailSectionCard
-          title="Pending verification codes"
-          description="These approval prompts are waiting in the desktop app."
+          title={t('security.twoFactor.pendingVerificationCodes')}
+          description={t('security.twoFactor.pendingVerificationDescription')}
         >
           <ul className="space-y-3">
             {deviceChallenges.map(challenge => (
@@ -197,14 +209,14 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
               >
                 <div>
                   <p className="text-sm font-medium text-blue-100">
-                    Requested {formatDateTime(challenge.createdAt)}
+                    {t('security.twoFactor.requested', { time: formatDateTime(challenge.createdAt) })}
                   </p>
                   <p className="text-xs text-blue-200/70">
-                    Expires {formatDateTime(challenge.expiresAt)}
+                    {t('security.twoFactor.expires', { time: formatDateTime(challenge.expiresAt) })}
                   </p>
                   {challenge.userAgentSummary ? (
                     <p className="text-[11px] text-blue-200/60">
-                      Client: {challenge.userAgentSummary}
+                      {t('security.twoFactor.client', { client: challenge.userAgentSummary })}
                     </p>
                   ) : null}
                 </div>
@@ -214,7 +226,7 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
                   disabled={cancellingChallengeId === challenge.challengeId}
                   className="rounded-full border border-blue-400/40 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:border-blue-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {cancellingChallengeId === challenge.challengeId ? 'Cancelling…' : 'Cancel'}
+                  {cancellingChallengeId === challenge.challengeId ? t('common.status.cancelling') : t('common.action.cancel')}
                 </button>
               </li>
             ))}
@@ -223,21 +235,21 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
       )}
 
       <DetailSectionCard
-        title="Request signing"
-        description="Cryptographic signatures prevent unauthorized command execution."
+        title={t('security.sessions.requestSigning')}
+        description={t('security.sessions.requestSigningDescription')}
       >
         <div className="space-y-3">
           {session.signingPublicKey ? (
             <>
               <div className="flex items-center gap-2 text-sm font-medium text-emerald-400">
                 <ShieldCheck className="h-4 w-4" />
-                <span>Request signing enabled</span>
+                <span>{t('security.sessions.requestSigningEnabled')}</span>
               </div>
               <div className="rounded-xl border border-slate-800/60 bg-slate-950/60 p-3">
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <InfoRow label="Algorithm" value={session.signingKeyAlgorithm ?? 'Ed25519'} />
+                  <InfoRow label={t('security.sessions.algorithm')} value={session.signingKeyAlgorithm ?? 'Ed25519'} />
                   <InfoRow
-                    label="Public key"
+                    label={t('security.sessions.publicKey')}
                     value={
                       <span className="font-mono text-xs break-all">
                         {session.signingPublicKey.substring(0, 16)}…
@@ -248,19 +260,17 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
                 </div>
               </div>
               <p className="text-[11px] text-slate-500">
-                All mutating requests from this device are cryptographically signed. Invalid
-                signatures are automatically rejected.
+                {t('security.sessions.signingEnabledDescription')}
               </p>
             </>
           ) : (
             <>
               <div className="flex items-center gap-2 text-sm font-medium text-amber-400">
                 <Key className="h-4 w-4" />
-                <span>Request signing not configured</span>
+                <span>{t('security.sessions.requestSigningNotConfigured')}</span>
               </div>
               <p className="text-xs text-slate-500">
-                This session was created before request signing was enabled, or the client browser
-                does not support Ed25519. Requests are authenticated by session token only.
+                {t('security.sessions.signingNotConfiguredDescription')}
               </p>
             </>
           )}
@@ -268,10 +278,9 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
       </DetailSectionCard>
 
       {!twoFactorRequired ? (
-        <DetailSectionCard title="Two-factor status">
+        <DetailSectionCard title={t('security.twoFactor.status')}>
           <p className="text-xs text-slate-500">
-            Two-factor verification is disabled. Remote devices connect without prompting for a
-            code.
+            {t('security.twoFactor.disabledDescription')}
           </p>
         </DetailSectionCard>
       ) : null}
@@ -279,16 +288,19 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
   );
 };
 
-const buildSessionItems = (sessions: RemoteClientSession[]): SessionListItem[] =>
+const buildSessionItems = (
+  sessions: RemoteClientSession[],
+  t: (key: string) => string
+): SessionListItem[] =>
   sessions.map(session => ({
     id: session.sessionId,
-    name: session.deviceLabel || 'Unnamed device',
+    name: session.deviceLabel || t('security.sessions.unnamedDevice'),
     description:
       session.userAgentSummary ||
       (session.userAgent && session.userAgent.trim().length > 0
         ? session.userAgent
         : session.userEmail) ||
-      'Remote session',
+      t('security.sessions.remoteSession'),
     createdAt: session.createdAt,
     lastUsed: session.lastAccessedAt ?? session.createdAt,
     isActive: session.status === 'active',
@@ -296,6 +308,7 @@ const buildSessionItems = (sessions: RemoteClientSession[]): SessionListItem[] =
   }));
 
 export function SecuritySessionsPage() {
+  const { t } = useTranslation();
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [pendingChallenges, setPendingChallenges] = useState<RemoteTwoFactorChallenge[]>([]);
   const [twoFactorRequired, setTwoFactorRequired] = useState(true);
@@ -345,7 +358,7 @@ export function SecuritySessionsPage() {
   );
 
   const applySummary = useCallback((summary: RemoteSessionSummary) => {
-    const items = buildSessionItems(summary.sessions ?? []);
+    const items = buildSessionItems(summary.sessions ?? [], t);
     setSessions(items);
     setPendingChallenges(summary.challenges ?? []);
     // Only clear selection if currently selected session no longer exists
@@ -355,7 +368,7 @@ export function SecuritySessionsPage() {
       }
       return null;
     });
-  }, []);
+  }, [t]);
   const handleOpenSessionDocs = useCallback(() => {
     setDocsTab('overview');
     setShowSessionDocs(true);
@@ -370,7 +383,7 @@ export function SecuritySessionsPage() {
       const response = await typedApi.get('/system/security/remote-sessions');
 
       if (!response?.success || !response.summary) {
-        setError('Unable to load remote sessions.');
+        setError(t('security.sessions.errorLoadingSessions'));
         return;
       }
 
@@ -380,11 +393,11 @@ export function SecuritySessionsPage() {
       setError(null);
     } catch (err) {
       console.error('❌ Failed to load remote sessions:', err);
-      setError(err instanceof Error ? err.message : 'Unable to load remote sessions.');
+      setError(err instanceof Error ? err.message : t('security.sessions.errorLoadingSessions'));
     } finally {
       setLoading(false);
     }
-  }, [applySummary]);
+  }, [applySummary, t]);
 
   useEffect(() => {
     void refreshSessions();
@@ -506,12 +519,12 @@ export function SecuritySessionsPage() {
         applySummary(response.summary as unknown as RemoteSessionSummary);
       } catch (err) {
         console.error('❌ Failed to revoke remote session:', err);
-        alert(err instanceof Error ? err.message : 'Failed to revoke remote session');
+        alert(err instanceof Error ? err.message : t('security.sessions.errorRevokingSession'));
       } finally {
         setRevokingSessionId(null);
       }
     },
-    [applySummary]
+    [applySummary, t]
   );
 
   const handleCancelChallenge = useCallback(
@@ -529,12 +542,12 @@ export function SecuritySessionsPage() {
         applySummary(response.summary as unknown as RemoteSessionSummary);
       } catch (err) {
         console.error('❌ Failed to cancel remote challenge:', err);
-        alert(err instanceof Error ? err.message : 'Failed to cancel challenge');
+        alert(err instanceof Error ? err.message : t('security.twoFactor.errorCancellingChallenge'));
       } finally {
         setCancellingChallengeId(null);
       }
     },
-    [applySummary]
+    [applySummary, t]
   );
 
   const handleRevokeAllSessions = useCallback(async () => {
@@ -550,21 +563,21 @@ export function SecuritySessionsPage() {
       setError(null);
     } catch (err) {
       console.error('❌ Failed to revoke all remote sessions:', err);
-      alert(err instanceof Error ? err.message : 'Failed to revoke all remote sessions');
+      alert(err instanceof Error ? err.message : t('security.sessions.errorRevokingAllSessions'));
     } finally {
       setRevokingAll(false);
     }
-  }, [applySummary]);
+  }, [applySummary, t]);
 
   const filters = useMemo<FilterPill[]>(
     () => [
       {
         id: 'all',
-        label: 'Active Sessions',
+        label: t('security.sessions.activeSessions'),
         count: sessions.length,
       },
     ],
-    [sessions.length]
+    [sessions.length, t]
   );
 
   const detailActions = useMemo<ActionConfig[]>(() => {
@@ -574,14 +587,14 @@ export function SecuritySessionsPage() {
     return [
       {
         id: 'revoke-session',
-        label: 'Revoke Access',
+        label: t('common.action.revokeAccess'),
         variant: 'secondary',
         disabled: revokingSessionId !== null && revokingSessionId !== selectedItem.id,
         loading: revokingSessionId === selectedItem.id,
         onClick: () => handleRevokeSession(selectedItem.id),
       },
     ];
-  }, [handleRevokeSession, revokingSessionId, selectedItem]);
+  }, [handleRevokeSession, revokingSessionId, selectedItem, t]);
 
   const deviceChallenges = useMemo(
     () =>
@@ -600,7 +613,7 @@ export function SecuritySessionsPage() {
     return [
       {
         id: 'overview',
-        label: 'Session details',
+        label: t('security.sessions.sessionDetails'),
         component: SessionOverviewTab,
         additionalProps: {
           formatDateTime,
@@ -617,6 +630,7 @@ export function SecuritySessionsPage() {
     deviceChallenges,
     handleCancelChallenge,
     cancellingChallengeId,
+    t,
   ]);
 
   const sessionTitleIcon = selectedItem
@@ -634,16 +648,16 @@ export function SecuritySessionsPage() {
           error={error}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search devices or email…"
+          searchPlaceholder={t('security.sessions.searchPlaceholder')}
           filters={filters}
           activeFilter={activeFilter}
           onFilterChange={setActiveFilter}
           pageTitle={BUILDER_SHORTCUT_COPY['build-security-sessions'].title}
           pageDescription={BUILDER_SHORTCUT_COPY['build-security-sessions'].description}
-          emptyStateTitle="No active sessions"
-          emptyStateDescription="Remote devices will appear here after completing 2FA."
-          noResultsTitle="No sessions match your search"
-          noResultsDescription="Try a different device name or email address."
+          emptyStateTitle={t('security.sessions.noActiveSessions')}
+          emptyStateDescription={t('security.sessions.noActiveSessionsDescription')}
+          noResultsTitle={t('security.sessions.noResultsTitle')}
+          noResultsDescription={t('security.sessions.noResultsDescription')}
           titleAction={
             <DocsButton onClick={handleOpenSessionDocs} />
           }
@@ -653,10 +667,10 @@ export function SecuritySessionsPage() {
               onClick={() => void handleRevokeAllSessions()}
               disabled={sessions.length === 0 || revokingAll}
               className="inline-flex items-center gap-2 rounded-full border border-rose-400/40 px-3 py-1.5 text-sm font-medium text-rose-100 transition hover:border-rose-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-              title="Revoke all sessions"
+              title={t('security.sessions.revokeAllSessions')}
             >
               <ShieldX className="h-4 w-4" />
-              <span>{revokingAll ? 'Revoking…' : 'Revoke All'}</span>
+              <span>{revokingAll ? t('common.status.revoking') : t('common.action.revokeAll')}</span>
             </button>
           }
         />
@@ -665,17 +679,19 @@ export function SecuritySessionsPage() {
           item={selectedItem}
           tabs={detailTabs}
           actions={detailActions}
-          title={selectedItem?.name ?? 'Session'}
+          title={selectedItem?.name ?? t('security.sessions.session')}
           titleIcon={sessionTitleIcon}
           subtitle={
             selectedItem
-              ? `Last active ${formatDateTime(
-                  selectedItem.session.lastAccessedAt ?? selectedItem.session.createdAt
-                )}`
+              ? t('security.sessions.lastActive', {
+                  time: formatDateTime(
+                    selectedItem.session.lastAccessedAt ?? selectedItem.session.createdAt
+                  ),
+                })
               : undefined
           }
-          emptyStateTitle="Select a session to view details"
-          emptyStateDescription="Choose an active session from the sidebar to inspect activity."
+          emptyStateTitle={t('security.sessions.selectSessionTitle')}
+          emptyStateDescription={t('security.sessions.selectSessionDescription')}
           onBack={() => setSelectedSessionId(null)}
         />
       </SearchListLayout>
@@ -690,17 +706,17 @@ export function SecuritySessionsPage() {
               <div className="flex items-center gap-3">
                 <Sparkles className="h-5 w-5 text-cyan-300" />
                 <div>
-                  <h2 className="text-xl font-semibold text-white">Sessions reference</h2>
+                  <h2 className="text-xl font-semibold text-white">{t('security.sessions.docsTitle')}</h2>
                   <p className="text-xs text-slate-400">
-                    Device inventory for every client that authenticates with the desktop app.
+                    {t('security.sessions.docsDescription')}
                   </p>
                 </div>
               </div>
               <div>
                 <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-slate-800/60 pb-3 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
                   {[
-                    { id: 'overview', label: 'Overview' },
-                    { id: 'apis', label: 'APIs' },
+                    { id: 'overview', label: t('common.action.overview') },
+                    { id: 'apis', label: t('common.action.apis') },
                   ].map(tab => {
                     const isActive = docsTab === tab.id;
                     return (

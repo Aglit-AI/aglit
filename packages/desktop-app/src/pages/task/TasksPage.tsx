@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types';
+import { useTranslation } from '@/i18n';
 import {
   AlertCircle,
   CalendarClock,
@@ -1373,6 +1373,7 @@ function findFirstToolNode(form: WorkflowFormState): ToolActionNode | null {
 }
 
 export function TasksPage() {
+  const { t } = useTranslation();
   const { data: tasks = [], isLoading, error } = useTasks();
   const createTaskMutation = useCreateTask();
   const cancelTaskMutation = useCancelTask();
@@ -1482,8 +1483,8 @@ export function TasksPage() {
 
       return {
         id: task.id,
-        name: task.name || 'Untitled task',
-        description: task.description || 'No description provided',
+        name: task.name || t('taskManagement.untitledTask'),
+        description: task.description || t('taskManagement.noDescription'),
         createdAt: task.createdAt,
         lastUsed: task.lastRunAt,
         isActive: task.status === 'active',
@@ -1496,7 +1497,7 @@ export function TasksPage() {
         })),
       };
     });
-  }, [tasks]);
+  }, [tasks, t]);
 
   const filteredTaskItems = useMemo(() => {
     return taskItems.filter(item => {
@@ -1525,12 +1526,12 @@ export function TasksPage() {
 
   const filters: FilterPill[] = useMemo(
     () => [
-      { id: 'all', label: 'All', count: filterCounts.all },
-      { id: 'active', label: 'Active', count: filterCounts.active },
-      { id: 'paused', label: 'Paused', count: filterCounts.paused },
-      { id: 'draft', label: 'Draft', count: filterCounts.draft },
+      { id: 'all', label: t('common.filter.all'), count: filterCounts.all },
+      { id: 'active', label: t('taskManagement.taskStatus.active'), count: filterCounts.active },
+      { id: 'paused', label: t('taskManagement.taskStatus.paused'), count: filterCounts.paused },
+      { id: 'draft', label: t('taskManagement.taskStatus.draft'), count: filterCounts.draft },
     ],
-    [filterCounts]
+    [filterCounts, t]
   );
 
   const updateDetailsForm = useCallback((updates: Partial<DetailsFormState>) => {
@@ -1638,29 +1639,29 @@ export function TasksPage() {
   useUnsavedChangesGuard(
     'tasks-page',
     hasAnyUnsaved,
-    'You have unsaved changes on the Tasks page. Navigating away will discard them. Continue?'
+    t('taskManagement.unsavedChangesWarning')
   );
 
   const handleCreateTask = useCallback(async () => {
     try {
       const newTask = await createTaskMutation.mutateAsync({});
-      toast.success('Task created');
+      toast.success(t('taskManagement.messages.taskCreated'));
       setSelectedTaskId(newTask.id);
     } catch (err) {
-      toast.error('Failed to create task');
+      toast.error(t('taskManagement.messages.taskCreateFailed'));
       console.error('Failed to create task:', err);
     }
-  }, [createTaskMutation, toast]);
+  }, [createTaskMutation, toast, t]);
 
   const handleDeleteTask = useCallback(async () => {
     if (!currentTask) return;
-    if (!window.confirm(`Delete task "${currentTask.name}"? This cannot be undone.`)) {
+    if (!window.confirm(t('taskManagement.confirmDelete', { name: currentTask.name }))) {
       return;
     }
 
     try {
       await deleteTaskMutation.mutateAsync(currentTask.id);
-      toast.success('Task deleted');
+      toast.success(t('taskManagement.messages.taskDeleted'));
       setSelectedTaskId(prev => {
         if (prev === currentTask.id) {
           const remaining = tasks.filter(task => task.id !== currentTask.id);
@@ -1669,26 +1670,26 @@ export function TasksPage() {
         return prev;
       });
     } catch (err) {
-      toast.error('Failed to delete task');
+      toast.error(t('taskManagement.messages.taskDeleteFailed'));
       console.error('Failed to delete task:', err);
     }
-  }, [currentTask, deleteTaskMutation, tasks, toast]);
+  }, [currentTask, deleteTaskMutation, tasks, toast, t]);
 
   const handleCancelRun = useCallback(async () => {
     if (!currentTask) return;
     try {
       const response = await cancelTaskMutation.mutateAsync(currentTask.id);
       if (response.cancelled) {
-        toast.success('Cancellation requested');
+        toast.success(t('taskManagement.messages.cancellationRequested'));
       } else {
-        toast.info('No running task to cancel.');
+        toast.info(t('taskManagement.messages.noRunningTask'));
       }
       await refetchRuns();
     } catch (error) {
-      toast.error('Failed to cancel task');
+      toast.error(t('taskManagement.messages.taskCancelFailed'));
       console.error('Failed to cancel task:', error);
     }
-  }, [cancelTaskMutation, currentTask, refetchRuns, toast]);
+  }, [cancelTaskMutation, currentTask, refetchRuns, toast, t]);
 
   const handleCloneTask = useCallback(async () => {
     if (!currentTask) return;
@@ -1723,13 +1724,13 @@ export function TasksPage() {
       };
 
       const newTask = await createTaskMutation.mutateAsync(payload);
-      toast.success('Task cloned');
+      toast.success(t('taskManagement.messages.taskCloned'));
       setSelectedTaskId(newTask.id);
     } catch (error) {
       console.error('Failed to clone task:', error);
-      toast.error('Failed to clone task');
+      toast.error(t('taskManagement.messages.taskCloneFailed'));
     }
-  }, [createTaskMutation, currentTask, tasks, toast]);
+  }, [createTaskMutation, currentTask, tasks, toast, t]);
 
   const handleSaveAll = useCallback(async () => {
     if (!currentTask) return;
@@ -1778,10 +1779,10 @@ export function TasksPage() {
       }
 
       if (hasDetailsChanges || hasTriggerChanges || hasActionChanges) {
-        toast.success('Task updated');
+        toast.success(t('taskManagement.messages.taskUpdated'));
       }
     } catch (err) {
-      toast.error('Failed to save task');
+      toast.error(t('taskManagement.messages.taskSaveFailed'));
       console.error('Failed to save task:', err);
     } finally {
       setIsSavingAll(false);
@@ -1797,6 +1798,7 @@ export function TasksPage() {
     workflowForm,
     updateTaskMutation,
     toast,
+    t,
   ]);
 
   const handleReset = useCallback(() => {
@@ -1827,12 +1829,12 @@ export function TasksPage() {
 
     const toolNode = findFirstToolNode(workflowForm);
     if (!toolNode) {
-      toast.error('Select a tool before running the task');
+      toast.error(t('taskManagement.messages.selectToolFirst'));
       return;
     }
 
     if (!toolNode.config.toolId) {
-      toast.error('Choose a tool to run before testing');
+      toast.error(t('taskManagement.messages.chooseToolFirst'));
       return;
     }
 
@@ -1874,20 +1876,20 @@ export function TasksPage() {
         },
       });
 
-      toast.success('Run recorded');
+      toast.success(t('taskManagement.messages.runRecorded'));
       setSelectedRunId(run.id);
       await refetchRuns();
     } catch (err) {
-      toast.error('Failed to record run');
+      toast.error(t('taskManagement.messages.runRecordFailed'));
       console.error('Failed to record run:', err);
     }
-  }, [currentTask, workflowForm, recordRunMutation, toast, refetchRuns]);
+  }, [currentTask, workflowForm, recordRunMutation, toast, refetchRuns, t]);
 
   const tabs: TabConfig[] = useMemo(
     () => [
       {
         id: 'details',
-        label: 'Details',
+        label: t('taskManagement.tabs.details'),
         icon: <ListChecks size={14} />,
         component: TaskDetailsTab as React.ComponentType<{ item: any; [key: string]: any }>,
         additionalProps: {
@@ -1897,7 +1899,7 @@ export function TasksPage() {
       },
       {
         id: 'trigger',
-        label: 'Triggers',
+        label: t('taskManagement.tabs.triggers'),
         icon: <CalendarClock size={14} />,
         component: TaskTriggerTab as React.ComponentType<{ item: any; [key: string]: any }>,
         additionalProps: {
@@ -1912,7 +1914,7 @@ export function TasksPage() {
       },
       {
         id: 'actions',
-        label: 'Actions',
+        label: t('taskManagement.tabs.actions'),
         icon: <Workflow size={14} />,
         component: TaskActionTab as React.ComponentType<{ item: any; [key: string]: any }>,
         additionalProps: {
@@ -1922,7 +1924,7 @@ export function TasksPage() {
       },
       {
         id: 'runs',
-        label: 'Runs',
+        label: t('taskManagement.tabs.runs'),
         icon: <Clock size={14} />,
         component: TaskRunsTab as React.ComponentType<{ item: any; [key: string]: any }>,
         additionalProps: {
@@ -1939,6 +1941,7 @@ export function TasksPage() {
       },
     ],
     [
+      t,
       detailsForm,
       updateDetailsForm,
       triggerForm,
@@ -1970,7 +1973,7 @@ export function TasksPage() {
   const currentTaskDescription = currentTask?.description?.trim();
   const detailSubtitle = currentTask
     ? currentTaskDescription || formatStatus(currentTask.status)
-    : 'Choose a task from the list';
+    : t('taskManagement.noTasks');
   const detailSubtitleClassName = currentTaskDescription
     ? 'text-slate-400 line-clamp-2'
     : 'text-slate-400';
@@ -1979,7 +1982,7 @@ export function TasksPage() {
     ? [
         {
           id: 'test-task',
-          label: 'Test',
+          label: t('common.action.test'),
           variant: 'primary',
           icon: <PlayCircle size={14} />,
           onClick: () => setIsTestDialogOpen(true),
@@ -1995,7 +1998,7 @@ export function TasksPage() {
     ? [
         {
           id: 'delete-task',
-          label: 'Delete task',
+          label: t('common.action.delete'),
           icon: <Trash2 size={14} />,
           variant: 'danger',
           onClick: handleDeleteTask,
@@ -2007,7 +2010,7 @@ export function TasksPage() {
     ? [
         {
           id: 'reset-task',
-          label: 'Reset',
+          label: t('common.action.reset'),
           icon: <RotateCcw size={14} />,
           variant: 'secondary',
           onClick: handleReset,
@@ -2015,7 +2018,7 @@ export function TasksPage() {
         },
         {
           id: 'save-task',
-          label: 'Save changes',
+          label: t('common.action.saveChanges'),
           icon: <Save size={14} />,
           variant: 'primary',
           onClick: handleSaveAll,
@@ -2036,25 +2039,25 @@ export function TasksPage() {
           error={error instanceof Error ? error.message : null}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search tasks..."
+          searchPlaceholder={t('taskManagement.searchPlaceholder')}
           filters={filters}
           activeFilter={activeFilter}
           onFilterChange={filterId => setActiveFilter(filterId as 'all' | TaskStatus)}
           onCreateAction={handleCreateTask}
-          createButtonText="New task"
-          pageTitle={BUILDER_SHORTCUT_COPY['build-tasks'].title}
-          pageDescription={BUILDER_SHORTCUT_COPY['build-tasks'].description}
-          emptyStateTitle="No tasks yet"
-          emptyStateDescription="Create your first task to trigger an agent automatically"
-          noResultsTitle="No tasks match your filters"
-          noResultsDescription="Try adjusting search text or switch filters"
+          createButtonText={t('taskManagement.newTask')}
+          pageTitle={t('taskManagement.title')}
+          pageDescription={t('taskManagement.description')}
+          emptyStateTitle={t('taskManagement.emptyState.title')}
+          emptyStateDescription={t('taskManagement.emptyState.description')}
+          noResultsTitle={t('taskManagement.noResults.title')}
+          noResultsDescription={t('taskManagement.noResults.description')}
         />
 
         <DetailView
           item={currentTask}
           tabs={tabs}
           actions={detailActions}
-          title={currentTask?.name || 'Select a task'}
+          title={currentTask?.name || t('taskManagement.selectTask')}
           subtitle={detailSubtitle}
           subtitleClassName={detailSubtitleClassName}
           quickActions={
@@ -2064,13 +2067,13 @@ export function TasksPage() {
                     id: 'clone-task',
                     icon: <Copy size={14} />,
                     onClick: () => setIsCloneDialogOpen(true),
-                    title: 'Clone task',
+                    title: t('taskManagement.cloneTask'),
                   },
                 ]
               : []
           }
-          emptyStateTitle="Select a task to configure"
-          emptyStateDescription="Choose a task or create a new one to begin"
+          emptyStateTitle={t('taskManagement.emptyDetail.title')}
+          emptyStateDescription={t('taskManagement.emptyDetail.description')}
           footerLeftActions={footerLeftActions}
           footerRightActions={footerRightActions}
           onBack={() => setSelectedTaskId(null)}
@@ -2081,9 +2084,9 @@ export function TasksPage() {
         isOpen={isTestDialogOpen}
         onClose={() => setIsTestDialogOpen(false)}
         onConfirm={handleSimulateRun}
-        title="Run task now"
-        message="Run this task immediately using the latest configuration? This ignores scheduling triggers and will execute the action right away."
-        confirmText="Run now"
+        title={t('taskManagement.runNow.title')}
+        message={t('taskManagement.runNow.message')}
+        confirmText={t('taskManagement.runNow.confirm')}
       />
 
       <ConfirmDialog
@@ -2092,13 +2095,13 @@ export function TasksPage() {
         onConfirm={() => {
           void handleCloneTask();
         }}
-        title="Clone Task"
+        title={t('taskManagement.clone.title')}
         message={
           currentTask
-            ? `Create a copy of "${currentTask.name}" using the same schedule and workflow? The clone will be created as a draft so you can review before activating.`
-            : 'Create a copy of this task?'
+            ? t('taskManagement.clone.message', { name: currentTask.name })
+            : t('taskManagement.clone.messageGeneric')
         }
-        confirmText="Clone task"
+        confirmText={t('taskManagement.clone.confirm')}
       />
     </div>
   );

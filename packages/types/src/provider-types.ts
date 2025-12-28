@@ -52,10 +52,159 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
 };
 
 // =============================================================================
+// Custom Model Provider Endpoint Configuration
+// =============================================================================
+
+/**
+ * Transport configuration for custom model providers
+ */
+export type ModelProviderTransport =
+  | { type: 'http'; baseUrl: string; headers?: { name: string; value: string }[]; timeout?: number }
+  | { type: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; cwd?: string };
+
+/**
+ * Authentication configuration for custom providers
+ */
+export interface ModelProviderAuth {
+  type: 'none' | 'api_key' | 'oauth' | 'custom';
+  apiKey?: string;
+  apiKeyHeader?: string;
+  apiKeyPrefix?: string;
+  customFields?: Record<string, string>;
+}
+
+/**
+ * Voice configuration for TTS providers
+ */
+export interface VoiceInfo {
+  id: string;
+  displayName?: string;
+  gender?: 'male' | 'female' | 'neutral';
+  languages?: string[];
+  styles?: string[];
+  previewUrl?: string;
+  isDefault?: boolean;
+}
+
+/**
+ * Base interface for custom model provider registration
+ */
+export interface CustomModelProvider {
+  providerId: string;
+  displayName: string;
+  description?: string;
+  iconUrl?: string;
+  transport: ModelProviderTransport;
+  auth?: ModelProviderAuth;
+  isCustom: true;
+}
+
+/**
+ * Custom TTS provider configuration
+ */
+export interface CustomTTSProvider extends CustomModelProvider {
+  capability: 'tts';
+  models: CustomTTSModelInfo[];
+}
+
+/**
+ * Custom STT provider configuration
+ */
+export interface CustomSTTProvider extends CustomModelProvider {
+  capability: 'stt';
+  models: CustomSTTModelInfo[];
+}
+
+/**
+ * Custom Vision provider configuration
+ */
+export interface CustomVisionProvider extends CustomModelProvider {
+  capability: 'vision';
+  models: CustomVisionModelInfo[];
+}
+
+/**
+ * Custom Embedding provider configuration
+ */
+export interface CustomEmbeddingProvider extends CustomModelProvider {
+  capability: 'embedding';
+  models: CustomEmbeddingModelInfo[];
+}
+
+/**
+ * Union of all custom provider types
+ */
+export type CustomProvider =
+  | CustomTTSProvider
+  | CustomSTTProvider
+  | CustomVisionProvider
+  | CustomEmbeddingProvider;
+
+/**
+ * Custom TTS model info
+ */
+export interface CustomTTSModelInfo {
+  id: string;
+  displayName?: string;
+  voices?: VoiceInfo[];
+  supportedFormats?: ('wav' | 'mp3' | 'ogg' | 'flac' | 'pcm')[];
+  supportedSampleRates?: number[];
+  supportsSSML?: boolean;
+  supportsStreaming?: boolean;
+  maxTextLength?: number;
+  isDefault?: boolean;
+}
+
+/**
+ * Custom STT model info
+ */
+export interface CustomSTTModelInfo {
+  id: string;
+  displayName?: string;
+  languages?: string[];
+  supportsDiarization?: boolean;
+  supportsTimestamps?: boolean;
+  supportsStreaming?: boolean;
+  supportedFormats?: ('wav' | 'mp3' | 'webm' | 'ogg' | 'flac' | 'm4a')[];
+  maxDurationSeconds?: number;
+  isDefault?: boolean;
+}
+
+/**
+ * Custom Vision model info
+ */
+export interface CustomVisionModelInfo {
+  id: string;
+  displayName?: string;
+  supportedTasks?: ('describe' | 'ocr' | 'detect' | 'classify' | 'segment' | 'custom')[];
+  supportedFormats?: ('jpeg' | 'png' | 'gif' | 'webp' | 'bmp')[];
+  maxImageSize?: number;
+  maxImages?: number;
+  supportsBase64?: boolean;
+  supportsUrl?: boolean;
+  isDefault?: boolean;
+}
+
+/**
+ * Custom Embedding model info
+ */
+export interface CustomEmbeddingModelInfo {
+  id: string;
+  displayName?: string;
+  dimensions: number;
+  inputTypes?: ('text' | 'image' | 'audio')[];
+  maxInputLength?: number;
+  isDefault?: boolean;
+}
+
+// =============================================================================
 // TTS (Text-to-Speech) Provider Types
 // =============================================================================
 
-export type TTSProvider = 'kokoro';
+/**
+ * Built-in TTS providers + custom
+ */
+export type TTSProvider = 'kokoro' | 'custom';
 
 export interface TTSModelInfo {
   id: string;
@@ -64,7 +213,7 @@ export interface TTSModelInfo {
   isDefault?: boolean;
 }
 
-export const TTS_MODELS: Record<TTSProvider, TTSModelInfo[]> = {
+export const TTS_MODELS: Record<Exclude<TTSProvider, 'custom'>, TTSModelInfo[]> = {
   kokoro: [
     {
       id: 'kokoro-v1.0',
@@ -76,6 +225,7 @@ export const TTS_MODELS: Record<TTSProvider, TTSModelInfo[]> = {
 };
 
 export function getTTSModels(provider: TTSProvider): TTSModelInfo[] {
+  if (provider === 'custom') return [];
   return TTS_MODELS[provider] ?? [];
 }
 
@@ -88,7 +238,10 @@ export function getDefaultTTSModel(provider: TTSProvider): TTSModelInfo | undefi
 // STT (Speech-to-Text) Provider Types
 // =============================================================================
 
-export type STTProvider = 'whisper';
+/**
+ * Built-in STT providers + custom
+ */
+export type STTProvider = 'whisper' | 'custom';
 
 export interface STTModelInfo {
   id: string;
@@ -96,7 +249,7 @@ export interface STTModelInfo {
   isDefault?: boolean;
 }
 
-export const STT_MODELS: Record<STTProvider, STTModelInfo[]> = {
+export const STT_MODELS: Record<Exclude<STTProvider, 'custom'>, STTModelInfo[]> = {
   whisper: [
     { id: 'base', name: 'Whisper Base', isDefault: true },
     { id: 'small', name: 'Whisper Small' },
@@ -106,6 +259,7 @@ export const STT_MODELS: Record<STTProvider, STTModelInfo[]> = {
 };
 
 export function getSTTModels(provider: STTProvider): STTModelInfo[] {
+  if (provider === 'custom') return [];
   return STT_MODELS[provider] ?? [];
 }
 

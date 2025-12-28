@@ -24,9 +24,16 @@ import modelsDoc from '@/content/models/models.md?raw';
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Provider, getProviderModels, providerDisplayLabel } from '@aglit-ai/types';
-import { ArrowRight, Check, Loader2, ShieldAlert } from 'lucide-react';
+import { ArrowRight, Check, Globe, Loader2, ShieldAlert } from 'lucide-react';
 
 import { useProviderSetup } from './useProviderSetup';
+import {
+  CustomEndpointConfig,
+  createCustomEndpointState,
+  type CustomEndpointState,
+} from './CustomEndpointConfig';
+
+type ProviderMode = 'builtin' | 'custom';
 
 interface ProviderSetupDialogProps {
   isOpen: boolean;
@@ -62,11 +69,21 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   const [showDocs, setShowDocs] = useState(false);
   const { addToast } = useToastStore();
 
+  // Custom endpoint mode state
+  const [providerMode, setProviderMode] = useState<ProviderMode>('builtin');
+  const [customChatConfig, setCustomChatConfig] = useState<CustomEndpointState>(
+    createCustomEndpointState()
+  );
+
   useEffect(() => {
     if (!isOpen) {
       setProviderStepError(null);
       return;
     }
+
+    // Reset custom mode when dialog opens
+    setProviderMode('builtin');
+    setCustomChatConfig(createCustomEndpointState());
 
     setIsRefreshing(true);
     refresh()
@@ -77,7 +94,8 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   }, [isOpen, refresh, setProviderStepError]);
 
   const providerComplete = Boolean(
-    providerStatus?.providerConfigured && providerStatus?.providerAuthenticated
+    (providerStatus?.providerConfigured && providerStatus?.providerAuthenticated) ||
+      (providerMode === 'custom' && customChatConfig.isConnected)
   );
   const visionConfigured = Boolean(providerStatus?.visionProviderConfigured);
 
@@ -243,6 +261,38 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   };
 
   const handleSave = async () => {
+    // Handle custom endpoint mode
+    if (providerMode === 'custom') {
+      if (!customChatConfig.isConnected) {
+        setProviderStepError('Please connect to the custom endpoint first');
+        return;
+      }
+      try {
+        await typedApi.put('/system/user-settings', {
+          providerSettings: {
+            chatProvider: 'custom',
+            chatEndpoint: customChatConfig.endpointUrl,
+            chatHeaders: customChatConfig.headers.map(h => ({
+              name: h.name,
+              value: h.value,
+            })),
+            chatModel: customChatConfig.selectedModelId,
+          },
+        });
+        addToast(
+          `Custom endpoint configured: ${customChatConfig.providerName || customChatConfig.endpointUrl}`,
+          'success'
+        );
+        providerSettingsStore.getState().refresh();
+        onClose();
+        return;
+      } catch (error: any) {
+        setProviderStepError(error.message || 'Failed to save custom endpoint');
+        return;
+      }
+    }
+
+    // Handle built-in provider mode
     const updated = await save();
     const updatedProvider = updated?.providerSettings?.chatProvider;
     const updatedModel = updated?.providerSettings?.chatModel;
@@ -269,7 +319,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
           <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
             <ProviderStep
               title="Chat AI Provider"
-              description="Select the provider you have API access for and finish the CLI login once prompted."
+              description="Select a built-in provider or connect to a custom endpoint."
               providerComplete={providerComplete}
               providerSelection={providerSelection}
               defaultProvider={chatProvider}
@@ -279,6 +329,12 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
               terminal={providerTerminalElement}
               errorMessage={providerStepError}
               onDocsClick={() => setShowDocs(true)}
+              // Custom endpoint support
+              mode={providerMode}
+              onModeChange={setProviderMode}
+              customConfig={customChatConfig}
+              onCustomConfigChange={setCustomChatConfig}
+              capability="chat"
             />
           </div>
 
@@ -357,11 +413,21 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
   const [showDocs, setShowDocs] = useState(false);
   const { addToast } = useToastStore();
 
+  // Custom endpoint mode state
+  const [visionMode, setVisionMode] = useState<ProviderMode>('builtin');
+  const [customVisionConfig, setCustomVisionConfig] = useState<CustomEndpointState>(
+    createCustomEndpointState()
+  );
+
   useEffect(() => {
     if (!isOpen) {
       setProviderStepError(null);
       return;
     }
+
+    // Reset custom mode when dialog opens
+    setVisionMode('builtin');
+    setCustomVisionConfig(createCustomEndpointState());
 
     setIsRefreshing(true);
     refresh()
@@ -372,7 +438,8 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
   }, [isOpen, refresh, setProviderStepError]);
 
   const providerComplete = Boolean(
-    providerStatus?.visionProviderConfigured && providerStatus?.visionProviderAuthenticated
+    (providerStatus?.visionProviderConfigured && providerStatus?.visionProviderAuthenticated) ||
+      (visionMode === 'custom' && customVisionConfig.isConnected)
   );
 
   const handleVisionProviderSelection = (provider: Provider) => {
@@ -438,6 +505,38 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
   };
 
   const handleSave = async () => {
+    // Handle custom endpoint mode
+    if (visionMode === 'custom') {
+      if (!customVisionConfig.isConnected) {
+        setProviderStepError('Please connect to the custom endpoint first');
+        return;
+      }
+      try {
+        await typedApi.put('/system/user-settings', {
+          providerSettings: {
+            visionProvider: 'custom',
+            visionEndpoint: customVisionConfig.endpointUrl,
+            visionHeaders: customVisionConfig.headers.map(h => ({
+              name: h.name,
+              value: h.value,
+            })),
+            visionModel: customVisionConfig.selectedModelId,
+          },
+        });
+        addToast(
+          `Custom vision endpoint configured: ${customVisionConfig.providerName || customVisionConfig.endpointUrl}`,
+          'success'
+        );
+        providerSettingsStore.getState().refresh();
+        onClose();
+        return;
+      } catch (error: any) {
+        setProviderStepError(error.message || 'Failed to save custom endpoint');
+        return;
+      }
+    }
+
+    // Handle built-in provider mode
     const updated = await save();
     const updatedVisionProvider = updated?.providerSettings?.visionProvider;
     const updatedVisionModel = updated?.providerSettings?.visionModel;
@@ -514,7 +613,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
           <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
             <ProviderStep
               title="Vision AI Provider"
-              description="Choose a provider with image + text support. OpenAI does not support vision."
+              description="Select a built-in provider or connect to a custom vision endpoint."
               providerComplete={providerComplete}
               providerSelection={visionProviderSelection}
               defaultProvider={visionProvider ?? chatProvider ?? null}
@@ -525,6 +624,12 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
               errorMessage={providerStepError}
               isVisionStep
               onDocsClick={() => setShowDocs(true)}
+              // Custom endpoint support
+              mode={visionMode}
+              onModeChange={setVisionMode}
+              customConfig={customVisionConfig}
+              onCustomConfigChange={setCustomVisionConfig}
+              capability="vision"
             />
           </div>
 
@@ -592,6 +697,12 @@ interface ProviderStepProps {
   errorMessage: string | null;
   isVisionStep?: boolean;
   onDocsClick?: () => void;
+  // Custom endpoint support
+  mode?: ProviderMode;
+  onModeChange?: (mode: ProviderMode) => void;
+  customConfig?: CustomEndpointState;
+  onCustomConfigChange?: (config: CustomEndpointState) => void;
+  capability?: 'chat' | 'vision';
 }
 
 function ProviderStep({
@@ -607,6 +718,11 @@ function ProviderStep({
   errorMessage,
   isVisionStep = false,
   onDocsClick,
+  mode = 'builtin',
+  onModeChange,
+  customConfig,
+  onCustomConfigChange,
+  capability = 'chat',
 }: ProviderStepProps) {
   const [currentPage, setCurrentPage] = useState(0);
 
@@ -734,12 +850,52 @@ function ProviderStep({
         </div>
       </header>
 
-      <div className="grid flex-1 min-h-0 grid-cols-[minmax(260px,1fr)_minmax(360px,2fr)] gap-6 pt-2">
-        <div className="flex min-h-0 flex-col space-y-4">
-          <div className="space-y-3 overflow-y-auto pr-1 flex-1 min-h-0">
-            <div className="grid grid-cols-1 gap-2">
-              {paginatedCards.map(card => {
-                const isSelected = activeProvider === card.id;
+      {/* Mode Toggle */}
+      {onModeChange && (
+        <div className="flex gap-2 mt-3 mb-2">
+          <button
+            type="button"
+            onClick={() => onModeChange('builtin')}
+            className={`flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-all ${
+              mode === 'builtin'
+                ? 'bg-blue-500/20 border border-blue-500 text-blue-300'
+                : 'bg-slate-800 border border-slate-700 text-slate-400 hover:border-slate-600'
+            }`}
+          >
+            Built-in Providers
+          </button>
+          <button
+            type="button"
+            onClick={() => onModeChange('custom')}
+            className={`flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-all flex items-center justify-center gap-2 ${
+              mode === 'custom'
+                ? 'bg-purple-500/20 border border-purple-500 text-purple-300'
+                : 'bg-slate-800 border border-slate-700 text-slate-400 hover:border-slate-600'
+            }`}
+          >
+            <Globe className="h-4 w-4" />
+            Custom Endpoint
+          </button>
+        </div>
+      )}
+
+      {/* Custom Endpoint Mode */}
+      {mode === 'custom' && customConfig && onCustomConfigChange ? (
+        <div className="flex-1 min-h-0 overflow-y-auto pt-4">
+          <CustomEndpointConfig
+            capability={capability}
+            state={customConfig}
+            onChange={onCustomConfigChange}
+          />
+        </div>
+      ) : (
+        /* Built-in Provider Mode */
+        <div className="grid flex-1 min-h-0 grid-cols-[minmax(260px,1fr)_minmax(360px,2fr)] gap-6 pt-2">
+          <div className="flex min-h-0 flex-col space-y-4">
+            <div className="space-y-3 overflow-y-auto pr-1 flex-1 min-h-0">
+              <div className="grid grid-cols-1 gap-2">
+                {paginatedCards.map(card => {
+                  const isSelected = activeProvider === card.id;
                 return (
                   <button
                     key={card.id}
@@ -806,25 +962,26 @@ function ProviderStep({
                 </p>
               </div>
             )}
+            </div>
+
+            {errorMessage && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
+                {errorMessage}
+              </div>
+            )}
           </div>
 
-          {errorMessage && (
-            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
-              {errorMessage}
-            </div>
-          )}
+          <div className="flex min-h-0 flex-col overflow-hidden">
+            {providerSelection ? (
+              <div className="flex flex-1 min-h-0">{terminal}</div>
+            ) : (
+              <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-blue-400/40 text-xs text-blue-300/70">
+                Select a provider to launch the CLI authentication.
+              </div>
+            )}
+          </div>
         </div>
-
-        <div className="flex min-h-0 flex-col overflow-hidden">
-          {providerSelection ? (
-            <div className="flex flex-1 min-h-0">{terminal}</div>
-          ) : (
-            <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-blue-400/40 text-xs text-blue-300/70">
-              Select a provider to launch the CLI authentication.
-            </div>
-          )}
-        </div>
-      </div>
+      )}
     </div>
   );
 }

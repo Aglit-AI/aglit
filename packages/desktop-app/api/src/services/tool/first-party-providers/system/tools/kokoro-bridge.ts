@@ -568,6 +568,14 @@ export async function speakAndPlay(options: SpeakOptions): Promise<{ error?: str
   return {};
 }
 
+export async function playAudioFile(filePath: string): Promise<{ error?: string }> {
+  const playResult = await runCommand('afplay', [filePath], 60000);
+  if (!playResult.success) {
+    return { error: `Failed to play audio: ${playResult.stderr}` };
+  }
+  return {};
+}
+
 export function warmupKokoroEnvironment(): void {
   if (backgroundWarmupScheduled) {
     return;

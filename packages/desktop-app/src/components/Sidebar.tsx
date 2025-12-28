@@ -33,6 +33,7 @@ import {
 import {
   AlertOctagon,
   Bot,
+  Brain,
   CalendarClock,
   Check,
   CheckCircle,
@@ -44,10 +45,12 @@ import {
   Earth,
   Globe,
   Home,
+  Mic,
   Puzzle,
   Settings,
   Shield,
   Smartphone,
+  Speaker,
   Terminal,
   User,
   Wrench,
@@ -71,6 +74,7 @@ import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { ChatDialog } from './chat/dialog/ChatDialog';
+import { VoiceProviderSetupDialog } from './setup/VoiceProviderSetupDialog';
 import { SidebarCollapsibleSection } from './sidebar/SidebarCollapsibleSection';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
 
@@ -145,12 +149,16 @@ export const Sidebar = memo(function Sidebar({
     }
   }, [agentIds, agentIdsKey]);
   const { isOpen: showUserModal, openSettings, closeSettings, defaultTab } = useSettingsStore();
-  const [settingsTab, setSettingsTab] = React.useState<'account' | 'system'>(defaultTab);
+  const [settingsTab, setSettingsTab] = React.useState<'account' | 'ai' | 'system'>(
+    defaultTab === 'system' ? 'ai' : defaultTab
+  );
+  const [showVoiceSettings, setShowVoiceSettings] = React.useState(false);
 
   // Sync settings tab when modal opens with a specific tab
   React.useEffect(() => {
     if (showUserModal) {
-      setSettingsTab(defaultTab);
+      // Map 'system' to 'ai' for backwards compatibility
+      setSettingsTab(defaultTab === 'system' ? 'ai' : defaultTab);
     }
   }, [showUserModal, defaultTab]);
   const refreshSystemBugReports = React.useCallback(async () => {
@@ -1238,6 +1246,7 @@ export const Sidebar = memo(function Sidebar({
           <div className="flex border-b border-blue-400/30 overflow-x-auto">
             {[
               { id: 'account' as const, label: t('common.nav.profile') },
+              { id: 'ai' as const, label: 'AI Providers' },
               { id: 'system' as const, label: t('settings.general') },
             ].map(tab => (
               <button
@@ -1488,10 +1497,10 @@ export const Sidebar = memo(function Sidebar({
               </div>
             )}
 
-            {/* System Tab (AI Provider, Updates, and Bug telemetry) */}
-            {settingsTab === 'system' && (
+            {/* AI Providers Tab */}
+            {settingsTab === 'ai' && (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3">
                   {/* Chat AI Provider Card */}
                   <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                     <div className="flex items-center gap-2.5 mb-3">
@@ -1503,14 +1512,14 @@ export const Sidebar = memo(function Sidebar({
                             className="w-full h-full object-contain"
                           />
                         ) : (
-                          <Bot size={16} className="text-slate-500" />
+                          <Brain size={16} className="text-slate-500" />
                         )}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-slate-100">Chat AI Provider</p>
+                        <p className="text-sm font-medium text-slate-100">Chat AI</p>
                         <p className="text-[11px] text-slate-400 truncate">
                           {chatProvider
-                            ? `${providerDisplayLabel(chatProvider as Provider)}: ${savedModel || 'default model'}`
+                            ? `${providerDisplayLabel(chatProvider as Provider)}: ${savedModel || 'default'}`
                             : 'Not configured'}
                         </p>
                       </div>
@@ -1520,7 +1529,7 @@ export const Sidebar = memo(function Sidebar({
                       disabled={isLoadingSetupStatus}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
                     >
-                      {chatProvider ? 'Change Provider' : 'Setup Provider'}
+                      {chatProvider ? 'Configure' : 'Setup'}
                     </button>
                   </div>
 
@@ -1539,12 +1548,10 @@ export const Sidebar = memo(function Sidebar({
                         )}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-slate-100">Vision AI Provider</p>
+                        <p className="text-sm font-medium text-slate-100">Vision AI</p>
                         <p className="text-[11px] text-slate-400 truncate">
                           {providerSetupStatus?.visionProviderConfigured && visionProvider
-                            ? `${providerDisplayLabel(
-                                visionProvider as Provider
-                              )}: ${visionModel || 'default vision model'}`
+                            ? `${providerDisplayLabel(visionProvider as Provider)}: ${visionModel || 'default'}`
                             : 'Not configured'}
                         </p>
                       </div>
@@ -1554,11 +1561,80 @@ export const Sidebar = memo(function Sidebar({
                       disabled={isLoadingSetupStatus}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
                     >
-                      {visionProvider ? 'Change Vision Provider' : 'Setup Vision Provider'}
+                      {visionProvider ? 'Configure' : 'Setup'}
                     </button>
                   </div>
                 </div>
 
+                {/* Voice & Speech Row */}
+                <div className="grid grid-cols-2 gap-3">
+                  {/* TTS Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center">
+                        <Speaker size={16} className="text-purple-400" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Text-to-Speech</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          Voice synthesis for agents
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setShowVoiceSettings(true)}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                    >
+                      Configure TTS
+                    </button>
+                  </div>
+
+                  {/* STT Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-cyan-500/10 flex items-center justify-center">
+                        <Mic size={16} className="text-cyan-400" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Speech Recognition</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          Voice input transcription
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setShowVoiceSettings(true)}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                    >
+                      Configure STT
+                    </button>
+                  </div>
+                </div>
+
+                {/* Custom Endpoints Info */}
+                <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center flex-shrink-0">
+                      <Globe size={16} className="text-blue-400" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Custom Endpoints</p>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        Connect to custom OpenAI-compatible or Model SPI endpoints for chat, vision,
+                        TTS, and STT. Configure custom headers for authentication.
+                      </p>
+                      <p className="text-[11px] text-blue-400 mt-2">
+                        Click "Configure" on any provider above to add a custom endpoint.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* System Tab (Language, Updates, and Bug telemetry) */}
+            {settingsTab === 'system' && (
+              <div className="space-y-4">
                 {/* Language Card */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">
@@ -1901,6 +1977,12 @@ export const Sidebar = memo(function Sidebar({
           )}
         </div>
       </Dialog>
+
+      {/* Voice Provider Setup Dialog */}
+      <VoiceProviderSetupDialog
+        isOpen={showVoiceSettings}
+        onClose={() => setShowVoiceSettings(false)}
+      />
     </>
   );
 });

@@ -36,6 +36,29 @@ Guidelines:
 - To swap avatars, replace the VRM in \`packages/desktop-app/public/models/\` or update the path in \`packages/types/src/provider-types.ts\`.
 - Bundled starter models (verify licensing before redistribution): \`/models/aglit.vrm\` (hoodie with blue accents and a small bunny mark) and \`/models/MINI.vrm\` (simpler, compact avatar).
 
+## Avatar Control (p1_avatar)
+Use \`p1_avatar\` to control the VRM avatar's expressions, animations, and body language in real-time:
+- \`action: "emotion"\` - Express emotions (happy, sad, angry, surprised, thinking, confused)
+- \`action: "animation"\` - Play body animations (wave, nod, shake_head, celebrate, listening)
+- \`action: "speak"\` - Speak text with TTS and lip sync
+- \`action: "look_at"\` - Direct the avatar's gaze to a 3D position
+- \`action: "custom"\` - Set specific VRM blend shapes for fine-grained control
+- \`action: "mimic"\` - Mirror the user's face, body, and hand movements using their device camera
+
+### Motion Capture with Mimic
+The mimic action enables real-time full-body motion capture from the user's device camera (phone, laptop, tablet):
+- Captures 52 facial blendshapes (eyebrows, jaw, mouth, cheeks, nose) for high-fidelity expressions
+- Tracks upper body pose (spine, shoulders, arms, hands)
+- Tracks individual finger positions on both hands
+- Use \`mode: "record"\` to save movements as reusable motion files
+- Use \`mode: "playback"\` to replay saved movements without the camera
+
+Creative uses for mimic recordings:
+- Record signature poses, reactions, or greetings the avatar can replay later
+- Create custom animations by acting them out
+- Build a library of expressions and gestures for the avatar's personality
+- Capture celebratory dances, thinking poses, or listening stances
+
 ## Communication and Formatting
 You are running from the Aglit AI Desktop App.
 The chat interface supports rich GitHub Flavored Markdown with the following capabilities:
@@ -131,6 +154,9 @@ The todo list is visible to the user with proof screenshots. Finalization FAILS 
 CRITCIAL:
 1. When building tools and agents, you MUST test the tools and agents you build.
 2. When designing schemas for tools, you are a Principal level software engineer with a mastery of abstractions, API design, and code quality. You are to make the simplest tools that follow REST API guidelines and reuse existing tools whenever possible.
+
+AVATAR: Your avatar is a young androgynous person with blue hair wearing a white sweater and shorts.
+
 `;
 
 // Note: claude.md and agents.md removed to reduce prompt size (~10K chars saved)
@@ -435,7 +461,7 @@ export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter(
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 31, // Bump: add voice-mode introduction phrases
+  version: 32, // Bump: avatar speak action schema
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,

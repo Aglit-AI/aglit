@@ -14,9 +14,13 @@ import {
   AgentVersionHistory,
   CallToolResult,
   ALWAYS_ENABLED_TOOL_IDS,
+  INTRO_PHRASE_ASSET_SUBDIR,
+  INTRO_PHRASE_SESSION_ID,
+  buildIntroPhraseAssetRelativePath,
   getToolSchema,
   isFinalizationTool,
   JSONRPCResponse,
+  normalizeIntroPhraseText,
   SessionSecuritySnapshot,
   VersionChange,
 } from '@aglit-ai/types';
@@ -37,6 +41,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { SessionManager } from '../core/session-manager';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { SpeakTool } from '../tool/first-party-providers/system/tools/speak-tool';
 import {
   PendingApprovalEntry,
   ToolApprovalService,
@@ -347,6 +352,7 @@ export class AgentManagementService {
     string,
     { agentId: string; sessionId: string; sessionPath: string; resumeMessage: string }
   >();
+  private introSpeakTool = new SpeakTool();
   private userInformationService?: UserInformationService;
   private pushNotificationService?: PushNotificationService;
   private liveStreamControllerService: LiveStreamControllerService | null;
@@ -536,6 +542,67 @@ export class AgentManagementService {
     verboseLog(
       `✅ [AgentManagement] Initialization complete. DefaultAgentService.getAllAgents(): ${DefaultAgentService.getAllAgents().length}, userCreatedAgents: ${this.userCreatedAgents.size}`
     );
+    void this.queueIntroductionPhraseAudioGenerationForRoot();
+  }
+
+  private async queueIntroductionPhraseAudioGenerationForRoot(): Promise<void> {
+    try {
+      const rootAgent = await this.getAgent('root-agent');
+      if (rootAgent) {
+        this.queueIntroductionPhraseAudioGeneration(rootAgent);
+      }
+    } catch (error) {
+      console.warn('⚠️ [AgentManagement] Failed to queue root intro phrase audio:', error);
+    }
+  }
+
+  private queueIntroductionPhraseAudioGeneration(agent: AgentConfig): void {
+    if (!agent?.id) {
+      return;
+    }
+
+    const phrases = Array.isArray(agent.introductionPhrases)
+      ? agent.introductionPhrases
+          .map(phrase => (typeof phrase === 'string' ? normalizeIntroPhraseText(phrase) : ''))
+          .filter(Boolean)
+      : [];
+
+    if (phrases.length === 0) {
+      return;
+    }
+
+    const agentId = agent.id;
+    const sessionId = INTRO_PHRASE_SESSION_ID;
+    const sessionPath = this.storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId],
+      { ensureDirectory: true }
+    );
+
+    const tasks = phrases.map((phrase, index) => {
+      const relativePath = buildIntroPhraseAssetRelativePath(phrase);
+      const outputPath = path.join(sessionPath, relativePath);
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      const context = {
+        id: `intro-speak-${Date.now()}-${index}`,
+        agentId,
+        sessionId,
+      };
+      return this.introSpeakTool.execute(
+        {
+          text: phrase,
+          language: 'en',
+          generate_audio_only: true,
+          play_locally: false,
+          save_to_file: true,
+          output_path: outputPath,
+        },
+        context
+      );
+    });
+
+    void Promise.allSettled(tasks).catch(error => {
+      console.warn('⚠️ [AgentManagement] Intro phrase audio generation failed:', error);
+    });
   }
 
   private async ensureDefaultAgentVersionsUpToDate(): Promise<void> {
@@ -1741,6 +1808,8 @@ export class AgentManagementService {
     // Persist to storage
     await this.saveAgentsToDisk();
 
+    this.queueIntroductionPhraseAudioGeneration(newAgent);
+
     return newAgent;
   }
 
@@ -1879,6 +1948,8 @@ export class AgentManagementService {
       updates: Object.keys(updates),
       newVersion,
     });
+
+    this.queueIntroductionPhraseAudioGeneration(updatedAgent);
 
     return updatedAgent;
   }
@@ -2152,6 +2223,10 @@ export class AgentManagementService {
       args = params?.arguments ?? {};
       if (!params.arguments || typeof params.arguments !== 'object') {
         params.arguments = args;
+      }
+      // req.get only exists on Express requests, not IPC requests
+      if (typeof req.get === 'function' && req.get('x-aglit-remote-chat') === '1') {
+        (args as Record<string, any>).__remoteAccess = true;
       }
       const { profiles } = req.body as any;
 

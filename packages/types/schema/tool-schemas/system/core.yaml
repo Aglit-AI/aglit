@@ -57,6 +57,15 @@ p1_system:
           output_path:
             type: string
             description: Path to save audio file
+          play_locally:
+            type: boolean
+            description: Play audio locally on the desktop app (ignored for remote chat)
+          generate_audio_only:
+            type: boolean
+            description: Generate and save audio without playing it
+          use_cached:
+            type: boolean
+            description: Check for pre-generated cached audio first (for intro phrases)
       - type: object
         additionalProperties: false
         required: [action]
@@ -199,6 +208,8 @@ p1_system:
             type: number
           audioPath:
             type: string
+          playedLocally:
+            type: boolean
         required: [action, success]
       - type: object
         properties:

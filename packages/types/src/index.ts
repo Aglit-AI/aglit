@@ -39,6 +39,16 @@ export type {
   STTModelInfo,
   AvatarModelInfo,
   AvatarSceneInfo,
+  VoiceInfo,
+  CustomTTSModelInfo,
+  CustomSTTModelInfo,
+  ModelProviderTransport,
+  ModelProviderAuth,
+  CustomTTSProvider,
+  CustomSTTProvider,
+  CustomVisionProvider,
+  CustomEmbeddingProvider,
+  CustomModelProvider,
 } from './provider-types';
 
 // API types (core only, avoiding conflicts)
@@ -64,6 +74,7 @@ export type {
 
 // Agent types
 export * from './agent-types';
+export * from './intro-phrase-assets';
 export * from './generated/desktop-api-types';
 // Chat API types - exported selectively to avoid conflicts with message-types
 export type {

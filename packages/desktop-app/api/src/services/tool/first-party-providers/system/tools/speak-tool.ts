@@ -1,9 +1,17 @@
-import { CallToolResult } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  buildIntroPhraseFilename,
+  INTRO_PHRASE_SESSION_ID,
+  INTRO_PHRASE_ASSET_SUBDIR,
+} from '@aglit-ai/types';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   speak,
-  speakAndPlay,
+  playAudioFile,
   getVoiceKey,
   getVoiceForLanguage,
   isLanguageSupported,
@@ -11,6 +19,14 @@ import {
   SUPPORTED_LANGUAGES,
   warmupKokoroEnvironment,
 } from './kokoro-bridge';
+import { resolveSessionDirectories } from '../../../utils/session-desktop-artifacts';
+import { PathManager } from '../../../../../utils/path-manager';
+
+/** Get the sessions directory path for an agent */
+function getAgentSessionsPath(agentId: string): string {
+  const userDataDir = PathManager.getUserDataPath();
+  return path.join(userDataDir, 'agents', agentId, 'sessions');
+}
 
 /**
  * Text-to-speech tool using Kokoro TTS
@@ -38,6 +54,9 @@ Parameters:
 - speed (optional): Speech speed multiplier. Defaults to 1.2
 - save_to_file (optional): If true, saves audio to file instead of playing
 - output_path (optional): Custom output path when save_to_file is true
+- play_locally (optional): Play audio locally on the desktop app (ignored for remote chat)
+- generate_audio_only (optional): Generate and save audio without playing
+- use_cached (optional): Check for pre-generated cached audio first (for intro phrases)
 
 IMPORTANT: For mixed-language content, call this tool separately for each language segment. Each language uses an optimized native voice.`;
   }
@@ -63,6 +82,10 @@ IMPORTANT: For mixed-language content, call this tool separately for each langua
         speed,
         save_to_file = false,
         output_path,
+        play_locally,
+        generate_audio_only,
+        use_cached,
+        __remoteAccess,
       } = args;
 
       if (!text || typeof text !== 'string') {
@@ -73,6 +96,59 @@ IMPORTANT: For mixed-language content, call this tool separately for each langua
         return this.createErrorResult('Text is too long (max 5000 characters)', {
           windowId: 'system',
         });
+      }
+
+      // Check for cached intro phrase audio if requested
+      if (use_cached && _context?.agentId) {
+        const cachedFilename = buildIntroPhraseFilename(text);
+        const agentSessionsPath = getAgentSessionsPath(_context.agentId);
+        const cachedFilePath = path.join(
+          agentSessionsPath,
+          INTRO_PHRASE_SESSION_ID,
+          INTRO_PHRASE_ASSET_SUBDIR,
+          cachedFilename
+        );
+
+        if (fs.existsSync(cachedFilePath)) {
+          console.log('🎤 [SpeakTool] Found cached intro audio:', cachedFilePath);
+          const audioPath = `/session-assets/${encodeURIComponent(
+            _context.agentId
+          )}/${INTRO_PHRASE_SESSION_ID}/${INTRO_PHRASE_ASSET_SUBDIR}/${encodeURIComponent(
+            cachedFilename
+          )}`;
+
+          const shouldPlayLocally =
+            save_to_file !== true &&
+            play_locally !== false &&
+            __remoteAccess !== true &&
+            generate_audio_only !== true;
+
+          // Play locally if requested
+          if (shouldPlayLocally) {
+            const playback = await playAudioFile(cachedFilePath);
+            if (playback.error) {
+              console.warn('⚠️ [SpeakTool] Failed to play cached audio:', playback.error);
+              // Fall through to generate new audio
+            } else {
+              const preview = text.length > 100 ? text.slice(0, 100) + '...' : text;
+              return this.createSuccessResult(
+                { success: true, audioPath, playedLocally: true, cached: true },
+                'system',
+                `🔊 **Speech Played (Cached)** (${language})\n\n"${preview}"`
+              );
+            }
+          } else {
+            // Return cached audio path for remote playback
+            const preview = text.length > 100 ? text.slice(0, 100) + '...' : text;
+            return this.createSuccessResult(
+              { success: true, audioPath, playedLocally: false, cached: true },
+              'system',
+              `🔊 **Speech Ready (Cached)** (${language})\n\n"${preview}"`
+            );
+          }
+        } else {
+          console.log('🎤 [SpeakTool] No cached audio found at:', cachedFilePath);
+        }
       }
 
       // Check if language is supported
@@ -88,38 +164,77 @@ IMPORTANT: For mixed-language content, call this tool separately for each langua
       const voice = explicitVoice || langConfig.voice;
       const lang = langConfig.lang;
 
-      if (save_to_file) {
-        const result = await speak({
-          text,
-          voice,
-          speed,
-          lang,
-          outputPath: output_path,
-        });
+      const shouldPlayLocally =
+        save_to_file !== true &&
+        play_locally !== false &&
+        __remoteAccess !== true &&
+        generate_audio_only !== true;
 
-        if (result.error) {
-          return this.createErrorResult(result.error, { windowId: 'system' });
+      let outputPath = output_path;
+      let audioPath = output_path;
+
+      if (!outputPath) {
+        const sessionDirs = resolveSessionDirectories(_context);
+        if (sessionDirs && _context?.agentId && _context?.sessionId) {
+          const sessionDir = path.join(sessionDirs.sessionPath, 'artifacts', 'speech');
+          fs.mkdirSync(sessionDir, { recursive: true });
+          const fileName = `speak-${Date.now()}.wav`;
+          outputPath = path.join(sessionDir, fileName);
+          audioPath = `/session-assets/${encodeURIComponent(
+            _context.agentId
+          )}/${encodeURIComponent(_context.sessionId)}/artifacts/speech/${encodeURIComponent(
+            fileName
+          )}`;
+        } else {
+          const fileName = `speak-${Date.now()}.wav`;
+          outputPath = path.join(os.tmpdir(), fileName);
+          audioPath = outputPath;
         }
-
-        return this.createSuccessResult(
-          { outputPath: result.outputPath },
-          'system',
-          `🔊 **Speech Generated** (${language})\n\nAudio saved to: ${result.outputPath}\n\nYou can play it with:\n\`\`\`bash\nafplay "${result.outputPath}"\n\`\`\``
-        );
-      } else {
-        const result = await speakAndPlay({ text, voice, speed, lang });
-
-        if (result.error) {
-          return this.createErrorResult(result.error, { windowId: 'system' });
+      } else if (_context?.agentId && _context?.sessionId) {
+        const sessionDirs = resolveSessionDirectories(_context);
+        if (sessionDirs && outputPath.startsWith(sessionDirs.sessionPath)) {
+          const relativePath = path
+            .relative(sessionDirs.sessionPath, outputPath)
+            .split(path.sep)
+            .join('/');
+          audioPath = `/session-assets/${encodeURIComponent(
+            _context.agentId
+          )}/${encodeURIComponent(_context.sessionId)}/${relativePath}`;
         }
-
-        const preview = text.length > 100 ? text.slice(0, 100) + '...' : text;
-        return this.createSuccessResult(
-          { success: true },
-          'system',
-          `🔊 **Speech Played** (${language})\n\nSuccessfully converted and played:\n"${preview}"`
-        );
       }
+
+      const result = await speak({
+        text,
+        voice,
+        speed,
+        lang,
+        outputPath,
+      });
+
+      if (result.error) {
+        return this.createErrorResult(result.error, { windowId: 'system' });
+      }
+
+      if (shouldPlayLocally) {
+        const playback = await playAudioFile(outputPath);
+        if (playback.error) {
+          return this.createErrorResult(playback.error, { windowId: 'system' });
+        }
+        if (!save_to_file && !output_path) {
+          try {
+            fs.unlinkSync(outputPath);
+          } catch (err) {
+            console.warn('Failed to clean up temp audio file:', err);
+          }
+        }
+      }
+
+      const preview = text.length > 100 ? text.slice(0, 100) + '...' : text;
+      return this.createSuccessResult(
+        { success: true, audioPath, playedLocally: shouldPlayLocally },
+        'system',
+        `🔊 **Speech ${shouldPlayLocally ? 'Played' : 'Generated'}** (${language})\n\n"${preview}"`
+      );
     } catch (error: any) {
       console.error('❌ [SpeakTool] Error:', error);
       return this.createErrorResult(error.message || 'Failed to generate speech', {

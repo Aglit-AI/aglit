@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '../i18n';
 import { useAuth } from '../hooks/useAuth';
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
@@ -90,6 +91,7 @@ function ActiveIndicator() {
 }
 
 export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -412,7 +414,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         <div className="flex items-center justify-between p-6 border-b border-blue-400/20">
           <div className="flex items-center gap-3">
             <MessageSquare className="w-5 h-5 text-blue-400" />
-            <h2 className="text-xl font-bold text-white">Your Conversations</h2>
+            <h2 className="text-xl font-bold text-white">{t('webApp.yourConversations')}</h2>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-gray-800 rounded-lg transition-colors">
             <X className="w-5 h-5 text-gray-400" />
@@ -425,7 +427,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
             <Search className="absolute left-3 w-4 h-4 text-gray-500 pointer-events-none" />
             <input
               type="text"
-              placeholder="Search conversations..."
+              placeholder={t('webApp.searchConversations')}
               value={searchQuery}
               onChange={e => handleSearchChange(e.target.value)}
               className="w-full pl-10 pr-10 py-2.5 bg-gray-800/50 border border-blue-400/20 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-400/50 text-sm"
@@ -480,14 +482,14 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
             ) : !isSearching ? (
               <div className="text-center py-16">
                 <Search className="w-12 h-12 text-gray-600 mx-auto mb-4" />
-                <h3 className="text-lg font-semibold text-gray-400 mb-2">No Results</h3>
-                <p className="text-gray-500">No conversations match "{searchQuery}"</p>
+                <h3 className="text-lg font-semibold text-gray-400 mb-2">{t('webApp.noResults')}</h3>
+                <p className="text-gray-500">{t('webApp.noConversationsMatch', { query: searchQuery })}</p>
               </div>
             ) : null
           ) : isLoading ? (
             <div className="flex items-center justify-center py-16">
               <Loader2 className="w-8 h-8 animate-spin text-blue-400" />
-              <span className="ml-3 text-gray-400">Loading conversations...</span>
+              <span className="ml-3 text-gray-400">{t('webApp.loadingConversations')}</span>
             </div>
           ) : error ? (
             <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-6 text-center">
@@ -509,8 +511,8 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
           ) : displayConversations.length === 0 ? (
             <div className="text-center py-16">
               <MessageSquare className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-              <h3 className="text-xl font-semibold text-gray-400 mb-2">No Conversations Found</h3>
-              <p className="text-gray-500">Start chatting with agents to see conversations here.</p>
+              <h3 className="text-xl font-semibold text-gray-400 mb-2">{t('webApp.noConversationsFound')}</h3>
+              <p className="text-gray-500">{t('webApp.startChatting')}</p>
             </div>
           ) : (
             <div className="space-y-3">

@@ -1,0 +1,355 @@
+/**
+ * Motion Recording Service
+ *
+ * Handles saving, loading, and managing motion capture recordings.
+ * Recordings contain timestamped frames of face blendshapes, body pose,
+ * and hand positions captured via MediaPipe Holistic + Kalidokit.
+ */
+
+import * as fs from 'fs';
+import * as path from 'path';
+import { injectable } from 'tsyringe';
+import { PathManager } from '../../../utils/path-manager.js';
+
+/**
+ * A single frame of motion capture data
+ */
+export interface MotionFrame {
+  /** Timestamp in milliseconds from recording start */
+  t: number;
+  /** Face blendshapes (52 ARKit-compatible values, 0-1) */
+  face?: Record<string, number>;
+  /** Body pose bone rotations (quaternions as [x,y,z,w]) */
+  pose?: Record<string, [number, number, number, number]>;
+  /** Left hand bone rotations */
+  leftHand?: Record<string, [number, number, number, number]>;
+  /** Right hand bone rotations */
+  rightHand?: Record<string, [number, number, number, number]>;
+}
+
+/**
+ * Motion recording metadata and data
+ */
+export interface MotionRecording {
+  /** Schema version */
+  version: number;
+  /** Recording unique identifier */
+  id: string;
+  /** Human-readable name */
+  name: string;
+  /** Target frames per second */
+  fps: number;
+  /** Total duration in seconds */
+  duration: number;
+  /** Total number of frames */
+  frameCount: number;
+  /** ISO timestamp of when recording was created */
+  createdAt: string;
+  /** Agent ID that owns this recording */
+  agentId: string;
+  /** What was tracked */
+  tracks: {
+    face: boolean;
+    pose: boolean;
+    hands: boolean;
+  };
+  /** Recorded frames */
+  frames: MotionFrame[];
+}
+
+/**
+ * Recording metadata (without frames, for listing)
+ */
+export interface MotionRecordingMeta {
+  id: string;
+  name: string;
+  fps: number;
+  duration: number;
+  frameCount: number;
+  createdAt: string;
+  tracks: {
+    face: boolean;
+    pose: boolean;
+    hands: boolean;
+  };
+}
+
+/**
+ * Active recording session
+ */
+interface ActiveRecording {
+  id: string;
+  name: string;
+  agentId: string;
+  startTime: number;
+  fps: number;
+  frames: MotionFrame[];
+  tracks: {
+    face: boolean;
+    pose: boolean;
+    hands: boolean;
+  };
+}
+
+const CURRENT_VERSION = 1;
+const RECORDINGS_DIR = 'motion-recordings';
+
+@injectable()
+export class MotionRecordingService {
+  private activeRecordings = new Map<string, ActiveRecording>();
+
+  /**
+   * Get the recordings directory for an agent
+   */
+  private getRecordingsPath(agentId: string): string {
+    return path.join(PathManager.getUserDataPath(), 'agents', agentId, RECORDINGS_DIR);
+  }
+
+  /**
+   * Get the file path for a specific recording
+   */
+  private getRecordingFilePath(agentId: string, recordingId: string): string {
+    return path.join(this.getRecordingsPath(agentId), `${recordingId}.json`);
+  }
+
+  /**
+   * Ensure the recordings directory exists
+   */
+  private ensureRecordingsDir(agentId: string): void {
+    const dir = this.getRecordingsPath(agentId);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  }
+
+  /**
+   * Start a new recording session
+   */
+  startRecording(params: {
+    agentId: string;
+    recordingId?: string;
+    name?: string;
+    fps?: number;
+    trackFace?: boolean;
+    trackPose?: boolean;
+    trackHands?: boolean;
+  }): { id: string; name: string } {
+    const {
+      agentId,
+      recordingId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      name = new Date().toISOString(),
+      fps = 30,
+      trackFace = true,
+      trackPose = true,
+      trackHands = true,
+    } = params;
+
+    // Check if already recording with this ID
+    if (this.activeRecordings.has(recordingId)) {
+      throw new Error(`Recording ${recordingId} is already active`);
+    }
+
+    const recording: ActiveRecording = {
+      id: recordingId,
+      name,
+      agentId,
+      startTime: Date.now(),
+      fps,
+      frames: [],
+      tracks: {
+        face: trackFace,
+        pose: trackPose,
+        hands: trackHands,
+      },
+    };
+
+    this.activeRecordings.set(recordingId, recording);
+    console.log(`🎬 [MotionRecording] Started recording: ${recordingId} (${name})`);
+
+    return { id: recordingId, name };
+  }
+
+  /**
+   * Add a frame to an active recording
+   */
+  addFrame(recordingId: string, frame: MotionFrame): boolean {
+    const recording = this.activeRecordings.get(recordingId);
+    if (!recording) {
+      console.warn(`[MotionRecording] No active recording: ${recordingId}`);
+      return false;
+    }
+
+    // Adjust timestamp relative to recording start
+    const adjustedFrame: MotionFrame = {
+      ...frame,
+      t: Date.now() - recording.startTime,
+    };
+
+    // Filter out untracked data
+    if (!recording.tracks.face) delete adjustedFrame.face;
+    if (!recording.tracks.pose) delete adjustedFrame.pose;
+    if (!recording.tracks.hands) {
+      delete adjustedFrame.leftHand;
+      delete adjustedFrame.rightHand;
+    }
+
+    recording.frames.push(adjustedFrame);
+    return true;
+  }
+
+  /**
+   * Stop recording and save to disk
+   */
+  async stopRecording(recordingId: string): Promise<MotionRecordingMeta | null> {
+    const recording = this.activeRecordings.get(recordingId);
+    if (!recording) {
+      console.warn(`[MotionRecording] No active recording to stop: ${recordingId}`);
+      return null;
+    }
+
+    this.activeRecordings.delete(recordingId);
+
+    const duration = (Date.now() - recording.startTime) / 1000;
+    const frameCount = recording.frames.length;
+
+    if (frameCount === 0) {
+      console.warn(`[MotionRecording] Recording ${recordingId} has no frames, not saving`);
+      return null;
+    }
+
+    const fullRecording: MotionRecording = {
+      version: CURRENT_VERSION,
+      id: recording.id,
+      name: recording.name,
+      fps: recording.fps,
+      duration,
+      frameCount,
+      createdAt: new Date(recording.startTime).toISOString(),
+      agentId: recording.agentId,
+      tracks: recording.tracks,
+      frames: recording.frames,
+    };
+
+    // Save to disk
+    this.ensureRecordingsDir(recording.agentId);
+    const filePath = this.getRecordingFilePath(recording.agentId, recording.id);
+    await fs.promises.writeFile(filePath, JSON.stringify(fullRecording), 'utf-8');
+
+    console.log(
+      `🎬 [MotionRecording] Saved recording: ${recordingId} (${frameCount} frames, ${duration.toFixed(1)}s)`
+    );
+
+    return {
+      id: fullRecording.id,
+      name: fullRecording.name,
+      fps: fullRecording.fps,
+      duration: fullRecording.duration,
+      frameCount: fullRecording.frameCount,
+      createdAt: fullRecording.createdAt,
+      tracks: fullRecording.tracks,
+    };
+  }
+
+  /**
+   * Cancel an active recording without saving
+   */
+  cancelRecording(recordingId: string): boolean {
+    const existed = this.activeRecordings.has(recordingId);
+    this.activeRecordings.delete(recordingId);
+    if (existed) {
+      console.log(`🎬 [MotionRecording] Cancelled recording: ${recordingId}`);
+    }
+    return existed;
+  }
+
+  /**
+   * Check if a recording is currently active
+   */
+  isRecording(recordingId: string): boolean {
+    return this.activeRecordings.has(recordingId);
+  }
+
+  /**
+   * Get all active recording IDs
+   */
+  getActiveRecordingIds(): string[] {
+    return Array.from(this.activeRecordings.keys());
+  }
+
+  /**
+   * List all recordings for an agent
+   */
+  async listRecordings(agentId: string): Promise<MotionRecordingMeta[]> {
+    const dir = this.getRecordingsPath(agentId);
+    if (!fs.existsSync(dir)) {
+      return [];
+    }
+
+    const files = await fs.promises.readdir(dir);
+    const recordings: MotionRecordingMeta[] = [];
+
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+
+      try {
+        const filePath = path.join(dir, file);
+        const content = await fs.promises.readFile(filePath, 'utf-8');
+        const recording: MotionRecording = JSON.parse(content);
+
+        recordings.push({
+          id: recording.id,
+          name: recording.name,
+          fps: recording.fps,
+          duration: recording.duration,
+          frameCount: recording.frameCount,
+          createdAt: recording.createdAt,
+          tracks: recording.tracks,
+        });
+      } catch (err) {
+        console.warn(`[MotionRecording] Failed to read recording ${file}:`, err);
+      }
+    }
+
+    // Sort by creation date, newest first
+    recordings.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    return recordings;
+  }
+
+  /**
+   * Load a recording by ID
+   */
+  async getRecording(agentId: string, recordingId: string): Promise<MotionRecording | null> {
+    const filePath = this.getRecordingFilePath(agentId, recordingId);
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+
+    try {
+      const content = await fs.promises.readFile(filePath, 'utf-8');
+      return JSON.parse(content) as MotionRecording;
+    } catch (err) {
+      console.error(`[MotionRecording] Failed to load recording ${recordingId}:`, err);
+      return null;
+    }
+  }
+
+  /**
+   * Delete a recording
+   */
+  async deleteRecording(agentId: string, recordingId: string): Promise<boolean> {
+    const filePath = this.getRecordingFilePath(agentId, recordingId);
+    if (!fs.existsSync(filePath)) {
+      return false;
+    }
+
+    try {
+      await fs.promises.unlink(filePath);
+      console.log(`🗑️ [MotionRecording] Deleted recording: ${recordingId}`);
+      return true;
+    } catch (err) {
+      console.error(`[MotionRecording] Failed to delete recording ${recordingId}:`, err);
+      return false;
+    }
+  }
+}

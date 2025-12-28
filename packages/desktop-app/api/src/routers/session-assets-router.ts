@@ -205,15 +205,14 @@ export function createSessionAssetsRouter(
             `⌛ [SessionAssetsRouter] Asset still processing`,
             JSON.stringify({ agentId, sessionId, assetPath, attemptCount: maxRetries }, null, 2)
           );
-          return res
-            .status(202)
-            .set('Cache-Control', 'no-store')
-            .set('Retry-After', `${Math.max(1, Math.ceil((retryDelay || 1000) / 1000))}`)
-            .json({
-              status: 'processing',
-              message: 'Asset is still being prepared',
-              retryDelayMs: retryDelay,
-            });
+          // Use setHeader instead of chained .set() for IPC compatibility
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Retry-After', `${Math.max(1, Math.ceil((retryDelay || 1000) / 1000))}`);
+          return res.status(202).json({
+            status: 'processing',
+            message: 'Asset is still being prepared',
+            retryDelayMs: retryDelay,
+          });
         }
         console.warn(
           `⚠️ [SessionAssetsRouter] fs.stat error after ${maxRetries} attempts for ${assetPath}:`,

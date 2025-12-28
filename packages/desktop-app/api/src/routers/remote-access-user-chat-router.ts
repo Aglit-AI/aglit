@@ -40,6 +40,7 @@ import { RemoteAccessChatPageService } from './remote-access-chat-page-service.j
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service.js';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
 import { addVoiceRoutes } from './voice-subrouter.js';
+import { addMimicRoutes } from './mimic-subrouter.js';
 // NOTE: BrowserProfileService and TerminalProfileService imports removed - use tools API instead
 
 const AUTH_ROUTE = '/chats/auth';
@@ -1133,6 +1134,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'X-Aglit-Remote-Chat': '1',
           },
           body: JSON.stringify(req.body ?? {}),
         });
@@ -2154,6 +2156,15 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   // Voice Session Endpoints (client-side audio capture, server-side processing)
   // ============================================================================
   addVoiceRoutes(apiRouter, {
+    securityMiddleware: userChatSecurity,
+    logPrefix: 'UserChat',
+    getAgentId: req => req.query?.agentId as string | undefined,
+  });
+
+  // ============================================================================
+  // Avatar Mimic Endpoints (motion capture from client device camera)
+  // ============================================================================
+  addMimicRoutes(apiRouter, {
     securityMiddleware: userChatSecurity,
     logPrefix: 'UserChat',
     getAgentId: req => req.query?.agentId as string | undefined,

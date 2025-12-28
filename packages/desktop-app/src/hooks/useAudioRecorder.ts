@@ -68,6 +68,8 @@ interface UseAudioRecorderOptions {
   language?: string;
   /** Enable debug logging */
   debug?: boolean;
+  /** Whether TTS is currently playing (pause capture to avoid echo) */
+  isTTSPlaying?: boolean;
   /** Callback when user speech is transcribed */
   onTranscription?: (text: string, speakers?: SpeakerSegment[]) => void;
   /** Callback when TTS audio is received (binary WAV data) */
@@ -158,6 +160,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     sampleRate = 16000,
     language = 'en',
     debug = false,
+    isTTSPlaying = false,
     onTranscription,
     onTTSAudio,
     onLLMResponse,
@@ -180,6 +183,13 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animationFrameRef = useRef<number | null>(null);
   const workletBlobUrlRef = useRef<string | null>(null);
+  // Track TTS playing state to pause audio capture (avoid echo)
+  const isTTSPlayingRef = useRef<boolean>(false);
+
+  // Sync TTS playing state to ref
+  useEffect(() => {
+    isTTSPlayingRef.current = isTTSPlaying;
+  }, [isTTSPlaying]);
 
   // Log helper
   const log = useCallback(
@@ -330,11 +340,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             break;
 
           case 'processing':
-            setRecordingState('processing');
+            // Don't change recording state - stay in recording mode for continuous listening
+            // The thought bubble will show when LLM starts processing
             break;
 
           case 'llm_start':
-            setRecordingState('processing');
+            // Don't change recording state - stay in recording mode
             setLlmResponse(null); // Clear previous response
             break;
 
@@ -346,11 +357,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             break;
 
           case 'tts_start':
-            setRecordingState('processing');
+            // Don't change recording state - stay in recording mode
             break;
 
           case 'tts_end':
-            setRecordingState('recording');
+            // Already in recording state - no change needed
             break;
 
           case 'interrupt':
@@ -459,7 +470,23 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
       ws.binaryType = 'arraybuffer';
 
+      // Connection timeout to prevent stuck 'connecting' state
+      let connectionTimeout: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+        if (ws.readyState === WebSocket.CONNECTING) {
+          console.error('❌ [AudioRecorder] WebSocket connection timeout');
+          ws.close();
+          setError('Connection timeout - server may be unreachable');
+          setRecordingState('error');
+          cleanup();
+        }
+      }, 10000); // 10 second timeout
+
       ws.onopen = async () => {
+        // Clear connection timeout
+        if (connectionTimeout) {
+          clearTimeout(connectionTimeout);
+          connectionTimeout = null;
+        }
         console.log('🎤 [AudioRecorder] WebSocket connected!');
         log('WebSocket connected');
 
@@ -470,6 +497,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           agentId,
           language,
           sampleRate,
+          introViaClient: true,
         };
         console.log('🎤 [AudioRecorder] Sending config:', configMsg);
         ws.send(JSON.stringify(configMsg));
@@ -495,6 +523,10 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
             // Handle PCM data from worklet
             workletNode.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
+              // Skip sending audio while TTS is playing to avoid echo
+              if (isTTSPlayingRef.current) {
+                return;
+              }
               if (ws.readyState === WebSocket.OPEN) {
                 ws.send(e.data);
               }
@@ -518,6 +550,10 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       ws.onmessage = handleWebSocketMessage;
 
       ws.onerror = e => {
+        if (connectionTimeout) {
+          clearTimeout(connectionTimeout);
+          connectionTimeout = null;
+        }
         console.error('❌ [AudioRecorder] WebSocket error:', e);
         console.error('❌ [AudioRecorder] WebSocket URL was:', wsUrl);
         console.error('❌ [AudioRecorder] WebSocket readyState:', ws.readyState);
@@ -526,6 +562,10 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       };
 
       ws.onclose = e => {
+        if (connectionTimeout) {
+          clearTimeout(connectionTimeout);
+          connectionTimeout = null;
+        }
         console.log('🎤 [AudioRecorder] WebSocket closed, code:', e.code, 'reason:', e.reason);
         log('WebSocket closed');
         if (recordingState !== 'idle' && recordingState !== 'error') {
@@ -571,6 +611,10 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       let packetCount = 0;
 
       scriptNode.onaudioprocess = e => {
+        // Skip sending audio while TTS is playing to avoid echo
+        if (isTTSPlayingRef.current) {
+          return;
+        }
         if (ws.readyState !== WebSocket.OPEN) {
           if (packetCount === 0) {
             console.log('🎤 [AudioRecorder] WebSocket not open, state:', ws.readyState);

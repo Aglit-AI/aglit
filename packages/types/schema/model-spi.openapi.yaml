@@ -1,0 +1,1084 @@
+openapi: 3.1.0
+info:
+  title: Aglit Model SPI
+  version: 1.0.0
+  description: |
+    Service Provider Interface for pluggable AI models.
+    Supports TTS, STT, Vision, and Embedding model providers.
+
+    Transport options:
+    - HTTP: Standard REST endpoints with JSON/binary responses
+    - stdio: CLI-based providers reading/writing to stdin/stdout
+
+    Streaming contract (where applicable):
+    - TTS: Streams audio chunks as binary or base64-encoded JSON
+    - STT: Returns transcription result as JSON
+    - Vision: Returns analysis result as JSON
+    - Embedding: Returns vector embeddings as JSON
+
+servers:
+  - url: https://model-provider.example.com
+
+paths:
+  # =============================================================================
+  # Model Discovery
+  # =============================================================================
+  /v1/models:
+    get:
+      summary: List available models
+      operationId: listModels
+      description: |
+        Returns all models supported by this provider, grouped by capability.
+        Used for model discovery and settings UI population.
+      responses:
+        '200':
+          description: Model catalog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelCatalog'
+              examples:
+                multiCapability:
+                  summary: Provider with TTS and STT models
+                  value:
+                    providerId: my-voice-provider
+                    displayName: My Voice Provider
+                    version: 1.0.0
+                    capabilities:
+                      - tts
+                      - stt
+                    models:
+                      tts:
+                        - id: tts-hd
+                          displayName: HD Voice
+                          voices:
+                            - id: nova
+                              displayName: Nova (Female)
+                              languages: [en-US, en-GB]
+                            - id: onyx
+                              displayName: Onyx (Male)
+                              languages: [en-US]
+                          isDefault: true
+                      stt:
+                        - id: whisper-large
+                          displayName: Whisper Large
+                          languages: [en, es, fr, de, ja, zh]
+                          isDefault: true
+
+  # =============================================================================
+  # Text-to-Speech (TTS)
+  # =============================================================================
+  /v1/tts/synthesize:
+    post:
+      summary: Synthesize speech from text
+      operationId: synthesizeSpeech
+      description: |
+        Converts text to speech audio.
+
+        Response formats:
+        - `audio/*`: Raw audio bytes (preferred for streaming)
+        - `application/json`: Base64-encoded audio with metadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TTSSynthesizeRequest'
+            examples:
+              basic:
+                summary: Basic TTS request
+                value:
+                  text: "Hello, welcome to Aglit AI!"
+                  modelId: tts-hd
+                  voiceId: nova
+                  language: en-US
+              advanced:
+                summary: Advanced TTS with SSML
+                value:
+                  text: "<speak>Hello <break time='500ms'/> world!</speak>"
+                  modelId: tts-hd
+                  voiceId: nova
+                  language: en-US
+                  outputFormat: wav
+                  sampleRate: 24000
+                  speed: 1.0
+                  pitch: 0
+                  ssml: true
+      responses:
+        '200':
+          description: Synthesized audio
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+            audio/mp3:
+              schema:
+                type: string
+                format: binary
+            audio/ogg:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TTSSynthesizeResponse'
+
+  /v1/tts/voices:
+    get:
+      summary: List available voices
+      operationId: listVoices
+      description: Returns all voices available for a TTS model.
+      parameters:
+        - name: modelId
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Filter voices by model ID
+      responses:
+        '200':
+          description: Voice list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoiceList'
+
+  # =============================================================================
+  # Speech-to-Text (STT)
+  # =============================================================================
+  /v1/stt/transcribe:
+    post:
+      summary: Transcribe audio to text
+      operationId: transcribeAudio
+      description: |
+        Converts audio to text with optional speaker diarization.
+
+        Audio input options:
+        - Binary audio in request body (with Content-Type header)
+        - Base64-encoded audio in JSON payload
+        - URL reference to audio file
+      requestBody:
+        required: true
+        content:
+          audio/wav:
+            schema:
+              type: string
+              format: binary
+          audio/mp3:
+            schema:
+              type: string
+              format: binary
+          audio/webm:
+            schema:
+              type: string
+              format: binary
+          application/json:
+            schema:
+              $ref: '#/components/schemas/STTTranscribeRequest'
+            examples:
+              base64:
+                summary: Base64 audio input
+                value:
+                  audio: "UklGRi..."
+                  audioFormat: wav
+                  modelId: whisper-large
+                  language: en
+              url:
+                summary: URL audio input
+                value:
+                  audioUrl: "https://example.com/audio.wav"
+                  modelId: whisper-large
+                  diarize: true
+                  numSpeakers: 2
+      responses:
+        '200':
+          description: Transcription result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/STTTranscribeResponse'
+
+  /v1/stt/stream:
+    post:
+      summary: Stream transcription (real-time)
+      operationId: streamTranscription
+      description: |
+        WebSocket or SSE endpoint for real-time transcription.
+        Client sends audio chunks, server responds with partial transcripts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/STTStreamConfig'
+      responses:
+        '200':
+          description: SSE stream of transcription events
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/STTStreamEvent'
+
+  # =============================================================================
+  # Vision Analysis
+  # =============================================================================
+  /v1/vision/analyze:
+    post:
+      summary: Analyze image content
+      operationId: analyzeImage
+      description: |
+        Performs vision analysis on one or more images.
+        Supports object detection, OCR, scene description, and custom prompts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisionAnalyzeRequest'
+            examples:
+              describe:
+                summary: Describe image
+                value:
+                  images:
+                    - url: "https://example.com/photo.jpg"
+                  modelId: vision-pro
+                  task: describe
+                  prompt: "Describe this image in detail"
+              ocr:
+                summary: Extract text from image
+                value:
+                  images:
+                    - base64: "/9j/4AAQ..."
+                      mimeType: image/jpeg
+                  modelId: vision-pro
+                  task: ocr
+      responses:
+        '200':
+          description: Vision analysis result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisionAnalyzeResponse'
+
+  # =============================================================================
+  # Embedding Generation
+  # =============================================================================
+  /v1/embedding/generate:
+    post:
+      summary: Generate embeddings
+      operationId: generateEmbedding
+      description: |
+        Generates vector embeddings for text, images, or audio.
+        Useful for semantic search, similarity, and RAG applications.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmbeddingRequest'
+            examples:
+              text:
+                summary: Text embedding
+                value:
+                  input:
+                    - "The quick brown fox"
+                    - "jumps over the lazy dog"
+                  modelId: text-embed-3
+                  inputType: text
+              image:
+                summary: Image embedding
+                value:
+                  input:
+                    - url: "https://example.com/image.jpg"
+                  modelId: clip-embed
+                  inputType: image
+      responses:
+        '200':
+          description: Embedding vectors
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmbeddingResponse'
+
+components:
+  schemas:
+    # =========================================================================
+    # Model Discovery Schemas
+    # =========================================================================
+    ModelCatalog:
+      type: object
+      additionalProperties: false
+      required: [providerId, displayName, capabilities, models]
+      properties:
+        providerId:
+          type: string
+          description: Unique identifier for this provider
+        displayName:
+          type: string
+          description: Human-readable provider name
+        version:
+          type: string
+          description: Provider version
+        description:
+          type: string
+          description: Provider description
+        capabilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelCapability'
+          description: Supported model capabilities
+        models:
+          $ref: '#/components/schemas/ModelsByCapability'
+        healthEndpoint:
+          type: string
+          description: Optional health check endpoint path
+
+    ModelCapability:
+      type: string
+      enum: [tts, stt, vision, embedding]
+      description: |
+        Model capability types:
+        - tts: Text-to-Speech synthesis
+        - stt: Speech-to-Text transcription
+        - vision: Image analysis and understanding
+        - embedding: Vector embedding generation
+
+    ModelsByCapability:
+      type: object
+      additionalProperties: false
+      properties:
+        tts:
+          type: array
+          items:
+            $ref: '#/components/schemas/TTSModel'
+        stt:
+          type: array
+          items:
+            $ref: '#/components/schemas/STTModel'
+        vision:
+          type: array
+          items:
+            $ref: '#/components/schemas/VisionModel'
+        embedding:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmbeddingModel'
+
+    # =========================================================================
+    # TTS Schemas
+    # =========================================================================
+    TTSModel:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        voices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Voice'
+        supportedFormats:
+          type: array
+          items:
+            type: string
+            enum: [wav, mp3, ogg, flac, pcm]
+        supportedSampleRates:
+          type: array
+          items:
+            type: integer
+        supportsSSML:
+          type: boolean
+        supportsStreaming:
+          type: boolean
+        maxTextLength:
+          type: integer
+        isDefault:
+          type: boolean
+
+    Voice:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        gender:
+          type: string
+          enum: [male, female, neutral]
+        languages:
+          type: array
+          items:
+            type: string
+          description: Supported language codes (e.g., en-US, ja-JP)
+        styles:
+          type: array
+          items:
+            type: string
+          description: Voice styles (e.g., cheerful, sad, professional)
+        previewUrl:
+          type: string
+          description: URL to audio sample
+        isDefault:
+          type: boolean
+
+    VoiceList:
+      type: object
+      additionalProperties: false
+      required: [voices]
+      properties:
+        voices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Voice'
+
+    TTSSynthesizeRequest:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          description: Text to synthesize (plain text or SSML)
+          maxLength: 10000
+        modelId:
+          type: string
+          description: TTS model to use
+        voiceId:
+          type: string
+          description: Voice identifier
+        language:
+          type: string
+          description: Language code (e.g., en-US, ja-JP)
+        outputFormat:
+          type: string
+          enum: [wav, mp3, ogg, flac, pcm]
+          default: wav
+        sampleRate:
+          type: integer
+          description: Output sample rate in Hz
+          default: 24000
+        speed:
+          type: number
+          minimum: 0.25
+          maximum: 4.0
+          default: 1.0
+          description: Speech rate multiplier
+        pitch:
+          type: number
+          minimum: -20
+          maximum: 20
+          default: 0
+          description: Pitch adjustment in semitones
+        volume:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 1
+          description: Volume level
+        ssml:
+          type: boolean
+          default: false
+          description: Whether text contains SSML markup
+        style:
+          type: string
+          description: Voice style (if supported)
+
+    TTSSynthesizeResponse:
+      type: object
+      additionalProperties: false
+      required: [audio]
+      properties:
+        audio:
+          type: string
+          description: Base64-encoded audio data
+        format:
+          type: string
+          description: Audio format (wav, mp3, etc.)
+        sampleRate:
+          type: integer
+          description: Sample rate of output audio
+        durationMs:
+          type: integer
+          description: Audio duration in milliseconds
+        characterCount:
+          type: integer
+          description: Number of characters synthesized
+
+    # =========================================================================
+    # STT Schemas
+    # =========================================================================
+    STTModel:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        languages:
+          type: array
+          items:
+            type: string
+          description: Supported language codes
+        supportsDiarization:
+          type: boolean
+        supportsTimestamps:
+          type: boolean
+        supportsStreaming:
+          type: boolean
+        supportedFormats:
+          type: array
+          items:
+            type: string
+            enum: [wav, mp3, webm, ogg, flac, m4a]
+        maxDurationSeconds:
+          type: integer
+        isDefault:
+          type: boolean
+
+    STTTranscribeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        audio:
+          type: string
+          description: Base64-encoded audio data
+        audioUrl:
+          type: string
+          description: URL to audio file
+        audioFormat:
+          type: string
+          enum: [wav, mp3, webm, ogg, flac, m4a]
+        modelId:
+          type: string
+          description: STT model to use
+        language:
+          type: string
+          description: Language hint (auto-detect if not specified)
+        diarize:
+          type: boolean
+          default: false
+          description: Enable speaker diarization
+        numSpeakers:
+          type: integer
+          minimum: 1
+          maximum: 10
+          description: Expected number of speakers (for diarization)
+        timestamps:
+          type: string
+          enum: [none, segment, word]
+          default: segment
+          description: Timestamp granularity
+        prompt:
+          type: string
+          description: Optional prompt to guide transcription
+        hotwords:
+          type: array
+          items:
+            type: string
+          description: Words to boost recognition
+
+    STTTranscribeResponse:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          description: Full transcription text
+        language:
+          type: string
+          description: Detected or specified language
+        languageConfidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Language detection confidence
+        durationSeconds:
+          type: number
+          description: Audio duration
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/TranscriptionSegment'
+        speakers:
+          type: array
+          items:
+            type: string
+          description: Detected speaker labels
+        speakerCount:
+          type: integer
+          description: Number of speakers detected
+
+    TranscriptionSegment:
+      type: object
+      additionalProperties: false
+      required: [text, start, end]
+      properties:
+        text:
+          type: string
+        start:
+          type: number
+          description: Start time in seconds
+        end:
+          type: number
+          description: End time in seconds
+        speaker:
+          type: string
+          description: Speaker label (if diarization enabled)
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        words:
+          type: array
+          items:
+            $ref: '#/components/schemas/WordTimestamp'
+
+    WordTimestamp:
+      type: object
+      additionalProperties: false
+      required: [word, start, end]
+      properties:
+        word:
+          type: string
+        start:
+          type: number
+        end:
+          type: number
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    STTStreamConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        modelId:
+          type: string
+        language:
+          type: string
+        sampleRate:
+          type: integer
+          default: 16000
+        encoding:
+          type: string
+          enum: [pcm_s16le, pcm_f32le]
+          default: pcm_s16le
+        interimResults:
+          type: boolean
+          default: true
+          description: Return partial transcriptions
+
+    STTStreamEvent:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [partial, final, speaker_change, error]
+        text:
+          type: string
+        isFinal:
+          type: boolean
+        confidence:
+          type: number
+        speaker:
+          type: string
+        timestamp:
+          type: number
+        error:
+          type: string
+
+    # =========================================================================
+    # Vision Schemas
+    # =========================================================================
+    VisionModel:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        supportedTasks:
+          type: array
+          items:
+            type: string
+            enum: [describe, ocr, detect, classify, segment, custom]
+        supportedFormats:
+          type: array
+          items:
+            type: string
+            enum: [jpeg, png, gif, webp, bmp]
+        maxImageSize:
+          type: integer
+          description: Maximum image size in bytes
+        maxImages:
+          type: integer
+          description: Maximum images per request
+        supportsBase64:
+          type: boolean
+        supportsUrl:
+          type: boolean
+        isDefault:
+          type: boolean
+
+    VisionAnalyzeRequest:
+      type: object
+      additionalProperties: false
+      required: [images]
+      properties:
+        images:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImageInput'
+          minItems: 1
+          maxItems: 10
+        modelId:
+          type: string
+        task:
+          type: string
+          enum: [describe, ocr, detect, classify, segment, custom]
+          default: describe
+        prompt:
+          type: string
+          description: Custom prompt for analysis
+        language:
+          type: string
+          description: Output language
+        detailLevel:
+          type: string
+          enum: [low, medium, high]
+          default: medium
+        outputFormat:
+          type: string
+          enum: [text, json, structured]
+          default: text
+
+    ImageInput:
+      type: object
+      additionalProperties: false
+      properties:
+        url:
+          type: string
+          description: Image URL
+        base64:
+          type: string
+          description: Base64-encoded image data
+        path:
+          type: string
+          description: Local file path (for stdio providers)
+        mimeType:
+          type: string
+          description: Image MIME type
+
+    VisionAnalyzeResponse:
+      type: object
+      additionalProperties: false
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/VisionResult'
+
+    VisionResult:
+      type: object
+      additionalProperties: false
+      properties:
+        imageIndex:
+          type: integer
+          description: Index of the analyzed image
+        description:
+          type: string
+          description: Image description (for describe task)
+        text:
+          type: string
+          description: Extracted text (for OCR task)
+        objects:
+          type: array
+          items:
+            $ref: '#/components/schemas/DetectedObject'
+          description: Detected objects (for detect task)
+        labels:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClassificationLabel'
+          description: Classification labels (for classify task)
+        structured:
+          type: object
+          description: Structured output (for custom prompts)
+
+    DetectedObject:
+      type: object
+      additionalProperties: false
+      required: [label, confidence, boundingBox]
+      properties:
+        label:
+          type: string
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        boundingBox:
+          $ref: '#/components/schemas/BoundingBox'
+
+    BoundingBox:
+      type: object
+      additionalProperties: false
+      required: [x, y, width, height]
+      properties:
+        x:
+          type: number
+          description: Left coordinate (0-1 normalized)
+        y:
+          type: number
+          description: Top coordinate (0-1 normalized)
+        width:
+          type: number
+          description: Width (0-1 normalized)
+        height:
+          type: number
+          description: Height (0-1 normalized)
+
+    ClassificationLabel:
+      type: object
+      additionalProperties: false
+      required: [label, confidence]
+      properties:
+        label:
+          type: string
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    # =========================================================================
+    # Embedding Schemas
+    # =========================================================================
+    EmbeddingModel:
+      type: object
+      additionalProperties: false
+      required: [id, dimensions]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        dimensions:
+          type: integer
+          description: Embedding vector dimensions
+        inputTypes:
+          type: array
+          items:
+            type: string
+            enum: [text, image, audio]
+        maxInputLength:
+          type: integer
+          description: Maximum input tokens/characters
+        isDefault:
+          type: boolean
+
+    EmbeddingRequest:
+      type: object
+      additionalProperties: false
+      required: [input]
+      properties:
+        input:
+          oneOf:
+            - type: array
+              items:
+                type: string
+              description: Text inputs
+            - type: array
+              items:
+                $ref: '#/components/schemas/ImageInput'
+              description: Image inputs
+        modelId:
+          type: string
+        inputType:
+          type: string
+          enum: [text, image, audio]
+          default: text
+        normalize:
+          type: boolean
+          default: true
+          description: Normalize vectors to unit length
+        dimensions:
+          type: integer
+          description: Target dimensions (if model supports truncation)
+
+    EmbeddingResponse:
+      type: object
+      additionalProperties: false
+      required: [embeddings]
+      properties:
+        embeddings:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmbeddingVector'
+        model:
+          type: string
+        totalTokens:
+          type: integer
+
+    EmbeddingVector:
+      type: object
+      additionalProperties: false
+      required: [index, embedding]
+      properties:
+        index:
+          type: integer
+          description: Index of input item
+        embedding:
+          type: array
+          items:
+            type: number
+          description: Embedding vector
+
+    # =========================================================================
+    # Provider Registration (for Aglit internal use)
+    # =========================================================================
+    ModelProviderRegistration:
+      type: object
+      additionalProperties: false
+      required: [providerId, displayName, transport, capabilities]
+      description: |
+        Registration payload for custom model providers.
+        Used by Aglit to manage provider lifecycle and discovery.
+      properties:
+        providerId:
+          type: string
+          description: Unique provider identifier
+        displayName:
+          type: string
+          description: Human-readable name
+        description:
+          type: string
+        iconUrl:
+          type: string
+          description: Provider icon URL
+        transport:
+          $ref: '#/components/schemas/ModelProviderTransport'
+        capabilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelCapability'
+        authType:
+          type: string
+          enum: [none, api_key, oauth, custom]
+          default: none
+        authConfig:
+          $ref: '#/components/schemas/AuthConfig'
+
+    ModelProviderTransport:
+      oneOf:
+        - $ref: '#/components/schemas/HttpTransport'
+        - $ref: '#/components/schemas/StdioModelTransport'
+
+    HttpTransport:
+      type: object
+      additionalProperties: false
+      required: [type, baseUrl]
+      properties:
+        type:
+          type: string
+          enum: [http]
+        baseUrl:
+          type: string
+          description: Base URL for API endpoints
+        headers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Header'
+        timeout:
+          type: integer
+          description: Request timeout in milliseconds
+          default: 30000
+
+    StdioModelTransport:
+      type: object
+      additionalProperties: false
+      required: [type, command]
+      properties:
+        type:
+          type: string
+          enum: [stdio]
+        command:
+          type: string
+          description: Command to launch provider process
+        args:
+          type: array
+          items:
+            type: string
+        env:
+          type: object
+          additionalProperties:
+            type: string
+        cwd:
+          type: string
+
+    Header:
+      type: object
+      additionalProperties: false
+      required: [name, value]
+      properties:
+        name:
+          type: string
+        value:
+          type: string
+
+    AuthConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        apiKeyHeader:
+          type: string
+          default: Authorization
+          description: Header name for API key
+        apiKeyPrefix:
+          type: string
+          default: Bearer
+          description: Prefix for API key value
+        oauthScopes:
+          type: array
+          items:
+            type: string
+        customFields:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomAuthField'
+
+    CustomAuthField:
+      type: object
+      additionalProperties: false
+      required: [id, label, type]
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        type:
+          type: string
+          enum: [text, password, select]
+        placeholder:
+          type: string
+        required:
+          type: boolean
+          default: true
+        options:
+          type: array
+          items:
+            type: string
+          description: Options for select type

@@ -3,20 +3,28 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { VRM, VRMHumanBoneName, VRMLoaderPlugin } from '@pixiv/three-vrm';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+// @ts-ignore - Reserved for future Mixamo animation loading
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-import type { SceneState } from './useAvatarController';
+import type { MotionFrame, SceneState } from './useAvatarController';
 
 type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
 type AvatarAnimation =
   | 'idle'
   | 'walk'
+  | 'walking'
   | 'wave'
+  | 'greeting'
   | 'nod'
   | 'shake_head'
   | 'thinking'
   | 'celebrate'
-  | 'listening';
+  | 'listening'
+  | 'typing'
+  | 'sit_to_type'
+  | 'type_to_sit'
+  | 'running';
 
 interface VRMAvatarProps {
   modelPath: string;
@@ -25,6 +33,8 @@ interface VRMAvatarProps {
   isSpeaking?: boolean;
   audioLevel?: number;
   sceneState?: SceneState;
+  /** Ref to current mimic frame data (updated at 30fps without triggering re-render) */
+  mimicFrameRef?: React.RefObject<MotionFrame | null>;
   onLoad?: () => void;
   onError?: (error: Error) => void;
   /** Progress callback for loading (0-100) */
@@ -132,15 +142,137 @@ function applyMobilePatchesOnce(): void {
 // These rotate the arms down to a natural standing position
 const IDLE_POSE: Record<string, { x?: number; y?: number; z?: number }> = {
   // Arms down at sides (rotate ~70 degrees from T-pose)
-  leftUpperArm: { z: 1.2 }, // Rotate down
-  rightUpperArm: { z: -1.2 }, // Rotate down (opposite direction)
+  leftUpperArm: { x: 0.08, z: 1.15 }, // Slightly forward + down
+  rightUpperArm: { x: 0.08, z: -1.15 }, // Slightly forward + down (opposite)
   // Slight bend in elbows
-  leftLowerArm: { y: 0.1 },
-  rightLowerArm: { y: -0.1 },
+  leftLowerArm: { y: 0.18, z: 0.05 },
+  rightLowerArm: { y: -0.18, z: -0.05 },
+  // Relax wrists inward
+  leftHand: { y: 0.08, z: 0.04 },
+  rightHand: { y: -0.08, z: -0.04 },
   // Slight natural spine curve
   spine: { x: 0.02 },
   chest: { x: -0.02 },
 };
+
+// Mixamo bone name mapping to VRM humanoid names
+const MIXAMO_VRM_RIG_MAP: Record<string, string> = {
+  mixamorigHips: 'hips',
+  mixamorigSpine: 'spine',
+  mixamorigSpine1: 'chest',
+  mixamorigSpine2: 'upperChest',
+  mixamorigNeck: 'neck',
+  mixamorigHead: 'head',
+  mixamorigLeftShoulder: 'leftShoulder',
+  mixamorigLeftArm: 'leftUpperArm',
+  mixamorigLeftForeArm: 'leftLowerArm',
+  mixamorigLeftHand: 'leftHand',
+  mixamorigRightShoulder: 'rightShoulder',
+  mixamorigRightArm: 'rightUpperArm',
+  mixamorigRightForeArm: 'rightLowerArm',
+  mixamorigRightHand: 'rightHand',
+  mixamorigLeftUpLeg: 'leftUpperLeg',
+  mixamorigLeftLeg: 'leftLowerLeg',
+  mixamorigLeftFoot: 'leftFoot',
+  mixamorigLeftToeBase: 'leftToes',
+  mixamorigRightUpLeg: 'rightUpperLeg',
+  mixamorigRightLeg: 'rightLowerLeg',
+  mixamorigRightFoot: 'rightFoot',
+  mixamorigRightToeBase: 'rightToes',
+};
+
+// Animation file paths (relative to public folder)
+const ANIMATION_FILES: Record<string, string> = {
+  idle: '/models/idle.fbx',
+  walk: '/models/walking.fbx',
+  walking: '/models/walking.fbx',
+  greeting: '/models/greeting.fbx',
+  wave: '/models/greeting.fbx',
+  running: '/models/running.fbx',
+  typing: '/models/typing.fbx',
+  sit_to_type: '/models/sit-to-type.fbx',
+  type_to_sit: '/models/type-to-sit.fbx',
+};
+
+/**
+ * Convert Mixamo FBX animation to VRM-compatible animation clip
+ */
+// @ts-ignore - Reserved for future Mixamo animation loading
+function loadMixamoAnimation(
+  fbxAsset: THREE.Group,
+  vrm: VRM
+): THREE.AnimationClip | null {
+  const clip =
+    THREE.AnimationClip.findByName(fbxAsset.animations, 'mixamo.com') ||
+    fbxAsset.animations[0];
+  if (!clip) return null;
+
+  const tracks: THREE.KeyframeTrack[] = [];
+  const restRotationInverse = new THREE.Quaternion();
+  const parentRestWorldRotation = new THREE.Quaternion();
+  const _quatA = new THREE.Quaternion();
+  const isVrm0 = vrm.meta?.metaVersion !== '1';
+
+  // Scale hip translation to VRM rest pose height
+  const mixamoHips = fbxAsset.getObjectByName('mixamorigHips');
+  const motionHipsHeight = mixamoHips ? mixamoHips.position.y : 1;
+  const vrmHipsY = vrm.humanoid?.getNormalizedBoneNode('hips' as VRMHumanBoneName)?.position?.y;
+  const hipsPositionScale = (vrmHipsY ?? 1) / motionHipsHeight;
+
+  clip.tracks.forEach(track => {
+    const trackSplitted = track.name.split('.');
+    const mixamoRigName = trackSplitted[0];
+    const vrmBoneName = MIXAMO_VRM_RIG_MAP[mixamoRigName];
+    if (!vrmBoneName) return;
+
+    const vrmBoneNode = vrm.humanoid?.getNormalizedBoneNode(
+      vrmBoneName as VRMHumanBoneName
+    );
+    const vrmNodeName = vrmBoneNode?.name;
+    const mixamoRigNode = fbxAsset.getObjectByName(mixamoRigName);
+
+    if (!vrmNodeName || !mixamoRigNode) return;
+
+    const propertyName = trackSplitted[1];
+
+    // Rest pose rotations from Mixamo skeleton
+    mixamoRigNode.getWorldQuaternion(restRotationInverse).invert();
+    if (mixamoRigNode.parent) {
+      mixamoRigNode.parent.getWorldQuaternion(parentRestWorldRotation);
+    }
+
+    if (track instanceof THREE.QuaternionKeyframeTrack) {
+      const values = track.values.slice();
+      for (let i = 0; i < values.length; i += 4) {
+        _quatA.fromArray(values, i);
+        _quatA.premultiply(parentRestWorldRotation).multiply(restRotationInverse);
+        _quatA.toArray(values, i);
+      }
+
+      tracks.push(
+        new THREE.QuaternionKeyframeTrack(
+          `${vrmNodeName}.${propertyName}`,
+          track.times,
+          values.map((v, i) => (isVrm0 && i % 2 === 0 ? -v : v))
+        )
+      );
+    } else if (track instanceof THREE.VectorKeyframeTrack) {
+      const values = track.values.map(
+        (v, i) => (isVrm0 && i % 3 !== 1 ? -v : v) * hipsPositionScale
+      );
+      tracks.push(
+        new THREE.VectorKeyframeTrack(
+          `${vrmNodeName}.${propertyName}`,
+          track.times,
+          values
+        )
+      );
+    }
+  });
+
+  console.log('[VRMAvatar] Created animation tracks:', tracks.length);
+  return new THREE.AnimationClip('vrmAnimation', clip.duration, tracks);
+}
 
 // Emotion to expression mapping (v3 API uses lowercase expression names)
 const EMOTION_BLEND_SHAPES: Record<AvatarEmotion, Record<string, number>> = {
@@ -170,6 +302,7 @@ export function VRMAvatar({
   isSpeaking = false,
   audioLevel = 0,
   sceneState,
+  mimicFrameRef,
   onLoad,
   onError,
   onProgress,
@@ -188,6 +321,7 @@ export function VRMAvatar({
   const hasLoggedAnimationRef = useRef(false);
   const hasAppliedIdlePoseRef = useRef(false);
   const [isSceneReady, setIsSceneReady] = useState(false);
+  const [isVRMLoaded, setIsVRMLoaded] = useState(false);
 
   // Scene modification refs
   const ambientLightRef = useRef<THREE.AmbientLight | null>(null);
@@ -196,6 +330,12 @@ export function VRMAvatar({
   const backgroundTextureRef = useRef<THREE.Texture | null>(null);
   const textureLoaderRef = useRef<THREE.TextureLoader | null>(null);
   const gltfLoaderRef = useRef<GLTFLoader | null>(null);
+
+  // Mixamo animation refs
+  const mixerRef = useRef<THREE.AnimationMixer | null>(null);
+  const currentActionRef = useRef<THREE.AnimationAction | null>(null);
+  const fbxLoaderRef = useRef<FBXLoader | null>(null);
+  const loadedAnimationsRef = useRef<Map<string, THREE.AnimationClip>>(new Map());
 
   // Store animation-related values in refs to avoid re-creating callbacks
   const animationValuesRef = useRef<AnimationRefs>({
@@ -210,6 +350,11 @@ export function VRMAvatar({
     animationValuesRef.current.audioLevel = audioLevel;
     animationValuesRef.current.currentAnimation = animation;
   }, [isSpeaking, audioLevel, animation]);
+
+  // Log animation prop changes
+  useEffect(() => {
+    console.log('[VRMAvatar] Animation prop changed to:', animation);
+  }, [animation]);
 
   // Apply idle pose to bones (gets model out of T-pose)
   const applyIdlePose = useCallback((vrm: VRM) => {
@@ -404,6 +549,7 @@ export function VRMAvatar({
       hasAppliedIdlePoseRef.current = true;
 
       isLoadingRef.current = false;
+      setIsVRMLoaded(true);
       onLoad?.();
     },
     [modelPath, onLoad, onError, hideBunnyEars, applyIdlePose]
@@ -480,6 +626,11 @@ export function VRMAvatar({
       vrmRef.current.update(delta);
     }
 
+    // Update Mixamo animation mixer
+    if (mixerRef.current) {
+      mixerRef.current.update(delta);
+    }
+
     // Procedural animation - breathing, swaying, and subtle bone movements
     if (vrmRef.current?.scene) {
       const vrm = vrmRef.current;
@@ -549,11 +700,21 @@ export function VRMAvatar({
       }
 
       // Apply lip sync when speaking using expressions (v3 API uses expressionManager)
-      if (vrm.expressionManager && speaking && level > 0.1) {
-        // Cycle through visemes based on time and audio level
+      // Start immediately when speaking=true (no audio level threshold to avoid delay)
+      if (vrm.expressionManager && speaking) {
+        // Cycle through visemes based on time
         const visemeIndex = Math.floor((time * 8) % VISEMES.length);
         const viseme = VISEMES[visemeIndex];
-        const intensity = Math.min(1, level * 2);
+        // Use audio level to modulate intensity, but ensure minimum movement when speaking
+        // This prevents delay from waiting for audio level to ramp up
+        const baseIntensity = 0.15; // Subtle minimum when speaking
+        const audioIntensity = Math.min(0.7, level * 2.5);
+        const intensity = Math.max(baseIntensity, audioIntensity);
+
+        // Debug lip sync (log once per second)
+        if (Math.floor(time) !== Math.floor(time - 0.016)) {
+          console.log('[VRMAvatar] Lip sync:', { speaking, level: level.toFixed(3), viseme, intensity: intensity.toFixed(2) });
+        }
 
         // Reset all visemes first
         VISEMES.forEach(v => {
@@ -562,24 +723,90 @@ export function VRMAvatar({
 
         // Apply current viseme
         vrm.expressionManager?.setValue(viseme, intensity);
-      } else if (vrm.expressionManager && !speaking) {
+      } else if (vrm.expressionManager) {
         // Reset visemes when not speaking
         VISEMES.forEach(v => {
           vrm.expressionManager?.setValue(v, 0);
         });
       }
 
-      // Natural blinking
-      if (vrm.expressionManager) {
+      // Natural blinking (only when not mimicking)
+      if (vrm.expressionManager && !mimicFrameRef?.current?.face) {
         const blinkTime = time % 4; // Blink every ~4 seconds
         const blinkIntensity = blinkTime < 0.15 ? Math.sin((blinkTime / 0.15) * Math.PI) : 0;
         vrm.expressionManager.setValue('blink', blinkIntensity);
+      }
+
+      // Apply mimic frame data (high-frequency motion capture)
+      const mimicFrame = mimicFrameRef?.current;
+      if (mimicFrame) {
+        // Apply face blendshapes
+        if (mimicFrame.face && vrm.expressionManager) {
+          // Map common ARKit blendshapes to VRM expressions
+          const faceShapeMap: Record<string, string> = {
+            eyeBlinkLeft: 'blinkLeft',
+            eyeBlinkRight: 'blinkRight',
+            jawOpen: 'aa',
+            mouthSmileLeft: 'happy',
+            mouthSmileRight: 'happy',
+            mouthFunnel: 'oh',
+            mouthPucker: 'ou',
+            browDownLeft: 'angry',
+            browDownRight: 'angry',
+          };
+
+          Object.entries(mimicFrame.face).forEach(([shapeName, value]) => {
+            const vrmExpression = faceShapeMap[shapeName] || shapeName.toLowerCase();
+            try {
+              vrm.expressionManager?.setValue(vrmExpression, value);
+            } catch {
+              // Expression may not exist, ignore
+            }
+          });
+        }
+
+        // Apply body pose rotations
+        if (mimicFrame.pose && vrm.humanoid) {
+          Object.entries(mimicFrame.pose).forEach(([boneName, quaternion]) => {
+            const vrmBoneName = boneName as VRMHumanBoneName;
+            const bone = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName);
+            if (bone && quaternion) {
+              const [x, y, z, w] = quaternion;
+              bone.quaternion.set(x, y, z, w);
+            }
+          });
+        }
+
+        // Apply left hand rotations
+        if (mimicFrame.leftHand && vrm.humanoid) {
+          Object.entries(mimicFrame.leftHand).forEach(([boneName, quaternion]) => {
+            // Convert finger bone names to VRM format (e.g., "thumbProximal" -> "leftThumbProximal")
+            const vrmBoneName = `left${boneName.charAt(0).toUpperCase()}${boneName.slice(1)}` as VRMHumanBoneName;
+            const bone = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName);
+            if (bone && quaternion) {
+              const [x, y, z, w] = quaternion;
+              bone.quaternion.set(x, y, z, w);
+            }
+          });
+        }
+
+        // Apply right hand rotations
+        if (mimicFrame.rightHand && vrm.humanoid) {
+          Object.entries(mimicFrame.rightHand).forEach(([boneName, quaternion]) => {
+            const vrmBoneName = `right${boneName.charAt(0).toUpperCase()}${boneName.slice(1)}` as VRMHumanBoneName;
+            const bone = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName);
+            if (bone && quaternion) {
+              const [x, y, z, w] = quaternion;
+              bone.quaternion.set(x, y, z, w);
+            }
+          });
+        }
       }
     }
 
     controlsRef.current?.update();
     rendererRef.current.render(sceneRef.current, cameraRef.current);
-  }, []); // No deps - uses refs for changing values
+  }, [mimicFrameRef]); // Depend on mimicFrameRef (stable ref)
 
   // Apply emotion using expressions (v3 API)
   useEffect(() => {
@@ -601,6 +828,111 @@ export function VRMAvatar({
 
     console.log('[VRMAvatar] Applied emotion:', emotion, emotionShapes);
   }, [emotion]);
+
+  // Play Mixamo animation when animation prop changes or VRM loads
+  useEffect(() => {
+    console.log('[VRMAvatar] Animation effect triggered:', {
+      animation,
+      isSceneReady,
+      isVRMLoaded,
+      hasVRM: !!vrmRef.current,
+    });
+
+    const vrm = vrmRef.current;
+    if (!vrm || !isSceneReady || !isVRMLoaded) {
+      console.log('[VRMAvatar] Animation effect skipped - waiting for:', {
+        vrm: !vrm ? 'VRM' : 'ok',
+        isSceneReady: !isSceneReady ? 'scene' : 'ok',
+        isVRMLoaded: !isVRMLoaded ? 'VRM load' : 'ok',
+      });
+      return;
+    }
+
+    const animFile = ANIMATION_FILES[animation];
+    if (!animFile) {
+      // No FBX file for this animation, use procedural animation
+      console.log('[VRMAvatar] No FBX for animation:', animation, '- using procedural');
+      // Stop any playing Mixamo animation with smooth fadeout
+      if (currentActionRef.current) {
+        currentActionRef.current.fadeOut(0.5);
+        currentActionRef.current = null;
+      }
+      return;
+    }
+
+    // Check if animation is already cached
+    const cachedClip = loadedAnimationsRef.current.get(animation);
+    if (cachedClip) {
+      console.log('[VRMAvatar] Playing cached animation:', animation);
+      playAnimationClip(vrm, cachedClip);
+      return;
+    }
+
+    // Load FBX animation
+    if (!fbxLoaderRef.current) {
+      fbxLoaderRef.current = new FBXLoader();
+    }
+
+    console.log('[VRMAvatar] Loading animation FBX:', animation, 'from', animFile);
+    fbxLoaderRef.current.load(
+      animFile,
+      (fbx) => {
+        console.log('[VRMAvatar] FBX loaded successfully:', animation, 'animations:', fbx.animations.length);
+        const clip = loadMixamoAnimation(fbx, vrm);
+        if (clip) {
+          console.log('[VRMAvatar] Animation clip created:', animation, 'duration:', clip.duration.toFixed(2) + 's', 'tracks:', clip.tracks.length);
+          loadedAnimationsRef.current.set(animation, clip);
+          playAnimationClip(vrm, clip);
+        } else {
+          console.warn('[VRMAvatar] Failed to create animation clip for:', animation);
+        }
+      },
+      (progress) => {
+        if (progress.total > 0) {
+          console.log('[VRMAvatar] Loading FBX progress:', animation, Math.round((progress.loaded / progress.total) * 100) + '%');
+        }
+      },
+      (error) => {
+        console.error('[VRMAvatar] Failed to load animation FBX:', animation, error);
+      }
+    );
+
+    function playAnimationClip(vrm: VRM, clip: THREE.AnimationClip) {
+      // Create mixer if needed
+      if (!mixerRef.current) {
+        mixerRef.current = new THREE.AnimationMixer(vrm.scene);
+        console.log('[VRMAvatar] Created AnimationMixer');
+      }
+
+      // Fade out current action with smooth transition
+      if (currentActionRef.current) {
+        console.log('[VRMAvatar] Fading out previous animation');
+        currentActionRef.current.fadeOut(0.5);
+      }
+
+      // Play new action with smooth fade in
+      const action = mixerRef.current.clipAction(clip);
+      action.reset();
+
+      // Some animations should play once (not loop)
+      const oneTimeAnimations = ['greeting', 'wave', 'nod', 'shake_head', 'celebrate'];
+      if (oneTimeAnimations.includes(animation)) {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+        console.log('[VRMAvatar] Set animation to play once:', animation);
+      }
+
+      action.fadeIn(0.5);
+      action.play();
+      currentActionRef.current = action;
+
+      console.log('[VRMAvatar] ▶️ PLAYING animation:', animation, {
+        loop: oneTimeAnimations.includes(animation) ? 'once' : 'loop',
+        duration: clip.duration.toFixed(2) + 's',
+        isRunning: action.isRunning(),
+      });
+    }
+  }, [animation, isSceneReady, isVRMLoaded]);
 
   // Apply background changes
   useEffect(() => {
@@ -925,6 +1257,7 @@ export function VRMAvatar({
       if (currentModelPathRef.current !== modelPath) {
         currentModelPathRef.current = null;
         isLoadingRef.current = false;
+        setIsVRMLoaded(false); // Reset so animation effect re-runs for new model
         // Clear error for new path (allow retry with different model)
         if (loadErrorRef.current !== modelPath) {
           loadErrorRef.current = null;

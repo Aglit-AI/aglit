@@ -1,4 +1,5 @@
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import { useTranslation } from '@/i18n';
 
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -289,6 +290,7 @@ const primaryContainerCategory = (profile: ContainerProfile): string =>
   profile.categories?.[0] || 'Uncategorized';
 
 export function ContainersPage() {
+  const { t } = useTranslation();
   const [profiles, setProfiles] = useState<ContainerProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
@@ -379,10 +381,10 @@ export function ContainersPage() {
   const containerApiBaseUrl = useMemo(() => `http://localhost:${serverPortHint}`, [serverPortHint]);
   const containerDocTabs = useMemo<Array<{ id: typeof containerDocsTab; label: string }>>(
     () => [
-      { id: 'overview', label: 'Overview' },
-      { id: 'apis', label: 'APIs' },
+      { id: 'overview', label: t('profiles.containers.docs.tabs.overview') },
+      { id: 'apis', label: t('profiles.containers.docs.tabs.apis') },
     ],
-    []
+    [t]
   );
   const terminalProfileOperationIds = useMemo(
     () => ['createTerminalProfile', 'getTerminalProfile', 'updateTerminalProfile'],
@@ -393,21 +395,21 @@ export function ContainersPage() {
     () => [
       {
         key: 'details',
-        label: 'Details',
-        description: 'Describe the container profile’s purpose and core workflows.',
+        label: t('profiles.containers.steps.details.label'),
+        description: t('profiles.containers.steps.details.description'),
       },
       {
         key: 'security',
-        label: 'Policies',
-        description: 'Outline runtime guardrails, filesystem rules, and allowed commands.',
+        label: t('profiles.containers.steps.security.label'),
+        description: t('profiles.containers.steps.security.description'),
       },
       {
         key: 'build',
-        label: 'Review',
-        description: 'Confirm the configuration before creating the profile.',
+        label: t('profiles.containers.steps.review.label'),
+        description: t('profiles.containers.steps.review.description'),
       },
     ],
-    []
+    [t]
   );
 
   const creationStepOrder = useMemo(
@@ -618,21 +620,21 @@ export function ContainersPage() {
       return (
         <div className="space-y-4">
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">Profile name</label>
+            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.containers.form.profileName')}</label>
             <input
               type="text"
               value={creationDetails.name}
               onChange={(event: ChangeEvent<HTMLInputElement>) =>
                 updateCreationDetails('name', event.target.value)
               }
-              placeholder="New Container Profile"
+              placeholder={t('profiles.containers.form.profileNamePlaceholder')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
           </div>
 
           <div className="space-y-2">
             <label className="block text-sm font-semibold text-neutral-100">
-              Summary / mission
+              {t('profiles.containers.form.summary')}
             </label>
             <textarea
               value={creationDetails.summary}
@@ -640,41 +642,39 @@ export function ContainersPage() {
                 updateCreationDetails('summary', event.target.value)
               }
               rows={3}
-              placeholder="Explain what this container profile enables (e.g., node.js builds, headless CLI automation, secure secret rotation)."
+              placeholder={t('profiles.containers.form.summaryPlaceholder')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">Usage notes</label>
+            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.containers.form.usageNotes')}</label>
             <textarea
               value={creationDetails.usageNotes}
               onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
                 updateCreationDetails('usageNotes', event.target.value)
               }
               rows={3}
-              placeholder={
-                'When to use this container...\nRequired binaries or tools...\nValidation checklist...'
-              }
+              placeholder={t('profiles.containers.form.usageNotesPlaceholder')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
             <p className="text-xs text-neutral-500">
-              Optional. Provide one note per line to capture guidance for teammates.
+              {t('profiles.containers.form.usageNotesHint')}
             </p>
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">Categories</label>
+            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.containers.form.categories')}</label>
             <input
               type="text"
               value={creationDetails.categories}
               onChange={(event: ChangeEvent<HTMLInputElement>) =>
                 updateCreationDetails('categories', event.target.value)
               }
-              placeholder="Build Systems, Internal Tooling"
+              placeholder={t('profiles.containers.form.categoriesPlaceholder')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
-            <p className="text-xs text-neutral-500">Comma-separated list used for tagging.</p>
+            <p className="text-xs text-neutral-500">{t('profiles.containers.form.categoriesHint')}</p>
           </div>
         </div>
       );
@@ -684,7 +684,7 @@ export function ContainersPage() {
       return (
         <div className="space-y-4">
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">Runtime</label>
+            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.containers.form.runtime')}</label>
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
@@ -710,14 +710,14 @@ export function ContainersPage() {
               </button>
             </div>
             <p className="text-xs text-neutral-500">
-              Choose the container engine this profile should run inside.
+              {t('profiles.containers.form.runtimeHint')}
             </p>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="space-y-2">
               <label className="block text-sm font-semibold text-neutral-100">
-                Allowed commands
+                {t('profiles.containers.form.allowedCommands')}
               </label>
               <textarea
                 value={creationDetails.allowedCommands}
@@ -729,13 +729,13 @@ export function ContainersPage() {
                 className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
               />
               <p className="text-xs text-neutral-500">
-                One command per line. Use <code>*</code> for unrestricted access.
+                {t('profiles.containers.form.allowedCommandsHint')}
               </p>
             </div>
 
             <div className="space-y-2">
               <label className="block text-sm font-semibold text-neutral-100">
-                Allowed read directories
+                {t('profiles.containers.form.allowedReadDirs')}
               </label>
               <textarea
                 value={creationDetails.allowedReadDirs}
@@ -747,14 +747,14 @@ export function ContainersPage() {
                 className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
               />
               <p className="text-xs text-neutral-500">
-                One path per line. Use <code>*</code> to allow any read.
+                {t('profiles.containers.form.allowedReadDirsHint')}
               </p>
             </div>
           </div>
 
           <div className="space-y-2">
             <label className="block text-sm font-semibold text-neutral-100">
-              Allowed write directories
+              {t('profiles.containers.form.allowedWriteDirs')}
             </label>
             <textarea
               value={creationDetails.allowedWriteDirs}
@@ -766,13 +766,13 @@ export function ContainersPage() {
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-purple-400 focus:outline-none focus:ring-1 focus:ring-purple-400"
             />
             <p className="text-xs text-neutral-500">
-              One path per line. Use <code>*</code> to allow any write.
+              {t('profiles.containers.form.allowedWriteDirsHint')}
             </p>
           </div>
 
           <div className="space-y-2">
             <label className="block text-sm font-semibold text-neutral-100">
-              Environment provisioning notes
+              {t('profiles.containers.form.environmentNotes')}
             </label>
             <textarea
               value={creationDetails.environmentNotes}
@@ -780,14 +780,14 @@ export function ContainersPage() {
                 updateCreationDetails('environmentNotes', event.target.value)
               }
               rows={4}
-              placeholder="List required packages, language runtimes, env vars, or services to install."
+              placeholder={t('profiles.containers.form.environmentNotesPlaceholder')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
             />
           </div>
 
           <div className="space-y-2">
             <label className="block text-sm font-semibold text-neutral-100">
-              Additional security or operational notes
+              {t('profiles.containers.form.additionalNotes')}
             </label>
             <textarea
               value={creationDetails.additionalNotes}
@@ -795,7 +795,7 @@ export function ContainersPage() {
                 updateCreationDetails('additionalNotes', event.target.value)
               }
               rows={4}
-              placeholder="Mention secrets handling, MFA requirements, audit expectations, or anything else to remember."
+              placeholder={t('profiles.containers.form.additionalNotesPlaceholder')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-rose-400 focus:outline-none focus:ring-1 focus:ring-rose-400"
             />
           </div>
@@ -806,15 +806,13 @@ export function ContainersPage() {
     return (
       <div className="space-y-4">
         <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-sm text-neutral-200">
-          Review the configuration below before creating the container profile. Make sure everything
-          looks correct.
+          {t('profiles.containers.review.description')}
         </div>
         <pre className="max-h-64 overflow-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 text-xs text-emerald-100">
           {creationSummaryJson}
         </pre>
         <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-xs text-neutral-400">
-          This configuration will be used to create the container profile and document its usage.
-          Add final context above if something is missing.
+          {t('profiles.containers.review.hint')}
         </div>
       </div>
     );
@@ -879,12 +877,12 @@ export function ContainersPage() {
         return next;
       });
       setSelectedProfileId(createdProfile.id);
-      toast.success('Terminal profile created.');
+      toast.success(t('profiles.status.created'));
     } catch (error) {
       console.error('Failed to create terminal profile:', error);
-      toast.error('Failed to create terminal profile. Please try again.');
+      toast.error(t('profiles.status.createFailed'));
     }
-  }, [loadProfiles, profiles, setProfiles, setSelectedProfileId, toast]);
+  }, [loadProfiles, profiles, setProfiles, setSelectedProfileId, t, toast]);
 
   const createProfileFromDraft = useCallback(async () => {
     const body = creationReviewBody;
@@ -901,7 +899,7 @@ export function ContainersPage() {
 
     const resultData = result.data as { profile?: any } | undefined;
     if (!result.success || !resultData?.profile) {
-      toast.error('Failed to create terminal profile.');
+      toast.error(t('profiles.status.createFailed'));
       return;
     }
 
@@ -911,8 +909,8 @@ export function ContainersPage() {
       return next;
     });
     setSelectedProfileId(createdProfile.id);
-    toast.success('Terminal profile created.');
-  }, [creationReviewBody, loadProfiles, setProfiles, setSelectedProfileId, toast]);
+    toast.success(t('profiles.status.created'));
+  }, [creationReviewBody, loadProfiles, setProfiles, setSelectedProfileId, t, toast]);
 
   // Load profiles on component mount and create default containerized profile
   useEffect(() => {
@@ -936,7 +934,7 @@ export function ContainersPage() {
     async (profileId: string, opts?: { interactive?: boolean; suppressToast?: boolean }) => {
       const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
       if (!profileForLaunch) {
-        toast.error('Selected profile not found.');
+        toast.error(t('profiles.status.notFound'));
         return;
       }
 
@@ -967,8 +965,8 @@ export function ContainersPage() {
           if (!opts?.suppressToast) {
             toast.success(
               requiresContainerForLaunch
-                ? `Container environment launched inside ${runtimeForLaunch === 'docker' ? 'Docker' : 'Podman'} container.`
-                : 'Container environment launched successfully.'
+                ? t('profiles.status.launchedInContainer', { runtime: runtimeForLaunch === 'docker' ? 'Docker' : 'Podman' })
+                : t('profiles.status.launched')
             );
           }
 
@@ -1014,18 +1012,16 @@ export function ContainersPage() {
                 );
               } catch (openError) {
                 console.error('Failed to open native terminal window:', openError);
-                toast.error(
-                  'Container launched, but the terminal window could not be opened automatically.'
-                );
+                toast.error(t('profiles.status.launchedButWindowFailed'));
               }
             }
           }
         } else {
           console.error(
-            '❌ Failed to launch container profile:',
+            'Failed to launch container profile:',
             response.error || 'Unknown error'
           );
-          toast.error(response.message || 'Failed to launch container profile.');
+          toast.error(response.message || t('profiles.status.launchFailed'));
         }
       } catch (error) {
         console.error('Failed to launch container profile:', error);
@@ -1038,17 +1034,17 @@ export function ContainersPage() {
         ) {
           toast.error(
             runtimeForLaunch === 'docker'
-              ? 'Docker is required for this container profile. Please ensure Docker Desktop is running and try again.'
-              : 'Podman is required for this container profile. Please ensure Podman is running (for example, `podman machine start`) and try again.'
+              ? t('profiles.status.dockerRequired')
+              : t('profiles.status.podmanRequired')
           );
         } else {
-          toast.error('Failed to launch container profile. Please try again.');
+          toast.error(t('profiles.status.launchFailed'));
         }
       } finally {
         markProfileLaunching(profileId, false);
       }
     },
-    [executionMode, loadProfiles, markProfileLaunching, profiles, toast]
+    [executionMode, loadProfiles, markProfileLaunching, profiles, t, toast]
   );
 
   const launchInteractiveTerminal = useCallback(async () => {
@@ -1076,11 +1072,11 @@ export function ContainersPage() {
   const handleDeleteProfile = async (profileId: string) => {
     const profile = profiles.find(p => p.id === profileId);
     if (profile?.isDefault || profile?.settings?.metadata?.managed) {
-      toast.error('Default container profiles cannot be deleted.');
+      toast.error(t('profiles.status.cannotDeleteManaged'));
       return;
     }
 
-    if (!window.confirm('Are you sure you want to delete this container profile?')) {
+    if (!window.confirm(t('profiles.containers.confirmDelete'))) {
       return;
     }
 
@@ -1098,7 +1094,7 @@ export function ContainersPage() {
       }
     } catch (error) {
       console.error('Failed to delete terminal profile:', error);
-      toast.error('Failed to delete terminal profile.');
+      toast.error(t('profiles.status.deleteFailed'));
     }
   };
 
@@ -1329,7 +1325,7 @@ export function ContainersPage() {
     () => [
       {
         id: 'info',
-        label: 'Details',
+        label: t('profiles.containers.tabs.details'),
         icon: <Info size={16} />,
         component: ContainerProfileInfoTabContent,
         additionalProps: {
@@ -1343,7 +1339,7 @@ export function ContainersPage() {
       },
       {
         id: 'security',
-        label: 'Security',
+        label: t('profiles.containers.tabs.security'),
         icon: <Shield size={16} />,
         component: ContainerSecuritySettingsTabContent,
         additionalProps: {
@@ -1357,7 +1353,7 @@ export function ContainersPage() {
       },
       {
         id: 'sessions',
-        label: 'Sessions',
+        label: t('profiles.containers.tabs.sessions'),
         icon: <History size={16} />,
         component: ContainerSessionHistoryTabContent,
       },
@@ -1373,6 +1369,7 @@ export function ContainersPage() {
       profileSaveSignal,
       securitySaveSignal,
       isSelectedProfileManaged,
+      t,
     ]
   );
 
@@ -1388,7 +1385,7 @@ export function ContainersPage() {
         closeCreationFlow();
       } catch (error) {
         console.error('Failed to create container profile from creation flow:', error);
-        toast.error('Failed to create container profile. Please try again.');
+        toast.error(t('profiles.status.createFailed'));
       } finally {
         setCreationSaving(false);
       }
@@ -1401,6 +1398,7 @@ export function ContainersPage() {
     creationSaving,
     handleCreationNext,
     isOnFinalCreationStep,
+    t,
     toast,
   ]);
 
@@ -1417,12 +1415,12 @@ export function ContainersPage() {
   const handleEnhanceProfile = useCallback(
     async (examplePhrase?: AgentExamplePhrase | string) => {
       if (!selectedProfile) {
-        toast.error('Select a container profile first.');
+        toast.error(t('profiles.status.selectFirst'));
         return;
       }
 
       if (selectedProfile.isDefault || selectedProfile.settings?.metadata?.managed) {
-        toast.info('Managed container profiles cannot be enhanced.');
+        toast.info(t('profiles.status.cannotEnhanceManaged'));
         return;
       }
 
@@ -1441,7 +1439,7 @@ export function ContainersPage() {
         console.error('Failed to prepare container profile builder session:', error);
         setEnhanceSessionProvider(preferredProviderRef.current);
         setEnhanceSessionModel(preferredModelRef.current);
-        toast.error('Unable to resolve preferred provider. Using fallback settings.');
+        toast.error(t('profiles.status.providerResolveFailed'));
       }
 
       const defaultMessage = applyContainerContext();
@@ -1456,6 +1454,7 @@ export function ContainersPage() {
       preferredModelRef,
       preferredProviderRef,
       selectedProfile,
+      t,
       toast,
     ]
   );
@@ -1524,14 +1523,14 @@ export function ContainersPage() {
         return next;
       });
       setSelectedProfileId(createdProfile.id);
-      toast.success('Terminal profile cloned.');
+      toast.success(t('profiles.status.cloned'));
     } catch (error) {
       console.error('Failed to clone terminal profile:', error);
-      toast.error('Failed to clone terminal profile.');
+      toast.error(t('profiles.status.cloneFailed'));
     } finally {
       setCloneContainerLoading(false);
     }
-  }, [generateContainerCloneName, selectedProfile, setProfiles, setSelectedProfileId, toast]);
+  }, [generateContainerCloneName, selectedProfile, setProfiles, setSelectedProfileId, t, toast]);
 
   const handleCloseAllContainers = useCallback(async () => {
     try {
@@ -1568,7 +1567,7 @@ export function ContainersPage() {
       }
 
       if (sessionIdsToClose.size === 0) {
-        toast.info('No container sessions are currently active.');
+        toast.info(t('profiles.status.noActiveSessions'));
         return;
       }
 
@@ -1585,12 +1584,12 @@ export function ContainersPage() {
       );
 
       if (failures === 0) {
-        toast.success('All container sessions closed successfully.');
+        toast.success(t('profiles.status.allSessionsClosed'));
       } else {
         toast.error(
           failures === sessionIdsToClose.size
-            ? 'Failed to close container sessions.'
-            : 'Some container sessions could not be closed.'
+            ? t('profiles.status.closeSessionsFailed')
+            : t('profiles.status.someSessionsCloseFailed')
         );
       }
 
@@ -1598,25 +1597,25 @@ export function ContainersPage() {
       await loadProfiles();
     } catch (error) {
       console.error('Failed to close container sessions:', error);
-      toast.error('Failed to close container sessions.');
+      toast.error(t('profiles.status.closeSessionsFailed'));
     } finally {
       setIsClosingAllContainers(false);
     }
-  }, [loadProfiles, profiles, toast]);
+  }, [loadProfiles, profiles, t, toast]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile
     ? [
         {
           id: 'launch',
-          label: launchingProfiles.has(selectedProfile.id) ? 'Launching…' : 'Launch',
+          label: launchingProfiles.has(selectedProfile.id) ? t('common.status.launching') : t('common.action.launch'),
           variant: 'primary',
           icon: <Terminal size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
           onClick: () => handleLaunchProfile(selectedProfile.id),
         },
         createBuildAction({
-          label: 'Build',
+          label: t('common.action.build'),
           disabled: isSelectedProfileManaged,
           onClick: () => {
             void handleEnhanceProfile();
@@ -1651,7 +1650,7 @@ export function ContainersPage() {
     ? [
         {
           id: 'reset',
-          label: 'Reset Changes',
+          label: t('common.action.resetChanges'),
           variant: 'secondary',
           icon: <RotateCcw size={16} />,
           onClick: handleFooterReset,
@@ -1660,14 +1659,14 @@ export function ContainersPage() {
         },
         {
           id: 'delete',
-          label: 'Delete Profile',
+          label: t('common.action.deleteProfile'),
           variant: 'danger',
           icon: <Trash2 size={16} />,
           onClick: () => {
             void handleDeleteProfile(selectedProfile.id);
           },
           disabled: isSelectedProfileManaged || profileInfoSaving || securitySaving,
-          tooltip: isSelectedProfileManaged ? 'Managed profiles cannot be deleted' : undefined,
+          tooltip: isSelectedProfileManaged ? t('profiles.status.cannotDeleteManagedTooltip') : undefined,
         },
       ]
     : [];
@@ -1676,7 +1675,7 @@ export function ContainersPage() {
     ? [
         {
           id: 'save',
-          label: 'Save Changes',
+          label: t('common.action.saveChanges'),
           variant: 'primary',
           onClick: handleFooterSave,
           disabled: !hasUnsavedChanges || isSelectedProfileManaged,
@@ -1708,26 +1707,26 @@ export function ContainersPage() {
             loading={loading}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
-            searchPlaceholder="Search profiles..."
+            searchPlaceholder={t('profiles.containers.searchPlaceholder')}
             filters={filters}
             activeFilter="all"
             onFilterChange={() => {}}
             onCreateAction={handleQuickCreateProfile}
-            createButtonText="Create"
+            createButtonText={t('common.action.create')}
             pageTitle={BUILDER_SHORTCUT_COPY['build-containers'].title}
             pageDescription={BUILDER_SHORTCUT_COPY['build-containers'].description}
-            emptyStateTitle="No container profiles yet"
-            emptyStateDescription="Create your first container profile"
+            emptyStateTitle={t('profiles.containers.emptyState.title')}
+            emptyStateDescription={t('profiles.containers.emptyState.description')}
           />
 
           <DetailView
             item={selectedProfile}
             tabs={tabs}
             actions={actions}
-            title={selectedProfile?.name || 'Details'}
+            title={selectedProfile?.name || t('profiles.containers.details')}
             subtitle={
               selectedProfile
-                ? selectedProfile.description || 'Document how to use this container profile.'
+                ? selectedProfile.description || t('profiles.containers.documentUsage')
                 : undefined
             }
             quickActions={
@@ -1739,14 +1738,14 @@ export function ContainersPage() {
                       onClick: () => {
                         void handleCloneProfile();
                       },
-                      title: 'Clone container profile',
+                      title: t('profiles.containers.cloneProfile'),
                       disabled: cloneContainerLoading,
                     },
                   ]
                 : []
             }
-            emptyStateTitle="Select a container profile to view details"
-            emptyStateDescription="Create a new profile or choose one from the list"
+            emptyStateTitle={t('profiles.containers.selectToView')}
+            emptyStateDescription={t('profiles.containers.createOrChoose')}
             footerLeftActions={leftFooterActions}
             footerRightActions={rightFooterActions}
             afterPanel={null}
@@ -1765,10 +1764,10 @@ export function ContainersPage() {
                   <Sparkles className="h-5 w-5 text-cyan-300" />
                   <div>
                     <h2 className="text-xl font-semibold text-white">
-                      Container profiles reference
+                      {t('profiles.containers.docs.title')}
                     </h2>
                     <p className="text-xs text-slate-400">
-                      Build and maintain sandbox templates via the Tools API.
+                      {t('profiles.containers.docs.subtitle')}
                     </p>
                   </div>
                 </div>
@@ -1868,7 +1867,7 @@ export function ContainersPage() {
         <Dialog
           isOpen={isCreationFlowOpen}
           onClose={closeCreationFlow}
-          title="Create Container Profile"
+          title={t('profiles.containers.createTitle')}
           maxWidth="4xl"
           showCloseButton
         >
@@ -1902,7 +1901,7 @@ export function ContainersPage() {
                     : 'border-white/20 text-neutral-200 hover:border-white/40 hover:text-white'
                 }`}
               >
-                Back
+                {t('common.action.back')}
               </button>
 
               <GradientButton
@@ -1910,10 +1909,10 @@ export function ContainersPage() {
                 disabled={!canProceed || creationSaving}
               >
                 {creationSaving
-                  ? 'Creating...'
+                  ? t('common.status.creating')
                   : isOnFinalCreationStep
-                    ? 'Create Container Profile'
-                    : 'Next'}
+                    ? t('profiles.containers.createButton')
+                    : t('common.action.next')}
               </GradientButton>
             </div>
           </div>
@@ -1922,18 +1921,16 @@ export function ContainersPage() {
         <Dialog
           isOpen={showSettingsModal}
           onClose={() => setShowSettingsModal(false)}
-          title="Container Settings"
+          title={t('profiles.containers.settings.title')}
           maxWidth="sm"
         >
           <div className="space-y-6 text-slate-200">
             <div className="rounded-2xl border border-sky-300/30 bg-slate-900/70 p-5 shadow-inner">
               <h4 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-100">
-                Close All Container Sessions
+                {t('profiles.containers.settings.closeAllTitle')}
               </h4>
               <p className="mb-5 text-sm leading-relaxed text-slate-300/80">
-                This immediately stops every running container session, including warm sandboxes and
-                launch windows tied to these profiles. Any in-progress tasks inside those containers
-                will be terminated.
+                {t('profiles.containers.settings.closeAllDescription')}
               </p>
               <button
                 type="button"
@@ -1942,7 +1939,7 @@ export function ContainersPage() {
                 className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_25px_rgba(225,29,72,0.45)] transition-all duration-200 hover:shadow-[0_0_35px_rgba(225,29,72,0.65)] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Trash2 size={16} />
-                {isClosingAllContainers ? 'Closing…' : 'Close All Containers'}
+                {isClosingAllContainers ? t('common.status.closing') : t('profiles.containers.settings.closeAllButton')}
               </button>
             </div>
 
@@ -1952,7 +1949,7 @@ export function ContainersPage() {
                 onClick={() => setShowSettingsModal(false)}
                 className="rounded-xl border border-slate-600/70 px-4 py-2 text-sm font-medium text-slate-200 transition-colors duration-200 hover:bg-slate-800/70"
               >
-                Close
+                {t('common.action.close')}
               </button>
             </div>
           </div>
@@ -1963,9 +1960,9 @@ export function ContainersPage() {
         <Dialog
           isOpen={showTerminalDialog}
           onClose={closeTerminalDialog}
-          title={`Terminal – ${
+          title={`${t('profiles.containers.terminal.title')} – ${
             profiles.find(profile => profile.id === terminalDialogProfileId)?.name ||
-            'Container profile'
+            t('profiles.containers.terminal.defaultName')
           }`}
           maxWidth="5xl"
         >
@@ -1974,13 +1971,13 @@ export function ContainersPage() {
               key={`container-terminal-${terminalDialogKey}`}
               launchTerminal={launchInteractiveTerminal}
               autoLaunch
-              title="Container Terminal"
+              title={t('profiles.containers.terminal.title')}
               onStatusChange={handleTerminalStatusChange}
               metadata={{ privacyMode: 'private', surface: 'container-manager' }}
             />
             {terminalStatus === 'error' && (
               <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-100/90">
-                Terminal session encountered an error. Close and reopen to retry.
+                {t('profiles.containers.terminal.error')}
               </div>
             )}
           </div>

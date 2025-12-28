@@ -20,6 +20,8 @@ import {
   MANAGED_CONTAINER_PROFILE_DEFINITIONS,
   type AgentConfig,
   type PublishableAgentInfo,
+  INTRO_PHRASE_ASSET_SUBDIR,
+  INTRO_PHRASE_SESSION_ID,
   validateAgentInfo,
 } from '@aglit-ai/types';
 import {
@@ -403,24 +405,48 @@ export class AgentSyncService {
       customTools,
     });
 
+    const zip = new AdmZip(archive.buffer);
+    let updated = false;
+
     // Add tool directories if they exist (desktop-app specific feature)
     const toolsRoot = this.storageManager.getFullFilePath(['tools'], { ensureParent: false });
     if (toolsRoot && fs.existsSync(toolsRoot)) {
       try {
-        const zip = new AdmZip(archive.buffer);
         zip.addLocalFolder(toolsRoot, 'defaults/tools/directories');
         archive.metadata.counts.toolDirectoriesIncluded = true;
-        zip.updateFile(
-          'defaults/metadata.json',
-          Buffer.from(JSON.stringify(archive.metadata, null, 2), 'utf8')
-        );
-        return {
-          ...archive,
-          buffer: zip.toBuffer(),
-        };
+        updated = true;
       } catch (error) {
         console.warn('⚠️ [AgentSync] Failed to bundle custom tool directories:', error);
       }
+    }
+
+    // Add intro phrase audio assets if present
+    const introSessionPath = this.storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', INTRO_PHRASE_SESSION_ID],
+      { ensureParent: false }
+    );
+    const introAssetsPath = path.join(introSessionPath, INTRO_PHRASE_ASSET_SUBDIR);
+    if (introAssetsPath && fs.existsSync(introAssetsPath)) {
+      try {
+        zip.addLocalFolder(
+          introAssetsPath,
+          `defaults/agents/intro-assets/${agentId}/${INTRO_PHRASE_ASSET_SUBDIR}`
+        );
+        updated = true;
+      } catch (error) {
+        console.warn('⚠️ [AgentSync] Failed to bundle intro phrase audio assets:', error);
+      }
+    }
+
+    if (updated) {
+      zip.updateFile(
+        'defaults/metadata.json',
+        Buffer.from(JSON.stringify(archive.metadata, null, 2), 'utf8')
+      );
+      return {
+        ...archive,
+        buffer: zip.toBuffer(),
+      };
     }
 
     return archive;
@@ -442,6 +468,40 @@ export class AgentSyncService {
         }
         await fsPromises.mkdir(path.dirname(targetPath), { recursive: true });
         await fsPromises.copyFile(sourcePath, targetPath);
+      }
+    }
+  }
+
+  private async restoreIntroPhraseAssetsFromArchive(
+    zip: AdmZip,
+    agentIdMap: Map<string, string>
+  ): Promise<void> {
+    if (agentIdMap.size === 0) {
+      return;
+    }
+
+    for (const [sourceAgentId, targetAgentId] of agentIdMap.entries()) {
+      const prefix = `defaults/agents/intro-assets/${sourceAgentId}/`;
+      const entries = zip.getEntries().filter(entry => entry.entryName.startsWith(prefix));
+      if (entries.length === 0) {
+        continue;
+      }
+
+      for (const entry of entries) {
+        if (entry.isDirectory) {
+          continue;
+        }
+        const relative = entry.entryName.slice(prefix.length);
+        const normalized = path.normalize(relative);
+        if (!normalized || normalized.startsWith('..')) {
+          continue;
+        }
+        const targetPath = this.storageManager.getFullFilePath(
+          ['agents', targetAgentId, 'sessions', INTRO_PHRASE_SESSION_ID, normalized],
+          { ensureParent: true }
+        );
+        await fsPromises.mkdir(path.dirname(targetPath), { recursive: true });
+        await fsPromises.writeFile(targetPath, entry.getData());
       }
     }
   }
@@ -611,6 +671,7 @@ export class AgentSyncService {
 
     const parsedAgents = await this.createAgentsFromZip(zipBuffer);
     const createdAgents: AgentConfig[] = [];
+    const agentIdMap = new Map<string, string>();
 
     for (const agent of parsedAgents) {
       const sanitized = this.sanitizeAgentForImport(agent, importPrefix, {
@@ -621,7 +682,12 @@ export class AgentSyncService {
         ...(sanitized as Omit<AgentConfig, 'id'> & { id?: string }),
       });
       createdAgents.push(created);
+      if (agent.id && created.id) {
+        agentIdMap.set(agent.id, created.id);
+      }
     }
+
+    await this.restoreIntroPhraseAssetsFromArchive(zip, agentIdMap);
 
     return createdAgents;
   }

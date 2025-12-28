@@ -9,12 +9,18 @@ type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thin
 type AvatarAnimation =
   | 'idle'
   | 'walk'
+  | 'walking'
   | 'wave'
+  | 'greeting'
   | 'nod'
   | 'shake_head'
   | 'thinking'
   | 'celebrate'
-  | 'listening';
+  | 'listening'
+  | 'typing'
+  | 'sit_to_type'
+  | 'type_to_sit'
+  | 'running';
 
 interface AvatarSceneProps {
   modelPath: string;

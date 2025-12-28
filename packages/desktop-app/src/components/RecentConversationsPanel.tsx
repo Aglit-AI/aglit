@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
 
+import { useTranslation } from '@/i18n';
 import {
   ConversationSearchResult,
   P1ChatConversationSummary,
@@ -213,13 +214,16 @@ interface RecentConversationsPanelProps {
 
 export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   onConversationClick,
-  title = 'Chats',
-  emptyStateMessage = 'No recent sessions',
+  title,
+  emptyStateMessage,
   customEntries = [],
   includeRecentHistory = true,
   includeActiveSessions = true,
   hideHeader = false,
 }: RecentConversationsPanelProps) {
+  const { t } = useTranslation();
+  const resolvedTitle = title ?? t('chat.chats');
+  const resolvedEmptyStateMessage = emptyStateMessage ?? t('chat.noRecentSessions');
   const { connectionState } = useActiveSessionsConnectionState();
   const sseConnected = connectionState === 'connected';
   const summaries = useSessionHistoryStore(state => state.summaries);
@@ -757,15 +761,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     <div className="flex flex-col flex-1 overflow-hidden relative rounded-b-[18px]">
       {!hideHeader && (
         <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
-          <div className="text-xs font-semibold text-slate-400 mr-auto">{title}</div>
+          <div className="text-xs font-semibold text-slate-400 mr-auto">{resolvedTitle}</div>
           {/*
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setShowStopConfirm(true)}
               disabled={!hasActiveSessions}
-              aria-label="Stop all sessions"
-              title="Stop all sessions"
+              aria-label={t('chat.stopAllSessions')}
+              title={t('chat.stopAllSessions')}
               className={`group relative flex h-7 w-7 items-center justify-center transition transform ${
                 hasActiveSessions
                   ? 'text-rose-200 hover:text-rose-50 hover:scale-110'
@@ -784,8 +788,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 setShowApprovalDialog(true);
               }}
               disabled={!hasPendingApprovals}
-              aria-label="Review pending approvals"
-              title="Review pending approvals"
+              aria-label={t('chat.reviewPendingApprovals')}
+              title={t('chat.reviewPendingApprovals')}
               className={`relative flex h-7 w-7 items-center justify-center transition-colors ${
                 hasPendingApprovals
                   ? 'text-cyan-200 hover:text-cyan-100'
@@ -815,7 +819,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             type="text"
             value={searchQuery}
             onChange={handleSearchChange}
-            placeholder="Search..."
+            placeholder={t('chat.searchPlaceholder')}
             className="w-full h-8 pl-8 pr-8 text-xs bg-slate-800/50 border border-slate-700/50 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600 focus:ring-1 focus:ring-slate-600/50 transition-colors"
           />
           {searchQuery && (
@@ -883,7 +887,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         <div className="flex-1 flex items-center justify-center">
           <div className="text-center text-xs text-slate-500">
             <Search size={24} className="mx-auto mb-2 opacity-50" />
-            <div>No results for "{searchQuery}"</div>
+            <div>{t('chat.noResultsFor', { query: searchQuery })}</div>
           </div>
         </div>
       )}
@@ -892,9 +896,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {!showSearchResults && (
         <div ref={conversationListRef} className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
           {loading && displaySummaries.length === 0 ? (
-            <div className="py-2 text-center text-xs text-slate-400">Loading...</div>
+            <div className="py-2 text-center text-xs text-slate-400">{t('common.status.loading')}</div>
           ) : displaySummaries.length === 0 ? (
-            <div className="py-2 text-center text-xs text-slate-400">{emptyStateMessage}</div>
+            <div className="py-2 text-center text-xs text-slate-400">{resolvedEmptyStateMessage}</div>
           ) : (
             <div className="space-y-1">
               {displaySummaries.map(entry => {
@@ -996,14 +1000,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         </div>
                       )}
                       {summary.hasErrors && (
-                        <div className="text-[10px] text-red-400">Has errors</div>
+                        <div className="text-[10px] text-red-400">{t('chat.hasErrors')}</div>
                       )}
                     </div>
                   </button>
                 );
               })}
               {isLoadingMoreHistory ? (
-                <div className="py-2 text-center text-xs text-slate-400">Loading more…</div>
+                <div className="py-2 text-center text-xs text-slate-400">{t('chat.loadingMore')}</div>
               ) : null}
             </div>
           )}
@@ -1199,18 +1203,18 @@ function ApprovalDialog({
   };
 
   return (
-    <Dialog isOpen={isOpen} onClose={closeDialog} title="Pending Tool Approvals">
+    <Dialog isOpen={isOpen} onClose={closeDialog} title={t('chat.pendingToolApprovals')}>
       <div className="space-y-4">
         {pendingApprovals.length === 0 ? (
-          <p className="text-sm text-slate-300">No pending approvals.</p>
+          <p className="text-sm text-slate-300">{t('chat.noPendingApprovals')}</p>
         ) : (
           <div className="space-y-3">
             <div className="overflow-hidden rounded-md border border-slate-700/60">
               <table className="w-full text-xs text-slate-200">
                 <thead className="bg-slate-800/70 text-slate-300">
                   <tr>
-                    <th className="px-3 py-2 text-left">Agent</th>
-                    <th className="px-3 py-2 text-left">Tool</th>
+                    <th className="px-3 py-2 text-left">{t('tasks.agent')}</th>
+                    <th className="px-3 py-2 text-left">{t('common.nav.tools')}</th>
                     <th className="px-3 py-2 text-left">Reason</th>
                     <th className="px-3 py-2 text-right">Actions</th>
                   </tr>
@@ -1223,7 +1227,7 @@ function ApprovalDialog({
                     >
                       <td className="px-3 py-2 align-top">
                         <div className="font-medium text-slate-100">{row.agentName}</div>
-                        <div className="text-[10px] text-slate-400">Session {row.sessionId}</div>
+                        <div className="text-[10px] text-slate-400">{t('chat.session', { id: row.sessionId })}</div>
                       </td>
                       <td className="px-3 py-2 align-top">
                         <div className="font-semibold text-slate-100">

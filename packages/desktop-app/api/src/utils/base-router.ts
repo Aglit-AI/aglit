@@ -155,7 +155,11 @@ export class BaseRouter {
   }
 
   private applyCorsHeaders(req: Request, res: Response): void {
-    const origin = req.get('Origin');
+    const origin =
+      typeof (req as any).get === 'function'
+        ? (req as any).get('Origin')
+        : ((req as any)?.headers?.origin as string | undefined) ??
+          ((req as any)?.headers?.Origin as string | undefined);
     if (origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');

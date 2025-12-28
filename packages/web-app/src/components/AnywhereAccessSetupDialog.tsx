@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { APP_CHAT_BASE_URL } from '../config';
+import { useTranslation } from '../i18n';
 import {
   getRemoteSessionId,
   getRemoteSessionToken,
@@ -121,6 +122,7 @@ export function AnywhereAccessSetupDialog({
   userEmail,
   screenshotSrc,
 }: AnywhereAccessSetupDialogProps) {
+  const { t } = useTranslation();
   const [step, setStep] = useState<DialogStep>('connecting');
   const [challenge, setChallenge] = useState<TwoFactorChallengePayload | null>(null);
   const [twoFactorCode, setTwoFactorCode] = useState('');
@@ -354,7 +356,7 @@ export function AnywhereAccessSetupDialog({
       return;
     }
     if (twoFactorCode.trim().length !== TWO_FACTOR_CODE_LENGTH) {
-      setTwoFactorError('Enter the 6-digit code shown on your desktop.');
+      setTwoFactorError(t('webApp.setupInstructions.enterCode'));
       return;
     }
     if (!userEmail) {
@@ -483,7 +485,7 @@ export function AnywhereAccessSetupDialog({
               type="button"
               onClick={onClose}
               className="rounded-full border border-slate-700/70 bg-slate-900/70 p-2 text-slate-400 transition hover:border-slate-500 hover:text-slate-200"
-              aria-label="Close dialog"
+              aria-label={t('webApp.setupInstructions.closeDialog')}
             >
               <X className="h-4 w-4" />
             </button>
@@ -529,26 +531,26 @@ export function AnywhereAccessSetupDialog({
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
                         1
                       </span>
-                      <span>Open the Aglit desktop app</span>
+                      <span>{t('webApp.setupInstructions.openDesktopApp')}</span>
                     </li>
                     <li className="flex items-start gap-2">
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
                         2
                       </span>
-                      <span>Go to Settings → Anywhere Access</span>
+                      <span>{t('webApp.setupInstructions.goToSettings')}</span>
                     </li>
                     <li className="flex items-start gap-2">
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
                         3
                       </span>
-                      <span>Enable "Anywhere Access" and ensure 2FA is on</span>
+                      <span>{t('webApp.setupInstructions.enableAnywhereAccess')}</span>
                     </li>
                   </ol>
                   {connectionError === ANYWHERE_ACCESS_NOT_ENABLED_MESSAGE && screenshotSrc && (
                     <div className="relative mt-2 overflow-hidden rounded-xl border-2 border-sky-500/40 shadow-[0_0_20px_rgba(56,189,248,0.15)]">
                       <img
                         src={screenshotSrc}
-                        alt="How to enable Anywhere Access in the desktop app settings"
+                        alt={t('webApp.setupInstructions.howToEnable')}
                         className="w-full"
                       />
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-sky-500/10 via-transparent to-indigo-500/10" />
@@ -599,7 +601,7 @@ export function AnywhereAccessSetupDialog({
           type="button"
           onClick={onClose}
           className="absolute right-4 top-4 rounded-full border border-blue-400/30 bg-slate-900/70 p-2 text-blue-200/60 transition hover:border-blue-400/60 hover:text-blue-100"
-          aria-label="Close dialog"
+          aria-label={t('webApp.setupInstructions.closeDialog')}
         >
           <X className="h-4 w-4" />
         </button>
@@ -609,9 +611,9 @@ export function AnywhereAccessSetupDialog({
             <Shield className="h-5 w-5" />
           </span>
           <div className="space-y-1">
-            <h1 className="text-xl font-semibold text-blue-50">Verify this device</h1>
+            <h1 className="text-xl font-semibold text-blue-50">{t('webApp.setupInstructions.verifyDevice')}</h1>
             <p className="text-xs text-blue-200/70">
-              Enter the one-time code shown on your desktop app.
+              {t('webApp.setupInstructions.enterOneTimeCode')}
             </p>
           </div>
         </div>
@@ -652,7 +654,7 @@ export function AnywhereAccessSetupDialog({
             </label>
             <input
               type="text"
-              placeholder="Friendly name for this device"
+              placeholder={t('security.twoFactor.deviceNamePlaceholder')}
               value={twoFactorDeviceLabel}
               onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
               disabled={isVerifying}

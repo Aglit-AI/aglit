@@ -1306,7 +1306,7 @@ export function AppPortalHomePage() {
               {chatsLoading ? (
                 <div className="flex items-center gap-3 rounded-2xl border border-slate-800/60 bg-slate-900/70 px-4 py-6 text-slate-300">
                   <MessageSquare className="h-4 w-4 animate-pulse text-sky-300" />
-                  <span className="text-sm">Loading conversations…</span>
+                  <span className="text-sm">{t('webApp.loadingConversations')}</span>
                 </div>
               ) : chatsError ? (
                 chatsError === DEVICE_SETUP_REQUIRED ? (
@@ -1483,9 +1483,9 @@ export function AppPortalHomePage() {
                 <div className="space-y-3 rounded-2xl border border-slate-700/60 bg-slate-900/70 p-4">
                   <div className="flex items-center gap-2">
                     <Settings className="h-4 w-4 text-sky-400" />
-                    <h3 className="text-sm font-semibold text-slate-100">Provider API</h3>
+                    <h3 className="text-sm font-semibold text-slate-100">{t('webApp.providerApi')}</h3>
                     {providerSettingsLoading && (
-                      <span className="text-xs text-slate-500">Loading...</span>
+                      <span className="text-xs text-slate-500">{t('common.status.loading')}</span>
                     )}
                   </div>
                   <p className="text-xs text-slate-400">
@@ -1504,7 +1504,7 @@ export function AppPortalHomePage() {
 
                   {/* Chat Provider Dropdown */}
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-slate-300">Provider</label>
+                    <label className="text-xs font-medium text-slate-300">{t('webApp.provider')}</label>
                     <div className="relative">
                       <button
                         type="button"
@@ -1557,7 +1557,7 @@ export function AppPortalHomePage() {
 
                   {/* Chat Model Dropdown */}
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-slate-300">Model</label>
+                    <label className="text-xs font-medium text-slate-300">{t('webApp.model')}</label>
                     <div className="relative">
                       <button
                         type="button"
@@ -1599,7 +1599,7 @@ export function AppPortalHomePage() {
 
                   {/* Vision Provider Dropdown */}
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-slate-300">Provider</label>
+                    <label className="text-xs font-medium text-slate-300">{t('webApp.provider')}</label>
                     <div className="relative">
                       <button
                         type="button"
@@ -1652,7 +1652,7 @@ export function AppPortalHomePage() {
 
                   {/* Vision Model Dropdown */}
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-slate-300">Model</label>
+                    <label className="text-xs font-medium text-slate-300">{t('webApp.model')}</label>
                     <div className="relative">
                       <button
                         type="button"
@@ -1754,14 +1754,14 @@ export function AppPortalHomePage() {
 
                 {/* Data Section */}
                 <div className="space-y-3 rounded-2xl border border-slate-600/40 bg-slate-900/60 p-4">
-                  <p className="text-sm font-semibold text-slate-100">Data</p>
+                  <p className="text-sm font-semibold text-slate-100">{t('webApp.data')}</p>
                   <button
                     type="button"
                     onClick={handleDeleteAccount}
                     disabled={isDeletingAccount}
                     className="w-full rounded-xl border border-red-500/30 bg-red-500/20 px-4 py-2.5 text-sm font-semibold text-red-50 transition hover:bg-red-500/30 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {isDeletingAccount ? 'Deleting account…' : 'Delete Account'}
+                    {isDeletingAccount ? t('webApp.deletingAccount') : t('settings.deleteAccount')}
                   </button>
                 </div>
               </div>
@@ -1850,7 +1850,7 @@ export function AppPortalHomePage() {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950">
         <div className="h-10 w-10 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
-        <div className="text-sm text-slate-400">Completing sign-in…</div>
+        <div className="text-sm text-slate-400">{t('webApp.completingSignIn')}</div>
       </div>
     );
   }
@@ -2079,7 +2079,7 @@ export function AppPortalHomePage() {
                             {item.description}
                           </p>
                           <div className="mt-auto inline-flex w-fit items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
-                            <span>Build</span>
+                            <span>{t('common.action.build')}</span>
                             <ArrowRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
                           </div>
                         </button>
@@ -2104,7 +2104,7 @@ export function AppPortalHomePage() {
                   {agentsLoading ? (
                     <div className="flex items-center gap-3 rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 text-slate-300">
                       <Bot className="h-4 w-4 animate-pulse text-sky-300" />
-                      <span className="text-sm">Loading agents…</span>
+                      <span className="text-sm">{t('webApp.loadingAgents')}</span>
                     </div>
                   ) : agentsError ? (
                     agentsError === DEVICE_SETUP_REQUIRED ? (
