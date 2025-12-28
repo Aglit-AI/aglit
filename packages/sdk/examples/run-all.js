@@ -6,8 +6,25 @@ const { runOpenAIExample } = require('./openai-sdk');
 const { runMcpExample } = require('./mcp');
 const { baseUrl, agentId } = require('./shared');
 
+async function checkServerAvailable() {
+  try {
+    const res = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(10000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function run() {
   console.log('Using baseUrl:', baseUrl, 'agentId:', agentId);
+
+  // Check if server is available before running examples
+  const serverAvailable = await checkServerAvailable();
+  if (!serverAvailable) {
+    console.log('[run-all] Server not available at', baseUrl, '- skipping SDK examples');
+    console.log('[run-all] To run these tests, start the dev server: pnpm run dev');
+    return;
+  }
 
   const terminal = await runTerminalExample();
   console.log('[run-all] terminal ok', terminal);

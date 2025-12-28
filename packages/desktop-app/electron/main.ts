@@ -3140,6 +3140,22 @@ async function initializeServices() {
             });
 
             console.log('✅ Voice WebSocket server initialized');
+
+            // Prewarm STT environment in background (don't block startup)
+            try {
+              const { prewarmWhisper } = require('../api/src/services/stt-bridge');
+              prewarmWhisper().catch((err: any) => {
+                console.warn('⚠️ STT prewarm failed:', err.message);
+              });
+
+              // Also start the streaming STT worker for real-time partials
+              const { prewarmStreamingSTT } = require('../api/src/services/streaming-stt-bridge');
+              prewarmStreamingSTT().catch((err: any) => {
+                console.warn('⚠️ Streaming STT prewarm failed:', err.message);
+              });
+            } catch (preWarmError) {
+              console.warn('⚠️ Failed to import STT bridges for prewarming:', preWarmError);
+            }
           } catch (wsError) {
             console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);
           }

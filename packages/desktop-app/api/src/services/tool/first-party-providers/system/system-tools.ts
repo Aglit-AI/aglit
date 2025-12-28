@@ -77,7 +77,7 @@ import { ExecuteToolsTool } from './tools/execute-tools';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { PreviewAgentTool } from './tools/preview-agent-tool';
 import { PublicChatTool } from './tools/public-chat-tool';
-import { SpeakTool } from './tools/speak-tool';
+// SpeakTool removed - all speak actions now route through AvatarTool with action: 'speak'
 import { TaskTool } from './tools/task-tool';
 import { TranscribeSpeechTool } from './tools/transcribe-speech-tool';
 import { AvatarTool } from './tools/avatar-tool';
@@ -116,7 +116,7 @@ export class SystemToolsProvider {
   // System runtime tools (used by agents at runtime)
   private listToolsTool: ListToolNamesTool;
   private executeToolsTool: ExecuteToolsTool;
-  private speakTool: SpeakTool;
+  // speakTool removed - speak is now handled by avatarTool with action: 'speak'
   private transcribeSpeechTool: TranscribeSpeechTool;
   private avatarTool: AvatarTool;
   private waitTool: WaitTool;
@@ -169,7 +169,7 @@ export class SystemToolsProvider {
     // System runtime tools
     this.listToolsTool = new ListToolNamesTool();
     this.executeToolsTool = new ExecuteToolsTool();
-    this.speakTool = new SpeakTool();
+    // speakTool removed - speak is handled by avatarTool
     this.transcribeSpeechTool = new TranscribeSpeechTool();
     this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
@@ -300,9 +300,11 @@ export class SystemToolsProvider {
         return this.getSystemPrompt(args, context);
 
       // NOTE: p1_system_finalize_message removed - use p1_system_core with action: finalize
+      // NOTE: p1_system_speak removed - use p1_avatar with action: speak
 
       case 'p1_system_speak':
-        return this.speakTool.execute(args, context);
+        // Route to avatar speak action for backwards compatibility
+        return this.avatarTool.execute({ ...args, action: 'speak' }, context);
 
       case 'p1_system_wait':
         return this.waitTool.execute(args, context);
@@ -332,7 +334,8 @@ export class SystemToolsProvider {
         const action = args.action as string;
         switch (action) {
           case 'speak':
-            return this.speakTool.execute(args, context);
+            // Route to avatar speak action
+            return this.avatarTool.execute({ ...args, action: 'speak' }, context);
           case 'wait':
             return this.waitTool.execute(args, context);
           case 'finalize':

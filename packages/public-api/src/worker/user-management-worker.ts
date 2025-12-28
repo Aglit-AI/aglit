@@ -2594,7 +2594,7 @@ app.put('/:userId/agents/:agentId/picture', requireAuth, async c => {
 
     const formData = await c.req.formData();
     const image = formData.get('image');
-    if (!image || typeof (image as Blob).arrayBuffer !== 'function') {
+    if (!image || typeof image === 'string' || typeof (image as unknown as Blob).arrayBuffer !== 'function') {
       return c.json(
         {
           error: 'Bad Request',
@@ -2604,7 +2604,7 @@ app.put('/:userId/agents/:agentId/picture', requireAuth, async c => {
       );
     }
 
-    const imageBlob = image as Blob;
+    const imageBlob = image as unknown as Blob;
     if (imageBlob.size <= 0 || imageBlob.size > MAX_AGENT_PICTURE_BYTES) {
       return c.json(
         {

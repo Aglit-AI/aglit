@@ -1,0 +1,80 @@
+#!/bin/bash
+# Development script with tmux 4-panel layout
+# Runs: Desktop | Public API
+#       Web App | Mobile
+#
+# Logs are written to ~/.aglit-ai-dev/logs/dev-*.log
+# Use `pnpm run dev:logs` to view all logs for LLM analysis
+
+set -e
+
+SESSION_NAME="aglit-dev"
+PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+LOG_DIR="$HOME/.aglit-ai-dev/logs"
+
+# Create log directory
+mkdir -p "$LOG_DIR"
+
+# Kill existing session if it exists
+tmux kill-session -t "$SESSION_NAME" 2>/dev/null || true
+
+# Kill stale dev processes from previous sessions
+pkill -9 -f "sync-.*-interface.js" 2>/dev/null || true
+pkill -9 -f "aglit-ai.*vite" 2>/dev/null || true
+pkill -9 -f "aglit-ai.*tsc.*--watch" 2>/dev/null || true
+pkill -9 -f "aglit-ai.*nodemon" 2>/dev/null || true
+pkill -9 -f "Electron" 2>/dev/null || true
+
+# Clear old logs
+> "$LOG_DIR/dev-desktop.log"
+> "$LOG_DIR/dev-public-api.log"
+> "$LOG_DIR/dev-web.log"
+> "$LOG_DIR/dev-mobile.log"
+
+# Create new tmux session with first pane (Desktop)
+tmux new-session -d -s "$SESSION_NAME" -c "$PROJECT_ROOT"
+
+# Rename first window
+tmux rename-window -t "$SESSION_NAME" "dev"
+
+# Split into 4 panes (2x2 grid)
+tmux split-window -h -t "$SESSION_NAME"
+tmux split-window -v -t "$SESSION_NAME:0.0"
+tmux split-window -v -t "$SESSION_NAME:0.1"
+
+# Make all panes equal size
+tmux select-layout -t "$SESSION_NAME" tiled
+
+# Enable logging for each pane (pipe-pane writes to file while showing in terminal)
+tmux pipe-pane -t "$SESSION_NAME:0.0" -o "cat >> '$LOG_DIR/dev-desktop.log'"
+tmux pipe-pane -t "$SESSION_NAME:0.1" -o "cat >> '$LOG_DIR/dev-public-api.log'"
+tmux pipe-pane -t "$SESSION_NAME:0.2" -o "cat >> '$LOG_DIR/dev-web.log'"
+tmux pipe-pane -t "$SESSION_NAME:0.3" -o "cat >> '$LOG_DIR/dev-mobile.log'"
+
+# Send commands to each pane
+# Pane 0 (top-left): Desktop
+tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && pnpm --filter @aglit-ai/desktop-app run dev" C-m
+
+# Pane 1 (top-right): Public API
+tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API ===' && pnpm --filter @aglit-ai/public-api run dev" C-m
+
+# Pane 2 (bottom-left): Web App
+tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && pnpm --filter @aglit-ai/web-app run dev" C-m
+
+# Pane 3 (bottom-right): Mobile
+tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE ===' && pnpm --filter @aglit-ai/mobile-app run dev" C-m
+
+# Select pane 0 (desktop) as the active pane
+tmux select-pane -t "$SESSION_NAME:0.0"
+
+echo "Logs are being written to:"
+echo "  $LOG_DIR/dev-desktop.log"
+echo "  $LOG_DIR/dev-public-api.log"
+echo "  $LOG_DIR/dev-web.log"
+echo "  $LOG_DIR/dev-mobile.log"
+echo ""
+echo "Use 'pnpm run dev:logs' to dump logs for LLM analysis"
+echo ""
+
+# Attach to the session
+tmux attach-session -t "$SESSION_NAME"

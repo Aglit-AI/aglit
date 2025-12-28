@@ -14,6 +14,7 @@ type ProviderSettings = ProviderModelSettings & {
   visionProvider: Provider;
   visionModel?: string;
   avatarScene?: string;
+  agentModeEnabled?: boolean;
 };
 
 const DEFAULT_PROVIDER: Provider = 'gemini';
@@ -134,6 +135,8 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         }
       }
 
+      const agentModeEnabled = response.settings.agentModeEnabled === true;
+
       return {
         chatProvider: normalized,
         chatModel: resolvedModel ?? undefined,
@@ -141,6 +144,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         visionModel: resolvedVisionModel ?? undefined,
         avatarModel: avatarModel ?? undefined,
         avatarScene: avatarScene ?? undefined,
+        agentModeEnabled,
       };
     }
   } catch (error) {
@@ -152,5 +156,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     chatModel: getDefaultModelForProvider(DEFAULT_PROVIDER) ?? undefined,
     visionProvider: DEFAULT_PROVIDER,
     visionModel: getDefaultVisionModelForProvider(DEFAULT_PROVIDER) ?? undefined,
+    agentModeEnabled: false,
   };
 }

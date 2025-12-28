@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import { VRM, VRMHumanBoneName, VRMLoaderPlugin } from '@pixiv/three-vrm';
 import * as THREE from 'three';
@@ -73,6 +73,79 @@ const isMobileWebView = (): boolean => {
 const blobRegistry = new Map<string, Blob>();
 let mobilePatchesApplied = false;
 
+// ========== GLOBAL VRM CACHE ==========
+// Cache loaded VRM models to avoid reloading on re-mount
+interface CachedVRM {
+  vrm: VRM;
+  gltf: any;
+  loadedAt: number;
+}
+const vrmCache = new Map<string, CachedVRM>();
+const vrmLoadPromises = new Map<string, Promise<CachedVRM | null>>();
+
+/**
+ * Preload a VRM model into cache. Call this early (e.g., on app start) to
+ * make avatar mode instant.
+ */
+export async function preloadVRM(modelPath: string): Promise<boolean> {
+  if (vrmCache.has(modelPath)) {
+    return true;
+  }
+
+  // Check if already loading
+  const existingPromise = vrmLoadPromises.get(modelPath);
+  if (existingPromise) {
+    const result = await existingPromise;
+    return result !== null;
+  }
+
+  const loadPromise = new Promise<CachedVRM | null>((resolve) => {
+    const loader = new GLTFLoader();
+    loader.register(parser => new VRMLoaderPlugin(parser));
+
+    loader.load(
+      modelPath,
+      (gltf) => {
+        const vrm = gltf.userData.vrm as VRM | undefined;
+        if (!vrm) {
+          resolve(null);
+          return;
+        }
+
+        // Rotate VRM to face camera (VRM models face +Z by default)
+        vrm.scene.rotation.y = Math.PI;
+
+        const cached: CachedVRM = { vrm, gltf, loadedAt: Date.now() };
+        vrmCache.set(modelPath, cached);
+        resolve(cached);
+      },
+      undefined,
+      () => {
+        resolve(null);
+      }
+    );
+  });
+
+  vrmLoadPromises.set(modelPath, loadPromise);
+  const result = await loadPromise;
+  vrmLoadPromises.delete(modelPath);
+  return result !== null;
+}
+
+/**
+ * Get cached VRM if available
+ */
+export function getCachedVRM(modelPath: string): CachedVRM | null {
+  return vrmCache.get(modelPath) ?? null;
+}
+
+/**
+ * Clear VRM cache (e.g., on memory pressure)
+ */
+export function clearVRMCache(): void {
+  vrmCache.clear();
+}
+
 /**
  * Apply patches for mobile WebView to handle blob URLs.
  * GLTFLoader creates blob URLs for embedded textures which fail in WebView.
@@ -86,11 +159,8 @@ function applyMobilePatchesOnce(): void {
   if (mobilePatchesApplied || !isMobileWebView()) return;
   mobilePatchesApplied = true;
 
-  console.log('[VRMAvatar] Mobile: Applying blob URL patches');
-
   // 1. Disable createImageBitmap to force GLTFLoader to use ImageLoader
   if (typeof window !== 'undefined' && (window as any).createImageBitmap) {
-    console.log('[VRMAvatar] Mobile: Disabling createImageBitmap');
     (window as any).createImageBitmap = undefined;
   }
 
@@ -182,6 +252,7 @@ const MIXAMO_VRM_RIG_MAP: Record<string, string> = {
 };
 
 // Animation file paths (relative to public folder)
+// @ts-ignore - Reserved for future Mixamo animation loading
 const ANIMATION_FILES: Record<string, string> = {
   idle: '/models/idle.fbx',
   walk: '/models/walking.fbx',
@@ -270,7 +341,6 @@ function loadMixamoAnimation(
     }
   });
 
-  console.log('[VRMAvatar] Created animation tracks:', tracks.length);
   return new THREE.AnimationClip('vrmAnimation', clip.duration, tracks);
 }
 
@@ -295,7 +365,7 @@ function parseHexColor(hex: string): THREE.Color {
   return new THREE.Color(parseInt(cleanHex, 16));
 }
 
-export function VRMAvatar({
+export const VRMAvatar = memo(function VRMAvatar({
   modelPath,
   emotion = 'neutral',
   animation = 'idle',
@@ -318,7 +388,6 @@ export function VRMAvatar({
   const isLoadingRef = useRef(false);
   const currentModelPathRef = useRef<string | null>(null);
   const loadErrorRef = useRef<string | null>(null); // Track failed paths to prevent retry loops
-  const hasLoggedAnimationRef = useRef(false);
   const hasAppliedIdlePoseRef = useRef(false);
   const [isSceneReady, setIsSceneReady] = useState(false);
   const [isVRMLoaded, setIsVRMLoaded] = useState(false);
@@ -334,8 +403,14 @@ export function VRMAvatar({
   // Mixamo animation refs
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
   const currentActionRef = useRef<THREE.AnimationAction | null>(null);
+  // @ts-ignore - Reserved for future Mixamo animation loading
   const fbxLoaderRef = useRef<FBXLoader | null>(null);
+  // @ts-ignore - Reserved for future Mixamo animation loading
   const loadedAnimationsRef = useRef<Map<string, THREE.AnimationClip>>(new Map());
+
+  // Deferred object creation queue
+  const objectCreationQueueRef = useRef<{ id: string; config: any }[]>([]);
+  const objectCreationFrameRef = useRef<number>(0);
 
   // Store animation-related values in refs to avoid re-creating callbacks
   const animationValuesRef = useRef<AnimationRefs>({
@@ -344,6 +419,9 @@ export function VRMAvatar({
     currentAnimation: animation,
   });
 
+  // Smoothed audio level for avatar movement (prevents jerky bouncing)
+  const smoothedAudioLevelRef = useRef(0);
+
   // Keep refs in sync with props
   useEffect(() => {
     animationValuesRef.current.isSpeaking = isSpeaking;
@@ -351,19 +429,10 @@ export function VRMAvatar({
     animationValuesRef.current.currentAnimation = animation;
   }, [isSpeaking, audioLevel, animation]);
 
-  // Log animation prop changes
-  useEffect(() => {
-    console.log('[VRMAvatar] Animation prop changed to:', animation);
-  }, [animation]);
 
   // Apply idle pose to bones (gets model out of T-pose)
   const applyIdlePose = useCallback((vrm: VRM) => {
-    if (!vrm.humanoid) {
-      console.warn('[VRMAvatar] No humanoid available for pose');
-      return;
-    }
-
-    console.log('[VRMAvatar] Applying idle pose to bones');
+    if (!vrm.humanoid) return;
 
     Object.entries(IDLE_POSE).forEach(([boneName, rotation]) => {
       // Get the bone node using VRM humanoid API
@@ -373,25 +442,17 @@ export function VRMAvatar({
         if (rotation.x !== undefined) boneNode.rotation.x = rotation.x;
         if (rotation.y !== undefined) boneNode.rotation.y = rotation.y;
         if (rotation.z !== undefined) boneNode.rotation.z = rotation.z;
-        console.log(`[VRMAvatar] Applied rotation to ${boneName}:`, rotation);
-      } else {
-        console.warn(`[VRMAvatar] Bone not found: ${boneName}`);
       }
     });
   }, []);
 
   // Initialize Three.js scene
   const initScene = useCallback(() => {
-    if (!containerRef.current) {
-      console.warn('[VRMAvatar] No container ref available');
-      return;
-    }
+    if (!containerRef.current) return;
 
     const container = containerRef.current;
     const width = container.clientWidth;
     const height = container.clientHeight;
-
-    console.log('[VRMAvatar] Initializing scene with dimensions:', { width, height });
 
     // Renderer
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -422,13 +483,18 @@ export function VRMAvatar({
     controls.update();
     controlsRef.current = controls;
 
-    // Lighting
-    const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
-    directionalLight.position.set(1, 1, 1).normalize();
+    // Lighting - brighter for better avatar visibility
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    directionalLight.position.set(1, 2, 1);
     scene.add(directionalLight);
     directionalLightRef.current = directionalLight;
 
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+    // Add fill light from the other side
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.5);
+    fillLight.position.set(-1, 1, 0.5);
+    scene.add(fillLight);
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
     scene.add(ambientLight);
     ambientLightRef.current = ambientLight;
 
@@ -436,7 +502,9 @@ export function VRMAvatar({
     textureLoaderRef.current = new THREE.TextureLoader();
 
     // Initialize GLTF loader for model spawning
-    gltfLoaderRef.current = new GLTFLoader();
+    const loader = new GLTFLoader();
+    loader.register(parser => new VRMLoaderPlugin(parser));
+    gltfLoaderRef.current = loader;
 
     setIsSceneReady(true);
 
@@ -494,73 +562,67 @@ export function VRMAvatar({
   // Handle successful VRM load (shared between desktop and mobile paths)
   const handleVRMLoaded = useCallback(
     (gltf: any) => {
-      // Remove old model if exists
-      if (vrmRef.current) {
-        sceneRef.current?.remove(vrmRef.current.scene);
-      }
-
+      console.log('[VRMAvatar] handleVRMLoaded called');
       // Get VRM from userData (set by VRMLoaderPlugin)
       const vrm = gltf.userData.vrm as VRM | undefined;
       if (!vrm) {
-        console.error('[VRMAvatar] VRM not found in gltf.userData');
+        console.error('[VRMAvatar] VRM not found in gltf userData');
         isLoadingRef.current = false;
         currentModelPathRef.current = null;
         onError?.(new Error('VRM not found in gltf'));
         return;
       }
 
-      // Rotate to face camera (VRM models face +Z by default)
-      vrm.scene.rotation.y = Math.PI;
+      // Defer heavy operations to avoid blocking UI
+      // Use setTimeout to yield to the main thread between operations
+      setTimeout(() => {
+        console.log('[VRMAvatar] Deferred setup starting');
+        // Remove old model if exists
+        if (vrmRef.current) {
+          sceneRef.current?.remove(vrmRef.current.scene);
+        }
 
-      // Add to scene
-      sceneRef.current?.add(vrm.scene);
+        // Rotate to face camera (VRM models face +Z by default)
+        vrm.scene.rotation.y = Math.PI;
 
-      // Hide bunny ears and accessories
-      hideBunnyEars(vrm.scene);
+        // Add to scene
+        sceneRef.current?.add(vrm.scene);
 
-      // Store VRM reference (includes humanoid, expressionManager, etc.)
-      vrmRef.current = vrm;
+        // Store VRM reference
+        vrmRef.current = vrm;
 
-      // Debug: Log model info
-      const box = new THREE.Box3().setFromObject(vrm.scene);
-      console.log('[VRMAvatar] VRM loaded successfully:', modelPath);
-      console.log('[VRMAvatar] Model bounds:', {
-        min: box.min,
-        max: box.max,
-        center: box.getCenter(new THREE.Vector3()),
-      });
-      console.log('[VRMAvatar] VRM humanoid:', vrm.humanoid ? 'available' : 'not available');
-      console.log(
-        '[VRMAvatar] VRM expressionManager:',
-        vrm.expressionManager ? 'available' : 'not available'
-      );
+        setTimeout(() => {
+          // Hide bunny ears and accessories (deferred)
+          hideBunnyEars(vrm.scene);
 
-      // Log available expressions
-      if (vrm.expressionManager) {
-        const expressions = vrm.expressionManager.expressions;
-        console.log(
-          '[VRMAvatar] Available expressions:',
-          expressions.map(e => e.expressionName)
-        );
-      }
+          setTimeout(() => {
+            // Apply idle pose to get out of T-pose (deferred)
+            applyIdlePose(vrm);
+            hasAppliedIdlePoseRef.current = true;
 
-      // Apply idle pose to get out of T-pose
-      applyIdlePose(vrm);
-      hasAppliedIdlePoseRef.current = true;
-
-      isLoadingRef.current = false;
-      setIsVRMLoaded(true);
-      onLoad?.();
+            isLoadingRef.current = false;
+            setIsVRMLoaded(true);
+            console.log('[VRMAvatar] VRM loaded, calling onLoad');
+            onLoad?.();
+          }, 0);
+        }, 0);
+      }, 0);
     },
-    [modelPath, onLoad, onError, hideBunnyEars, applyIdlePose]
+    [onLoad, onError, hideBunnyEars, applyIdlePose]
   );
 
-  // Load VRM model
+  // Load VRM model (uses cache if available)
   const loadModel = useCallback(() => {
     if (!sceneRef.current) return;
 
     // Guard against redundant loads and retry loops on errors
-    if (isLoadingRef.current || currentModelPathRef.current === modelPath) {
+    if (isLoadingRef.current) {
+      return;
+    }
+    // If model is already loaded, still notify parent (they may have remounted)
+    if (currentModelPathRef.current === modelPath && vrmRef.current) {
+      console.log('[VRMAvatar] Model already loaded, calling onLoad for parent');
+      onLoad?.();
       return;
     }
     // Don't retry if we already failed loading this exact path
@@ -571,17 +633,39 @@ export function VRMAvatar({
     isLoadingRef.current = true;
     currentModelPathRef.current = modelPath;
 
+    // Check cache first - instant load if available
+    const cached = getCachedVRM(modelPath);
+    console.log('[VRMAvatar] loadModel:', { modelPath, cached: !!cached, isLoading: isLoadingRef.current });
+    if (cached) {
+      console.log('[VRMAvatar] Using cached VRM');
+      onProgress?.(100);
+      // Clone the VRM scene so we don't share state between instances
+      // But reuse the same VRM instance for now (cloning VRM is complex)
+      handleVRMLoaded(cached.gltf);
+      return;
+    }
+
     // Apply mobile blob URL patches (once, globally)
     applyMobilePatchesOnce();
 
     try {
-      // Create loader with VRM plugin
-      const loader = new GLTFLoader();
-      loader.register(parser => new VRMLoaderPlugin(parser));
+      const loader = gltfLoaderRef.current ?? new GLTFLoader();
+      if (!gltfLoaderRef.current) {
+        loader.register(parser => new VRMLoaderPlugin(parser));
+        gltfLoaderRef.current = loader;
+      }
 
       loader.load(
         modelPath,
-        handleVRMLoaded,
+        (gltf) => {
+          // Cache the loaded model for future use
+          const vrm = gltf.userData.vrm as VRM | undefined;
+          if (vrm) {
+            vrm.scene.rotation.y = Math.PI;
+            vrmCache.set(modelPath, { vrm, gltf, loadedAt: Date.now() });
+          }
+          handleVRMLoaded(gltf);
+        },
         (progress: ProgressEvent) => {
           if (progress.total > 0) {
             const percent = Math.round((progress.loaded / progress.total) * 100);
@@ -591,17 +675,15 @@ export function VRMAvatar({
         (error: unknown) => {
           isLoadingRef.current = false;
           loadErrorRef.current = modelPath;
-          console.error('[VRMAvatar] Error loading model:', error);
           onError?.(error as Error);
         }
       );
     } catch (error) {
       isLoadingRef.current = false;
       loadErrorRef.current = modelPath;
-      console.error('[VRMAvatar] Failed to load model:', error);
       onError?.(error as Error);
     }
-  }, [modelPath, onError, onProgress, handleVRMLoaded]);
+  }, [modelPath, onLoad, onError, onProgress, handleVRMLoaded]);
 
   // Animation loop - uses refs for frequently changing values
   const animate = useCallback(() => {
@@ -613,13 +695,14 @@ export function VRMAvatar({
       return;
     }
 
-    // Log once when animation starts working
-    if (!hasLoggedAnimationRef.current) {
-      hasLoggedAnimationRef.current = true;
-      console.log('[VRMAvatar] Animation loop running, rendering scene');
-    }
 
     const delta = clockRef.current.getDelta();
+
+    // Update VRM LookAt - make avatar look at camera for eye contact
+    if (vrmRef.current?.lookAt && cameraRef.current) {
+      // Set the lookAt target to the camera position for eye contact
+      vrmRef.current.lookAt.target = cameraRef.current;
+    }
 
     // Update VRM (handles spring bones, physics, lookAt, etc.)
     if (vrmRef.current?.update) {
@@ -635,15 +718,23 @@ export function VRMAvatar({
     if (vrmRef.current?.scene) {
       const vrm = vrmRef.current;
       const time = clockRef.current.getElapsedTime();
-      const { audioLevel: level, isSpeaking: speaking } = animationValuesRef.current;
+      const { audioLevel: level, isSpeaking: speaking, currentAnimation } = animationValuesRef.current;
 
       // Scene-level breathing motion - subtle vertical movement
       const breathingOffset = Math.sin(time * 1.5) * 0.003;
 
-      // Audio-reactive bounce when speaking
-      const audioOffset = speaking ? level * 0.01 : 0;
+      // Smooth the audio level to prevent jerky bouncing
+      // Use exponential smoothing: new = old + alpha * (target - old)
+      const targetAudioLevel = speaking ? level : 0;
+      const smoothingFactor = 0.15; // Lower = smoother but slower response
+      smoothedAudioLevelRef.current += smoothingFactor * (targetAudioLevel - smoothedAudioLevelRef.current);
 
-      vrm.scene.position.y = breathingOffset + audioOffset;
+      // Audio-reactive movement when speaking - use smoothed level with reduced intensity
+      // Only apply subtle head/shoulder movement instead of whole-body bounce
+      const smoothedLevel = smoothedAudioLevelRef.current;
+
+      // Keep scene position stable - no vertical bounce
+      vrm.scene.position.y = breathingOffset;
 
       // Bone-level procedural animation for idle
       if (vrm.humanoid && hasAppliedIdlePoseRef.current) {
@@ -664,7 +755,7 @@ export function VRMAvatar({
           ? Math.sin(((listenCycle - 5) / 3) * Math.PI) // Smooth in and out
           : 0;
 
-        // Head movement - combines idle look-around with listening pose
+        // Head movement - combines idle look-around with listening pose and speaking animation
         if (headBone) {
           // Base idle movement
           const idleY = Math.sin(time * 0.5) * 0.05;
@@ -674,8 +765,12 @@ export function VRMAvatar({
           const listenTilt = listenIntensity * 0.15; // Tilt to the side
           const listenForward = listenIntensity * 0.08; // Lean forward slightly
 
-          headBone.rotation.y = idleY * (1 - listenIntensity); // Reduce idle when listening
-          headBone.rotation.x = idleX + listenForward;
+          // Speaking animation: subtle nod using smoothed audio level
+          const speakingNod = speaking ? smoothedLevel * 0.03 : 0; // Subtle forward nod
+          const speakingTilt = speaking ? Math.sin(time * 3) * smoothedLevel * 0.02 : 0; // Gentle side-to-side
+
+          headBone.rotation.y = idleY * (1 - listenIntensity) + speakingTilt;
+          headBone.rotation.x = idleX + listenForward + speakingNod;
           headBone.rotation.z = listenTilt; // Side tilt for listening
         }
 
@@ -711,10 +806,6 @@ export function VRMAvatar({
         const audioIntensity = Math.min(0.7, level * 2.5);
         const intensity = Math.max(baseIntensity, audioIntensity);
 
-        // Debug lip sync (log once per second)
-        if (Math.floor(time) !== Math.floor(time - 0.016)) {
-          console.log('[VRMAvatar] Lip sync:', { speaking, level: level.toFixed(3), viseme, intensity: intensity.toFixed(2) });
-        }
 
         // Reset all visemes first
         VISEMES.forEach(v => {
@@ -825,112 +916,18 @@ export function VRMAvatar({
     Object.entries(emotionShapes).forEach(([exprName, value]) => {
       expressionManager.setValue(exprName, value);
     });
-
-    console.log('[VRMAvatar] Applied emotion:', emotion, emotionShapes);
   }, [emotion]);
 
   // Play Mixamo animation when animation prop changes or VRM loads
+  // NOTE: FBX animation loading disabled for performance testing
   useEffect(() => {
-    console.log('[VRMAvatar] Animation effect triggered:', {
-      animation,
-      isSceneReady,
-      isVRMLoaded,
-      hasVRM: !!vrmRef.current,
-    });
-
     const vrm = vrmRef.current;
-    if (!vrm || !isSceneReady || !isVRMLoaded) {
-      console.log('[VRMAvatar] Animation effect skipped - waiting for:', {
-        vrm: !vrm ? 'VRM' : 'ok',
-        isSceneReady: !isSceneReady ? 'scene' : 'ok',
-        isVRMLoaded: !isVRMLoaded ? 'VRM load' : 'ok',
-      });
-      return;
-    }
+    if (!vrm || !isSceneReady || !isVRMLoaded) return;
 
-    const animFile = ANIMATION_FILES[animation];
-    if (!animFile) {
-      // No FBX file for this animation, use procedural animation
-      console.log('[VRMAvatar] No FBX for animation:', animation, '- using procedural');
-      // Stop any playing Mixamo animation with smooth fadeout
-      if (currentActionRef.current) {
-        currentActionRef.current.fadeOut(0.5);
-        currentActionRef.current = null;
-      }
-      return;
-    }
-
-    // Check if animation is already cached
-    const cachedClip = loadedAnimationsRef.current.get(animation);
-    if (cachedClip) {
-      console.log('[VRMAvatar] Playing cached animation:', animation);
-      playAnimationClip(vrm, cachedClip);
-      return;
-    }
-
-    // Load FBX animation
-    if (!fbxLoaderRef.current) {
-      fbxLoaderRef.current = new FBXLoader();
-    }
-
-    console.log('[VRMAvatar] Loading animation FBX:', animation, 'from', animFile);
-    fbxLoaderRef.current.load(
-      animFile,
-      (fbx) => {
-        console.log('[VRMAvatar] FBX loaded successfully:', animation, 'animations:', fbx.animations.length);
-        const clip = loadMixamoAnimation(fbx, vrm);
-        if (clip) {
-          console.log('[VRMAvatar] Animation clip created:', animation, 'duration:', clip.duration.toFixed(2) + 's', 'tracks:', clip.tracks.length);
-          loadedAnimationsRef.current.set(animation, clip);
-          playAnimationClip(vrm, clip);
-        } else {
-          console.warn('[VRMAvatar] Failed to create animation clip for:', animation);
-        }
-      },
-      (progress) => {
-        if (progress.total > 0) {
-          console.log('[VRMAvatar] Loading FBX progress:', animation, Math.round((progress.loaded / progress.total) * 100) + '%');
-        }
-      },
-      (error) => {
-        console.error('[VRMAvatar] Failed to load animation FBX:', animation, error);
-      }
-    );
-
-    function playAnimationClip(vrm: VRM, clip: THREE.AnimationClip) {
-      // Create mixer if needed
-      if (!mixerRef.current) {
-        mixerRef.current = new THREE.AnimationMixer(vrm.scene);
-        console.log('[VRMAvatar] Created AnimationMixer');
-      }
-
-      // Fade out current action with smooth transition
-      if (currentActionRef.current) {
-        console.log('[VRMAvatar] Fading out previous animation');
-        currentActionRef.current.fadeOut(0.5);
-      }
-
-      // Play new action with smooth fade in
-      const action = mixerRef.current.clipAction(clip);
-      action.reset();
-
-      // Some animations should play once (not loop)
-      const oneTimeAnimations = ['greeting', 'wave', 'nod', 'shake_head', 'celebrate'];
-      if (oneTimeAnimations.includes(animation)) {
-        action.setLoop(THREE.LoopOnce, 1);
-        action.clampWhenFinished = true;
-        console.log('[VRMAvatar] Set animation to play once:', animation);
-      }
-
-      action.fadeIn(0.5);
-      action.play();
-      currentActionRef.current = action;
-
-      console.log('[VRMAvatar] ▶️ PLAYING animation:', animation, {
-        loop: oneTimeAnimations.includes(animation) ? 'once' : 'loop',
-        duration: clip.duration.toFixed(2) + 's',
-        isRunning: action.isRunning(),
-      });
+    // Disabled FBX loading for performance - use procedural animations only
+    if (currentActionRef.current) {
+      currentActionRef.current.fadeOut(0.5);
+      currentActionRef.current = null;
     }
   }, [animation, isSceneReady, isVRMLoaded]);
 
@@ -952,7 +949,6 @@ export function VRMAvatar({
       if (renderer) {
         renderer.setClearColor(parseHexColor(color), 1);
       }
-      console.log('[VRMAvatar] Applied background color:', color);
     } else if (type === 'image' && imageUrl && textureLoaderRef.current) {
       textureLoaderRef.current.load(
         imageUrl,
@@ -966,12 +962,9 @@ export function VRMAvatar({
           if (renderer) {
             renderer.setClearColor(0x000000, 1);
           }
-          console.log('[VRMAvatar] Applied background image');
         },
         undefined,
-        error => {
-          console.error('[VRMAvatar] Failed to load background image:', error);
-        }
+        undefined
       );
     }
   }, [isSceneReady, sceneState?.background]);
@@ -989,7 +982,6 @@ export function VRMAvatar({
       if (ambient.intensity !== undefined) {
         ambientLightRef.current.intensity = ambient.intensity;
       }
-      console.log('[VRMAvatar] Applied ambient lighting:', ambient);
     }
 
     if (directional && directionalLightRef.current) {
@@ -1006,17 +998,146 @@ export function VRMAvatar({
           directional.position.z
         );
       }
-      console.log('[VRMAvatar] Applied directional lighting:', directional);
     }
   }, [isSceneReady, sceneState?.lighting]);
 
-  // Apply spawned objects
+  // Helper to create a single spawned object
+  const createSpawnedObject = useCallback((id: string, objConfig: any, scene: THREE.Scene, currentObjects: Map<string, THREE.Object3D>) => {
+    let geometry: THREE.BufferGeometry | null = null;
+    let mesh: THREE.Mesh | null = null;
+
+    switch (objConfig.type) {
+      case 'box':
+        geometry = new THREE.BoxGeometry(1, 1, 1);
+        break;
+      case 'sphere':
+        // Reduce sphere segments for performance (16 instead of 32)
+        geometry = new THREE.SphereGeometry(0.5, 16, 16);
+        break;
+      case 'cylinder':
+        // Reduce cylinder segments for performance (16 instead of 32)
+        geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 16);
+        break;
+      case 'plane':
+        geometry = new THREE.PlaneGeometry(1, 1);
+        break;
+      case 'model':
+        // Load GLTF model
+        if (objConfig.modelUrl && gltfLoaderRef.current) {
+          gltfLoaderRef.current.load(
+            objConfig.modelUrl,
+            gltf => {
+              const model = gltf.scene;
+              model.name = id;
+
+              if (objConfig.position) {
+                model.position.set(
+                  objConfig.position.x ?? 0,
+                  objConfig.position.y ?? 0,
+                  objConfig.position.z ?? 0
+                );
+              }
+              if (objConfig.rotation) {
+                model.rotation.set(
+                  objConfig.rotation.x ?? 0,
+                  objConfig.rotation.y ?? 0,
+                  objConfig.rotation.z ?? 0
+                );
+              }
+              if (objConfig.scale) {
+                model.scale.set(
+                  objConfig.scale.x ?? 1,
+                  objConfig.scale.y ?? 1,
+                  objConfig.scale.z ?? 1
+                );
+              }
+              scene.add(model);
+              currentObjects.set(id, model);
+            },
+            undefined,
+            undefined
+          );
+        }
+        return; // Model loading is async
+    }
+
+    if (geometry) {
+      const materialOptions: THREE.MeshStandardMaterialParameters = {
+        color: objConfig.color ? parseHexColor(objConfig.color) : 0x888888,
+      };
+
+      if (objConfig.type === 'plane') {
+        materialOptions.side = THREE.DoubleSide;
+      }
+
+      const material = new THREE.MeshStandardMaterial(materialOptions);
+      mesh = new THREE.Mesh(geometry, material);
+      mesh.name = id;
+
+      if (objConfig.position) {
+        mesh.position.set(
+          objConfig.position.x ?? 0,
+          objConfig.position.y ?? 0,
+          objConfig.position.z ?? 0
+        );
+      }
+      if (objConfig.rotation) {
+        mesh.rotation.set(
+          objConfig.rotation.x ?? 0,
+          objConfig.rotation.y ?? 0,
+          objConfig.rotation.z ?? 0
+        );
+      }
+      if (objConfig.scale) {
+        mesh.scale.set(objConfig.scale.x ?? 1, objConfig.scale.y ?? 1, objConfig.scale.z ?? 1);
+      }
+
+      scene.add(mesh);
+      currentObjects.set(id, mesh);
+    }
+  }, []);
+
+  // Process deferred object creation queue (2 objects per frame)
+  const processObjectQueue = useCallback(() => {
+    const queue = objectCreationQueueRef.current;
+    const scene = sceneRef.current;
+    const currentObjects = spawnedObjectsRef.current;
+
+    if (queue.length === 0 || !scene) {
+      objectCreationFrameRef.current = 0;
+      return;
+    }
+
+    // Create up to 2 objects per frame
+    const batch = queue.splice(0, 2);
+    batch.forEach(({ id, config }) => {
+      if (!currentObjects.has(id)) {
+        createSpawnedObject(id, config, scene, currentObjects);
+      }
+    });
+
+    // Continue processing if more objects remain
+    if (queue.length > 0) {
+      objectCreationFrameRef.current = requestAnimationFrame(processObjectQueue);
+    } else {
+      objectCreationFrameRef.current = 0;
+    }
+  }, [createSpawnedObject]);
+
+  // Apply spawned objects (deferred creation to avoid blocking)
   useEffect(() => {
     if (!isSceneReady || !sceneRef.current || !sceneState) return;
 
     const scene = sceneRef.current;
     const currentObjects = spawnedObjectsRef.current;
     const desiredObjects = new Map(sceneState.spawnedObjects.map(obj => [obj.id, obj]));
+
+    // Cancel any pending object creation
+    if (objectCreationFrameRef.current) {
+      cancelAnimationFrame(objectCreationFrameRef.current);
+      objectCreationFrameRef.current = 0;
+    }
+    objectCreationQueueRef.current = [];
 
     // Remove objects that are no longer in state
     currentObjects.forEach((threeObj, id) => {
@@ -1031,11 +1152,10 @@ export function VRMAvatar({
           materials.forEach((m: THREE.Material) => m.dispose());
         }
         currentObjects.delete(id);
-        console.log('[VRMAvatar] Removed object:', id);
       }
     });
 
-    // Add or update objects
+    // Queue objects for deferred creation
     desiredObjects.forEach((objConfig, id) => {
       if (currentObjects.has(id)) {
         // Object already exists, update transform
@@ -1064,109 +1184,21 @@ export function VRMAvatar({
         return;
       }
 
-      // Create new object
-      let geometry: THREE.BufferGeometry | null = null;
-      let mesh: THREE.Mesh | null = null;
-
-      switch (objConfig.type) {
-        case 'box':
-          geometry = new THREE.BoxGeometry(1, 1, 1);
-          break;
-        case 'sphere':
-          geometry = new THREE.SphereGeometry(0.5, 32, 32);
-          break;
-        case 'cylinder':
-          geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 32);
-          break;
-        case 'plane':
-          geometry = new THREE.PlaneGeometry(1, 1);
-          break;
-        case 'model':
-          // Load GLTF model
-          if (objConfig.modelUrl && gltfLoaderRef.current) {
-            gltfLoaderRef.current.load(
-              objConfig.modelUrl,
-              gltf => {
-                const model = gltf.scene;
-                model.name = id;
-
-                if (objConfig.position) {
-                  model.position.set(
-                    objConfig.position.x ?? 0,
-                    objConfig.position.y ?? 0,
-                    objConfig.position.z ?? 0
-                  );
-                }
-                if (objConfig.rotation) {
-                  model.rotation.set(
-                    objConfig.rotation.x ?? 0,
-                    objConfig.rotation.y ?? 0,
-                    objConfig.rotation.z ?? 0
-                  );
-                }
-                if (objConfig.scale) {
-                  model.scale.set(
-                    objConfig.scale.x ?? 1,
-                    objConfig.scale.y ?? 1,
-                    objConfig.scale.z ?? 1
-                  );
-                }
-                scene.add(model);
-                currentObjects.set(id, model);
-                console.log('[VRMAvatar] Spawned model:', id);
-              },
-              undefined,
-              error => {
-                console.error('[VRMAvatar] Failed to load model:', objConfig.modelUrl, error);
-              }
-            );
-          }
-          return; // Model loading is async
-      }
-
-      if (geometry) {
-        const materialOptions: THREE.MeshStandardMaterialParameters = {
-          color: objConfig.color ? parseHexColor(objConfig.color) : 0x888888,
-        };
-
-        // Load texture if provided
-        if (objConfig.texture && textureLoaderRef.current) {
-          const texture = textureLoaderRef.current.load(objConfig.texture);
-          materialOptions.map = texture;
-        }
-
-        if (objConfig.type === 'plane') {
-          materialOptions.side = THREE.DoubleSide;
-        }
-
-        const material = new THREE.MeshStandardMaterial(materialOptions);
-        mesh = new THREE.Mesh(geometry, material);
-        mesh.name = id;
-
-        if (objConfig.position) {
-          mesh.position.set(
-            objConfig.position.x ?? 0,
-            objConfig.position.y ?? 0,
-            objConfig.position.z ?? 0
-          );
-        }
-        if (objConfig.rotation) {
-          mesh.rotation.set(
-            objConfig.rotation.x ?? 0,
-            objConfig.rotation.y ?? 0,
-            objConfig.rotation.z ?? 0
-          );
-        }
-        if (objConfig.scale) {
-          mesh.scale.set(objConfig.scale.x ?? 1, objConfig.scale.y ?? 1, objConfig.scale.z ?? 1);
-        }
-
-        scene.add(mesh);
-        currentObjects.set(id, mesh);
-        console.log('[VRMAvatar] Spawned object:', id, objConfig.type);
-      }
+      // Queue for deferred creation
+      objectCreationQueueRef.current.push({ id, config: objConfig });
     });
-  }, [isSceneReady, sceneState?.spawnedObjects]);
+
+    // Start processing the queue
+    if (objectCreationQueueRef.current.length > 0) {
+      objectCreationFrameRef.current = requestAnimationFrame(processObjectQueue);
+    }
+
+    return () => {
+      if (objectCreationFrameRef.current) {
+        cancelAnimationFrame(objectCreationFrameRef.current);
+      }
+    };
+  }, [isSceneReady, sceneState?.spawnedObjects, processObjectQueue]);
 
   // Apply material modifications to avatar
   useEffect(() => {
@@ -1217,8 +1249,6 @@ export function VRMAvatar({
           });
         }
       });
-
-      console.log(`[VRMAvatar] Modified ${matchCount} materials matching "${pattern}"`);
     });
   }, [isSceneReady, sceneState?.materialModifications]);
 
@@ -1274,6 +1304,6 @@ export function VRMAvatar({
       style={{ minHeight: '400px' }}
     />
   );
-}
+});
 
 export default VRMAvatar;

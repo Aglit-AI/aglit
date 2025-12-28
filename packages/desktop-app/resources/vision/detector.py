@@ -38,6 +38,24 @@ try:
 except Exception:  # pragma: no cover
     easyocr = None  # type: ignore
 
+try:
+    import torch
+except Exception:  # pragma: no cover
+    torch = None  # type: ignore
+
+
+def get_best_device() -> str:
+    """Detect the best available device for inference (MPS > CUDA > CPU)."""
+    if torch is None:
+        return 'cpu'
+    # Apple Silicon MPS
+    if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
+        return 'mps'
+    # NVIDIA CUDA
+    if torch.cuda.is_available():
+        return 'cuda'
+    return 'cpu'
+
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent / 'models' / 'yolov8n.pt'
 MAC_VISION_SCRIPT = Path(__file__).resolve().parent / 'macos_ocr.swift'
@@ -89,7 +107,14 @@ def load_detector(model_path: str) -> Optional[Any]:
     if YOLO is None:
         return None
     try:
-        return YOLO(model_path)
+        device = get_best_device()
+        model = YOLO(model_path)
+        if device != 'cpu':
+            model.to(device)
+            print(f"Using {device.upper()}. Inference will be accelerated.", file=sys.stderr)
+        else:
+            print("Using CPU. Note: This module is much faster with a GPU.", file=sys.stderr)
+        return model
     except Exception as exc:  # pragma: no cover
         print(f"⚠️ Failed to load YOLO model '{model_path}': {exc}", file=sys.stderr)
         return None
@@ -99,7 +124,11 @@ def load_ocr(lang: str) -> Optional[Any]:
     if easyocr is None:
         return None
     try:
-        return easyocr.Reader([lang], gpu=False)
+        device = get_best_device()
+        # EasyOCR uses gpu=True for CUDA, but MPS requires special handling
+        use_gpu = device == 'cuda'
+        # Note: EasyOCR doesn't natively support MPS yet, falls back to CPU for Apple Silicon
+        return easyocr.Reader([lang], gpu=use_gpu)
     except Exception as exc:  # pragma: no cover
         print(f"⚠️ Failed to initialize EasyOCR ({lang}): {exc}", file=sys.stderr)
         return None

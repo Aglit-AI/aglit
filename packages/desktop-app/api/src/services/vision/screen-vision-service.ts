@@ -426,6 +426,14 @@ export class ScreenVisionService {
     });
     console.log(`[Perf] Vision worker spawn call took ${(performance.now() - spawnStart).toFixed(0)}ms`);
 
+    // Capture stderr for debugging - Python errors would otherwise be silent
+    child.stderr.on('data', (data: Buffer) => {
+      const msg = data.toString().trim();
+      if (msg) {
+        console.log(`[Vision:stderr] ${msg}`);
+      }
+    });
+
     const rl = readline.createInterface({ input: child.stdout });
     const pending = new Map<
       string,
@@ -441,7 +449,7 @@ export class ScreenVisionService {
     const readyPromise = new Promise<void>((resolve, reject) => {
       const readyTimeout = setTimeout(() => {
         reject(new Error('Vision worker startup timeout (models failed to load)'));
-      }, 60_000); // 60s timeout for model loading
+      }, 120_000); // 120s timeout for cold starts (PyTorch + EasyOCR imports can take 60s+)
 
       const onLine = (line: string) => {
         try {

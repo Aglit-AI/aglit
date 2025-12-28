@@ -25,14 +25,18 @@ import type {
 } from '@aglit-ai/types';
 import {
   ALWAYS_ENABLED_TOOL_IDS,
+  AVATAR_MODELS,
   deriveStreamTitle,
+  getAvatarModel,
   getToolSchema,
   normalizeProviderInput,
+  normalizeLanguageCode,
   providerDisplayLabel,
   resolveToolIcon,
 } from '@aglit-ai/types';
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
+import { useTranslation } from '@/i18n';
 import { systemTools } from '../../../generated/tool-client';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -52,6 +56,7 @@ import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
+import { getAssetPath } from '../../../utils/assets';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
 import {
@@ -68,7 +73,8 @@ import { ChatPublishDialog } from '../ChatPublishDialog';
 import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolDetailDialog } from '../ToolDetailDialog';
-import { AvatarModeContainer } from '../avatar';
+import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
+import { AvatarModeContainer, preloadVRM } from '../avatar';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
@@ -629,7 +635,13 @@ const collectFollowUpSuggestions = (
   if (!normalizedId) {
     normalizedId = normalizeToolIdentifier(execution.toolName);
   }
-  if (normalizedId !== FINALIZE_TOOL_ID) {
+
+  // Accept suggestions from finalize tool OR avatar speak action
+  const isFinalize = normalizedId === FINALIZE_TOOL_ID;
+  const isAvatarSpeak = normalizedId === 'p1_avatar' &&
+    (execution as any).args?.action === 'speak';
+
+  if (!isFinalize && !isAvatarSpeak) {
     return null;
   }
 
@@ -669,7 +681,7 @@ const collectFollowUpSuggestions = (
 const extractSpeakAudioInfo = (
   value: unknown,
   visited: Set<unknown> = new Set()
-): { audioPath: string; playedLocally: boolean } | null => {
+): { audioPath: string; playedLocally: boolean; streamed?: boolean } | null => {
   if (!value) {
     return null;
   }
@@ -698,6 +710,7 @@ const extractSpeakAudioInfo = (
     return {
       audioPath: record.audioPath,
       playedLocally: record.playedLocally === true,
+      streamed: record.streamed === true,
     };
   }
 
@@ -728,7 +741,7 @@ const extractSpeakAudioInfo = (
 
 const resolveSpeakAudioFromExecution = (
   execution: ToolExecutionRecord
-): { audioPath: string; playedLocally: boolean } | null => {
+): { audioPath: string; playedLocally: boolean; streamed?: boolean } | null => {
   const rawResolvedId =
     typeof execution.metadata?.resolvedToolId === 'string'
       ? execution.metadata.resolvedToolId
@@ -825,6 +838,84 @@ const formatFileSize = (bytes: number): string => {
 };
 
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB guardrail
+const FILLER_TRIGGER_DELAY_MS = 200;
+const FILLER_COOLDOWN_MS = 4000;
+const AUTO_SPEAK_MAX_CHARS = 140;
+const AUTO_SPEAK_MIN_CHARS = 8;
+const AUTO_SPEAK_BUFFER_LIMIT = 280;
+const EARLY_ENDPOINT_DEBOUNCE_MS = 150;
+const EARLY_ENDPOINT_MIN_CHARS = 3;
+const EARLY_ENDPOINT_SHORT_WORDS = 1;
+const EARLY_ENDPOINT_MAX_SHORT_CHARS = 12;
+
+const shouldSkipSpeechChunk = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return true;
+  if (trimmed.includes('"tool"') || trimmed.includes('"tool_use"')) return true;
+  return false;
+};
+
+const stripSpeechMarkup = (value: string): string => {
+  let text = value.replace(/\r\n/g, '\n');
+  // Remove code fences completely.
+  text = text.replace(/```[\s\S]*?```/g, '');
+  // Remove inline code ticks.
+  text = text.replace(/`([^`]+)`/g, '$1');
+  return text;
+};
+
+const extractSpeechChunks = (value: string): { chunks: string[]; remainder: string } => {
+  const sanitized = stripSpeechMarkup(value);
+  const chunks: string[] = [];
+  let buffer = sanitized;
+  const boundary = /([.!?]+)(\s+|$)/;
+
+  while (buffer.length > 0) {
+    const match = boundary.exec(buffer);
+    if (!match || match.index < 0) {
+      break;
+    }
+    const endIndex = match.index + match[0].length;
+    const candidate = buffer.slice(0, endIndex).trim();
+    buffer = buffer.slice(endIndex);
+    if (candidate.length >= AUTO_SPEAK_MIN_CHARS) {
+      chunks.push(candidate);
+    }
+  }
+
+  // If buffer is growing too large, force a chunk at a space boundary.
+  if (buffer.length > AUTO_SPEAK_BUFFER_LIMIT) {
+    const cutIndex = buffer.lastIndexOf(' ', AUTO_SPEAK_MAX_CHARS);
+    if (cutIndex > AUTO_SPEAK_MIN_CHARS) {
+      const candidate = buffer.slice(0, cutIndex).trim();
+      buffer = buffer.slice(cutIndex);
+      if (candidate.length >= AUTO_SPEAK_MIN_CHARS) {
+        chunks.push(candidate);
+      }
+    }
+  }
+
+  return { chunks, remainder: buffer };
+};
+
+const normalizeSpokenText = (value: string): string =>
+  value.toLowerCase().replace(/\s+/g, ' ').trim();
+
+const shouldEndpointPartial = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (trimmed.length < EARLY_ENDPOINT_MIN_CHARS) {
+    return false;
+  }
+  if (/[.!?]\s*$/.test(trimmed)) {
+    return true;
+  }
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length <= EARLY_ENDPOINT_SHORT_WORDS && trimmed.length <= EARLY_ENDPOINT_MAX_SHORT_CHARS) {
+    return true;
+  }
+  return false;
+};
 
 function buildTimelineItems(
   session: SessionConversation | null,
@@ -1538,15 +1629,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [renameSubmitting, setRenameSubmitting] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [isAvatarMode, setIsAvatarMode] = useState(() => mode === 'speak');
   const [autoApproveTools, setAutoApproveTools] = useState(false);
   const autoApproveOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
+  // Track voice mode override to avoid UI flicker when toggling
+  const voiceModeOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [showHiddenMessages, setShowHiddenMessages] = useState(false);
   const [showRejectReasonDialog, setShowRejectReasonDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const { t, i18n } = useTranslation();
   // System provider settings from SSOT store
   const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
   const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
+  const ttsVoice = useProviderSettingsStore(state => state.ttsVoice);
+  const avatarModel = useProviderSettingsStore(state => state.avatarModel);
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
     null
   );
@@ -1580,6 +1677,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   useEffect(() => {
     void getAllTools();
   }, [getAllTools]);
+
+  // Preload VRM model in background so avatar mode is instant
+  useEffect(() => {
+    if (!avatarModel) return;
+    const modelInfo = getAvatarModel(avatarModel);
+    const rawPath = modelInfo?.path ?? AVATAR_MODELS[0].path;
+    const modelPath = getAssetPath(rawPath.startsWith('/') ? rawPath.slice(1) : rawPath);
+    // Fire and forget - preload in background
+    void preloadVRM(modelPath);
+  }, [avatarModel]);
 
   const availableToolsById = useMemo(() => {
     const map = new Map<string, MCPTool>();
@@ -2119,30 +2226,156 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     debug: true,
   });
   const playedSpeakAudioRef = useRef<Set<string>>(new Set());
+  const fillerTimerRef = useRef<number | null>(null);
+  const fillerCooldownRef = useRef<number>(0);
+  const fillerActiveRef = useRef<boolean>(false);
+  const fillerWarmupKeyRef = useRef<string | null>(null);
+  const lastFillerIndexRef = useRef<number>(-1);
+  const autoSpeakQueueRef = useRef<string[]>([]);
+  const autoSpeakBufferRef = useRef<string>('');
+  const autoSpeakInFlightRef = useRef<boolean>(false);
+  const autoSpeakDisabledRef = useRef<boolean>(false);
+  const lastStreamingOutputRef = useRef<string>('');
+  const bargeInUntilRef = useRef<number>(0);
+  const partialCommitTimerRef = useRef<number | null>(null);
+  const lastPartialRef = useRef<string>('');
+  const earlyCommitRef = useRef<{ text: string; timestamp: number } | null>(null);
 
   const playTTSAudioFromUrl = useCallback(
     async (audioPath: string) => {
+      const t0 = performance.now();
+      if (Date.now() < bargeInUntilRef.current) return;
+
       const resolved =
         resolveSessionAssetSrc([audioPath]) ??
         (audioPath.startsWith('/session-assets/') ? audioPath : null);
-      if (!resolved) {
-        console.warn('⚠️ [ChatDialog] Speak audio path is not a session asset:', audioPath);
-        return;
-      }
+      if (!resolved) return;
 
       try {
-        const response = await fetch(resolved);
-        if (!response.ok) {
-          console.warn('⚠️ [ChatDialog] Failed to fetch speak audio:', response.status);
-          return;
-        }
-        const audioBuffer = await response.arrayBuffer();
+        const audioBuffer = await fetchArrayBufferWithSignedHeaders(resolved);
         queueTTSAudio(audioBuffer);
-      } catch (error) {
-        console.warn('⚠️ [ChatDialog] Failed to play speak audio:', error);
+        const elapsed = performance.now() - t0;
+        if (elapsed > 100) {
+          console.log(`⏱️ [TTS] Fetch+queue: ${elapsed.toFixed(0)}ms`);
+        }
+      } catch {
+        // Ignore
       }
     },
     [queueTTSAudio]
+  );
+
+  const voiceLanguage = useMemo(
+    () => normalizeLanguageCode(i18n.language),
+    [i18n.language]
+  );
+
+  const fillerPhrases = useMemo(() => {
+    const raw = t('voice.fillers', { returnObjects: true }) as unknown;
+    if (Array.isArray(raw)) {
+      return raw
+        .filter(
+          (item): item is string => typeof item === 'string' && item.trim().length > 0
+        )
+        .map(item => item.trim());
+    }
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      return [raw.trim()];
+    }
+    return [];
+  }, [i18n.language, t]);
+
+  const pickFillerPhrase = useCallback((): string | null => {
+    if (fillerPhrases.length === 0) {
+      return null;
+    }
+    if (fillerPhrases.length === 1) {
+      return fillerPhrases[0];
+    }
+    const lastIndex = lastFillerIndexRef.current;
+    let nextIndex = lastIndex;
+    for (let i = 0; i < 3 && nextIndex === lastIndex; i += 1) {
+      nextIndex = Math.floor(Math.random() * fillerPhrases.length);
+    }
+    if (nextIndex === lastIndex) {
+      nextIndex = (lastIndex + 1) % fillerPhrases.length;
+    }
+    lastFillerIndexRef.current = nextIndex;
+    return fillerPhrases[nextIndex] ?? null;
+  }, [fillerPhrases]);
+
+  const fillerLanguage = useMemo(() => {
+    const supported = ['en', 'es', 'fr', 'de'] as const;
+    if (supported.includes(voiceLanguage as (typeof supported)[number])) {
+      return voiceLanguage as (typeof supported)[number];
+    }
+    return 'en';
+  }, [voiceLanguage]);
+
+  const processAutoSpeakQueue = useCallback(async () => {
+    if (autoSpeakInFlightRef.current || autoSpeakQueueRef.current.length === 0) {
+      return;
+    }
+    autoSpeakInFlightRef.current = true;
+    while (autoSpeakQueueRef.current.length > 0) {
+      if (Date.now() < bargeInUntilRef.current) {
+        autoSpeakQueueRef.current = [];
+        autoSpeakBufferRef.current = '';
+        break;
+      }
+      const next = autoSpeakQueueRef.current.shift();
+      if (!next || !agentId) {
+        continue;
+      }
+      if (fillerActiveRef.current) {
+        stopTTSPlayback();
+        fillerActiveRef.current = false;
+      }
+      const result = await executeTool({
+        toolName: 'p1_system',
+        args: {
+          action: 'speak',
+          text: next,
+          language: voiceLanguage,
+          ...(ttsVoice ? { voice: ttsVoice } : {}),
+          use_cached: true,
+          generate_audio_only: true,
+          stream_to_voice_ws: true,
+        },
+        reason: 'UI: Auto speak streaming response',
+        agentId,
+      });
+      if (!result.success || !result.data) {
+        continue;
+      }
+      const audioPath = (result.data as { audioPath?: string; streamed?: boolean }).audioPath;
+      const streamed = (result.data as { streamed?: boolean }).streamed === true;
+      if (audioPath && !streamed) {
+        void playTTSAudioFromUrl(audioPath);
+      }
+    }
+    autoSpeakInFlightRef.current = false;
+  }, [agentId, playTTSAudioFromUrl, stopTTSPlayback, ttsVoice, voiceLanguage]);
+
+  const enqueueAutoSpeak = useCallback(
+    (value: string) => {
+      if (!value || autoSpeakDisabledRef.current) {
+        return;
+      }
+      const { chunks, remainder } = extractSpeechChunks(value);
+      if (chunks.length > 0) {
+        chunks.forEach(chunk => {
+          if (chunk.length > AUTO_SPEAK_MAX_CHARS) {
+            autoSpeakQueueRef.current.push(chunk.slice(0, AUTO_SPEAK_MAX_CHARS));
+          } else {
+            autoSpeakQueueRef.current.push(chunk);
+          }
+        });
+        processAutoSpeakQueue();
+      }
+      autoSpeakBufferRef.current = remainder;
+    },
+    [processAutoSpeakQueue]
   );
 
   // Effective session ID for voice recording
@@ -2155,7 +2388,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const {
     recordingState,
-    audioLevel,
+    audioLevel: micAudioLevel,
     startRecording,
     stopRecording,
     setIdle,
@@ -2173,17 +2406,73 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         console.log('🎤 Ignoring empty/short transcription:', JSON.stringify(text));
         return;
       }
+      if (partialCommitTimerRef.current !== null) {
+        window.clearTimeout(partialCommitTimerRef.current);
+        partialCommitTimerRef.current = null;
+      }
+      bargeInUntilRef.current = 0;
       console.log('🎤 Voice transcription:', trimmed);
       setVoiceTranscription(trimmed);
       // Clear previous assistant response when new transcription comes in
       setVoiceAssistantResponse(null);
+      const normalizedFinal = normalizeSpokenText(trimmed);
+      const earlyCommit = earlyCommitRef.current;
+      if (earlyCommit) {
+        const normalizedEarly = normalizeSpokenText(earlyCommit.text);
+        if (
+          Date.now() - earlyCommit.timestamp < 5000 &&
+          (normalizedFinal.startsWith(normalizedEarly) ||
+            normalizedEarly.startsWith(normalizedFinal))
+        ) {
+          earlyCommitRef.current = null;
+          return;
+        }
+      }
       // Send transcription to chat API (same as typing and pressing Enter)
       void sendVoiceMessage(trimmed);
+    },
+    onPartialTranscription: text => {
+      const trimmed = text.trim();
+      if (!trimmed) {
+        return;
+      }
+      setVoiceTranscription(trimmed);
+      lastPartialRef.current = trimmed;
+      if (partialCommitTimerRef.current !== null) {
+        window.clearTimeout(partialCommitTimerRef.current);
+        partialCommitTimerRef.current = null;
+      }
+      if (!shouldEndpointPartial(trimmed)) {
+        return;
+      }
+      partialCommitTimerRef.current = window.setTimeout(() => {
+        partialCommitTimerRef.current = null;
+        if (lastPartialRef.current !== trimmed) {
+          return;
+        }
+        if (Date.now() < bargeInUntilRef.current) {
+          return;
+        }
+        earlyCommitRef.current = { text: trimmed, timestamp: Date.now() };
+        setVoiceAssistantResponse(null);
+        void sendVoiceMessage(trimmed);
+      }, EARLY_ENDPOINT_DEBOUNCE_MS);
+    },
+    onTTSAudio: buffer => {
+      queueTTSAudio(buffer);
     },
     onEvent: event => {
       // Handle interrupt - stop TTS, abort current session, clear state
       if (event.type === 'interrupt') {
         console.log('🛑 Interrupt detected - stopping TTS and aborting session');
+        bargeInUntilRef.current = Date.now() + 2000;
+        autoSpeakQueueRef.current = [];
+        autoSpeakBufferRef.current = '';
+        if (partialCommitTimerRef.current !== null) {
+          window.clearTimeout(partialCommitTimerRef.current);
+          partialCommitTimerRef.current = null;
+        }
+        earlyCommitRef.current = null;
         stopTTSPlayback();
         void abortStreaming();
         setVoiceAssistantResponse(null);
@@ -2193,6 +2482,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   useEffect(() => {
     const executions = currentSession?.toolExecutions ?? [];
+    const hasSpeakToolExecution = executions.some(execution => {
+      if (!execution) return false;
+      const source = (execution.metadata as Record<string, unknown> | undefined)?.source;
+      const isUiTool = source === 'user' || source === 'ui';
+      if (isUiTool) {
+        return false;
+      }
+      const reason = execution.arguments?.reason;
+      if (typeof reason === 'string' && reason.trim().startsWith('UI:')) {
+        return false;
+      }
+      return Boolean(resolveSpeakAudioFromExecution(execution));
+    });
+    if (hasSpeakToolExecution) {
+      autoSpeakDisabledRef.current = true;
+    }
     for (const execution of executions) {
       if (!execution?.id || playedSpeakAudioRef.current.has(execution.id)) {
         continue;
@@ -2201,10 +2506,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!audioInfo || !audioInfo.audioPath || audioInfo.playedLocally) {
         continue;
       }
+      if (Date.now() < bargeInUntilRef.current) {
+        continue;
+      }
+      if (fillerActiveRef.current) {
+        stopTTSPlayback();
+        fillerActiveRef.current = false;
+      }
+      if (audioInfo.streamed) {
+        continue;
+      }
       playedSpeakAudioRef.current.add(execution.id);
       void playTTSAudioFromUrl(audioInfo.audioPath);
     }
-  }, [currentSession?.toolExecutions, playTTSAudioFromUrl]);
+  }, [currentSession?.toolExecutions, playTTSAudioFromUrl, stopTTSPlayback]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevSessionIdRef = useRef<string | null>(null);
@@ -2212,13 +2527,108 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [appPickerDialogOpen, setAppPickerDialogOpen] = useState(false);
   const activeSessionId = sessionId ?? agentId;
   const layoutAgentId = currentSession?.agentId ?? agentId;
-
   useEffect(() => {
     if (!onSessionIdChange) {
       return;
     }
     onSessionIdChange(currentSession?.id ?? null);
   }, [currentSession?.id, onSessionIdChange]);
+
+  useEffect(() => {
+    autoSpeakDisabledRef.current = false;
+    autoSpeakQueueRef.current = [];
+    autoSpeakBufferRef.current = '';
+    lastStreamingOutputRef.current = '';
+    lastPartialRef.current = '';
+    earlyCommitRef.current = null;
+    if (partialCommitTimerRef.current !== null) {
+      window.clearTimeout(partialCommitTimerRef.current);
+      partialCommitTimerRef.current = null;
+    }
+  }, [currentSession?.id, isAvatarMode]);
+
+  // Persist voice mode when toggling avatar mode
+  const isAvatarModeInitializedRef = useRef(false);
+  const lastPersistedVoiceModeRef = useRef<{ sessionId: string; voiceMode: boolean } | null>(null);
+  useEffect(() => {
+    // Only persist if we have a valid session
+    const targetSessionId = currentSession?.id ?? sessionId ?? null;
+    if (!targetSessionId || !agentId) {
+      return;
+    }
+
+    // Skip if this is the initial render AND we're in chat mode (default)
+    // But DO persist if starting in voice mode
+    if (!isAvatarModeInitializedRef.current) {
+      isAvatarModeInitializedRef.current = true;
+      if (!isAvatarMode) {
+        // Starting in chat mode (default) - no need to persist
+        return;
+      }
+      // Starting in voice mode - fall through to persist
+    }
+
+    // Skip if we already persisted this exact value for this session
+    if (
+      lastPersistedVoiceModeRef.current?.sessionId === targetSessionId &&
+      lastPersistedVoiceModeRef.current?.voiceMode === isAvatarMode
+    ) {
+      return;
+    }
+
+    // Track this toggle to avoid UI flicker from session context reload
+    voiceModeOverrideRef.current = { value: isAvatarMode, timestamp: Date.now() };
+    lastPersistedVoiceModeRef.current = { sessionId: targetSessionId, voiceMode: isAvatarMode };
+
+    // Fire-and-forget tool call to persist voice mode (uses correct backend routing)
+    void executeTool({
+      toolName: 'p1_chat',
+      args: {
+        action: 'set_voice_mode',
+        sessionId: targetSessionId,
+        agentId,
+        voiceMode: isAvatarMode,
+      },
+      agentId,
+      reason: 'UI: Update voice mode',
+    }).catch(error => {
+      console.warn('⚠️ [ChatDialog] Error persisting voice mode:', error);
+    });
+  }, [isAvatarMode, agentId, currentSession?.id, sessionId]);
+
+  // Restore voice mode from session context when switching sessions
+  const prevVoiceModeSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    const activeSessionId = currentSession?.id ?? null;
+    const previousSessionId = prevVoiceModeSessionRef.current;
+    const override = voiceModeOverrideRef.current;
+
+    // Only run when session actually changes
+    if (activeSessionId === previousSessionId) {
+      return;
+    }
+
+    // Prefer recent override (e.g., just toggled) to avoid UI flicker
+    if (override && Date.now() - override.timestamp < 10_000) {
+      console.log('[VoiceMode] skipping reset - recent override');
+    } else {
+      voiceModeOverrideRef.current = null;
+      // Restore voice mode from session context if available
+      const sessionVoiceMode = currentSession?.sessionContext?.voiceMode;
+      if (typeof sessionVoiceMode === 'boolean') {
+        if (sessionVoiceMode !== isAvatarMode) {
+          console.log('[VoiceMode] restoring from session context:', sessionVoiceMode);
+          setIsAvatarMode(sessionVoiceMode);
+        }
+      } else if (previousSessionId && previousSessionId !== activeSessionId && isAvatarMode) {
+        // No voice mode in session context, default to chat mode
+        console.log('[VoiceMode] switching session, defaulting to chat mode');
+        setIsAvatarMode(false);
+      }
+    }
+
+    prevVoiceModeSessionRef.current = activeSessionId;
+  }, [currentSession?.id, currentSession?.sessionContext?.voiceMode, isAvatarMode]);
 
   // Performance monitoring
   usePerformanceMonitor('ChatDialog');
@@ -2238,21 +2648,199 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [timelineItems]
   );
 
-  const [isAvatarMode, setIsAvatarMode] = useState(() => mode === 'speak');
-
   const exampleChipsVisible = useMemo(() => {
-    // Always show example chips in avatar mode
-    if (isAvatarMode) {
-      return true;
-    }
+    // Hide when loading/thinking (applies to all modes including avatar)
     if (loading) {
       return false;
     }
+    // Hide when streaming response
     if (streamingOutput && streamingOutput.length > 0) {
       return false;
     }
+    // In avatar mode, show example chips when idle (no timeline items)
+    if (isAvatarMode) {
+      return timelineItems.length === 0;
+    }
     return timelineItems.length === 0;
   }, [isAvatarMode, loading, streamingOutput, timelineItems.length]);
+
+  const hasActiveToolExecution = useMemo(
+    () =>
+      (currentSession?.toolExecutions ?? []).some(
+        execution => (execution?.metadata as Record<string, unknown> | undefined)?.isExecuting === true
+      ),
+    [currentSession?.toolExecutions]
+  );
+
+  useEffect(() => {
+    if (!isAvatarMode || !agentId || fillerPhrases.length === 0) {
+      return;
+    }
+    const warmupKey = `${agentId}:${fillerLanguage}:${ttsVoice ?? 'default'}`;
+    if (fillerWarmupKeyRef.current === warmupKey) {
+      return;
+    }
+    fillerWarmupKeyRef.current = warmupKey;
+    fillerPhrases.forEach(phrase => {
+      void executeTool({
+        toolName: 'p1_system',
+        args: {
+          action: 'speak',
+          text: phrase,
+          language: fillerLanguage,
+          ...(ttsVoice ? { voice: ttsVoice } : {}),
+          use_cached: true,
+          generate_audio_only: true,
+          stream_to_voice_ws: false,
+        },
+        reason: 'UI: Voice filler cache warmup',
+        agentId,
+      });
+    });
+  }, [agentId, fillerLanguage, fillerPhrases, isAvatarMode, ttsVoice]);
+
+  useEffect(() => {
+    if (!isTTSPlaying) {
+      fillerActiveRef.current = false;
+    }
+  }, [isTTSPlaying]);
+
+  useEffect(() => {
+    if (!isAvatarMode || fillerPhrases.length === 0) {
+      if (fillerTimerRef.current !== null) {
+        window.clearTimeout(fillerTimerRef.current);
+        fillerTimerRef.current = null;
+      }
+      return;
+    }
+
+    const isUserSpeaking = recordingState === 'recording' && micAudioLevel > 0.05;
+    const shouldConsiderFiller =
+      !isTTSPlaying &&
+      !isUserSpeaking &&
+      (loading || hasActiveToolExecution);
+
+    if (!shouldConsiderFiller) {
+      if (fillerTimerRef.current !== null) {
+        window.clearTimeout(fillerTimerRef.current);
+        fillerTimerRef.current = null;
+      }
+      return;
+    }
+
+    const now = Date.now();
+    if (now - fillerCooldownRef.current < FILLER_COOLDOWN_MS) {
+      return;
+    }
+
+    if (fillerTimerRef.current !== null) {
+      return;
+    }
+
+    fillerTimerRef.current = window.setTimeout(() => {
+      fillerTimerRef.current = null;
+      if (!shouldConsiderFiller) {
+        return;
+      }
+      const elapsed = Date.now() - fillerCooldownRef.current;
+      if (elapsed < FILLER_COOLDOWN_MS) {
+        return;
+      }
+      const phrase = pickFillerPhrase();
+      if (!phrase || !agentId) {
+        return;
+      }
+      fillerCooldownRef.current = Date.now();
+      fillerActiveRef.current = true;
+      void executeTool({
+        toolName: 'p1_system',
+        args: {
+          action: 'speak',
+          text: phrase,
+          language: fillerLanguage,
+          ...(ttsVoice ? { voice: ttsVoice } : {}),
+          use_cached: true,
+          generate_audio_only: true,
+          stream_to_voice_ws: true,
+        },
+        reason: 'UI: Voice filler playback',
+        agentId,
+      }).then(result => {
+        if (!result.success || !result.data) {
+          fillerActiveRef.current = false;
+          return;
+        }
+        const data = result.data as { audioPath?: string; streamed?: boolean };
+        if (data.audioPath && data.streamed !== true) {
+          void playTTSAudioFromUrl(data.audioPath);
+        } else {
+          fillerActiveRef.current = false;
+        }
+      });
+    }, FILLER_TRIGGER_DELAY_MS);
+
+    return () => {
+      if (fillerTimerRef.current !== null) {
+        window.clearTimeout(fillerTimerRef.current);
+        fillerTimerRef.current = null;
+      }
+    };
+  }, [
+    agentId,
+    fillerPhrases,
+    hasActiveToolExecution,
+    isAvatarMode,
+    isTTSPlaying,
+    loading,
+    micAudioLevel,
+    pickFillerPhrase,
+    recordingState,
+    ttsVoice,
+    fillerLanguage,
+    playTTSAudioFromUrl,
+  ]);
+
+  useEffect(() => {
+    if (!isAvatarMode) {
+      lastStreamingOutputRef.current = '';
+      autoSpeakBufferRef.current = '';
+      return;
+    }
+    if (autoSpeakDisabledRef.current) {
+      lastStreamingOutputRef.current = streamingOutput;
+      autoSpeakBufferRef.current = '';
+      autoSpeakQueueRef.current = [];
+      return;
+    }
+    if (!streamingOutput) {
+      lastStreamingOutputRef.current = '';
+      autoSpeakBufferRef.current = '';
+      return;
+    }
+
+    const isUserSpeaking = recordingState === 'recording' && micAudioLevel > 0.05;
+    if (isUserSpeaking) {
+      lastStreamingOutputRef.current = streamingOutput;
+      return;
+    }
+
+    const previous = lastStreamingOutputRef.current;
+    const hasPrefix = streamingOutput.startsWith(previous);
+    if (!hasPrefix) {
+      autoSpeakBufferRef.current = '';
+    }
+    const delta = hasPrefix ? streamingOutput.slice(previous.length) : streamingOutput;
+    lastStreamingOutputRef.current = streamingOutput;
+    if (!delta.trim()) {
+      return;
+    }
+    if (shouldSkipSpeechChunk(delta)) {
+      return;
+    }
+
+    const combined = `${autoSpeakBufferRef.current}${delta}`;
+    enqueueAutoSpeak(combined);
+  }, [enqueueAutoSpeak, isAvatarMode, micAudioLevel, recordingState, streamingOutput]);
 
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
@@ -2675,10 +3263,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleFollowUpSuggestionClick = useCallback(
     (suggestion: string) => {
+      // Show user message in avatar mode (like voice transcription)
+      if (isAvatarMode && suggestion.trim()) {
+        if (lastUserMessageTimerRef.current) {
+          clearTimeout(lastUserMessageTimerRef.current);
+        }
+        setLastUserMessage(suggestion.trim());
+        // Clear after 5 seconds
+        lastUserMessageTimerRef.current = setTimeout(() => {
+          setLastUserMessage(null);
+        }, 5000);
+      }
       // Use handleExamplePhraseClick which auto-submits the message
       handleExamplePhraseClick(suggestion);
     },
-    [handleExamplePhraseClick]
+    [handleExamplePhraseClick, isAvatarMode]
   );
 
   const handleAvatarApproveTool = useCallback(() => {
@@ -3480,7 +4079,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
-    if (recordingState === 'recording') {
+    // Handle both recording and connecting states - clicking should exit avatar mode
+    if (recordingState === 'recording' || recordingState === 'connecting') {
       // User clicked stop - exit live voice mode
       try {
         await stopRecording();
@@ -3513,11 +4113,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
+    // Only auto-start voice when explicitly opened in speak mode
+    // Don't reset isAvatarMode here - it may have been restored from session context
     if (mode !== 'speak') {
       autoSpeakStartRef.current = false;
-      if (isAvatarMode) {
-        setIsAvatarMode(false);
-      }
       return;
     }
 
@@ -3530,7 +4129,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       autoSpeakStartRef.current = true;
       void handleMicrophoneClick();
     }
-  }, [agentId, handleMicrophoneClick, isAvatarMode, isOpen, mode, recordingState]);
+  }, [agentId, handleMicrophoneClick, isOpen, mode, recordingState]);
 
   // Handler to exit avatar mode
   const handleExitAvatarMode = useCallback(() => {
@@ -3927,11 +4526,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             {isAvatarMode ? (
               <div className="flex flex-1 min-h-[400px] w-full">
                 <AvatarModeContainer
-                  sessionId={sessionId ?? ''}
+                  sessionId={sessionIdForStreams ?? sessionId ?? ''}
                   isRecording={recordingState === 'recording'}
                   isProcessing={recordingState === 'processing'}
                   isTTSPlaying={isTTSPlaying}
-                  audioLevel={isTTSPlaying ? ttsAudioLevel : audioLevel}
+                  audioLevel={isTTSPlaying ? ttsAudioLevel : micAudioLevel}
                   streamingText={streamingOutput ?? undefined}
                   onExitAvatarMode={handleExitAvatarMode}
                   voiceTranscription={voiceTranscription}
@@ -3956,6 +4555,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   introductionPhrases={agent?.introductionPhrases}
                   agentId={agentId}
                   onPlayTTS={playTTSAudioFromUrl}
+                  initialSceneState={(() => {
+                    const sceneState = currentSession?.sessionContext?.sceneState;
+                    if (sceneState) {
+                      console.log('[ChatDialog] Passing initialSceneState to AvatarModeContainer:', {
+                        sessionId: currentSession?.id,
+                        objectCount: (sceneState as any)?.spawnedObjects?.length ?? 0,
+                        hasBackground: !!(sceneState as any)?.background,
+                        hasLighting: !!(sceneState as any)?.lighting,
+                      });
+                    }
+                    return sceneState as any;
+                  })()}
                 />
               </div>
             ) : (
@@ -4070,7 +4681,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onAbort={stopAvailable ? abortStreaming : undefined}
           onMicrophoneClick={handleMicrophoneClick}
           recordingState={recordingState}
-          audioLevel={audioLevel}
+          audioLevel={micAudioLevel}
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
           layout={inlineMode ? 'inline' : 'default'}

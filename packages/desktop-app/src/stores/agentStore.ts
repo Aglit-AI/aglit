@@ -5,6 +5,7 @@ import {
   AgentToolContext,
   ProviderModelSettings,
   normalizeExamplePhraseList,
+  type Provider,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -54,7 +55,7 @@ export interface Agent {
   maxToolResponseSize?: number | null;
   maxThinkingChain?: number | null;
   // Provider from API
-  provider?: 'claude' | 'codex' | 'gemini' | 'qwen' | 'mock';
+  provider?: Provider;
   // Complex fields with proper UI types
   toolIdToAgentSpecificToolContext?: Partial<Record<string, AgentToolContext>>;
   providerSettings?: ProviderModelSettings;

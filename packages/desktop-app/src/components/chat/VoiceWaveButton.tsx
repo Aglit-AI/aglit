@@ -32,17 +32,20 @@ export function VoiceWaveButton({
   className = '',
 }: VoiceWaveButtonProps) {
   const isRecording = recordingState === 'recording';
+  const isConnecting = recordingState === 'connecting' || recordingState === 'starting';
   const isProcessing = recordingState === 'processing';
   const isIdle = recordingState === 'idle';
+  // Show active (red) state when recording OR connecting
+  const isActive = isRecording || isConnecting;
 
   // Animation state for smooth wave motion
   const [barHeights, setBarHeights] = useState<number[]>([0.3, 0.5, 0.6, 0.5, 0.3]);
   const animationRef = useRef<number>(0);
   const timeRef = useRef<number>(0);
 
-  // Animate bars when recording
+  // Animate bars when recording or connecting
   useEffect(() => {
-    if (!isRecording) {
+    if (!isActive) {
       cancelAnimationFrame(animationRef.current);
       // Reset to idle waveform shape
       setBarHeights(BASE_MULTIPLIERS.map(m => m * 0.5));
@@ -72,7 +75,7 @@ export function VoiceWaveButton({
     animationRef.current = requestAnimationFrame(animate);
 
     return () => cancelAnimationFrame(animationRef.current);
-  }, [isRecording, audioLevel]);
+  }, [isActive, audioLevel]);
 
   const buttonSize = size;
   const barWidth = size * 0.08;
@@ -90,7 +93,7 @@ export function VoiceWaveButton({
         disabled:opacity-50 disabled:cursor-not-allowed
         focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900
         ${
-          isRecording
+          isActive
             ? 'bg-gradient-to-br from-red-500 to-red-600 shadow-lg shadow-red-500/30 focus:ring-red-500'
             : isProcessing
               ? 'bg-slate-700 focus:ring-slate-500'
@@ -101,12 +104,12 @@ export function VoiceWaveButton({
       style={{ width: buttonSize, height: buttonSize }}
       type="button"
       aria-label={
-        isRecording ? 'Stop recording' : isProcessing ? 'Processing...' : 'Start voice input'
+        isActive ? 'Stop recording' : isProcessing ? 'Processing...' : 'Start voice input'
       }
-      title={isRecording ? 'Stop recording' : isProcessing ? 'Processing...' : 'Start voice input'}
+      title={isActive ? 'Stop recording' : isProcessing ? 'Processing...' : 'Start voice input'}
     >
-      {/* Outer glow ring when recording */}
-      {isRecording && (
+      {/* Outer glow ring when recording or connecting */}
+      {isActive && (
         <div
           className="absolute inset-0 rounded-full animate-ping opacity-30"
           style={{
@@ -118,8 +121,13 @@ export function VoiceWaveButton({
       {/* Processing spinner */}
       {isProcessing && <Loader2 className="animate-spin text-slate-300" size={size * 0.5} />}
 
+      {/* Connecting spinner (inside red button) */}
+      {isConnecting && !isProcessing && (
+        <Loader2 className="animate-spin text-white/80" size={size * 0.4} />
+      )}
+
       {/* Waveform bars */}
-      {!isProcessing && (
+      {!isProcessing && !isConnecting && (
         <div className="flex items-center justify-center gap-[2px]" style={{ gap: barGap }}>
           {barHeights.map((height, index) => {
             // Always use varied heights - in idle, use base multipliers for waveform shape
@@ -132,11 +140,11 @@ export function VoiceWaveButton({
             return (
               <div
                 key={index}
-                className={`rounded-full ${isRecording ? 'bg-white' : 'bg-slate-400'}`}
+                className={`rounded-full ${isActive ? 'bg-white' : 'bg-slate-400'}`}
                 style={{
                   width: barWidth,
                   height: isIdle ? idleHeight : activeHeight,
-                  transition: isRecording ? 'height 50ms ease-out' : 'height 200ms ease-out',
+                  transition: isActive ? 'height 50ms ease-out' : 'height 200ms ease-out',
                 }}
               />
             );
@@ -148,7 +156,7 @@ export function VoiceWaveButton({
       <div
         className="absolute inset-0 rounded-full pointer-events-none"
         style={{
-          boxShadow: isRecording
+          boxShadow: isActive
             ? 'inset 0 2px 4px rgba(0,0,0,0.2)'
             : 'inset 0 1px 2px rgba(0,0,0,0.1)',
         }}

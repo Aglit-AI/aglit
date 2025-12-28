@@ -413,6 +413,37 @@ export class BaseRouter {
       end: () => {
         return mockResponse;
       },
+      sendFile: (
+        filePath: string,
+        options?: { root?: string; headers?: Record<string, string> },
+        callback?: (err?: Error) => void
+      ) => {
+        try {
+          const fs = require('fs');
+          const path = require('path');
+          const fullPath = options?.root ? path.join(options.root, filePath) : filePath;
+          if (!fs.existsSync(fullPath)) {
+            const error = new Error(`File not found: ${fullPath}`) as any;
+            error.status = 404;
+            if (callback) callback(error);
+            else throw error;
+            return mockResponse;
+          }
+          const content = fs.readFileSync(fullPath);
+          result = {
+            _file: true,
+            path: fullPath,
+            content: content.toString('base64'),
+            headers: options?.headers,
+          };
+          headersSent = true;
+          if (callback) callback();
+        } catch (err: any) {
+          if (callback) callback(err);
+          else throw err;
+        }
+        return mockResponse;
+      },
       getResult: () => {
         if (statusCode >= 400) {
           // Handle different error formats: string, { message } object, or nested { error: { message } }

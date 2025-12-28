@@ -97,6 +97,38 @@
                         type: boolean
                       enableActionableNotifications:
                         type: boolean
+                      agentModeEnabled:
+                        type: boolean
+
+    put:
+      operationId: updateSystemSettings
+      summary: Update system settings
+      tags: [System]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agentModeEnabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  settings:
+                    type: object
+                    properties:
+                      agentModeEnabled:
+                        type: boolean
 
   /system/settings/llm-provider:
     put:
@@ -212,6 +244,8 @@
                       enableAnywhereAccess:
                         type: boolean
                       requireTwoFactor:
+                        type: boolean
+                      agentModeEnabled:
                         type: boolean
                       createdAt:
                         type: string

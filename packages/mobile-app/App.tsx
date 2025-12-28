@@ -239,7 +239,12 @@ if (Platform.OS !== 'web') {
 // API Configuration - loaded from environment variables with production defaults
 // Set EXPO_PUBLIC_* variables in .env.development or .env.production
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://app.aglit.ai/api';
-const CHAT_HOST_URL = process.env.EXPO_PUBLIC_CHAT_HOST_URL || 'https://app.aglit.ai';
+let CHAT_HOST_URL = 'https://app.aglit.ai';
+try {
+  CHAT_HOST_URL = new URL(API_BASE_URL).origin;
+} catch (error) {
+  console.warn('[config] Failed to derive CHAT_HOST_URL from API_BASE_URL:', error);
+}
 // Remote access API uses a different path prefix that routes to the desktop app's API server
 const REMOTE_ACCESS_API_URL = `${CHAT_HOST_URL}/remote-access/user/api`;
 
@@ -2659,8 +2664,9 @@ export default function App(): React.JSX.Element {
   // Get signing keys for restoration in WebView
   const signingKeysToRestore = signingKeysRef.current;
 
-  // Get remote session ID for WebView (separate from signing keys)
+  // Get remote session ID and token for WebView (separate from signing keys)
   const remoteSessionIdToRestore = remoteSessionIdRef.current;
+  const remoteSessionTokenToRestore = remoteSessionTokenRef.current;
 
   // Get encryption key material for WebView
   // The WebView needs this to encrypt/decrypt API payloads
@@ -2684,9 +2690,10 @@ export default function App(): React.JSX.Element {
     // Configure remote access API globals (required for proper URL prefixing)
     // Without these, the WebView would use unprefixed paths like /chats/... instead of /remote-access/user/api/chats/...
     try {
+      window.__CHAT_MODE__ = 'user'; // Set context mode for proper API routing (user-remote vs desktop)
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
       window.__AGLIT_MOBILE_CLIENT__ = true; // Flag for mobile-specific UI adaptations
-      console.log('[aglit-mobile] Set remote access API base path');
+      console.log('[aglit-mobile] Set remote access API base path and chat mode');
     } catch (error) {
       console.warn('aglit-mobile-bridge-globals-error', error);
     }
@@ -2713,6 +2720,17 @@ export default function App(): React.JSX.Element {
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-session-id-error', error);
+    }
+
+    // Inject remote session token (for WebSocket authentication)
+    try {
+      var remoteSessionToken = ${JSON.stringify(remoteSessionTokenToRestore)};
+      if (remoteSessionToken) {
+        window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
+        console.log('[aglit-mobile] Injected remote session token');
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-session-token-error', error);
     }
 
     // Inject encryption keys for end-to-end encrypted API payloads
@@ -2953,8 +2971,10 @@ true;
     currentAccessToken,
     signingKeysToRestore,
     remoteSessionIdToRestore,
+    remoteSessionTokenToRestore,
     encryptionKeysToRestore,
     derivedAesKeyBase64,
+    accessTokenVersion, // Trigger re-render when auth changes
   ]);
 
   const closeChatModal = useCallback(() => {
@@ -3647,6 +3667,9 @@ true;
         if (storedRemoteSessionToken) {
           remoteSessionTokenRef.current = storedRemoteSessionToken;
           console.log('[auth] Restored remote session token from storage');
+          // Force WebView reload to pick up the restored token
+          // This ensures the bridge script has the token when the WebView opens
+          setWebViewReloadKey(prev => prev + 1);
         }
         // Load signing keys for device authentication
         const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);

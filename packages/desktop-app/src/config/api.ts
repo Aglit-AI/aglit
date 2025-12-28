@@ -704,3 +704,38 @@ export const getRemoteSessionClientId = (): string => {
 
   return normalized;
 };
+
+/**
+ * Store the desktop's direct URL (from x-aglit-proxied-origin header).
+ * Used for WebSocket connections that can't go through the proxy worker.
+ */
+export const setDesktopDirectUrl = (url: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (typeof url === 'string' && url.trim().length > 0) {
+    const trimmed = url.trim();
+    (window as any).__AGLIT_DESKTOP_DIRECT_URL__ = trimmed;
+    return;
+  }
+
+  delete (window as any).__AGLIT_DESKTOP_DIRECT_URL__;
+};
+
+/**
+ * Get the desktop's direct URL for WebSocket connections.
+ * This URL bypasses the Cloudflare worker proxy.
+ */
+export const getDesktopDirectUrl = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const cached = (window as any).__AGLIT_DESKTOP_DIRECT_URL__;
+  if (typeof cached === 'string' && cached.trim().length > 0) {
+    return cached.trim();
+  }
+
+  return null;
+};

@@ -20,7 +20,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
-import { transcribeAudio, TranscribeOptions } from '../whisper-bridge.js';
+import { transcribeAudio, TranscribeOptions } from '../stt-bridge.js';
 import {
   speak,
   getVoiceForLanguage,

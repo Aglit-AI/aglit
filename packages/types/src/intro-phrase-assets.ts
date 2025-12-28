@@ -12,20 +12,27 @@ const fnv1aHash = (value: string): string => {
   return hash.toString(16).padStart(8, '0');
 };
 
-export const buildIntroPhraseFilename = (phrase: string): string => {
+/**
+ * Build cache filename for intro phrase.
+ * Includes voice ID in hash so different voices have different cache files.
+ */
+export const buildIntroPhraseFilename = (phrase: string, voiceId?: string): string => {
   const normalized = normalizeIntroPhrase(phrase);
-  const hash = fnv1aHash(normalized);
+  // Include voice ID in hash so cache is invalidated when voice changes
+  const hashInput = voiceId ? `${normalized}::${voiceId}` : normalized;
+  const hash = fnv1aHash(hashInput);
   return `intro-${hash}.wav`;
 };
 
-export const buildIntroPhraseAssetRelativePath = (phrase: string): string => {
-  return `${INTRO_PHRASE_ASSET_SUBDIR}/${buildIntroPhraseFilename(phrase)}`;
+export const buildIntroPhraseAssetRelativePath = (phrase: string, voiceId?: string): string => {
+  return `${INTRO_PHRASE_ASSET_SUBDIR}/${buildIntroPhraseFilename(phrase, voiceId)}`;
 };
 
-export const buildIntroPhraseAssetPath = (agentId: string, phrase: string): string => {
+export const buildIntroPhraseAssetPath = (agentId: string, phrase: string, voiceId?: string): string => {
   const encodedAgent = encodeURIComponent(agentId);
   return `/session-assets/${encodedAgent}/${INTRO_PHRASE_SESSION_ID}/${buildIntroPhraseAssetRelativePath(
-    phrase
+    phrase,
+    voiceId
   )}`;
 };
 

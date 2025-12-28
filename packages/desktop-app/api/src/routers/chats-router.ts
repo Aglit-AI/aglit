@@ -23,6 +23,7 @@ import {
   waitForSessionCompletion,
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
+import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
@@ -671,6 +672,34 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   // Voice operations moved to /voice/* endpoints in chat-api.openapi.yaml
 
+  // Update voice mode for a session
+  const updateVoiceModeHandler = async (req: Request, res: Response) => {
+    const { agentId, sessionId } = req.params;
+    const { voiceMode } = req.body ?? {};
+
+    if (!agentId || !sessionId) {
+      return res.status(400).json({ error: 'Missing agentId or sessionId' });
+    }
+
+    if (typeof voiceMode !== 'boolean') {
+      return res.status(400).json({ error: 'voiceMode must be a boolean' });
+    }
+
+    try {
+      const sessionPath = storageManager.getFullFilePath([
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+      ]);
+      await updateSessionVoiceMode(sessionPath, voiceMode);
+      res.json({ success: true, voiceMode });
+    } catch (error: any) {
+      console.error('❌ [ChatsRouter] Failed to update voice mode:', error);
+      res.status(500).json({ error: error.message || 'Failed to update voice mode' });
+    }
+  };
+
   // Register all routes
   // ===========================================
   // NOTE: Most chat operations are now via p1_system_chat tool.
@@ -704,6 +733,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/stop',
       method: 'POST',
       handler: stopSessionHandler,
+    },
+    // Update voice mode preference for a session
+    {
+      path: '/:agentId/:sessionId/voice-mode',
+      method: 'POST',
+      handler: updateVoiceModeHandler,
     },
   ]);
 

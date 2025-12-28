@@ -83,6 +83,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       // Create analyser node for audio level detection (for lip sync)
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.1;
       analyserRef.current = analyser;
 
       // Create gain node for volume control
@@ -122,18 +123,13 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     }
     const rms = Math.sqrt(sum / dataArray.length) / 255;
 
-    // Debug: log audio level periodically
-    if (rms > 0.01) {
-      log('Audio level:', rms.toFixed(3));
-    }
-
     setAudioLevel(rms);
 
     // Continue animation loop while playing
     if (isProcessingRef.current) {
       animationFrameRef.current = requestAnimationFrame(updateAudioLevel);
     }
-  }, [log]);
+  }, []);
 
   // Clean up on unmount
   useEffect(() => {

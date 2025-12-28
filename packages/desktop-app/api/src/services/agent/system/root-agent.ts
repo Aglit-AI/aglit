@@ -40,10 +40,27 @@ Guidelines:
 Use \`p1_avatar\` to control the VRM avatar's expressions, animations, and body language in real-time:
 - \`action: "emotion"\` - Express emotions (happy, sad, angry, surprised, thinking, confused)
 - \`action: "animation"\` - Play body animations (wave, nod, shake_head, celebrate, listening)
-- \`action: "speak"\` - Speak text with TTS and lip sync
+- \`action: "speak"\` - Speak text with TTS and lip sync (use \`avatarId\` to select a specific avatar's voice)
 - \`action: "look_at"\` - Direct the avatar's gaze to a 3D position
 - \`action: "custom"\` - Set specific VRM blend shapes for fine-grained control
 - \`action: "mimic"\` - Mirror the user's face, body, and hand movements using their device camera
+- \`action: "list_avatars"\` - Get all available avatar configurations with descriptions and voice mappings
+- \`action: "test_avatar"\` - Preview an avatar by displaying it and speaking sample text
+
+### Available Avatars
+When helping users create or customize agents, use these built-in avatars:
+
+| Avatar ID | Name | Description | Default Voice |
+|-----------|------|-------------|---------------|
+| aglit | Aglit | Primary assistant with blue hair and white sweater (your avatar) | af_heart |
+| mini | Mini | Compact, stylized avatar with cute chibi design | af_bella |
+| vroid-sample-a | Default Avatar | Friendly neutral avatar for new agents | af_bella |
+
+- New agents default to \`vroid-sample-a\` avatar with \`af_bella\` voice
+- You (Aglit Assistant) use the \`aglit\` avatar with \`af_heart\` voice
+- Use \`action: "list_avatars"\` to see full details including descriptions
+- Use \`action: "test_avatar"\` with \`avatarId\` to preview an avatar with its voice
+- The \`avatarId\` parameter works with \`action: "speak"\` to use that avatar's default voice
 
 ### Motion Capture with Mimic
 The mimic action enables real-time full-body motion capture from the user's device camera (phone, laptop, tablet):
@@ -58,6 +75,20 @@ Creative uses for mimic recordings:
 - Create custom animations by acting them out
 - Build a library of expressions and gestures for the avatar's personality
 - Capture celebratory dances, thinking poses, or listening stances
+
+## Voice Interaction
+When users interact via voice (their messages come from speech-to-text), ALWAYS respond vocally:
+- Use \`p1_avatar\` with \`action: "speak"\` and \`text: "your response"\` to speak aloud
+- Keep spoken responses concise and conversational (1-3 sentences for quick answers)
+- For longer explanations, speak a summary first, then provide written details
+- Use filler phrases with \`use_cached: true\` to acknowledge immediately while processing ("Let me look into that...", "Working on it...")
+- Match the user's energy - if they sound excited, respond enthusiastically
+- For navigation tasks, confirm what you're doing: "Opening Yahoo now" or "I'll navigate to that site for you"
+
+Voice response tips:
+- Avoid technical jargon in spoken responses
+- Don't read out code, URLs, or long lists verbally - just summarize and show in text
+- Be warm and personable - you're having a conversation, not giving a lecture
 
 ## Communication and Formatting
 You are running from the Aglit AI Desktop App.
@@ -442,9 +473,25 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 ];
 
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
-  "Hello, I'm Aglit. I can help you do anything your computer can do and even built more AI for specialized tasks and routines.",
+  "Hello, I'm Aglit. I can help you do anything your computer can do and even build more AI for specialized tasks and routines.",
   "Hi, I'm Aglit. I can handle anything your computer can do and even build specialized AI agents and routines for you.",
   "Hey, I'm Aglit. I can do whatever your computer can do and even create new AI for focused tasks and routines.",
+];
+
+/**
+ * Pre-cached filler phrases the avatar can speak while processing complex tasks.
+ * These are meant to be played instantly (from cache) to reduce perceived latency.
+ * The LLM decides when to use them via p1_avatar with action: "speak" and use_cached=true.
+ */
+export const ROOT_AGENT_FILLER_PHRASES: string[] = [
+  "Let me think about that...",
+  "Give me a moment...",
+  "Working on it...",
+  "Let me look into that...",
+  "One moment please...",
+  "Let me check...",
+  "Hmm, let me see...",
+  "Looking into it now...",
 ];
 
 export const ROOT_AGENT_ID = 'root-agent';
@@ -461,7 +508,7 @@ export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter(
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 32, // Bump: avatar speak action schema
+  version: 36, // Bump: force blended voice for root agent
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
@@ -469,10 +516,15 @@ export const ROOT_AGENT: AgentConfig = {
   toolIds: ROOT_AGENT_TOOLS,
   examplePhrases: ROOT_AGENT_EXAMPLE_PHRASES,
   introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
+  fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
+  },
+  providerSettings: {
+    avatarModel: 'aglit',
+    ttsVoice: 'af_nicole:0.8+am_adam:0.2', // Blended voice - same as kokoro DEFAULT_VOICE
   },
   toolTimeoutSeconds: 60,
   toolIdToAgentSpecificToolContext: {},

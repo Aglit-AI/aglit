@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 
 import { getAvatarScene, getDefaultAvatarScene } from '@aglit-ai/types';
 
@@ -178,11 +178,11 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
 const DEFAULT_SCENE: SceneState = {
   background: { type: 'color', color: '#CFE7FF' },
   lighting: {
-    ambient: { color: '#FFFFFF', intensity: 0.75 },
+    ambient: { color: '#FFFFFF', intensity: 0.8 },
     directional: {
-      color: '#FFEFD5',
-      intensity: 0.9,
-      position: { x: 1.5, y: 2.5, z: 1.2 },
+      color: '#FFFFFF',
+      intensity: 1.0,
+      position: { x: 1, y: 2, z: 1 },
     },
   },
   spawnedObjects: OFFICE_OBJECTS,
@@ -200,7 +200,7 @@ const SCENE_PRESETS: Record<string, SceneState> = {
   'office-anime': DEFAULT_SCENE,
 };
 
-export function AvatarScene({
+export const AvatarScene = memo(function AvatarScene({
   modelPath,
   emotion = 'neutral',
   animation = 'idle',
@@ -245,6 +245,6 @@ export function AvatarScene({
       onProgress={onProgress}
     />
   );
-}
+});
 
 export default AvatarScene;

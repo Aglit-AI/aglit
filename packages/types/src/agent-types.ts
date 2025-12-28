@@ -264,6 +264,8 @@ export interface AgentConfig extends Omit<
   examplePhrases?: AgentExamplePhrase[];
   /** Short greetings used when entering voice mode. */
   introductionPhrases?: string[];
+  /** Pre-cached filler phrases the agent can use while processing complex tasks. */
+  fillerPhrases?: string[];
 
   /** Optional grouped provider/model settings. */
   providerModelSettings?: ProviderModelSettings;

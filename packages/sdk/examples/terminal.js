@@ -18,11 +18,10 @@ async function runTerminalExample() {
       jsonrpc: '2.0',
       id: `open-${sessionId}`,
       params: {
-        name: 'p1_terminal_session',
+        name: 'p1_terminal',
         arguments: {
           action: 'open',
           reason: 'SDK example: open terminal',
-          reason: 'SDK examples: open terminal',
         },
       },
       context: { sessionId, agentId },
@@ -42,14 +41,13 @@ async function runTerminalExample() {
       jsonrpc: '2.0',
       id: `type-${sessionId}`,
       params: {
-        name: 'p1_terminal_session',
+        name: 'p1_terminal',
         arguments: {
           action: 'type',
           windowId,
           text: 'echo hello-from-sdk',
           submit_command: true,
-          reason: 'SDK example: run echo',
-          reason run echo in terminal',
+          reason: 'SDK example: run echo in terminal',
         },
       },
       context: { sessionId, agentId },

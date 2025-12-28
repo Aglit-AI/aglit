@@ -239,73 +239,17 @@ export class LocalTunnelProvider implements TunnelProvider {
   }
 
   private buildProxyScript(proxyPort: number, targetPort: number, agentId: string): string {
-    // Read OAuth token to register with local worker
-    const homeDir = os.homedir();
-    const devOauthPath = path.join(homeDir, '.aglit-ai-dev', 'oauth.json');
-    const prodOauthPath = path.join(homeDir, '.aglit-ai', 'oauth.json');
-    let accessToken = '';
-
-    for (const oauthPath of [devOauthPath, prodOauthPath]) {
-      try {
-        if (fs.existsSync(oauthPath)) {
-          const oauthData = JSON.parse(fs.readFileSync(oauthPath, 'utf-8'));
-          const sessions = oauthData?.sessions?.userSessions || {};
-          const firstSession = Object.values(sessions)[0] as any;
-          if (firstSession?.tokens?.accessToken) {
-            accessToken = firstSession.tokens.accessToken;
-            break;
-          }
-        }
-      } catch {
-        // Ignore
-      }
-    }
-
+    // Note: Agent tunnels should NOT register with the worker.
+    // The user remote access tunnel URL is set by remote-access-service.ts
+    // at the gateway port (49218), not at individual agent ports.
     return `
 const http = require('http');
+const net = require('net');
 const proxyPort = ${proxyPort};
 const targetPort = ${targetPort};
 const agentId = ${JSON.stringify(agentId)};
-const accessToken = ${JSON.stringify(accessToken)};
 const tunnelUrl = 'http://localhost:' + proxyPort;
 const publicChatUrl = tunnelUrl + '/chats';
-const userChatUrl = 'http://localhost:8787/agents/' + agentId + '/chats';
-
-// Register tunnel with local worker for Anywhere Access (user chat)
-function registerWithWorker() {
-  if (!accessToken) {
-    console.error('[LocalTunnel] No OAuth token - user chat via worker will not work');
-    return;
-  }
-  const body = JSON.stringify({ tunnelUrl: tunnelUrl, enabled: true });
-  const req = http.request({
-    hostname: 'localhost',
-    port: 8787,
-    path: '/api/users/me/remote-access',
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Content-Length': Buffer.byteLength(body),
-      'Authorization': 'Bearer ' + accessToken,
-    },
-  }, (res) => {
-    let data = '';
-    res.on('data', (chunk) => { data += chunk; });
-    res.on('end', () => {
-      if (res.statusCode === 200) {
-        console.error('[LocalTunnel] Registered with local worker (port 8787)');
-      } else {
-        console.error('[LocalTunnel] Worker registration failed:', res.statusCode, data.substring(0, 200));
-      }
-    });
-  });
-  req.on('error', (err) => {
-    console.error('[LocalTunnel] Worker not running at localhost:8787 - user chat will not work');
-    console.error('[LocalTunnel] Start worker with: cd packages/public-api && pnpm run dev');
-  });
-  req.write(body);
-  req.end();
-}
 
 const server = http.createServer((req, res) => {
   const options = {
@@ -335,13 +279,47 @@ const server = http.createServer((req, res) => {
   req.pipe(proxyReq);
 });
 
+// Handle WebSocket upgrade requests
+server.on('upgrade', (req, socket, head) => {
+  console.error('[LocalTunnel] WebSocket upgrade request:', req.url);
+
+  const targetSocket = net.connect(targetPort, 'localhost', () => {
+    // Build the upgrade request
+    const headers = Object.entries(req.headers)
+      .map(([k, v]) => k + ': ' + v)
+      .join('\\r\\n');
+    const upgradeReq = req.method + ' ' + req.url + ' HTTP/1.1\\r\\n' +
+      'Host: localhost:' + targetPort + '\\r\\n' +
+      'x-forwarded-host: ' + (req.headers.host || 'localhost:' + proxyPort) + '\\r\\n' +
+      'x-local-tunnel-port: ' + proxyPort + '\\r\\n' +
+      headers + '\\r\\n\\r\\n';
+
+    targetSocket.write(upgradeReq);
+    if (head && head.length > 0) {
+      targetSocket.write(head);
+    }
+
+    // Pipe data between client and target
+    socket.pipe(targetSocket);
+    targetSocket.pipe(socket);
+  });
+
+  targetSocket.on('error', (err) => {
+    console.error('[LocalTunnel] WebSocket proxy error:', err.message);
+    socket.end();
+  });
+
+  socket.on('error', (err) => {
+    console.error('[LocalTunnel] WebSocket client error:', err.message);
+    targetSocket.end();
+  });
+});
+
 server.listen(proxyPort, () => {
-  registerWithWorker();
   setTimeout(() => {
     console.log('Your quick Tunnel has been created! Visit it at (for development):');
     console.log(publicChatUrl);
     console.error('[LocalTunnel] Public chat (direct): ' + publicChatUrl);
-    console.error('[LocalTunnel] User chat (via worker): ' + userChatUrl);
     console.error('[LocalTunnel] Proxy ' + proxyPort + ' -> ' + targetPort + ' for agent: ' + agentId);
   }, 100);
 });

@@ -551,8 +551,148 @@ components:
         desktopAppProfileId:
           type: string
 
+    # Custom Endpoint Registry types
+    EndpointCapability:
+      type: string
+      enum: [chat, vision, tts, stt, embedding]
+      description: Capability type a custom endpoint can provide
+
+    EndpointHeader:
+      type: object
+      required: [name, value]
+      properties:
+        name:
+          type: string
+        value:
+          type: string
+        isSecret:
+          type: boolean
+
+    EndpointModelEntry:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        voices:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              displayName:
+                type: string
+              gender:
+                type: string
+        languages:
+          type: array
+          items:
+            type: string
+
+    RegisteredEndpoint:
+      type: object
+      required: [id, name, endpointUrl, capabilities]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        endpointUrl:
+          type: string
+        capabilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/EndpointCapability'
+        headers:
+          type: array
+          items:
+            $ref: '#/components/schemas/EndpointHeader'
+        providerName:
+          type: string
+        models:
+          type: object
+          properties:
+            chat:
+              type: array
+              items:
+                $ref: '#/components/schemas/EndpointModelEntry'
+            vision:
+              type: array
+              items:
+                $ref: '#/components/schemas/EndpointModelEntry'
+            tts:
+              type: array
+              items:
+                $ref: '#/components/schemas/EndpointModelEntry'
+            stt:
+              type: array
+              items:
+                $ref: '#/components/schemas/EndpointModelEntry'
+            embedding:
+              type: array
+              items:
+                $ref: '#/components/schemas/EndpointModelEntry'
+        createdAt:
+          type: string
+        lastVerifiedAt:
+          type: string
+        isHealthy:
+          type: boolean
+
     ProviderModelSettings:
-      $ref: 'tool-schemas/system/agent.yaml#/p1_agent/inputSchema/$defs/ProviderModelSettings'
+      type: object
+      properties:
+        chatProvider:
+          $ref: '#/components/schemas/Provider'
+        chatModel:
+          type: string
+        chatEndpointId:
+          type: string
+        visionProvider:
+          $ref: '#/components/schemas/Provider'
+        visionModel:
+          type: string
+        visionEndpointId:
+          type: string
+        ttsProvider:
+          $ref: '#/components/schemas/TTSProvider'
+        ttsModel:
+          type: string
+        ttsVoice:
+          type: string
+        ttsSpeed:
+          type: number
+          description: TTS speech speed multiplier (0.5-2.0, default 1.0)
+          minimum: 0.5
+          maximum: 2.0
+        ttsEndpointId:
+          type: string
+        voicePersonality:
+          type: string
+          description: Voice personality mode affecting response style and tone
+          enum:
+            - professional
+            - casual
+            - energetic
+            - calm
+            - empathetic
+        sttProvider:
+          $ref: '#/components/schemas/STTProvider'
+        sttModel:
+          type: string
+        sttEndpointId:
+          type: string
+        avatarModel:
+          type: string
+        avatarScene:
+          type: string
+        customEndpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/RegisteredEndpoint'
 
     AgentToolContext:
       type: object
@@ -849,17 +989,18 @@ components:
 
     Provider:
       type: string
-      enum: [claude, codex, gemini, qwen, mock]
+      enum: [claude, codex, gemini, qwen, mock, custom]
+      description: Supported AI providers (includes 'custom' for user-registered endpoints)
 
     TTSProvider:
       type: string
-      enum: [kokoro]
-      description: Text-to-Speech providers
+      enum: [kokoro, custom]
+      description: Text-to-Speech providers (includes 'custom' for user-registered endpoints)
 
     STTProvider:
       type: string
-      enum: [whisper]
-      description: Speech-to-Text providers
+      enum: [whisper, custom]
+      description: Speech-to-Text providers (includes 'custom' for user-registered endpoints)
 
     # LOCAL API ONLY - Do not use for remote access routes
     # For remote access, use PublicChatInitInput or UserChatInitInput

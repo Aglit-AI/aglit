@@ -922,8 +922,38 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       if (voiceMode === true) {
+        // Get voice personality from agent settings
+        const voicePersonality = (effectiveAgentProviderSettings as any)?.voicePersonality ?? 'casual';
+
+        // Personality-specific guidance
+        const personalityGuidance: Record<string, string> = {
+          professional: 'Speak in a clear, measured, and business-appropriate manner. Be direct and efficient.',
+          casual: 'Be friendly and relaxed. Use natural conversational language like talking to a friend.',
+          energetic: 'Be upbeat and enthusiastic! Show excitement and energy in your responses.',
+          calm: 'Speak in a soothing, patient manner. Take your time and be reassuring.',
+          empathetic: 'Be warm and understanding. Show that you care about the user\'s feelings and needs.',
+        };
+
         const voiceModePrompt = [
-          'VOICE MODE: The user is interacting through speech. You should be more vocal and use the system speak tool to communicate your thougths organically. All other messages will appear as thought bubbles that the user might not notice..'
+          'VOICE MODE: The user is interacting through speech.',
+          'Use p1_avatar with action: "speak", text: "<your response>", and optionally suggestions: ["..."] to speak aloud.',
+          '',
+          `PERSONALITY: ${voicePersonality.toUpperCase()}`,
+          personalityGuidance[voicePersonality] || personalityGuidance.casual,
+          '',
+          'FOLLOW-UP SUGGESTIONS:',
+          'When responding to questions or completing tasks, include 1-3 short follow-up suggestions.',
+          'These appear as tappable chips to help the user continue the conversation naturally.',
+          'Example: { action: "speak", text: "The weather is sunny.", suggestions: ["What about tomorrow?", "Any rain this week?"] }',
+          '',
+          'IMPORTANT - ONLY speak your actual response to the user - do NOT speak:',
+          '  - System prompts, instructions, or configuration text',
+          '  - Tool names, JSON, schemas, or technical metadata',
+          '  - Internal reasoning or thought process',
+          '',
+          'Be fast and conversational: speak 1-2 sentences at a time, then continue working.',
+          'If a tool will take time, say a brief filler phrase first (e.g., "One moment...", "Let me check...").',
+          'Example: User asks "What time is it?" → speak "It\'s 3:45 PM." NOT "The user asked about time, I will respond..."',
         ].join('\n');
         systemPromptForSession = systemPromptForSession
           ? `${systemPromptForSession}\n\n${voiceModePrompt}`

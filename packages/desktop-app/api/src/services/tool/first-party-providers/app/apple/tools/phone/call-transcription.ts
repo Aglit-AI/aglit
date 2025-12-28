@@ -6,7 +6,7 @@ import * as path from 'path';
 import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { BaseAppleTool } from '../../base-apple-tool';
-import { transcribeAudio } from '../../../../../../whisper-bridge';
+import { transcribeAudio } from '../../../../../../stt-bridge';
 
 interface AudioCaptureResponse {
   type: 'success' | 'error';

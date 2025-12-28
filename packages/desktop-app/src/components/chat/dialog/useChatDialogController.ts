@@ -4070,8 +4070,20 @@ export function useChatDialogController({
         // Reset the send guard so user can send again
         isSendingRef.current = false;
         // Session state is managed by SSE stream - isChatActive derives from that.
-        // No need to manually set loading=false here; the active/streams SSE will
-        // update the store when the session ends.
+        // Fallback: if session_stop wasn't received via SSE within 2 seconds of
+        // the HTTP response completing, reset loading to prevent stuck UI.
+        const capturedSessionId = resolvedSessionId;
+        setTimeout(() => {
+          // Check current store state for session status
+          const currentStoreState = useSessionStreamingStore.getState();
+          const isStillActive = capturedSessionId
+            ? Boolean(currentStoreState.activeSessions[capturedSessionId])
+            : false;
+          // Reset loading if session ended or is no longer active
+          if (sessionEndedRef.current || !isStillActive) {
+            setLoading(false);
+          }
+        }, 2000);
       }
     },
     [

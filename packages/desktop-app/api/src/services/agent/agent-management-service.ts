@@ -23,6 +23,8 @@ import {
   normalizeIntroPhraseText,
   SessionSecuritySnapshot,
   VersionChange,
+  DEFAULT_NEW_AGENT_AVATAR_ID,
+  DEFAULT_NEW_AGENT_VOICE_ID,
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
@@ -41,7 +43,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { SessionManager } from '../core/session-manager';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import { SpeakTool } from '../tool/first-party-providers/system/tools/speak-tool';
+import { AvatarTool } from '../tool/first-party-providers/system/tools/avatar-tool';
 import {
   PendingApprovalEntry,
   ToolApprovalService,
@@ -352,7 +354,9 @@ export class AgentManagementService {
     string,
     { agentId: string; sessionId: string; sessionPath: string; resumeMessage: string }
   >();
-  private introSpeakTool = new SpeakTool();
+  // Cache to track sessions that have been initialized this process - avoids redundant file I/O
+  private initializedSessions: Set<string> = new Set();
+  private introAvatarTool = new AvatarTool();
   private userInformationService?: UserInformationService;
   private pushNotificationService?: PushNotificationService;
   private liveStreamControllerService: LiveStreamControllerService | null;
@@ -561,15 +565,27 @@ export class AgentManagementService {
       return;
     }
 
-    const phrases = Array.isArray(agent.introductionPhrases)
+    // Collect both intro phrases and filler phrases for pre-generation
+    const introPhrases = Array.isArray(agent.introductionPhrases)
       ? agent.introductionPhrases
           .map(phrase => (typeof phrase === 'string' ? normalizeIntroPhraseText(phrase) : ''))
           .filter(Boolean)
       : [];
 
+    const fillerPhrases = Array.isArray(agent.fillerPhrases)
+      ? agent.fillerPhrases
+          .map(phrase => (typeof phrase === 'string' ? normalizeIntroPhraseText(phrase) : ''))
+          .filter(Boolean)
+      : [];
+
+    // Combine and dedupe all phrases
+    const phrases = [...new Set([...introPhrases, ...fillerPhrases])];
+
     if (phrases.length === 0) {
       return;
     }
+
+    console.log(`🎤 [AgentManagement] Queuing ${introPhrases.length} intro + ${fillerPhrases.length} filler phrases for ${agent.id}`);
 
     const agentId = agent.id;
     const sessionId = INTRO_PHRASE_SESSION_ID;
@@ -578,22 +594,23 @@ export class AgentManagementService {
       { ensureDirectory: true }
     );
 
+    // Include voice ID in cache path so different voices have different cache files
+    const voiceId = agent.providerSettings?.ttsVoice;
+
     const tasks = phrases.map((phrase, index) => {
-      const relativePath = buildIntroPhraseAssetRelativePath(phrase);
+      const relativePath = buildIntroPhraseAssetRelativePath(phrase, voiceId);
       const outputPath = path.join(sessionPath, relativePath);
       fs.mkdirSync(path.dirname(outputPath), { recursive: true });
       const context = {
-        id: `intro-speak-${Date.now()}-${index}`,
+        id: `phrase-precache-${Date.now()}-${index}`,
         agentId,
         sessionId,
       };
-      return this.introSpeakTool.execute(
+      return this.introAvatarTool.execute(
         {
+          action: 'speak',
           text: phrase,
           language: 'en',
-          generate_audio_only: true,
-          play_locally: false,
-          save_to_file: true,
           output_path: outputPath,
         },
         context
@@ -601,7 +618,7 @@ export class AgentManagementService {
     });
 
     void Promise.allSettled(tasks).catch(error => {
-      console.warn('⚠️ [AgentManagement] Intro phrase audio generation failed:', error);
+      console.warn('⚠️ [AgentManagement] Phrase audio pre-generation failed:', error);
     });
   }
 
@@ -782,15 +799,25 @@ export class AgentManagementService {
     const packagedVersion = defaultRootAgent.version ?? 1;
 
     if (storedVersion < packagedVersion) {
-      // Preserve user overrides (remote access config, provider settings, etc.)
+      // Preserve user overrides (remote access config, etc.)
       const preservedFields = {
         remoteMcpEnabled: storedRootAgent.remoteMcpEnabled,
         remotePublicChatEnabled: storedRootAgent.remotePublicChatEnabled,
         remotePublicChatDomain: storedRootAgent.remotePublicChatDomain,
         remotePublicChatUrl: storedRootAgent.remotePublicChatUrl,
         remoteAccessPublicKey: storedRootAgent.remoteAccessPublicKey,
-        providerSettings: storedRootAgent.providerSettings,
         toolTimeoutSeconds: storedRootAgent.toolTimeoutSeconds,
+      };
+
+      // Merge providerSettings: use new defaults, but preserve user customizations
+      // For system agents, always use packaged avatar/voice - don't preserve old values
+      const storedProviderSettings = { ...(storedRootAgent.providerSettings || {}) };
+      // Remove avatar/voice from stored settings so packaged defaults take precedence
+      delete storedProviderSettings.avatarModel;
+      delete storedProviderSettings.ttsVoice;
+      const mergedProviderSettings = {
+        ...(defaultRootAgent.providerSettings || {}),
+        ...storedProviderSettings,
       };
 
       // Merge: use new defaults but preserve user overrides
@@ -799,6 +826,7 @@ export class AgentManagementService {
         ...Object.fromEntries(
           Object.entries(preservedFields).filter(([_, v]) => v !== undefined)
         ),
+        providerSettings: Object.keys(mergedProviderSettings).length > 0 ? mergedProviderSettings : undefined,
       };
 
       this.userCreatedAgents.set(ROOT_AGENT_ID, mergedAgent);
@@ -1774,12 +1802,24 @@ export class AgentManagementService {
       Array.isArray(agentConfig.toolIds) ? (agentConfig.toolIds as ToolId[]) : []
     );
 
+    // Apply default avatar and voice settings for new agents
+    // These can be overridden by explicit providerSettings in agentConfig
+    const defaultProviderSettings = {
+      avatarModel: DEFAULT_NEW_AGENT_AVATAR_ID,
+      ttsVoice: DEFAULT_NEW_AGENT_VOICE_ID,
+    };
+    const mergedProviderSettings = {
+      ...defaultProviderSettings,
+      ...(agentConfig.providerSettings || {}),
+    };
+
     const newAgent: AgentConfig = {
       ...agentConfig,
       id: agentId,
       name: uniqueName,
       toolIds: normalizedToolIds,
       toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext || {},
+      providerSettings: mergedProviderSettings,
       assets: normalizedAssets,
       version,
       createdAt: now,
@@ -2188,6 +2228,7 @@ export class AgentManagementService {
   }
 
   async executeAgentTool(req: Request, res: Response) {
+    const executeStart = Date.now();
     let toolExecutionIdForNonStreaming: string | null = null;
     let toolStartTimeMs = 0;
     let emitToolEventFn:
@@ -2224,6 +2265,10 @@ export class AgentManagementService {
       if (!params.arguments || typeof params.arguments !== 'object') {
         params.arguments = args;
       }
+
+      // Note: Cached intro audio fast path removed - now handled by avatar tool
+      // which includes voice ID in cache key for proper voice setting support
+
       // req.get only exists on Express requests, not IPC requests
       if (typeof req.get === 'function' && req.get('x-aglit-remote-chat') === '1') {
         (args as Record<string, any>).__remoteAccess = true;
@@ -2448,6 +2493,9 @@ export class AgentManagementService {
         });
       }
 
+      // Cache session config to avoid multiple file reads (was reading 5+ times per request!)
+      const cachedSessionConfig = sessionPath ? readSessionConfig(sessionPath) : null;
+
       // Check if agent mode (autoApproveTools) is enabled for this session
       // First check in-memory cache for active sessions (fast path), then fall back to disk
       let sessionAutoApprove = false;
@@ -2459,32 +2507,27 @@ export class AgentManagementService {
           console.log(
             `🤖 [AgentManagementService] Agent mode enabled (from cache) - bypassing approval for tool: ${toolName}`
           );
-        } else if (sessionPath) {
-          // Always check disk as source of truth - the cache might be stale if
-          // setSessionAutoApproveTools couldn't find the session to update
-          const sessionConfig = readSessionConfig(sessionPath);
+        } else if (sessionPath && cachedSessionConfig) {
+          // Use cached session config instead of re-reading from disk
           console.log(`🤖 [AgentManagementService] Tool approval check for: ${toolName}`, {
             sessionPath,
-            cachedAutoApprove,
-            diskAutoApprove: sessionConfig?.autoApproveTools,
             requiresApproval,
           });
-          if (sessionConfig?.autoApproveTools === true) {
+          if (cachedSessionConfig.autoApproveTools === true) {
             sessionAutoApprove = true;
             console.log(
               `🤖 [AgentManagementService] Agent mode enabled (from disk) - bypassing approval for tool: ${toolName}`
             );
           }
         }
-      } else if (sessionPath) {
-        // No sessionId but have sessionPath - read from disk
-        const sessionConfig = readSessionConfig(sessionPath);
+      } else if (sessionPath && cachedSessionConfig) {
+        // No sessionId but have sessionPath - use cached config
         console.log(`🤖 [AgentManagementService] Tool approval check for: ${toolName}`, {
           sessionPath,
-          autoApproveTools: sessionConfig?.autoApproveTools,
+          autoApproveTools: cachedSessionConfig.autoApproveTools,
           requiresApproval,
         });
-        if (sessionConfig?.autoApproveTools === true) {
+        if (cachedSessionConfig.autoApproveTools === true) {
           sessionAutoApprove = true;
           console.log(
             `🤖 [AgentManagementService] Agent mode enabled (from disk) - bypassing approval for tool: ${toolName}`
@@ -2582,14 +2625,9 @@ export class AgentManagementService {
           // Re-check autoApproveTools before sending notification to handle race conditions
           // where agent mode was enabled after our initial check
           // Check in-memory cache first (faster), then fall back to disk
-          // Always read disk as source of truth for auto-approve status
-          // The in-memory cache can be stale if setSessionAutoApproveTools couldn't find
-          // the session entry, or if the entry has default/unset autoApproveTools value
-          let skipPushNotification = false;
-          if (sessionPath) {
-            const latestConfig = readSessionConfig(sessionPath);
-            skipPushNotification = latestConfig?.autoApproveTools === true;
-          }
+          // Use cached session config for auto-approve check
+          // Note: cachedSessionConfig was read earlier in this request
+          const skipPushNotification = cachedSessionConfig?.autoApproveTools === true;
 
           const toolDisplayName = tool.displayName || toolName;
           if (skipPushNotification) {
@@ -2721,6 +2759,10 @@ export class AgentManagementService {
 
       toolExecutionIdForNonStreaming = pendingToolExecutionIdFromApproval ?? crypto.randomUUID();
       toolStartTimeMs = Date.now();
+      const preExecMs = toolStartTimeMs - executeStart;
+      // Log ALL tool timings to file for debugging (async to not block)
+      const perfLog = `[${new Date().toISOString()}] ${toolName}: preExec=${preExecMs}ms\n`;
+      fs.promises.appendFile(path.join(os.homedir(), '.aglit-ai-dev/logs/perf.log'), perfLog).catch(() => {});
       const toolExecutionId = toolExecutionIdForNonStreaming;
       const toolStartIso = new Date(toolStartTimeMs).toISOString();
       const hideToolExecutionFromConversation = this.shouldHideToolExecutionFromConversation(_meta);
@@ -2739,18 +2781,9 @@ export class AgentManagementService {
       };
       baseMetadataForNonStreaming = baseMetadata;
 
-      // Get LLM provider and model from session config for analytics
-      let llmProvider: string | undefined;
-      let llmModel: string | undefined;
-      if (sessionPath) {
-        try {
-          const sessionConfig = readSessionConfig(sessionPath);
-          llmProvider = sessionConfig?.provider;
-          llmModel = sessionConfig?.model;
-        } catch {
-          // Ignore errors reading session config
-        }
-      }
+      // Get LLM provider and model from cached session config for analytics
+      const llmProvider = cachedSessionConfig?.provider;
+      const llmModel = cachedSessionConfig?.model;
 
       if (requestToolContext && typeof requestToolContext === 'object') {
         (requestToolContext as any).id = toolExecutionId;
@@ -2837,7 +2870,8 @@ export class AgentManagementService {
 
       let result: CallToolResult;
       try {
-        const sessionConfig = sessionPath ? readSessionConfig(sessionPath) : null;
+        // Use cached session config (already read at start of this request)
+        const sessionConfig = cachedSessionConfig;
         let systemVisionProvider: string | undefined;
         let systemVisionModel: string | null | undefined;
         if (this.systemSettingsService) {
@@ -2912,6 +2946,12 @@ export class AgentManagementService {
         }
         result =
           racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
+        const execMs = Date.now() - toolStartTimeMs;
+        // Log tool execution time to file (async to not block)
+        fs.promises.appendFile(
+          path.join(os.homedir(), '.aglit-ai-dev/logs/perf.log'),
+          `[${new Date().toISOString()}] ${toolName}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
+        ).catch(() => {});
       } finally {
         if (timeoutHandle) {
           clearTimeout(timeoutHandle);
@@ -3142,6 +3182,12 @@ export class AgentManagementService {
     sessionId: string,
     sessionPath: string
   ): Promise<void> {
+    // Fast path: if we already initialized this session in this process, skip all file I/O
+    const cacheKey = `${agentId}:${sessionId}`;
+    if (this.initializedSessions.has(cacheKey)) {
+      return;
+    }
+
     try {
       let ensuredPath = sessionPath;
       if (!fs.existsSync(sessionPath)) {
@@ -3171,6 +3217,8 @@ export class AgentManagementService {
 
       await this.writeSessionConfigForToolSession(ensuredPath, agentConfig);
       await this.ensureConversationLogFile(ensuredPath);
+      // Mark as initialized so subsequent tool calls skip all this file I/O
+      this.initializedSessions.add(cacheKey);
     } catch (error) {
       console.warn(
         `⚠️ [AgentManagementService] Failed to ensure session artifacts for ${sessionId}:`,
@@ -3865,9 +3913,8 @@ export class AgentManagementService {
       }
 
       const toolUseDir = path.join(sessionPath, 'tool-use');
-      if (!fs.existsSync(toolUseDir)) {
-        fs.mkdirSync(toolUseDir, { recursive: true });
-      }
+      // Use async mkdir - creates if needed, no-op if exists
+      await fs.promises.mkdir(toolUseDir, { recursive: true });
 
       const timestampForFile = options.timestamp.replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
       const toolFileName = `${timestampForFile}_${options.toolExecutionId}.json`;
@@ -3893,7 +3940,7 @@ export class AgentManagementService {
         metadata,
       };
 
-      fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      await fs.promises.writeFile(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
       this.toolExecutionFileMap.set(options.toolExecutionId, toolFilePath);
       verboseLog(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
     } catch (error) {
@@ -3949,9 +3996,8 @@ export class AgentManagementService {
         `mcp-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
       const timestampIso = new Date().toISOString();
       const toolUseDir = path.join(sessionPath, 'tool-use');
-      if (!fs.existsSync(toolUseDir)) {
-        fs.mkdirSync(toolUseDir, { recursive: true });
-      }
+      // Use async mkdir - creates if needed, no-op if exists
+      await fs.promises.mkdir(toolUseDir, { recursive: true });
 
       let toolFilePath = '';
       let toolFileName = '';
@@ -3960,17 +4006,20 @@ export class AgentManagementService {
 
       if (options?.toolExecutionId) {
         const existingPath = this.toolExecutionFileMap.get(options.toolExecutionId);
-        if (existingPath && fs.existsSync(existingPath)) {
-          toolFilePath = existingPath;
-          toolFileName = path.basename(existingPath);
+        if (existingPath) {
           try {
-            const existingRaw = fs.readFileSync(existingPath, 'utf-8');
+            // Check if file exists and read it in one async call
+            const existingRaw = await fs.promises.readFile(existingPath, 'utf-8');
+            toolFilePath = existingPath;
+            toolFileName = path.basename(existingPath);
             existingStartData = JSON.parse(existingRaw);
-          } catch (readError) {
-            console.warn(
-              '⚠️ [AgentManagementService] Failed to read existing tool start record:',
-              readError
-            );
+          } catch (readError: any) {
+            if (readError?.code !== 'ENOENT') {
+              console.warn(
+                '⚠️ [AgentManagementService] Failed to read existing tool start record:',
+                readError
+              );
+            }
             existingStartData = null;
           }
           this.toolExecutionFileMap.delete(options.toolExecutionId);
@@ -4020,7 +4069,8 @@ export class AgentManagementService {
         existingStartData &&
         updateConversationLogEntry(conversationLogPath, toolUseId, toolLogEntry);
       if (!wasUpdated) {
-        fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+        // Async append to not block - conversation logs are not critical path
+        fs.promises.appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8').catch(() => {});
       }
       verboseLog(
         `📝 [AgentManagementService] ${wasUpdated ? 'Updated' : 'Logged'} MCP tool to conversation.jsonl: ${toolName}`
@@ -4045,7 +4095,7 @@ export class AgentManagementService {
         metadata: mergedMetadata,
       };
 
-      fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      await fs.promises.writeFile(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
       verboseLog(`📝 [AgentManagementService] Logged MCP tool to tool-use: ${toolFileName}`);
     } catch (error) {
       // Don't throw - logging failures shouldn't break tool execution
@@ -4090,12 +4140,12 @@ export class AgentManagementService {
         },
       };
 
-      fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+      // Async append to not block - conversation logs are not critical path
+      fs.promises.appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8').catch(() => {});
 
       const toolUseDir = path.join(sessionPath, 'tool-use');
-      if (!fs.existsSync(toolUseDir)) {
-        fs.mkdirSync(toolUseDir, { recursive: true });
-      }
+      // Use async mkdir - creates if needed, no-op if exists
+      await fs.promises.mkdir(toolUseDir, { recursive: true });
 
       const timestamp = pendingEntry.requestedAt.replace(/:/g, '-').replace(/\./g, '-');
       const toolFileName = `${timestamp}_${pendingEntry.id}.json`;
@@ -4115,7 +4165,8 @@ export class AgentManagementService {
         metadata: pendingEntry,
       };
 
-      fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      // Must be sync since toolExecutionFileMap.set needs the file to exist
+      await fs.promises.writeFile(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
       this.toolExecutionFileMap.set(pendingEntry.id, toolFilePath);
       verboseLog(
         `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
@@ -5144,7 +5195,8 @@ export class AgentManagementService {
         ...hiddenFlags,
       };
 
-      fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
+      // Async append to not block - conversation logs are not critical path
+      fs.promises.appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8').catch(() => {});
 
       // If user provided a rejection reason, add it as a user message so the LLM can see it
       if (rejection.reason && rejection.reason.trim()) {
@@ -5160,13 +5212,12 @@ export class AgentManagementService {
           },
           ...hiddenFlags,
         };
-        fs.appendFileSync(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8');
+        fs.promises.appendFile(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8').catch(() => {});
       }
 
       const toolUseDir = path.join(sessionPath, 'tool-use');
-      if (!fs.existsSync(toolUseDir)) {
-        fs.mkdirSync(toolUseDir, { recursive: true });
-      }
+      // Use async mkdir - creates if needed, no-op if exists
+      await fs.promises.mkdir(toolUseDir, { recursive: true });
 
       const timestamp = rejection.rejectedAt.replace(/:/g, '-').replace(/\./g, '-');
       const toolFileName = `${timestamp}_${rejection.toolExecutionId}.json`;
@@ -5191,7 +5242,7 @@ export class AgentManagementService {
         },
       };
 
-      fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      await fs.promises.writeFile(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log tool rejection:', error);
     }

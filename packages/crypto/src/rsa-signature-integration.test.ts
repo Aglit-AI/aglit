@@ -1,3 +1,4 @@
+/// <reference types="jest" />
 /**
  * Integration test for RSA signature verification between client and server
  * This test ensures our consolidated signature approach works correctly

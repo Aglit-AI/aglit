@@ -22,7 +22,7 @@ p1_avatar:
     properties:
       action:
         type: string
-        enum: [emotion, animation, speak, look_at, custom, set_background, set_lighting, spawn_object, remove_object, modify_material, mimic]
+        enum: [emotion, animation, speak, look_at, custom, set_background, set_lighting, spawn_object, remove_object, modify_material, mimic, list_avatars, test_avatar]
         description: |
           Type of avatar action to perform:
           - emotion: Express an emotion via facial blend shapes
@@ -36,6 +36,15 @@ p1_avatar:
           - remove_object: Remove a spawned object from the scene
           - modify_material: Change avatar mesh material properties (e.g., clothing color)
           - mimic: Mirror user's movements via device camera (face, body, hands)
+          - list_avatars: List all available avatar configurations with descriptions and voice mappings
+          - test_avatar: Preview an avatar by displaying it and having it speak sample text
+      avatarId:
+        type: string
+        description: |
+          Optional avatar ID to use for this action. If not provided, uses the agent's
+          configured avatar. For action=speak, the avatar's configured default voice will
+          be used instead of the agent's voice. Available avatar IDs can be retrieved
+          using action=list_avatars.
       emotion:
         type: string
         enum: [neutral, happy, sad, angry, surprised, thinking, confused]
@@ -59,6 +68,15 @@ p1_avatar:
         description: |
           Text for the avatar to speak via TTS (for action=speak).
           The avatar will lip-sync to the generated audio.
+      suggestions:
+        type: array
+        maxItems: 3
+        items:
+          type: string
+        description: |
+          Optional follow-up suggestions to show after speaking (for action=speak).
+          Provide 1-3 short, contextual prompts the user might want to say next.
+          These appear as clickable chips the user can tap to continue the conversation.
       target:
         type: object
         description: |
@@ -293,6 +311,12 @@ p1_avatar:
         description: |
           Enable hand tracking with individual finger positions.
           Tracks 21 landmarks per hand.
+      testText:
+        type: string
+        default: "Hello! I'm ready to assist you. How can I help today?"
+        description: |
+          Sample text for the avatar to speak during testing (for action=test_avatar).
+          If not provided, uses a default greeting message.
   outputSchema:
     type: object
     properties:
@@ -311,6 +335,11 @@ p1_avatar:
       audioDuration:
         type: number
         description: Duration of generated audio in seconds (for action=speak)
+      suggestions:
+        type: array
+        items:
+          type: string
+        description: Follow-up suggestions to show user (for action=speak)
       objectId:
         type: string
         description: ID of the spawned object (for action=spawn_object)
@@ -357,4 +386,48 @@ p1_avatar:
       isRecording:
         type: boolean
         description: Whether recording is currently active
+      avatars:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+              description: Unique avatar identifier
+            name:
+              type: string
+              description: Display name of the avatar
+            description:
+              type: string
+              description: Description of the avatar's appearance and personality
+            path:
+              type: string
+              description: Path to the VRM model file
+            defaultVoice:
+              type: string
+              description: Default TTS voice ID for this avatar
+            category:
+              type: string
+              enum: [system, user]
+              description: Category of the avatar
+            isDefault:
+              type: boolean
+              description: Whether this is the default avatar for new agents
+        description: List of available avatars (for action=list_avatars)
+      avatarConfig:
+        type: object
+        description: Full avatar configuration after test_avatar
+        properties:
+          id:
+            type: string
+          name:
+            type: string
+          description:
+            type: string
+          path:
+            type: string
+          defaultVoice:
+            type: string
+          category:
+            type: string
     required: [success, action]

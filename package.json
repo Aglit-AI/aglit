@@ -8,7 +8,10 @@
   ],
   "scripts": {
     "preinstall": "node scripts/ensure-pnpm.js",
-    "dev": "sh ./dev.sh",
+    "dev": "sh ./scripts/dev-tmux.sh",
+    "dev:all": "sh ./scripts/dev-tmux.sh",
+    "dev:logs": "sh ./scripts/dev-logs.sh",
+    "dev:desktop-only": "sh ./dev.sh",
     "dev:root": "node scripts/dev-watch.js",
     "dev:watch": "concurrently -k \"pnpm --filter @aglit-ai/types watch\" \"pnpm --filter @aglit-ai/desktop-app dev\" \"pnpm --filter @aglit-ai/web-app dev\" \"pnpm --dir packages/mobile-app run dev\"",
     "dev:desktop": "pnpm --filter @aglit-ai/desktop-app dev",
@@ -98,12 +101,12 @@
     "yaml": "^2.8.2"
   },
   "dependencies": {
-    "@anthropic-ai/claude-code": "^2.0.69",
+    "@anthropic-ai/claude-code": "^2.0.76",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
-    "@google/gemini-cli": "^0.18.4",
-    "@google/gemini-cli-core": "^0.20.0",
-    "@openai/codex": "^0.75.0",
-    "@qwen-code/qwen-code": "^0.4.0",
+    "@google/gemini-cli": "^0.22.4",
+    "@google/gemini-cli-core": "^0.22.4",
+    "@openai/codex": "^0.77.0",
+    "@qwen-code/qwen-code": "^0.6.0",
     "http-proxy-middleware": "^3.0.5",
     "pino": "^9.11.0",
     "plist": "^3.1.0"

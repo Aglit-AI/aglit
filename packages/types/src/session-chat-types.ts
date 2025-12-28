@@ -93,6 +93,39 @@ export interface SessionContext {
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   /** Agent mode: auto-approve tools without user confirmation */
   autoApproveTools?: boolean;
+  /** Voice mode: session uses voice/avatar mode */
+  voiceMode?: boolean;
+  /** Scene state for avatar mode (3D objects, background, lighting) */
+  sceneState?: SessionSceneState;
+}
+
+/**
+ * Persisted scene state for avatar sessions
+ */
+export interface SessionSceneState {
+  background?: {
+    type: 'color' | 'image';
+    color?: string;
+    imageUrl?: string;
+  } | null;
+  lighting?: {
+    ambient?: { color?: string; intensity?: number };
+    directional?: {
+      color?: string;
+      intensity?: number;
+      position?: { x: number; y: number; z: number };
+    };
+  } | null;
+  spawnedObjects: Array<{
+    id: string;
+    type: 'box' | 'sphere' | 'cylinder' | 'plane' | 'model';
+    modelUrl?: string;
+    position?: { x: number; y: number; z: number };
+    scale?: { x: number; y: number; z: number };
+    rotation?: { x: number; y: number; z: number };
+    color?: string;
+    texture?: string;
+  }>;
 }
 
 export interface SessionSecurityProfileSnapshot {

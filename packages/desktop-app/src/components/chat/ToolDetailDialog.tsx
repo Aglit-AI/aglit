@@ -554,22 +554,6 @@ function ToolDetailDialogComponent({
             <div className="flex w-full items-stretch gap-2">
               <button
                 type="button"
-                className="flex-1 flex items-center justify-center rounded-lg border border-slate-600/60 px-3 text-sm text-slate-200 hover:bg-slate-800/60 disabled:opacity-60 min-h-[44px]"
-                onClick={handleRejectClick}
-                disabled={isApproving || isRejecting}
-              >
-                {isRejecting ? 'Rejecting…' : 'Reject'}
-              </button>
-              <button
-                type="button"
-                className="flex-1 flex items-center justify-center rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-3 text-sm font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60 min-h-[44px]"
-                onClick={handleApproveClick}
-                disabled={isApproving || isRejecting}
-              >
-                {isApproving ? 'Approving…' : 'Approve'}
-              </button>
-              <button
-                type="button"
                 onClick={() => {
                   onToggleAgentMode?.();
                   if (!isAgentModeEnabled) {
@@ -590,6 +574,22 @@ function ToolDetailDialogComponent({
                 <span className="text-[10px] opacity-70 leading-tight">
                   {isAgentModeEnabled ? 'Click to disable' : '(Agent Mode)'}
                 </span>
+              </button>
+              <button
+                type="button"
+                className="flex-1 flex items-center justify-center rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-3 text-sm font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60 min-h-[44px]"
+                onClick={handleApproveClick}
+                disabled={isApproving || isRejecting}
+              >
+                {isApproving ? 'Approving…' : 'Approve'}
+              </button>
+              <button
+                type="button"
+                className="flex-1 flex items-center justify-center rounded-lg border border-slate-600/60 px-3 text-sm text-slate-200 hover:bg-slate-800/60 disabled:opacity-60 min-h-[44px]"
+                onClick={handleRejectClick}
+                disabled={isApproving || isRejecting}
+              >
+                {isRejecting ? 'Rejecting…' : 'Reject'}
               </button>
             </div>
           </div>

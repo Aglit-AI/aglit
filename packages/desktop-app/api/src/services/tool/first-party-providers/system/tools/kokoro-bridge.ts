@@ -1,7 +1,9 @@
-import { spawn } from 'child_process';
+import { spawn, ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as readline from 'readline';
+import { randomUUID } from 'crypto';
 import { PathManager } from '../../../../../utils/path-manager';
 
 function getVenvDir(): string {
@@ -13,6 +15,281 @@ function getVenvPython(): string {
 function getModelDir(): string {
   return path.join(getVenvDir(), 'models');
 }
+
+function resolveKokoroServerPath(): string {
+  const dir = __dirname;
+  const candidates: string[] = [];
+
+  // Try PathManager.getAppInstallationPath() first (most reliable)
+  try {
+    const appPath = PathManager.getAppInstallationPath();
+    candidates.push(path.join(appPath, 'scripts/kokoro_server.py'));
+    candidates.push(path.join(appPath, 'api/scripts/kokoro_server.py'));
+  } catch {
+    // PathManager may not be available yet
+  }
+
+  // Runtime/dist paths (from __dirname)
+  candidates.push(
+    path.resolve(dir, '../../../../../../scripts/kokoro_server.py'),
+    path.resolve(dir, '../../../../../../../scripts/kokoro_server.py'),
+    path.resolve(dir, '../../../../../../../../scripts/kokoro_server.py')
+  );
+
+  // Development paths
+  candidates.push(
+    path.resolve(process.cwd(), 'packages/desktop-app/api/scripts/kokoro_server.py'),
+    path.resolve(process.cwd(), 'scripts/kokoro_server.py')
+  );
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return candidates[0];
+}
+
+// ============================================================================
+// Persistent Kokoro TTS Server
+// ============================================================================
+
+interface KokoroRequest {
+  id: string;
+  text?: string;
+  output_path?: string;
+  voice?: string;
+  speed?: number;
+  lang?: string;
+  cmd?: 'ping' | 'shutdown';
+}
+
+interface KokoroResponse {
+  id: string;
+  output_path?: string;
+  duration?: number;
+  elapsed?: number;
+  error?: string;
+  ready?: boolean;
+  pong?: boolean;
+  shutdown?: boolean;
+  fatal?: boolean;
+}
+
+class KokoroServer {
+  private process: ChildProcess | null = null;
+  private rl: readline.Interface | null = null;
+  private pendingRequests: Map<string, {
+    resolve: (response: KokoroResponse) => void;
+    reject: (error: Error) => void;
+    timeout: NodeJS.Timeout;
+  }> = new Map();
+  private startPromise: Promise<void> | null = null;
+  private isReady = false;
+  private restartCount = 0;
+  private maxRestarts = 3;
+
+  async start(): Promise<void> {
+    if (this.startPromise) {
+      return this.startPromise;
+    }
+
+    this.startPromise = this._start();
+    return this.startPromise;
+  }
+
+  private async _start(): Promise<void> {
+    // Ensure Python environment is ready
+    await ensureKokoroEnvironment();
+
+    const serverPath = resolveKokoroServerPath();
+    if (!fs.existsSync(serverPath)) {
+      throw new Error(`Kokoro server script not found at ${serverPath}`);
+    }
+
+    console.log('🔊 [KokoroServer] Starting persistent TTS server...');
+
+    return new Promise((resolve, reject) => {
+      const env = {
+        ...process.env,
+        KOKORO_MODEL_DIR: getModelDir(),
+      };
+
+      this.process = spawn(getVenvPython(), [serverPath], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env,
+      });
+
+      this.rl = readline.createInterface({
+        input: this.process.stdout!,
+        crlfDelay: Infinity,
+      });
+
+      this.rl.on('line', (line) => {
+        try {
+          const response: KokoroResponse = JSON.parse(line);
+
+          if (response.ready) {
+            console.log('✅ [KokoroServer] Ready');
+            this.isReady = true;
+            this.restartCount = 0;
+            resolve();
+            return;
+          }
+
+          if (response.fatal) {
+            console.error(`❌ [KokoroServer] Fatal error: ${response.error}`);
+            this.cleanup();
+            reject(new Error(response.error || 'Fatal server error'));
+            return;
+          }
+
+          const pending = this.pendingRequests.get(response.id);
+          if (pending) {
+            clearTimeout(pending.timeout);
+            this.pendingRequests.delete(response.id);
+            pending.resolve(response);
+          }
+        } catch (e) {
+          console.warn(`⚠️ [KokoroServer] Invalid response: ${line}`);
+        }
+      });
+
+      this.process.stderr?.on('data', (data) => {
+        const msg = data.toString().trim();
+        if (msg) {
+          console.log(`🔊 [KokoroServer] ${msg}`);
+        }
+      });
+
+      this.process.on('error', (err) => {
+        console.error(`❌ [KokoroServer] Process error: ${err.message}`);
+        this.cleanup();
+        reject(err);
+      });
+
+      this.process.on('exit', (code, signal) => {
+        console.log(`🔊 [KokoroServer] Process exited (code=${code}, signal=${signal})`);
+        this.cleanup();
+
+        // Reject any pending requests
+        for (const [, pending] of this.pendingRequests) {
+          clearTimeout(pending.timeout);
+          pending.reject(new Error('Server process exited'));
+        }
+        this.pendingRequests.clear();
+
+        // Try to restart if not shutting down
+        if (this.restartCount < this.maxRestarts && !signal) {
+          this.restartCount++;
+          console.log(`🔊 [KokoroServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`);
+          this.startPromise = null;
+          this.start().catch(console.error);
+        }
+      });
+
+      // Timeout for initial startup
+      setTimeout(() => {
+        if (!this.isReady) {
+          console.error('❌ [KokoroServer] Startup timeout');
+          this.cleanup();
+          reject(new Error('Server startup timeout'));
+        }
+      }, 120000); // 2 minutes for initial model load
+    });
+  }
+
+  async synthesize(
+    text: string,
+    outputPath: string,
+    voice: string = 'af_nicole:0.8+am_adam:0.2',
+    speed: number = 1.2,
+    lang: string = 'en-us'
+  ): Promise<KokoroResponse> {
+    if (!this.isReady || !this.process) {
+      await this.start();
+    }
+
+    const id = randomUUID();
+    const request: KokoroRequest = {
+      id,
+      text,
+      output_path: outputPath,
+      voice,
+      speed,
+      lang,
+    };
+
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pendingRequests.delete(id);
+        reject(new Error('TTS request timeout'));
+      }, 60000); // 1 minute per request
+
+      this.pendingRequests.set(id, { resolve, reject, timeout });
+
+      try {
+        this.process!.stdin!.write(JSON.stringify(request) + '\n');
+      } catch (e: any) {
+        clearTimeout(timeout);
+        this.pendingRequests.delete(id);
+        reject(new Error(`Failed to send request: ${e.message}`));
+      }
+    });
+  }
+
+  async shutdown(): Promise<void> {
+    if (!this.process) return;
+
+    try {
+      const id = randomUUID();
+      this.process.stdin!.write(JSON.stringify({ id, cmd: 'shutdown' }) + '\n');
+    } catch {
+      // Ignore
+    }
+
+    this.cleanup();
+  }
+
+  private cleanup(): void {
+    this.isReady = false;
+    this.startPromise = null;
+
+    if (this.rl) {
+      this.rl.close();
+      this.rl = null;
+    }
+
+    if (this.process) {
+      try {
+        this.process.kill();
+      } catch {
+        // Ignore
+      }
+      this.process = null;
+    }
+  }
+
+  get ready(): boolean {
+    return this.isReady;
+  }
+}
+
+// Singleton instance
+let kokoroServer: KokoroServer | null = null;
+// Track if we've already logged the server startup error to avoid spam
+let serverStartupErrorLogged = false;
+
+function getKokoroServer(): KokoroServer {
+  if (!kokoroServer) {
+    kokoroServer = new KokoroServer();
+  }
+  return kokoroServer;
+}
+
+// Use persistent server for TTS
+const USE_PERSISTENT_TTS_SERVER = true;
 
 // Kokoro voices: https://huggingface.co/hexgrad/Kokoro-82M
 export const AVAILABLE_VOICES: Record<string, string> = {
@@ -411,6 +688,88 @@ export interface SpeakOptions {
   lang?: string;
 }
 
+type WavInfo = {
+  dataOffset: number;
+  dataSize: number;
+  sampleRate: number;
+  numChannels: number;
+  bitsPerSample: number;
+};
+
+function parseWavInfo(buffer: Buffer): WavInfo | null {
+  if (buffer.length < 44) {
+    return null;
+  }
+  if (buffer.toString('ascii', 0, 4) !== 'RIFF') {
+    return null;
+  }
+  if (buffer.toString('ascii', 8, 12) !== 'WAVE') {
+    return null;
+  }
+
+  let offset = 12;
+  let sampleRate = 0;
+  let numChannels = 0;
+  let bitsPerSample = 0;
+  let dataOffset = 0;
+  let dataSize = 0;
+
+  while (offset + 8 <= buffer.length) {
+    const chunkId = buffer.toString('ascii', offset, offset + 4);
+    const chunkSize = buffer.readUInt32LE(offset + 4);
+    const chunkDataOffset = offset + 8;
+
+    if (chunkId === 'fmt ') {
+      const audioFormat = buffer.readUInt16LE(chunkDataOffset);
+      if (audioFormat !== 1) {
+        return null;
+      }
+      numChannels = buffer.readUInt16LE(chunkDataOffset + 2);
+      sampleRate = buffer.readUInt32LE(chunkDataOffset + 4);
+      bitsPerSample = buffer.readUInt16LE(chunkDataOffset + 14);
+    } else if (chunkId === 'data') {
+      dataOffset = chunkDataOffset;
+      dataSize = chunkSize;
+      break;
+    }
+
+    offset = chunkDataOffset + chunkSize + (chunkSize % 2);
+  }
+
+  if (!dataOffset || !dataSize || !sampleRate || !numChannels || !bitsPerSample) {
+    return null;
+  }
+
+  return { dataOffset, dataSize, sampleRate, numChannels, bitsPerSample };
+}
+
+function buildWavHeader(
+  dataSize: number,
+  sampleRate: number,
+  numChannels: number,
+  bitsPerSample: number
+): Buffer {
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(dataSize, 40);
+
+  return header;
+}
+
 export function getVoiceKey(language?: string, gender?: string, accent?: string): string {
   // Default values
   const lang = language || 'en';
@@ -428,11 +787,38 @@ export async function speak(
   options: SpeakOptions
 ): Promise<{ outputPath: string; error?: string }> {
   try {
-    await ensureKokoroEnvironment();
-
     const { text: rawText, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
     const text = preprocessText(rawText);
     const voice = options.voice || DEFAULT_VOICE;
+
+    // Generate output path
+    const outputPath = options.outputPath || path.join(os.tmpdir(), `kokoro-${Date.now()}.wav`);
+
+    // Use persistent server for faster TTS
+    if (USE_PERSISTENT_TTS_SERVER) {
+      try {
+        const server = getKokoroServer();
+        const response = await server.synthesize(text, outputPath, voice, speed, lang);
+
+        if (response.error) {
+          console.warn(`⚠️ [KokoroBridge] Server error: ${response.error}`);
+          // Fall through to legacy method
+        } else {
+          console.log(`🔊 [KokoroBridge] TTS completed in ${response.elapsed?.toFixed(2)}s`);
+          return { outputPath: response.output_path || outputPath };
+        }
+      } catch (error: any) {
+        // Only log the error once to avoid spam
+        if (!serverStartupErrorLogged) {
+          serverStartupErrorLogged = true;
+          console.error(`❌ [KokoroBridge] Persistent server error: ${error.message}`);
+        }
+        // Fall through to legacy method
+      }
+    }
+
+    // Legacy method: spawn a new Python process
+    await ensureKokoroEnvironment();
 
     const modelPath = path.join(getModelDir(), 'kokoro-v1.0.onnx');
     const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
@@ -440,9 +826,6 @@ export async function speak(
     if (!fs.existsSync(modelPath) || !fs.existsSync(voicesPath)) {
       return { outputPath: '', error: 'Kokoro model files not found' };
     }
-
-    // Generate output path
-    const outputPath = options.outputPath || path.join(os.tmpdir(), `kokoro-${Date.now()}.wav`);
 
     // Create Python script to generate speech
     const pythonScript = `
@@ -544,6 +927,174 @@ print('OK')
   }
 }
 
+export async function speakStreaming(
+  options: SpeakOptions,
+  handlers: {
+    onChunk: (chunk: Buffer) => void;
+    onDone?: () => void;
+    onError?: (message: string) => void;
+    chunkMs?: number;
+  }
+): Promise<{ error?: string }> {
+  try {
+    await ensureKokoroEnvironment();
+
+    const { text: rawText, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
+    const text = preprocessText(rawText);
+    const voice = options.voice || DEFAULT_VOICE;
+
+    const modelPath = path.join(getModelDir(), 'kokoro-v1.0.onnx');
+    const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
+
+    if (!fs.existsSync(modelPath) || !fs.existsSync(voicesPath)) {
+      return { error: 'Kokoro model files not found' };
+    }
+
+    const pythonScript = `
+import sys
+import os
+import io
+sys.path.insert(0, '${getVenvDir()}/lib/python3.11/site-packages')
+sys.path.insert(0, '${getVenvDir()}/lib/python3.12/site-packages')
+sys.path.insert(0, '${getVenvDir()}/lib/python3.13/site-packages')
+
+try:
+    import espeakng_loader
+    os.environ['PHONEMIZER_ESPEAK_LIBRARY'] = espeakng_loader.get_library_path()
+    os.environ['PHONEMIZER_ESPEAK_DATA_PATH'] = espeakng_loader.get_data_path()
+except ImportError:
+    pass
+
+from kokoro_onnx import Kokoro
+import soundfile as sf
+
+kokoro = Kokoro('${modelPath}', '${voicesPath}')
+
+voice_spec = '${voice}'
+if '+' in voice_spec:
+    parts = voice_spec.split('+')
+    blended = None
+    for part in parts:
+        name, weight = part.split(':')
+        emb = kokoro.get_voice_style(name.strip())
+        if blended is None:
+            blended = emb * float(weight)
+        else:
+            blended = blended + emb * float(weight)
+    voice = blended
+else:
+    voice = voice_spec
+
+samples, sr = kokoro.create('''${text.replace(/'/g, "\\'")}''', voice=voice, speed=${speed}, lang='${lang}')
+buf = io.BytesIO()
+sf.write(buf, samples, sr, format='WAV')
+data = buf.getvalue()
+chunk_size = 65536
+out = sys.stdout.buffer
+for i in range(0, len(data), chunk_size):
+    out.write(data[i:i+chunk_size])
+    out.flush()
+`;
+
+    const proc = spawn(getVenvPython(), ['-c', pythonScript], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+    });
+
+    let stderr = '';
+    let headerBuffer = Buffer.alloc(0);
+    let audioBuffer = Buffer.alloc(0);
+    let wavInfo: WavInfo | null = null;
+    let chunkSize = 0;
+    const desiredChunkMs = handlers.chunkMs ?? 160;
+
+    const flushChunks = () => {
+      if (!wavInfo || chunkSize === 0) {
+        return;
+      }
+      while (audioBuffer.length >= chunkSize) {
+        const slice = audioBuffer.subarray(0, chunkSize);
+        audioBuffer = audioBuffer.subarray(chunkSize);
+        const header = buildWavHeader(
+          slice.length,
+          wavInfo.sampleRate,
+          wavInfo.numChannels,
+          wavInfo.bitsPerSample
+        );
+        handlers.onChunk(Buffer.concat([header, slice]));
+      }
+    };
+
+    proc.stdout.on('data', chunk => {
+      if (!wavInfo) {
+        headerBuffer = Buffer.concat([headerBuffer, chunk]);
+        const parsed = parseWavInfo(headerBuffer);
+        if (parsed) {
+          wavInfo = parsed;
+          const bytesPerMs =
+            (parsed.sampleRate * parsed.numChannels * (parsed.bitsPerSample / 8)) / 1000;
+          chunkSize = Math.max(1, Math.floor(bytesPerMs * desiredChunkMs));
+          const dataStart = parsed.dataOffset;
+          if (headerBuffer.length > dataStart) {
+            audioBuffer = Buffer.concat([audioBuffer, headerBuffer.subarray(dataStart)]);
+          }
+          headerBuffer = Buffer.alloc(0);
+          flushChunks();
+        }
+        return;
+      }
+
+      audioBuffer = Buffer.concat([audioBuffer, chunk]);
+      flushChunks();
+    });
+
+    proc.stderr.on('data', chunk => {
+      stderr += chunk.toString();
+    });
+
+    return await new Promise(resolve => {
+      const timeout = setTimeout(() => {
+        proc.kill();
+        const message = stderr || 'Kokoro TTS timed out';
+        handlers.onError?.(message);
+        resolve({ error: message });
+      }, 60000);
+
+      proc.on('close', code => {
+        clearTimeout(timeout);
+        if (code !== 0) {
+          const message = stderr || `exit code ${code}`;
+          handlers.onError?.(message);
+          resolve({ error: `Kokoro failed: ${message}` });
+          return;
+        }
+        if (wavInfo && audioBuffer.length > 0) {
+          const header = buildWavHeader(
+            audioBuffer.length,
+            wavInfo.sampleRate,
+            wavInfo.numChannels,
+            wavInfo.bitsPerSample
+          );
+          handlers.onChunk(Buffer.concat([header, audioBuffer]));
+        }
+        handlers.onDone?.();
+        resolve({});
+      });
+
+      proc.on('error', error => {
+        clearTimeout(timeout);
+        const message = error.message;
+        handlers.onError?.(message);
+        resolve({ error: `Failed to run kokoro: ${message}` });
+      });
+    });
+  } catch (error: any) {
+    const message = error.message || 'Streaming setup failed';
+    handlers.onError?.(message);
+    return { error: `Setup failed: ${message}` };
+  }
+}
+
 export async function speakAndPlay(options: SpeakOptions): Promise<{ error?: string }> {
   const result = await speak(options);
 
@@ -585,7 +1136,31 @@ export function warmupKokoroEnvironment(): void {
 
   const kickOff = async () => {
     try {
-      await ensureKokoroEnvironment();
+      if (USE_PERSISTENT_TTS_SERVER) {
+        // Start the persistent server (which preloads the model)
+        console.log('🔊 [KokoroBridge] Starting persistent TTS server...');
+        const server = getKokoroServer();
+        await server.start();
+        console.log('✅ [KokoroBridge] Persistent TTS server ready');
+      } else {
+        // Legacy: just ensure environment is set up
+        await ensureKokoroEnvironment();
+
+        // Preload the model by running a quick synthesis
+        console.log('🔊 [KokoroBridge] Preloading model...');
+        const startTime = Date.now();
+        const preloadResult = await speak({ text: 'Ready', speed: 1.5 });
+        const elapsed = Date.now() - startTime;
+
+        if (preloadResult.error) {
+          console.warn(`⚠️ [KokoroBridge] Preload failed: ${preloadResult.error}`);
+        } else {
+          console.log(`✅ [KokoroBridge] Model preloaded in ${elapsed}ms`);
+          if (preloadResult.outputPath && fs.existsSync(preloadResult.outputPath)) {
+            fs.unlinkSync(preloadResult.outputPath);
+          }
+        }
+      }
     } catch (error) {
       backgroundWarmupScheduled = false;
       const message =

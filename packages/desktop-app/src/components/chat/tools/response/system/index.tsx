@@ -787,7 +787,7 @@ export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolRespo
 });
 FinalizeMessageResponse.displayName = 'FinalizeMessageResponse';
 
-// p1_system_speak
+// p1_avatar with action: speak (legacy: p1_system_speak, p1_system with action: speak)
 export const SpeakResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const text = args.text as string | undefined;
   const result = extractTypedOutput<{ success?: boolean; duration?: number; audioPath?: string }>(

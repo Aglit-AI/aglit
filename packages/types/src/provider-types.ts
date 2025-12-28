@@ -49,6 +49,7 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'vision-model', name: 'vision-model', supportsVision: true },
   ],
   mock: [{ id: 'mock-model', name: 'mock-model', supportsVision: true, isDefault: true }],
+  custom: [], // Custom endpoints define their own models
 };
 
 // =============================================================================
@@ -269,6 +270,85 @@ export function getDefaultSTTModel(provider: STTProvider): STTModelInfo | undefi
 }
 
 // =============================================================================
+// Custom Endpoint Registry Types
+// =============================================================================
+
+/**
+ * Capabilities supported by custom model endpoints
+ */
+export type EndpointCapability = 'chat' | 'vision' | 'tts' | 'stt' | 'embedding';
+
+/**
+ * A registered custom model endpoint
+ */
+export interface RegisteredEndpoint {
+  /** Unique identifier for this endpoint registration */
+  id: string;
+  /** User-friendly name for this endpoint */
+  name: string;
+  /** Base URL of the endpoint (e.g., https://api.example.com) */
+  endpointUrl: string;
+  /** Capabilities this endpoint supports */
+  capabilities: EndpointCapability[];
+  /** Custom headers for authentication */
+  headers: Array<{
+    name: string;
+    value: string;
+    isSecret?: boolean;
+  }>;
+  /** Provider name returned from /v1/models */
+  providerName?: string;
+  /** Available models from this endpoint, keyed by capability */
+  models?: {
+    tts?: Array<{
+      id: string;
+      displayName?: string;
+      voices?: Array<{ id: string; displayName?: string; gender?: string }>;
+    }>;
+    stt?: Array<{
+      id: string;
+      displayName?: string;
+      languages?: string[];
+    }>;
+    vision?: Array<{
+      id: string;
+      displayName?: string;
+    }>;
+    chat?: Array<{
+      id: string;
+      displayName?: string;
+    }>;
+    embedding?: Array<{
+      id: string;
+      displayName?: string;
+      dimensions?: number;
+    }>;
+  };
+  /** Timestamp when this endpoint was added */
+  createdAt: string;
+  /** Timestamp when this endpoint was last verified */
+  lastVerifiedAt?: string;
+  /** Whether this endpoint is currently reachable */
+  isHealthy?: boolean;
+}
+
+/**
+ * Selected endpoint configuration for a capability
+ */
+export interface SelectedEndpointConfig {
+  /** Type of provider: built-in or custom */
+  type: 'builtin' | 'custom';
+  /** For builtin: provider name (e.g., 'kokoro', 'whisper') */
+  builtinProvider?: string;
+  /** For custom: ID of the registered endpoint */
+  endpointId?: string;
+  /** Selected model ID */
+  modelId?: string;
+  /** Selected voice ID (TTS only) */
+  voiceId?: string;
+}
+
+// =============================================================================
 // Avatar Model Types
 // =============================================================================
 
@@ -278,6 +358,12 @@ export interface AvatarModelInfo {
   path: string;
   thumbnail?: string;
   isDefault?: boolean;
+  /** Description of the avatar's appearance and personality */
+  description?: string;
+  /** Default TTS voice ID for this avatar (e.g., 'af_bella', 'af_heart') */
+  defaultVoice?: string;
+  /** Category of the avatar */
+  category?: 'system' | 'user';
 }
 
 export interface AvatarSceneInfo {
@@ -286,15 +372,55 @@ export interface AvatarSceneInfo {
   isDefault?: boolean;
 }
 
+// =============================================================================
+// Avatar Constants
+// =============================================================================
+
+/** Avatar ID used by the root agent */
+export const ROOT_AGENT_AVATAR_ID = 'aglit';
+/** TTS voice ID used by the root agent (blended voice for less breathy sound) */
+export const ROOT_AGENT_VOICE_ID = 'af_nicole:0.8+am_adam:0.2';
+/** Default avatar ID for new agents */
+export const DEFAULT_NEW_AGENT_AVATAR_ID = 'vroid-sample-a';
+/** Default TTS voice ID for new agents */
+export const DEFAULT_NEW_AGENT_VOICE_ID = 'af_bella';
+
 export const AVATAR_MODELS: AvatarModelInfo[] = [
-  { id: 'aglit', name: 'Aglit', path: '/models/aglit.vrm', isDefault: true },
+  {
+    id: 'aglit',
+    name: 'Aglit',
+    path: '/models/aglit.vrm',
+    isDefault: false, // Root agent uses this, but not default for new agents
+    description: 'Primary Aglit assistant avatar with blue hair and white sweater. Professional and friendly appearance.',
+    defaultVoice: 'af_nicole:0.8+am_adam:0.2', // Blended voice - same as kokoro DEFAULT_VOICE
+    category: 'system',
+  },
   // Mini avatar from: https://booth.pm/en/items/4188754
   // License permits commercial use per terms:
   // 【 OK / 許可 】
   // ・色の変更や模様の書き込みなど、データ改変
   // ・動画、配信、VirtualCast、VRchat、clusterなどでの使用
   // ・商用利用（ご連絡をいただけると嬉しいです）
-  { id: 'mini', name: 'Mini', path: '/models/MINI.vrm' },
+  {
+    id: 'mini',
+    name: 'Mini',
+    path: '/models/MINI.vrm',
+    description: 'Compact, stylized avatar with a cute chibi design. Great for casual and playful interactions.',
+    defaultVoice: 'af_bella',
+    category: 'system',
+  },
+  // VRoid Studio AvatarSample_A - CC0 licensed
+  // Source: https://vroid.pixiv.help/hc/en-us/articles/4402614652569
+  // Copyright waived, no restrictions on use
+  {
+    id: 'vroid-sample-a',
+    name: 'Default Avatar',
+    path: '/models/vroid-sample-a.vrm',
+    isDefault: true, // Default for new agents
+    description: 'A friendly, neutral avatar suitable for any assistant. Clean modern design with versatile appearance.',
+    defaultVoice: 'af_bella',
+    category: 'system',
+  },
 ];
 
 export const AVATAR_SCENES: AvatarSceneInfo[] = [
@@ -308,6 +434,23 @@ export function getAvatarModel(id: string | null | undefined): AvatarModelInfo |
 
 export function getDefaultAvatarModel(): AvatarModelInfo {
   return AVATAR_MODELS.find(m => m.isDefault) ?? AVATAR_MODELS[0];
+}
+
+/**
+ * Get the avatar intended for new agents (not root agent)
+ */
+export function getAvatarForNewAgent(): AvatarModelInfo {
+  return AVATAR_MODELS.find(m => m.id === DEFAULT_NEW_AGENT_AVATAR_ID)
+    ?? AVATAR_MODELS.find(m => m.isDefault)
+    ?? AVATAR_MODELS[0];
+}
+
+/**
+ * Get the default voice for a specific avatar
+ */
+export function getDefaultVoiceForAvatar(avatarId: string | null | undefined): string {
+  const avatar = getAvatarModel(avatarId);
+  return avatar?.defaultVoice ?? DEFAULT_NEW_AGENT_VOICE_ID;
 }
 
 export function getAvatarScene(id: string | null | undefined): AvatarSceneInfo | undefined {
@@ -376,6 +519,7 @@ export const PROVIDER_LOGO_FILES: Record<Provider, string> = {
   gemini: 'google.png',
   qwen: 'qwen.png',
   mock: 'logo.png',
+  custom: 'logo.png', // Custom endpoints use default logo
 };
 
 /**

@@ -13,31 +13,43 @@
  * - { type: 'config', sampleRate: 16000, language: 'en', sessionId: '...', agentId: '...' }
  * - { type: 'vad_start' } - Speech detected
  * - { type: 'vad_end' } - Speech ended
+ * - { type: 'transcription_partial', text: '...' } - Partial transcription while speaking
  * - { type: 'transcription', text: '...', speakers?: SpeakerTranscription[], speakerCount: number }
  *   - speakers: Array of { speaker: 'SPEAKER_00', text: '...', start: 0.0, end: 1.5 }
  * - { type: 'interrupt' } - User speaking while processing (barge-in)
  * - { type: 'error', message: '...' }
  *
  * Client Flow:
- * 1. Receive 'transcription' event
- * 2. Call regular chat sendMessage API with transcription text
- * 3. Streaming response shows in thought bubble
- * 4. When p1_system speak tool executes, play TTS audio
- * 5. On 'interrupt' event, cancel current session and stop TTS
+ * 1. Receive 'transcription_partial' events while speaking (for live preview)
+ * 2. Receive final 'transcription' event when speech ends
+ * 3. Call regular chat sendMessage API with transcription text
+ * 4. Streaming response shows in thought bubble
+ * 5. When p1_system speak tool executes, play TTS audio
+ * 6. On 'interrupt' event, cancel current session and stop TTS
  */
 
 import { WebSocket, WebSocketServer } from 'ws';
 import { IncomingMessage } from 'http';
+import {
+  createStreamingSession,
+  prewarmStreamingSTT,
+  isStreamingAvailable,
+  StreamingSession,
+  STTStreamEvent,
+} from '../streaming-stt-bridge';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import {
   transcribeAudio,
+  transcribeAudioStreaming,
   transcribeAudioWithDiarization,
   TranscribeOptions,
   WhisperSpeakerSegment,
-} from '../whisper-bridge.js';
+} from '../stt-bridge.js';
+import { warmupKokoroEnvironment } from '../tool/first-party-providers/system/tools/kokoro-bridge';
+import { prewarmWhisper } from '../stt-bridge';
 
 // Debug file logging for voice websocket
 const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-ws.log');
@@ -53,13 +65,26 @@ function voiceLog(...args: any[]) {
   }
 }
 
-// VAD Configuration
-const VAD_SILENCE_THRESHOLD = 0.03; // Energy threshold for silence detection (increased to reduce noise triggers)
-const VAD_SPEECH_THRESHOLD = 0.05; // Energy threshold for speech detection (increased to reduce noise triggers)
-const VAD_SILENCE_DURATION_MS = 700; // How long to wait after speech stops (reduced for faster response)
-const VAD_MIN_SPEECH_DURATION_MS = 400; // Minimum speech to consider valid (increased for better transcription)
+// VAD Configuration (can be tuned via environment variables)
+// Energy thresholds: Higher = less sensitive to noise, lower = more sensitive
+const VAD_SILENCE_THRESHOLD = Number(process.env.AGLIT_VAD_SILENCE_THRESHOLD) || 0.015; // Energy below this = silence
+const VAD_SPEECH_THRESHOLD = Number(process.env.AGLIT_VAD_SPEECH_THRESHOLD) || 0.04; // Energy above this = speech (raised to reduce false triggers)
+const VAD_SILENCE_DURATION_MS = Number(process.env.AGLIT_VAD_SILENCE_MS) || 2000; // Wait 2 seconds of silence before processing
+const VAD_MIN_SPEECH_DURATION_MS = Number(process.env.AGLIT_VAD_MIN_SPEECH_MS) || 200; // Minimum speech duration to process (raised to filter out noise)
 const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 2; // 16-bit PCM
+// Max audio duration before forcing a flush (shorter = faster transcription, longer = better context)
+const MAX_AUDIO_DURATION_SECONDS = Number(process.env.AGLIT_VAD_MAX_DURATION_S) || 5;
+const MAX_AUDIO_BUFFER_BYTES = MAX_AUDIO_DURATION_SECONDS * SAMPLE_RATE * BYTES_PER_SAMPLE; // e.g., 10s = 320,000 bytes
+const VOICE_WHISPER_MODEL = (() => {
+  const allowed = ['tiny', 'base', 'small', 'medium', 'large', 'turbo'] as const;
+  const raw = process.env.AGLIT_VOICE_WHISPER_MODEL;
+  if (raw && allowed.includes(raw as (typeof allowed)[number])) {
+    return raw as (typeof allowed)[number];
+  }
+  return 'tiny';
+})();
+const STREAMING_STT_ENABLED = process.env.AGLIT_VOICE_STREAMING_STT !== '0';
 
 export interface VoiceWebSocketConfig {
   sessionId?: string; // Chat session ID for context
@@ -78,6 +103,9 @@ export interface SpeakerTranscription {
   end: number;
 }
 
+// Number of frames to keep in pre-speech buffer (captures audio just before speech is detected)
+const PRE_SPEECH_BUFFER_FRAMES = 10; // ~250ms at 4096 samples/frame @ 16kHz
+
 interface VoiceSession {
   id: string;
   ws: WebSocket;
@@ -91,11 +119,24 @@ interface VoiceSession {
   isProcessing: boolean;
   /** Buffer for interrupt audio (collected while processing) */
   interruptBuffer: Buffer[];
+  /** Pre-speech ring buffer - keeps last N frames before speech detected */
+  preSpeechBuffer: Buffer[];
+  /** Frame counter for debugging */
+  frameCount?: number;
+  /** Last energy level for debugging */
+  lastEnergy?: number;
+  /** Streaming STT session for real-time transcription */
+  streamingSession?: StreamingSession;
+  /** Last partial transcription (for deduplication) */
+  lastPartialText?: string;
 }
 
 class VoiceWebSocketService {
   private sessions = new Map<string, VoiceSession>();
+  private chatSessionIndex = new Map<string, string>();
+  private activeTtsStreams = new Set<string>();
   private wss: WebSocketServer | null = null;
+  private _debugSampleCount = 0;
 
   /**
    * Initialize WebSocket server
@@ -106,6 +147,17 @@ class VoiceWebSocketService {
     wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
       this.handleConnection(ws, req);
     });
+
+    // Prewarm streaming STT worker for faster first response
+    if (STREAMING_STT_ENABLED) {
+      prewarmStreamingSTT().catch(err => {
+        console.warn('⚠️ [VoiceWS] Failed to prewarm streaming STT:', err.message);
+      });
+    }
+
+    // Prewarm TTS and STT environments in background (installs if needed)
+    warmupKokoroEnvironment();
+    void prewarmWhisper();
 
     console.log('🎤 [VoiceWS] WebSocket service initialized');
   }
@@ -135,12 +187,29 @@ class VoiceWebSocketService {
       silenceCheckInterval: null,
       isProcessing: false,
       interruptBuffer: [],
+      preSpeechBuffer: [],
     };
 
     this.sessions.set(sessionId, session);
 
-    ws.on('message', (data: Buffer | string) => {
-      this.handleMessage(session, data);
+    ws.on('message', (data: Buffer | ArrayBuffer | Buffer[] | string, isBinary: boolean) => {
+      // Convert various binary formats to Buffer
+      let processedData: Buffer | string;
+      if (isBinary) {
+        if (Buffer.isBuffer(data)) {
+          processedData = data;
+        } else if (data instanceof ArrayBuffer) {
+          processedData = Buffer.from(data);
+        } else if (Array.isArray(data)) {
+          processedData = Buffer.concat(data);
+        } else {
+          console.warn('⚠️ [VoiceWS] Unknown binary data type:', typeof data);
+          return;
+        }
+      } else {
+        processedData = data.toString();
+      }
+      this.handleMessage(session, processedData);
     });
 
     ws.on('close', () => {
@@ -173,7 +242,13 @@ class VoiceWebSocketService {
 
     // Binary message (audio data)
     if (Buffer.isBuffer(data)) {
+      // Log first few binary messages to verify audio is arriving
+      if (!session.frameCount || session.frameCount < 3) {
+        console.log(`🎤 [VoiceWS] Received binary audio: ${data.length} bytes`);
+      }
       this.handleAudioData(session, data);
+    } else {
+      console.warn(`⚠️ [VoiceWS] Unknown message type: ${typeof data}`);
     }
   }
 
@@ -183,6 +258,12 @@ class VoiceWebSocketService {
   private handleJsonMessage(session: VoiceSession, msg: any): void {
     switch (msg.type) {
       case 'config':
+        if (session.config.sessionId) {
+          const mapped = this.chatSessionIndex.get(session.config.sessionId);
+          if (mapped === session.id) {
+            this.chatSessionIndex.delete(session.config.sessionId);
+          }
+        }
         session.config = {
           sessionId: msg.sessionId || session.config.sessionId,
           agentId: msg.agentId || session.config.agentId,
@@ -190,6 +271,9 @@ class VoiceWebSocketService {
           sampleRate: msg.sampleRate || SAMPLE_RATE,
           diarize: msg.diarize === true, // Default to false for faster response
         };
+        if (session.config.sessionId) {
+          this.chatSessionIndex.set(session.config.sessionId, session.id);
+        }
         console.log(`🎤 [VoiceWS] Config updated:`, session.config);
         this.sendJson(session.ws, { type: 'config_ack', config: session.config });
         break;
@@ -215,10 +299,17 @@ class VoiceWebSocketService {
    * Supports continuous listening and interruption (barge-in)
    */
   private handleAudioData(session: VoiceSession, audioData: Buffer): void {
+    // Track frames received for debugging
+    if (!session.frameCount) session.frameCount = 0;
+    session.frameCount++;
+
     // Calculate audio energy for VAD
     const energy = this.calculateEnergy(audioData);
     const isSpeech = energy > VAD_SPEECH_THRESHOLD;
     const isSilence = energy < VAD_SILENCE_THRESHOLD;
+
+    if (!session.lastEnergy) session.lastEnergy = 0;
+    session.lastEnergy = energy;
 
     // Handle interruption: user speaking while STT is processing
     // Note: Client tracks if assistant is speaking (TTS playing) and should
@@ -259,11 +350,25 @@ class VoiceWebSocketService {
       session.isSpeaking = true;
       session.speechStartTime = Date.now();
       session.lastSpeechTime = Date.now();
-      session.audioBuffer = [];
-      session.totalAudioBytes = 0;
+      session.lastPartialText = '';
+
+      // Include pre-speech buffer to capture audio just before speech was detected
+      // This prevents cutting off the beginning of words
+      session.audioBuffer = [...session.preSpeechBuffer];
+      session.totalAudioBytes = session.audioBuffer.reduce((sum, buf) => sum + buf.length, 0);
+      session.preSpeechBuffer = []; // Clear the ring buffer
 
       this.sendJson(session.ws, { type: 'vad_start', timestamp: Date.now() });
-      console.log(`🎤 [VoiceWS] Speech started (energy: ${energy.toFixed(4)})`);
+      voiceLog(`🎤 [VoiceWS] *** SPEECH STARTED *** (energy: ${energy.toFixed(6)}, threshold: ${VAD_SPEECH_THRESHOLD}, pre-buffer: ${session.audioBuffer.length} frames)`);
+
+      // Create streaming STT session for real-time partial transcriptions
+      if (STREAMING_STT_ENABLED && isStreamingAvailable()) {
+        this.startStreamingSession(session);
+        // Send pre-buffered audio to streaming STT
+        for (const buf of session.audioBuffer) {
+          session.streamingSession?.send(buf);
+        }
+      }
 
       // Start silence checking
       this.startSilenceCheck(session);
@@ -274,10 +379,88 @@ class VoiceWebSocketService {
       session.audioBuffer.push(audioData);
       session.totalAudioBytes += audioData.length;
 
+      // Send audio to streaming STT for partial results
+      if (session.streamingSession) {
+        session.streamingSession.send(audioData);
+      }
+
       if (!isSilence) {
         session.lastSpeechTime = Date.now();
       }
+
+      // Force flush if buffer exceeds max duration (Moonshine works best with shorter chunks)
+      if (session.totalAudioBytes >= MAX_AUDIO_BUFFER_BYTES && !session.isProcessing) {
+        const duration = session.totalAudioBytes / (SAMPLE_RATE * BYTES_PER_SAMPLE);
+        voiceLog(`🎤 [VoiceWS] Buffer at ${duration.toFixed(1)}s - forcing intermediate transcription`);
+
+        // End current streaming session to finalize
+        if (session.streamingSession) {
+          session.streamingSession.end();
+        }
+
+        // Process what we have so far
+        this.sendJson(session.ws, { type: 'vad_end', timestamp: Date.now() });
+        void this.processAccumulatedAudio(session);
+
+        // If still receiving audio, restart speaking state after a small delay
+        // to let the processing start and clear the buffer
+        if (!isSilence) {
+          setTimeout(() => {
+            if (!session.isSpeaking && !session.isProcessing) {
+              session.isSpeaking = true;
+              session.speechStartTime = Date.now();
+              session.lastSpeechTime = Date.now();
+              this.startSilenceCheck(session);
+              if (STREAMING_STT_ENABLED && isStreamingAvailable()) {
+                this.startStreamingSession(session);
+              }
+            }
+          }, 100);
+        }
+      }
+    } else {
+      // Not speaking - maintain a rolling buffer of recent audio
+      // This captures audio just before speech is detected
+      session.preSpeechBuffer.push(audioData);
+      if (session.preSpeechBuffer.length > PRE_SPEECH_BUFFER_FRAMES) {
+        session.preSpeechBuffer.shift(); // Remove oldest frame
+      }
     }
+  }
+
+  /**
+   * Start a streaming STT session for real-time partials
+   */
+  private startStreamingSession(session: VoiceSession): void {
+    const streamId = `${session.id}-${Date.now()}`;
+    const streamingSession = createStreamingSession(streamId, {
+      language: session.config.language,
+    });
+
+    streamingSession.on('partial', (event: STTStreamEvent) => {
+      if (event.text && event.text !== session.lastPartialText) {
+        session.lastPartialText = event.text;
+        this.sendJson(session.ws, {
+          type: 'transcription_partial',
+          text: event.text,
+          timestamp: Date.now(),
+        });
+      }
+    });
+
+    streamingSession.on('final', (event: STTStreamEvent) => {
+      // Store final text for use in processAccumulatedAudio
+      if (event.text) {
+        session.lastPartialText = event.text;
+      }
+    });
+
+    streamingSession.on('error', (event: STTStreamEvent) => {
+      console.warn(`⚠️ [VoiceWS] Streaming STT error: ${event.error}`);
+    });
+
+    session.streamingSession = streamingSession;
+    console.log(`🎤 [VoiceWS] Started streaming STT session: ${streamId}`);
   }
 
   /**
@@ -287,17 +470,23 @@ class VoiceWebSocketService {
     if (audioData.length < 2) return 0;
 
     let sum = 0;
+    let minSample = 32767;
+    let maxSample = -32768;
     const samples = audioData.length / BYTES_PER_SAMPLE;
 
     for (let i = 0; i < audioData.length - 1; i += BYTES_PER_SAMPLE) {
       // Read 16-bit signed integer (little-endian)
       const sample = audioData.readInt16LE(i);
+      minSample = Math.min(minSample, sample);
+      maxSample = Math.max(maxSample, sample);
       // Normalize to -1 to 1
       const normalized = sample / 32768;
       sum += normalized * normalized;
     }
 
-    return Math.sqrt(sum / samples);
+    const energy = Math.sqrt(sum / samples);
+
+    return energy;
   }
 
   /**
@@ -319,6 +508,11 @@ class VoiceWebSocketService {
 
       // Check if we've had enough silence after speech
       if (silenceDuration >= VAD_SILENCE_DURATION_MS) {
+        // End streaming session first to get final result
+        if (session.streamingSession) {
+          session.streamingSession.end();
+        }
+
         // Check minimum speech duration
         if (speechDuration >= VAD_MIN_SPEECH_DURATION_MS) {
           this.sendJson(session.ws, { type: 'vad_end', timestamp: Date.now() });
@@ -332,10 +526,11 @@ class VoiceWebSocketService {
           session.isSpeaking = false;
           session.audioBuffer = [];
           session.totalAudioBytes = 0;
+          this.cleanupStreamingSession(session);
         }
         this.stopSilenceCheck(session);
       }
-    }, 100);
+    }, 75);
   }
 
   /**
@@ -345,6 +540,16 @@ class VoiceWebSocketService {
     if (session.silenceCheckInterval) {
       clearInterval(session.silenceCheckInterval);
       session.silenceCheckInterval = null;
+    }
+  }
+
+  /**
+   * Clean up streaming session
+   */
+  private cleanupStreamingSession(session: VoiceSession): void {
+    if (session.streamingSession) {
+      session.streamingSession.destroy();
+      session.streamingSession = undefined;
     }
   }
 
@@ -359,6 +564,7 @@ class VoiceWebSocketService {
 
     if (session.audioBuffer.length === 0) {
       session.isSpeaking = false;
+      this.cleanupStreamingSession(session);
       return;
     }
 
@@ -366,32 +572,115 @@ class VoiceWebSocketService {
     session.isSpeaking = false;
 
     try {
+      // Check if we have a streaming result already
+      const streamingResult = session.lastPartialText?.trim();
+
       // Combine audio buffers
       const combinedAudio = Buffer.concat(session.audioBuffer);
       session.audioBuffer = [];
       session.totalAudioBytes = 0;
 
-      voiceLog(`🎤 [VoiceWS] Processing ${combinedAudio.length} bytes of audio`);
+      const audioDuration = combinedAudio.length / (SAMPLE_RATE * BYTES_PER_SAMPLE);
+      voiceLog(`🎤 [VoiceWS] Processing ${combinedAudio.length} bytes of audio (${audioDuration.toFixed(2)}s)`);
 
-      // Write to temp WAV file
+      // Check audio quality before transcription
+      // Skip if audio is too quiet (likely noise/silence that slipped through VAD)
+      const audioEnergy = this.calculateEnergy(combinedAudio);
+      const MIN_AUDIO_ENERGY = 0.015; // Minimum RMS energy for valid speech
+      if (audioEnergy < MIN_AUDIO_ENERGY) {
+        voiceLog(
+          `🎤 [VoiceWS] Audio energy too low (${audioEnergy.toFixed(6)} < ${MIN_AUDIO_ENERGY}), skipping transcription`
+        );
+        this.cleanupStreamingSession(session);
+        session.isProcessing = false;
+        return;
+      }
+      voiceLog(`🎤 [VoiceWS] Audio energy: ${audioEnergy.toFixed(6)} (threshold: ${MIN_AUDIO_ENERGY})`);
+
+      // If we have a good streaming result, use it directly (faster!)
+      if (streamingResult && streamingResult.length > 0 && session.streamingSession) {
+        voiceLog(`🎤 [VoiceWS] Using streaming result: "${streamingResult}"`);
+        this.cleanupStreamingSession(session);
+
+        // Send final transcription
+        this.sendJson(session.ws, {
+          type: 'transcription',
+          text: streamingResult,
+          speakerCount: 0,
+        });
+
+        // Clean up temp file not needed
+        session.isProcessing = false;
+        return;
+      }
+
+      // Clean up streaming session if we didn't use its result
+      this.cleanupStreamingSession(session);
+
+      // Write to temp WAV file for batch transcription
       const tempDir = os.tmpdir();
-      const audioPath = path.join(tempDir, `voice-ws-${session.id}-${Date.now()}.wav`);
+      const timestamp = Date.now();
+      const audioPath = path.join(tempDir, `voice-ws-${session.id}-${timestamp}.wav`);
       await this.writeWavFile(audioPath, combinedAudio, session.config.sampleRate || SAMPLE_RATE);
+
+      // Debug: Save a copy for analysis if enabled
+      if (process.env.AGLIT_VOICE_DEBUG_AUDIO === '1') {
+        try {
+          const debugAudioDir = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-debug');
+          fs.mkdirSync(debugAudioDir, { recursive: true });
+          const debugPath = path.join(debugAudioDir, `voice-${timestamp}.wav`);
+          fs.copyFileSync(audioPath, debugPath);
+        } catch (e) {
+          // Ignore debug save errors
+        }
+      }
 
       // Transcribe with Whisper (with or without diarization)
       this.sendJson(session.ws, { type: 'processing', stage: 'stt' });
 
       const transcribeOptions: TranscribeOptions = {
-        model: 'base', // Use base model for better accuracy (tiny misses short phrases)
+        model: VOICE_WHISPER_MODEL,
         language: session.config.language,
       };
 
-      voiceLog(`🎤 [VoiceWS] Transcribing with options:`, transcribeOptions);
 
       let transcription = '';
       let speakerSegments: SpeakerTranscription[] = [];
 
-      if (session.config.diarize) {
+      if (!session.config.diarize && STREAMING_STT_ENABLED) {
+        const collectedSegments: string[] = [];
+        const streamResult = await transcribeAudioStreaming(
+          audioPath,
+          transcribeOptions,
+          {
+            onSegment: segment => {
+              if (segment.text && typeof segment.text === 'string') {
+                collectedSegments.push(segment.text.trim());
+                const partialText = collectedSegments.join(' ').trim();
+                if (partialText.length > 0) {
+                  this.sendJson(session.ws, {
+                    type: 'transcription_partial',
+                    text: partialText,
+                    timestamp: Date.now(),
+                  });
+                }
+              }
+            },
+          }
+        );
+        if (streamResult.error) {
+          this.sendJson(session.ws, { type: 'error', message: streamResult.error });
+        }
+        transcription = collectedSegments.join(' ').trim();
+
+        // Fallback: If streaming returned no segments, try batch transcription
+        if (!transcription && !streamResult.error) {
+          const batchResult = await transcribeAudio(audioPath, transcribeOptions);
+          if (batchResult.data?.text) {
+            transcription = batchResult.data.text.trim();
+          }
+        }
+      } else if (session.config.diarize) {
         // Use diarization to identify speakers
         const result = await transcribeAudioWithDiarization(audioPath, transcribeOptions);
 
@@ -485,6 +774,15 @@ class VoiceWebSocketService {
 
     this.stopSilenceCheck(session);
     this.sessions.delete(session.id);
+    if (session.config.sessionId) {
+      const mapped = this.chatSessionIndex.get(session.config.sessionId);
+      if (mapped === session.id) {
+        this.chatSessionIndex.delete(session.config.sessionId);
+      }
+      if (this.activeTtsStreams.has(session.config.sessionId)) {
+        this.activeTtsStreams.delete(session.config.sessionId);
+      }
+    }
   }
 
   /**
@@ -504,13 +802,18 @@ class VoiceWebSocketService {
     const bitsPerSample = 16;
     const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
     const blockAlign = (numChannels * bitsPerSample) / 8;
+    const durationSeconds = pcmData.length / (sampleRate * numChannels * (bitsPerSample / 8));
+
+    // Normalize audio to improve transcription accuracy
+    // Target peak at -3dB (about 23000 out of 32767)
+    const normalizedData = this.normalizeAudio(pcmData);
 
     // WAV header (44 bytes)
     const header = Buffer.alloc(44);
 
     // RIFF chunk
     header.write('RIFF', 0);
-    header.writeUInt32LE(36 + pcmData.length, 4);
+    header.writeUInt32LE(36 + normalizedData.length, 4);
     header.write('WAVE', 8);
 
     // fmt chunk
@@ -525,9 +828,156 @@ class VoiceWebSocketService {
 
     // data chunk
     header.write('data', 36);
-    header.writeUInt32LE(pcmData.length, 40);
+    header.writeUInt32LE(normalizedData.length, 40);
 
-    fs.writeFileSync(filePath, Buffer.concat([header, pcmData]));
+    fs.writeFileSync(filePath, Buffer.concat([header, normalizedData]));
+  }
+
+  /**
+   * Normalize audio PCM data to target peak level for better transcription
+   * Target: -3dB (about 23000 out of 32767 max for 16-bit audio)
+   */
+  private normalizeAudio(pcmData: Buffer): Buffer {
+    const samples = pcmData.length / 2; // 16-bit samples
+    const TARGET_PEAK = 23000; // -3dB
+    const MIN_PEAK = 500; // Below this, audio is essentially silence
+    const MAX_GAIN = 20; // Maximum gain to avoid amplifying noise too much
+
+    // Find current peak
+    let maxAbsSample = 0;
+    for (let i = 0; i < samples; i++) {
+      const sample = pcmData.readInt16LE(i * 2);
+      maxAbsSample = Math.max(maxAbsSample, Math.abs(sample));
+    }
+
+    voiceLog(
+      `🔊 [VoiceWS] Audio peak: ${maxAbsSample} (${((20 * Math.log10(maxAbsSample / 32767)) | 0)}dB)`
+    );
+
+    // If audio is already loud enough or essentially silence, return as-is
+    if (maxAbsSample >= TARGET_PEAK) {
+      return pcmData;
+    }
+    if (maxAbsSample < MIN_PEAK) {
+      voiceLog(`🔊 [VoiceWS] Audio too quiet (peak=${maxAbsSample}), skipping normalization`);
+      return pcmData;
+    }
+
+    // Calculate gain factor with maximum limit
+    let gain = TARGET_PEAK / maxAbsSample;
+    if (gain > MAX_GAIN) {
+      voiceLog(`🔊 [VoiceWS] Capping gain from ${gain.toFixed(1)}x to ${MAX_GAIN}x`);
+      gain = MAX_GAIN;
+    }
+    voiceLog(`🔊 [VoiceWS] Normalizing audio: peak=${maxAbsSample}, gain=${gain.toFixed(2)}x`);
+
+    // Apply gain with clipping protection
+    const normalizedBuffer = Buffer.alloc(pcmData.length);
+    for (let i = 0; i < samples; i++) {
+      const sample = pcmData.readInt16LE(i * 2);
+      let amplified = Math.round(sample * gain);
+      // Clip to 16-bit range
+      amplified = Math.max(-32768, Math.min(32767, amplified));
+      normalizedBuffer.writeInt16LE(amplified, i * 2);
+    }
+
+    return normalizedBuffer;
+  }
+
+  /**
+   * Stream TTS audio to a connected voice session by chat session ID.
+   */
+  streamTTSAudio(chatSessionId: string, audioData: Buffer, format: string = 'wav'): boolean {
+    const voiceSessionId = this.chatSessionIndex.get(chatSessionId);
+    if (!voiceSessionId) {
+      return false;
+    }
+    const session = this.sessions.get(voiceSessionId);
+    if (!session || session.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+
+    this.sendJson(session.ws, { type: 'tts_start', format });
+    session.ws.send(audioData);
+    this.sendJson(session.ws, { type: 'tts_end', format });
+    return true;
+  }
+
+  /**
+   * Stream TTS audio chunks to a connected voice session by chat session ID.
+   */
+  streamTTSChunks(chatSessionId: string, chunks: Buffer[], format: string = 'wav'): boolean {
+    if (chunks.length === 0) {
+      return false;
+    }
+    const voiceSessionId = this.chatSessionIndex.get(chatSessionId);
+    if (!voiceSessionId) {
+      return false;
+    }
+    const session = this.sessions.get(voiceSessionId);
+    if (!session || session.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+
+    this.sendJson(session.ws, { type: 'tts_start', format, chunks: chunks.length });
+    for (const chunk of chunks) {
+      session.ws.send(chunk);
+    }
+    this.sendJson(session.ws, { type: 'tts_end', format });
+    return true;
+  }
+
+  startTTSStream(chatSessionId: string, format: string = 'wav'): boolean {
+    const voiceSessionId = this.chatSessionIndex.get(chatSessionId);
+    if (!voiceSessionId) {
+      return false;
+    }
+    const session = this.sessions.get(voiceSessionId);
+    if (!session || session.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    if (this.activeTtsStreams.has(chatSessionId)) {
+      return true;
+    }
+    this.activeTtsStreams.add(chatSessionId);
+    this.sendJson(session.ws, { type: 'tts_start', format });
+    return true;
+  }
+
+  sendTTSChunk(chatSessionId: string, chunk: Buffer): boolean {
+    const voiceSessionId = this.chatSessionIndex.get(chatSessionId);
+    if (!voiceSessionId) {
+      return false;
+    }
+    const session = this.sessions.get(voiceSessionId);
+    if (!session || session.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    session.ws.send(chunk);
+    return true;
+  }
+
+  endTTSStream(chatSessionId: string, format: string = 'wav'): boolean {
+    const voiceSessionId = this.chatSessionIndex.get(chatSessionId);
+    if (!voiceSessionId) {
+      return false;
+    }
+    const session = this.sessions.get(voiceSessionId);
+    if (!session || session.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    if (this.activeTtsStreams.has(chatSessionId)) {
+      this.activeTtsStreams.delete(chatSessionId);
+    }
+    this.sendJson(session.ws, { type: 'tts_end', format });
+    return true;
+  }
+
+  /**
+   * Check if a voice session is connected for a chat session.
+   */
+  hasVoiceSession(chatSessionId: string): boolean {
+    return this.chatSessionIndex.has(chatSessionId);
   }
 
   /**

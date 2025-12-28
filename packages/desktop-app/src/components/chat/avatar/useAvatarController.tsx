@@ -159,6 +159,8 @@ interface UseAvatarControllerResult {
   sceneState: SceneState;
   // Tool execution animation state
   toolExecutionState: ToolExecutionAnimationState;
+  // Current tool reason (from tool_start event)
+  currentToolReason: string | null;
   // Mimic state
   mimicRequest: MimicRequest | null;
   isMimicking: boolean;
@@ -175,6 +177,7 @@ interface UseAvatarControllerResult {
   removeObject: (id: string) => void;
   modifyMaterial: (mod: MaterialModification) => void;
   applySceneState: (state: SceneState) => void;
+  restoreSceneState: (persistedState: SceneState | null | undefined) => void;
   // Mimic controls
   updateMimicFrame: (frame: MotionFrame) => void;
   stopMimic: () => void;
@@ -221,6 +224,9 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
   );
   const toolExecutionTimersRef = useRef<NodeJS.Timeout[]>([]);
 
+  // Current tool reason (from tool_start event) - shown in dialog and spoken
+  const [currentToolReason, setCurrentToolReason] = useState<string | null>(null);
+
   // Mimic state - use ref for high-frequency updates (30fps)
   const [mimicRequest, setMimicRequest] = useState<MimicRequest | null>(null);
   const [isMimicking, setIsMimicking] = useState(false);
@@ -253,6 +259,22 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
     }));
   }, []);
 
+  // Restore scene state from persisted data (called when session is loaded)
+  const restoreSceneState = useCallback((persistedState: SceneState | null | undefined) => {
+    if (!persistedState) return;
+    console.log('[AvatarController] Restoring persisted scene state:', {
+      hasBackground: !!persistedState.background,
+      hasLighting: !!persistedState.lighting,
+      objectCount: persistedState.spawnedObjects?.length ?? 0,
+    });
+    setSceneState(prev => ({
+      background: persistedState.background ?? prev.background,
+      lighting: persistedState.lighting ?? prev.lighting,
+      spawnedObjects: persistedState.spawnedObjects ?? prev.spawnedObjects,
+      materialModifications: persistedState.materialModifications ?? prev.materialModifications,
+    }));
+  }, []);
+
   const modifyMaterial = useCallback((mod: MaterialModification) => {
     setSceneState(prev => ({
       ...prev,
@@ -278,7 +300,6 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
     setIsMimicking(false);
     setPlaybackRecording(null);
     mimicFrameRef.current = null;
-    console.log('[useAvatarController] Mimic stopped');
   }, []);
 
   // Clear all tool execution timers
@@ -287,42 +308,25 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
     toolExecutionTimersRef.current = [];
   }, []);
 
-  // Start tool execution animation sequence: walking → sit_to_type → typing
+  // Start tool execution animation sequence: go straight to typing (walking disabled for now)
   const startToolExecutionAnimation = useCallback(
     (category: ComputerToolCategory) => {
-      console.log('[useAvatarController] Starting tool execution animation for:', category);
-
       // Clear any existing timers
       clearToolExecutionTimers();
 
-      // Phase 1: Walk to computer (1.5s)
+      // Skip walking animation - go straight to typing
       setToolExecutionState({
         isActive: true,
         category,
-        phase: 'walking',
+        phase: 'typing',
       });
-      setCurrentAnimation('walking');
-
-      // Phase 2: Sit down (1s transition)
-      const sitTimer = setTimeout(() => {
-        setToolExecutionState(prev => ({ ...prev, phase: 'sitting' }));
-        setCurrentAnimation('sit_to_type');
-      }, 1500);
-      toolExecutionTimersRef.current.push(sitTimer);
-
-      // Phase 3: Start typing (after sit animation)
-      const typeTimer = setTimeout(() => {
-        setToolExecutionState(prev => ({ ...prev, phase: 'typing' }));
-        setCurrentAnimation('typing');
-      }, 2500);
-      toolExecutionTimersRef.current.push(typeTimer);
+      setCurrentAnimation('typing');
     },
     [clearToolExecutionTimers]
   );
 
   // End tool execution animation sequence: type_to_sit → idle
   const endToolExecutionAnimation = useCallback(() => {
-    console.log('[useAvatarController] Ending tool execution animation');
 
     // Clear any existing timers
     clearToolExecutionTimers();
@@ -361,8 +365,6 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
         object,
         material,
       } = event.payload;
-
-      console.log('[useAvatarController] Received event:', event);
 
       switch (action) {
         case 'emotion':
@@ -481,7 +483,6 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
 
         case 'avatar_mimic_request':
           // Start mimic capture
-          console.log('[useAvatarController] Received mimic request:', detail);
           setMimicRequest({
             streamId: detail.streamId,
             recordingId: detail.recordingId,
@@ -495,7 +496,6 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
 
         case 'avatar_mimic_stop':
           // Stop mimic capture
-          console.log('[useAvatarController] Received mimic stop');
           stopMimic();
           break;
 
@@ -508,7 +508,6 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
 
         case 'avatar_mimic_playback':
           // Start playing back a recording
-          console.log('[useAvatarController] Received mimic playback:', detail.recording?.id);
           setPlaybackRecording(detail.recording as MotionRecording);
           setIsMimicking(true);
           break;
@@ -516,10 +515,17 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
         case 'tool_start': {
           // Check if this is a computer-related tool
           const toolName = detail.data?.toolName || detail.data?.name || '';
+          console.log('[useAvatarController] tool_start received:', { toolName, args: detail.data?.arguments });
           const category = getComputerToolCategory(toolName);
           if (category && !toolExecutionState.isActive) {
-            console.log('[useAvatarController] Tool start detected:', toolName, 'category:', category);
             startToolExecutionAnimation(category);
+          }
+          // Extract and set tool reason for display/speech
+          const reason = detail.data?.arguments?.reason || detail.data?.reason;
+          console.log('[useAvatarController] Extracted reason:', reason);
+          if (reason && typeof reason === 'string') {
+            console.log('[useAvatarController] Setting currentToolReason:', reason);
+            setCurrentToolReason(reason);
           }
           break;
         }
@@ -528,9 +534,10 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
         case 'tool_error': {
           // End animation if we were in tool execution mode
           if (toolExecutionState.isActive) {
-            console.log('[useAvatarController] Tool complete/error detected');
             endToolExecutionAnimation();
           }
+          // Clear tool reason
+          setCurrentToolReason(null);
           break;
         }
       }
@@ -569,6 +576,8 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
     sceneState,
     // Tool execution animation state
     toolExecutionState,
+    // Current tool reason
+    currentToolReason,
     // Mimic state
     mimicRequest,
     isMimicking,
@@ -585,6 +594,7 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
     removeObject,
     modifyMaterial,
     applySceneState,
+    restoreSceneState,
     // Mimic controls
     updateMimicFrame,
     stopMimic,

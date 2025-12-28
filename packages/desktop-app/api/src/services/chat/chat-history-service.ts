@@ -10,6 +10,7 @@ import {
   SessionMessageAttachment,
   SessionMetadata,
   SessionPausedAction,
+  SessionSceneState,
   SessionSecuritySnapshot,
   ToolExecutionRecord,
   normalizeProviderInput,
@@ -89,6 +90,8 @@ type ExtractedLLMInfo = {
   channel?: 'task';
   contextText?: string | null;
   autoApproveTools?: boolean;
+  voiceMode?: boolean;
+  sceneState?: SessionSceneState;
 };
 
 const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
@@ -154,6 +157,7 @@ export class ChatHistoryService {
   private async _getRecentConversationsImpl(
     query: SessionHistoryQuery = {}
   ): Promise<SessionHistoryResponse> {
+    const startTotal = Date.now();
     const {
       agentId,
       limit = 20,
@@ -164,7 +168,10 @@ export class ChatHistoryService {
     } = query;
 
     // Scan all sessions and deduplicate by session ID using latest activity
+    const startScan = Date.now();
     const sessionMetadata = await this.scanAllSessions(agentId);
+    const scanTime = Date.now() - startScan;
+
     const dedupedMetadata = new Map<string, SessionMetadata>();
     for (const metadata of sessionMetadata) {
       const existing = dedupedMetadata.get(metadata.sessionId);
@@ -182,6 +189,7 @@ export class ChatHistoryService {
     });
 
     // Reconstruct conversations (need more than limit to handle failures)
+    const startReconstruct = Date.now();
     const conversations: SessionConversation[] = [];
     for (const metadata of orderedMetadata) {
       if (conversations.length >= limit) {
@@ -203,6 +211,11 @@ export class ChatHistoryService {
         );
       }
     }
+    const reconstructTime = Date.now() - startReconstruct;
+
+    console.log(
+      `⏱️  [ChatHistory] getRecentConversations: scan=${scanTime}ms, reconstruct=${reconstructTime}ms (${conversations.length} sessions), total=${Date.now() - startTotal}ms`
+    );
 
     // Re-sort by reconstructed lastActivity to ensure consistency with displayed values
     conversations.sort((a, b) => {
@@ -378,6 +391,12 @@ export class ChatHistoryService {
   }
 
   private getSessionLastModified(sessionPath: string): number {
+    // Use session directory mtime as a fast approximation.
+    // Previously this scanned all tool-use/* files which was O(n) per session,
+    // causing ~4000 stat calls for 200 sessions. Now it's O(1) per session.
+    // The directory mtime updates when files are added/removed, which covers
+    // most activity. For more precision, we also check conversation.jsonl
+    // since that's frequently updated during active sessions.
     let lastModified = 0;
 
     try {
@@ -387,6 +406,7 @@ export class ChatHistoryService {
       // Ignore errors; lastModified will remain 0
     }
 
+    // Check conversation.jsonl - this is updated on every message
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
     try {
       if (fs.existsSync(conversationLogPath)) {
@@ -397,32 +417,15 @@ export class ChatHistoryService {
       // Ignore errors reading conversation log
     }
 
+    // Check tool-use directory mtime (updated when files are added)
     const toolUsePath = path.join(sessionPath, 'tool-use');
-    if (fs.existsSync(toolUsePath)) {
-      try {
-        const entries = fs.readdirSync(toolUsePath);
-        for (const entry of entries) {
-          const entryPath = path.join(toolUsePath, entry);
-          try {
-            const entryStat = fs.statSync(entryPath);
-            lastModified = Math.max(lastModified, entryStat.mtimeMs);
-          } catch (_) {
-            // Ignore individual file errors
-          }
-        }
-      } catch (_) {
-        // Ignore directory read errors
-      }
-    }
-
-    const liveStreamStatePath = path.join(sessionPath, 'live-streams', 'state.json');
     try {
-      if (fs.existsSync(liveStreamStatePath)) {
-        const liveStreamStat = fs.statSync(liveStreamStatePath);
-        lastModified = Math.max(lastModified, liveStreamStat.mtimeMs);
+      if (fs.existsSync(toolUsePath)) {
+        const toolUseStat = fs.statSync(toolUsePath);
+        lastModified = Math.max(lastModified, toolUseStat.mtimeMs);
       }
     } catch (_) {
-      // Ignore live stream state errors
+      // Ignore directory stat errors
     }
 
     return lastModified;
@@ -435,11 +438,14 @@ export class ChatHistoryService {
     metadata: SessionMetadata,
     options: { includeMessages: boolean; includeToolExecutions: boolean }
   ): Promise<SessionConversation | null> {
+    const startTime = Date.now();
     const { sessionId, agentId, sessionPath, createdAt, hasToolUseData, hasTerminalData } =
       metadata;
 
     // Extract provider/model/agentVersion early so we can use it for external MCP session detection
+    const t1 = Date.now();
     const extractedInfo = await this.extractLLMInfo(sessionPath);
+    const extractTime = Date.now() - t1;
     const {
       providerSettings,
       agentVersion,
@@ -448,13 +454,26 @@ export class ChatHistoryService {
       toolIds,
       securitySnapshot,
       autoApproveTools,
+      voiceMode,
+      sceneState,
     } = extractedInfo;
 
     // Always load messages for title generation, even if not requested
+    const t2 = Date.now();
     const allMessages = await this.loadConversationMessages(sessionPath, []);
+    const msgTime = Date.now() - t2;
 
     // Load tool executions FIRST so emptiness check sees them
+    const t3 = Date.now();
     const allToolExecutions = await this.loadToolExecutions(sessionPath);
+    const toolTime = Date.now() - t3;
+
+    const totalTime = Date.now() - startTime;
+    if (totalTime > 50) {
+      console.log(
+        `⏱️  [ChatHistory] reconstructConversation ${sessionId.slice(0, 8)}: extract=${extractTime}ms, msgs=${msgTime}ms (${allMessages.length}), tools=${toolTime}ms (${allToolExecutions.length}), total=${totalTime}ms`
+      );
+    }
 
     if (
       allMessages.length === 0 &&
@@ -597,6 +616,8 @@ ${toolsList}
       ...(securitySnapshot ? { securitySnapshot } : {}),
       ...(channel ? { channel } : {}),
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+      ...(voiceMode !== undefined ? { voiceMode } : {}),
+      ...(sceneState ? { sceneState } : {}),
     };
 
     const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
@@ -1270,6 +1291,11 @@ ${toolsList}
       typeof sessionConfig?.autoApproveTools === 'boolean'
         ? sessionConfig.autoApproveTools
         : undefined;
+    const voiceMode =
+      typeof sessionConfig?.voiceMode === 'boolean'
+        ? sessionConfig.voiceMode
+        : undefined;
+    const sceneState = sessionConfig?.sceneState as SessionSceneState | undefined;
 
     const sessionChatProvider = sessionConfig?.providerSettings?.chatProvider;
 
@@ -1299,6 +1325,8 @@ ${toolsList}
           ...(contextText ? { contextText } : {}),
           ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
           ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+          ...(voiceMode !== undefined ? { voiceMode } : {}),
+          ...(sceneState ? { sceneState } : {}),
         };
       }
     }
@@ -1331,6 +1359,7 @@ ${toolsList}
                 ...(configProfiles ? { profiles: configProfiles } : {}),
                 ...(configToolIds ? { toolIds: configToolIds } : {}),
                 ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
+                ...(sceneState ? { sceneState } : {}),
                 ...(contextText ? { contextText } : {}),
                 ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
                 ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -1356,6 +1385,8 @@ ${toolsList}
       ...(configToolIds ? { toolIds: configToolIds } : {}),
       ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+      ...(voiceMode !== undefined ? { voiceMode } : {}),
+      ...(sceneState ? { sceneState } : {}),
     };
   }
 
@@ -1740,6 +1771,8 @@ export interface SessionConfigPayload {
   context?: string | null;
   /** Agent mode: auto-approve tools without user confirmation */
   autoApproveTools?: boolean;
+  /** Voice mode: session was started in voice/avatar mode */
+  voiceMode?: boolean;
   [key: string]: any;
 }
 
@@ -1857,6 +1890,226 @@ export async function updateSessionAgentMode(
     );
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session agent mode:', error);
+  }
+}
+
+export async function updateSessionVoiceMode(
+  sessionPath: string,
+  voiceMode: boolean
+): Promise<void> {
+  if (!sessionPath) {
+    return;
+  }
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch (error) {
+      // Create initial config structure if missing or malformed
+      config = {};
+      const timestamp = new Date().toISOString();
+      config.createdAt = timestamp;
+    }
+
+    if (config.voiceMode === voiceMode) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    config.voiceMode = voiceMode;
+    config.updatedAt = now;
+    if (!config.createdAt) {
+      config.createdAt = now;
+    }
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    console.log(`✅ [SessionConfig] Updated voiceMode=${voiceMode} for ${sessionPath}`);
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to update session voice mode:', error);
+  }
+}
+
+// SessionSceneState is imported from @aglit-ai/types
+
+/**
+ * Update scene state in session config (for avatar scene persistence)
+ */
+export async function updateSessionSceneState(
+  sessionPath: string,
+  sceneState: SessionSceneState
+): Promise<void> {
+  if (!sessionPath) {
+    return;
+  }
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch {
+      config = {};
+      config.createdAt = new Date().toISOString();
+    }
+
+    const now = new Date().toISOString();
+    config.sceneState = sceneState;
+    config.updatedAt = now;
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    console.log(`✅ [SessionConfig] Updated sceneState for ${sessionPath} (${sceneState.spawnedObjects.length} objects)`);
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to update session scene state:', error);
+  }
+}
+
+/**
+ * Add a spawned object to session scene state
+ */
+export async function addSpawnedObjectToSession(
+  sessionPath: string,
+  object: SessionSceneState['spawnedObjects'][0]
+): Promise<void> {
+  if (!sessionPath) return;
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch {
+      config = {};
+      config.createdAt = new Date().toISOString();
+    }
+
+    const sceneState: SessionSceneState = config.sceneState || { spawnedObjects: [] };
+    // Remove existing object with same ID, then add new one
+    sceneState.spawnedObjects = sceneState.spawnedObjects.filter(o => o.id !== object.id);
+    sceneState.spawnedObjects.push(object);
+
+    config.sceneState = sceneState;
+    config.updatedAt = new Date().toISOString();
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    console.log(`✅ [SessionConfig] Added object ${object.id} to scene (${sceneState.spawnedObjects.length} total)`);
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to add spawned object:', error);
+  }
+}
+
+/**
+ * Remove a spawned object from session scene state
+ */
+export async function removeSpawnedObjectFromSession(
+  sessionPath: string,
+  objectId: string
+): Promise<void> {
+  if (!sessionPath) return;
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch {
+      return; // Nothing to remove if config doesn't exist
+    }
+
+    const sceneState: SessionSceneState = config.sceneState || { spawnedObjects: [] };
+    const prevCount = sceneState.spawnedObjects.length;
+    sceneState.spawnedObjects = sceneState.spawnedObjects.filter(o => o.id !== objectId);
+
+    if (sceneState.spawnedObjects.length < prevCount) {
+      config.sceneState = sceneState;
+      config.updatedAt = new Date().toISOString();
+      await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+      console.log(`✅ [SessionConfig] Removed object ${objectId} from scene (${sceneState.spawnedObjects.length} remaining)`);
+    }
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to remove spawned object:', error);
+  }
+}
+
+/**
+ * Update background in session scene state
+ */
+export async function updateSessionBackground(
+  sessionPath: string,
+  background: SessionSceneState['background']
+): Promise<void> {
+  if (!sessionPath) return;
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch {
+      config = {};
+      config.createdAt = new Date().toISOString();
+    }
+
+    const sceneState: SessionSceneState = config.sceneState || { spawnedObjects: [] };
+    sceneState.background = background;
+
+    config.sceneState = sceneState;
+    config.updatedAt = new Date().toISOString();
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    console.log(`✅ [SessionConfig] Updated background for session`);
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to update background:', error);
+  }
+}
+
+/**
+ * Update lighting in session scene state
+ */
+export async function updateSessionLighting(
+  sessionPath: string,
+  lighting: SessionSceneState['lighting']
+): Promise<void> {
+  if (!sessionPath) return;
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch {
+      config = {};
+      config.createdAt = new Date().toISOString();
+    }
+
+    const sceneState: SessionSceneState = config.sceneState || { spawnedObjects: [] };
+    sceneState.lighting = lighting;
+
+    config.sceneState = sceneState;
+    config.updatedAt = new Date().toISOString();
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    console.log(`✅ [SessionConfig] Updated lighting for session`);
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to update lighting:', error);
   }
 }
 

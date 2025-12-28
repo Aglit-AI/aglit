@@ -193,6 +193,7 @@ export function DetailsTab({
       gemini: 'google.png',
       qwen: 'qwen.png',
       mock: 'chat-gpt.png',
+      custom: 'logo.png',
     };
     return getAssetPath(iconMap[provider] || 'chat-gpt.png');
   };
@@ -205,6 +206,7 @@ export function DetailsTab({
         gemini: 'Google',
         qwen: 'Qwen',
         mock: 'Mock',
+        custom: 'Custom',
       };
       const systemProv = useVision ? effectiveSystemVisionProvider : effectiveSystemChatProvider;
       return labelMap[systemProv] || providerDisplayLabel(systemProv);
@@ -215,6 +217,7 @@ export function DetailsTab({
       gemini: 'Google',
       qwen: 'Qwen',
       mock: 'Mock',
+      custom: 'Custom',
     };
     return labelMap[provider] || providerDisplayLabel(provider);
   };
@@ -441,7 +444,7 @@ export function DetailsTab({
                     Uses{' '}
                     <button
                       type="button"
-                      onClick={() => openSettings('system')}
+                      onClick={() => openSettings('ai')}
                       className="text-sky-400 hover:text-sky-300 hover:underline"
                     >
                       system default
@@ -453,7 +456,7 @@ export function DetailsTab({
                     Overrides{' '}
                     <button
                       type="button"
-                      onClick={() => openSettings('system')}
+                      onClick={() => openSettings('ai')}
                       className="text-sky-400 hover:text-sky-300 hover:underline"
                     >
                       system default
@@ -595,7 +598,7 @@ export function DetailsTab({
                     Uses{' '}
                     <button
                       type="button"
-                      onClick={() => openSettings('system')}
+                      onClick={() => openSettings('ai')}
                       className="text-sky-400 hover:text-sky-300 hover:underline"
                     >
                       system default
@@ -607,7 +610,7 @@ export function DetailsTab({
                     Overrides{' '}
                     <button
                       type="button"
-                      onClick={() => openSettings('system')}
+                      onClick={() => openSettings('ai')}
                       className="text-sky-400 hover:text-sky-300 hover:underline"
                     >
                       system default

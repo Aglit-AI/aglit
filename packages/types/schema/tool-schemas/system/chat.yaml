@@ -20,6 +20,7 @@ p1_chat:
     - refresh: Refresh chat history
     - errors: Get tool execution errors for a session
     - set_agent_mode: Enable or disable agent mode (auto-approve tools) for a session
+    - set_voice_mode: Set voice mode (chat vs speak/avatar) for a session
     - get_config: Get remote chat configuration for an agent
     - update_config: Update remote chat configuration for an agent
     - publish: Publish agent to public chat
@@ -195,6 +196,22 @@ p1_chat:
           autoApproveTools:
             type: boolean
             description: Whether to auto-approve tools (agent mode)
+      - type: object
+        additionalProperties: false
+        required: [action, sessionId, agentId, voiceMode]
+        properties:
+          action:
+            type: string
+            const: set_voice_mode
+          sessionId:
+            type: string
+            description: Session ID to update
+          agentId:
+            type: string
+            description: Agent ID
+          voiceMode:
+            type: boolean
+            description: Whether to enable voice mode (true = speak/avatar, false = chat)
       - type: object
         additionalProperties: false
         required: [action, agentId]
@@ -415,6 +432,18 @@ p1_chat:
           success:
             type: boolean
           autoApproveTools:
+            type: boolean
+      # set_voice_mode output
+      - type: object
+        additionalProperties: false
+        required: [action, success, voiceMode]
+        properties:
+          action:
+            type: string
+            const: set_voice_mode
+          success:
+            type: boolean
+          voiceMode:
             type: boolean
       # get_config output
       - type: object

@@ -2639,7 +2639,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       voiceWebSocketService.initialize(wss);
 
       // Handle WebSocket upgrade requests
-      server.on('upgrade', (request, socket, head) => {
+      server.on('upgrade', async (request, socket, head) => {
         const url = new URL(request.url || '', `http://${request.headers.host}`);
         const pathname = url.pathname;
 
@@ -2649,6 +2649,56 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
           pathname.startsWith('/remote-access/user/api/voice/ws') ||
           pathname.startsWith('/remote-access/public/api/voice/ws')
         ) {
+          // For remote access paths, validate the remote session token
+          const isRemotePath = pathname.startsWith('/remote-access/');
+          if (isRemotePath) {
+            // Check header first (from worker proxy), then query params (direct connection in local dev)
+            const remoteSessionToken =
+              (request.headers['x-aglit-remote-session'] as string | undefined)?.trim() ||
+              url.searchParams.get('remoteSession')?.trim() ||
+              '';
+
+            if (!remoteSessionToken) {
+              console.warn(
+                `🚫 [VoiceWS] Rejecting WebSocket: missing remote session token for ${pathname}`
+              );
+              socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+
+            // Validate the session token
+            try {
+              const remoteSessionService = container.resolve(RemoteSessionService);
+              // Get user email from headers (forwarded by worker)
+              const userEmail =
+                (request.headers['x-aglit-user-email'] as string | undefined)?.trim() ||
+                'websocket-session@aglit.ai';
+              const { session, reason } = await remoteSessionService.validateSessionToken({
+                sessionToken: remoteSessionToken,
+                userEmail,
+              });
+
+              if (!session) {
+                console.warn(
+                  `🚫 [VoiceWS] Rejecting WebSocket: invalid remote session (${reason}) for ${pathname}`
+                );
+                socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+                socket.destroy();
+                return;
+              }
+
+              console.log(
+                `✅ [VoiceWS] Remote session validated for ${pathname}, session: ${session.sessionId?.substring(0, 8)}...`
+              );
+            } catch (error) {
+              console.error(`❌ [VoiceWS] Session validation error:`, error);
+              socket.write('HTTP/1.1 500 Internal Server Error\r\n\r\n');
+              socket.destroy();
+              return;
+            }
+          }
+
           wss.handleUpgrade(request, socket, head, ws => {
             wss.emit('connection', ws, request);
           });

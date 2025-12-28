@@ -22,7 +22,7 @@ type TunnelRegistration = {
 type AuthenticatedUser = {
   id?: string;
   email: string;
-  source: 'oauth-token' | 'session';
+  source: 'oauth-token' | 'session' | 'remote-session' | 'dev-bypass';
   accessToken?: string;
 };
 
@@ -1298,6 +1298,39 @@ const resolveAuthenticatedUser = async (
     return { email: normalizedEmail, id: `google_${info.id}` };
   };
 
+  // Check for remote session token in query params (for WebSocket which can't set headers)
+  // The desktop validates this token, so we trust it for proxy purposes
+  const url = new URL(c.req.url);
+  const remoteSessionFromQuery = url.searchParams.get('remoteSession');
+  if (remoteSessionFromQuery) {
+    // Remote session token is present - this means user already completed OAuth + 2FA
+    // The desktop will validate the token; we just need enough info for the proxy
+    // Try to get user info from cookies first, fall back to session-based auth
+    const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie') ?? null;
+    const sessionId = authService.extractSessionFromCookie(cookieHeader);
+
+    if (sessionId) {
+      const session = await authService.validateSession(sessionId);
+      if (session?.email) {
+        console.log('[RemoteChatProxy] WebSocket auth via remoteSession + session cookie');
+        return {
+          email: session.email,
+          id: session.userId || `session_${sessionId.substring(0, 8)}`,
+          source: 'remote-session',
+        };
+      }
+    }
+
+    // No valid session cookie, but we have remoteSession - allow through with minimal info
+    // Desktop validates the token and rejects if invalid
+    console.log('[RemoteChatProxy] WebSocket auth via remoteSession query param only');
+    return {
+      email: 'websocket-session@aglit.ai',
+      id: `remote_${remoteSessionFromQuery.substring(0, 8)}`,
+      source: 'remote-session',
+    };
+  }
+
   const bearerToken =
     c.req.header('x-aglit-authorization') ??
     c.req.header('Authorization') ??
@@ -1311,6 +1344,18 @@ const resolveAuthenticatedUser = async (
         email: mappedUser.email,
         id: mappedUser.id,
         source: 'oauth-token',
+        accessToken: token,
+      };
+    }
+
+    // DEV BYPASS: In development, allow any Bearer token if Google validation fails
+    // This helps with local testing when OAuth tokens are expired
+    if (env.ENVIRONMENT === 'development' && token.length > 10) {
+      console.warn('[RemoteChatProxy] DEV BYPASS: Accepting unvalidated token in development mode');
+      return {
+        email: 'dev-bypass@aglit.ai',
+        id: 'google_100000000000000000001', // Use real user ID for tunnel lookup
+        source: 'dev-bypass',
         accessToken: token,
       };
     }
@@ -1552,6 +1597,18 @@ const resolveAgentBaseUrl = async (
   });
 
   if (!tunnelInfo?.tunnelUrl || tunnelInfo.enabled === false) {
+    // In development mode, fall back to localhost if tunnel lookup fails
+    // This supports WebSocket auth with remoteSession where we don't know the real user ID
+    const env = getRemoteEnv(c);
+    if (env.ENVIRONMENT === 'development') {
+      const devFallbackUrl = 'http://localhost:49218';
+      console.log('[RemoteChatProxy] DEV MODE: Tunnel not found, falling back to localhost:', {
+        userId: user.id,
+        fallbackUrl: devFallbackUrl,
+      });
+      return devFallbackUrl;
+    }
+
     console.warn('[RemoteChatProxy] Tunnel not available:', {
       userId: user.id,
       reason: !tunnelInfo
@@ -2171,6 +2228,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   // Handle WebSocket upgrade requests (e.g., /voice/ws)
   const upgradeHeader = c.req.header('Upgrade');
   if (upgradeHeader?.toLowerCase() === 'websocket') {
+    console.log('[RemoteChatProxy] ========== WebSocket Upgrade Debug ==========');
+    console.log('[RemoteChatProxy] Incoming WebSocket upgrade request');
+    console.log('[RemoteChatProxy]   Original URL:', url.toString());
+    console.log('[RemoteChatProxy]   forwardedPath:', forwardedPath);
+    console.log('[RemoteChatProxy]   agentBaseUrl (tunnel):', currentAgentBaseUrl);
+    console.log('[RemoteChatProxy]   agentId:', agentId);
+    console.log('[RemoteChatProxy]   authenticatedUser:', { email: authenticatedUser.email, id: authenticatedUser.id, source: authenticatedUser.source });
+
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const target = new URL(`${proxyAgentOrigin}${forwardedPath}${url.search}`);
     if (agentId && !target.searchParams.has('agentId')) {
@@ -2178,47 +2243,195 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
     const targetUrl = target.toString();
 
-    console.log('[RemoteChatProxy] WebSocket upgrade request', {
-      targetUrl,
-      forwardedPath,
-    });
+    console.log('[RemoteChatProxy]   Target URL for fetch:', targetUrl);
 
+    // Build headers for WebSocket proxy, adding remote session from query if needed
+    const wsHeaders = new Headers(c.req.raw.headers);
+    const remoteSessionFromQuery = url.searchParams.get('remoteSession');
+    if (remoteSessionFromQuery && !wsHeaders.has('x-aglit-remote-session')) {
+      wsHeaders.set('x-aglit-remote-session', remoteSessionFromQuery);
+    }
+    // Add user info for desktop validation
+    wsHeaders.set('x-aglit-user-email', authenticatedUser.email);
+    if (authenticatedUser.id) {
+      wsHeaders.set('x-aglit-user-id', authenticatedUser.id);
+    }
+
+    console.log('[RemoteChatProxy]   hasRemoteSession:', !!remoteSessionFromQuery);
+    console.log('[RemoteChatProxy]   Headers being sent:', Object.fromEntries((wsHeaders as any).entries()));
+    console.log('[RemoteChatProxy] =============================================');
+
+    // Check if we're in local development mode (targeting localhost)
+    const isLocalDev =
+      env.ENVIRONMENT === 'development' && currentAgentBaseUrl.includes('localhost');
+
+    if (isLocalDev) {
+      // For local development, we must use WebSocketPair because:
+      // 1. workerd's fetch() rejects Upgrade headers (undici throws "invalid upgrade header")
+      // 2. CloudFlare's special fetch+WebSocket handling only works with cloudflared tunnels
+      // Solution: Create a WebSocketPair and use native WebSocket to connect to upstream
+      console.log('[RemoteChatProxy] 🔧 Using WebSocketPair for local dev WebSocket proxy');
+
+      const wsTargetUrl = targetUrl.replace(/^http/, 'ws');
+      console.log('[RemoteChatProxy] Local dev WebSocket target:', wsTargetUrl);
+
+      try {
+        // Create a WebSocket pair - one side for client, one for server relay
+        const pair = new WebSocketPair();
+        const [client, server] = Object.values(pair);
+
+        // Accept the server side to enable message handling
+        server.accept();
+
+        // Connect to the upstream desktop server using native WebSocket
+        const upstream = new WebSocket(wsTargetUrl);
+
+        upstream.addEventListener('open', () => {
+          console.log('[RemoteChatProxy] ✅ Local dev WebSocket connected to upstream');
+        });
+
+        upstream.addEventListener('message', event => {
+          try {
+            server.send(event.data);
+          } catch (e) {
+            console.error('[RemoteChatProxy] Error forwarding from upstream:', e);
+          }
+        });
+
+        upstream.addEventListener('close', event => {
+          console.log('[RemoteChatProxy] Upstream WebSocket closed:', event.code, event.reason);
+          try {
+            server.close(event.code, event.reason);
+          } catch {
+            // Already closed
+          }
+        });
+
+        upstream.addEventListener('error', event => {
+          console.error('[RemoteChatProxy] Upstream WebSocket error:', event);
+          try {
+            server.close(1011, 'Upstream connection error');
+          } catch {
+            // Already closed
+          }
+        });
+
+        server.addEventListener('message', event => {
+          try {
+            if (upstream.readyState === WebSocket.OPEN) {
+              upstream.send(event.data);
+            }
+          } catch (e) {
+            console.error('[RemoteChatProxy] Error forwarding to upstream:', e);
+          }
+        });
+
+        server.addEventListener('close', event => {
+          console.log('[RemoteChatProxy] Client WebSocket closed:', event.code, event.reason);
+          try {
+            if (upstream.readyState === WebSocket.OPEN) {
+              upstream.close(event.code, event.reason);
+            }
+          } catch {
+            // Already closed
+          }
+        });
+
+        // Return the client side to the caller - this completes the WebSocket handshake
+        return new Response(null, {
+          status: 101,
+          webSocket: client,
+        });
+      } catch (error) {
+        console.error('[RemoteChatProxy] Local dev WebSocket proxy error:', error);
+        return respondWithError(
+          c,
+          {
+            status: 502,
+            code: 'websocket_proxy_error',
+            title: 'WebSocket proxy error',
+            message: `Failed to establish local dev WebSocket proxy: ${error instanceof Error ? error.message : String(error)}`,
+          },
+          nonce
+        );
+      }
+    }
+
+    // Production path: use fetch-based WebSocket proxy through cloudflared tunnels
     try {
-      // Forward the WebSocket upgrade to the tunnel
-      // Cloudflare Workers handle WebSocket by passing through the upgrade
-      const wsResponse = await fetch(targetUrl, {
-        headers: c.req.raw.headers,
+      console.log('[RemoteChatProxy] Attempting WebSocket proxy to:', targetUrl);
+
+      // For Cloudflare Workers WebSocket proxying through cloudflared tunnels,
+      // we forward the upgrade request and return the response directly.
+      // The tunnel handles WebSocket protocol upgrade transparently.
+      const upstreamResponse = await fetch(targetUrl, {
+        method: c.req.method,
+        headers: wsHeaders,
       });
 
-      if (wsResponse.status === 101) {
-        // WebSocket upgrade successful - return the response directly
-        console.log('[RemoteChatProxy] WebSocket upgrade successful');
-        return wsResponse;
+      console.log('[RemoteChatProxy] WebSocket upstream response:', {
+        status: upstreamResponse.status,
+        statusText: upstreamResponse.statusText,
+        hasWebSocket: !!upstreamResponse.webSocket,
+      });
+
+      // Check if we got a WebSocket upgrade response
+      if (upstreamResponse.webSocket) {
+        console.log('[RemoteChatProxy] ✅ WebSocket upgrade successful, returning connection');
+        // Return the response directly - Cloudflare handles the WebSocket proxying
+        return new Response(null, {
+          status: 101,
+          webSocket: upstreamResponse.webSocket,
+        });
       }
 
-      console.warn('[RemoteChatProxy] WebSocket upgrade failed', {
-        status: wsResponse.status,
-        statusText: wsResponse.statusText,
+      // If not a WebSocket response, check the status
+      if (upstreamResponse.status === 101) {
+        // Got 101 but no webSocket property - unexpected
+        console.warn('[RemoteChatProxy] ⚠️ Got 101 but no webSocket property');
+        return upstreamResponse;
+      }
+
+      // Non-101 response - upgrade failed
+      let errorBody = '';
+      try {
+        errorBody = await upstreamResponse.text();
+      } catch {
+        errorBody = '(could not read body)';
+      }
+
+      console.warn('[RemoteChatProxy] ❌ Upstream WebSocket upgrade failed', {
+        status: upstreamResponse.status,
+        statusText: upstreamResponse.statusText,
+        targetUrl,
+        errorBody: errorBody.substring(0, 500),
       });
+
       return respondWithError(
         c,
         {
-          status: wsResponse.status,
+          status: upstreamResponse.status || 502,
           code: 'websocket_upgrade_failed',
           title: 'WebSocket connection failed',
-          message: 'Could not establish WebSocket connection to your desktop.',
+          message: `Could not establish WebSocket connection to your desktop. Status: ${upstreamResponse.status}. ${errorBody.substring(0, 200)}`,
         },
         nonce
       );
     } catch (error) {
-      console.error('[RemoteChatProxy] WebSocket proxy error:', error);
+      console.error('[RemoteChatProxy] ❌ WebSocket proxy error:', error);
+      console.error('[RemoteChatProxy] Error details:', {
+        message: error instanceof Error ? error.message : String(error),
+        name: error instanceof Error ? error.name : 'unknown',
+        targetUrl,
+        agentBaseUrl: currentAgentBaseUrl,
+      });
       return respondWithError(
         c,
         {
           status: 502,
           code: 'websocket_proxy_error',
           title: 'WebSocket proxy error',
-          message: 'Failed to connect WebSocket to your desktop.',
+          message: `Failed to connect WebSocket to your desktop. Target: ${targetUrl}, Error: ${error instanceof Error ? error.message : String(error)}`,
         },
         nonce
       );

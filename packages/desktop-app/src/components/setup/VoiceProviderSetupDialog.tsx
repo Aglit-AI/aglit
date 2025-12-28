@@ -1,5 +1,7 @@
 import { Dialog } from '@/components/Dialog';
 import { GradientButton } from '@/components/GradientButton';
+import { MarkdownRenderer } from '@/components/MarkdownRenderer';
+import { useTranslation } from '@/i18n';
 import { useToastStore } from '@/hooks/useToast';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import {
@@ -7,8 +9,10 @@ import {
   createCustomEndpointState,
   type CustomEndpointState,
 } from './CustomEndpointConfig';
+import modelSpiDoc from '@/content/models/model-spi.md?raw';
+import avatarsDoc from '@/content/models/avatars.md?raw';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useMemo } from 'react';
 
 import {
   AVATAR_MODELS,
@@ -17,6 +21,8 @@ import {
   STT_MODELS,
   type TTSModelInfo,
   TTS_MODELS,
+  type RegisteredEndpoint,
+  type EndpointCapability,
 } from '@aglit-ai/types';
 import {
   Check,
@@ -25,6 +31,10 @@ import {
   Speaker,
   User,
   Globe,
+  BookOpen,
+  ExternalLink,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 
 interface VoiceProviderSetupDialogProps {
@@ -35,15 +45,31 @@ interface VoiceProviderSetupDialogProps {
 type TabType = 'tts' | 'stt' | 'avatar';
 type ProviderMode = 'builtin' | 'custom';
 
+// Generate a unique ID for new endpoints
+function generateEndpointId(): string {
+  return `ep_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 7)}`;
+}
+
 export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetupDialogProps) {
+  const { t } = useTranslation();
   const { addToast } = useToastStore();
   const providerSettings = useProviderSettingsStore();
 
   const [activeTab, setActiveTab] = useState<TabType>('tts');
   const [isSaving, setIsSaving] = useState(false);
+  const [showModelSpiDocs, setShowModelSpiDocs] = useState(false);
+  const [showAvatarDocs, setShowAvatarDocs] = useState(false);
+
+  // Registered endpoints state (copy to allow local edits)
+  const [registeredEndpoints, setRegisteredEndpoints] = useState<RegisteredEndpoint[]>(
+    providerSettings.customEndpoints ?? []
+  );
 
   // TTS state
   const [ttsMode, setTTSMode] = useState<ProviderMode>('builtin');
+  const [selectedTTSEndpointId, setSelectedTTSEndpointId] = useState<string | null>(
+    providerSettings.ttsEndpointId ?? null
+  );
   const [selectedTTSModel, setSelectedTTSModel] = useState<string>(
     providerSettings.ttsModel ?? 'kokoro-v1.0'
   );
@@ -53,72 +79,211 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
   const [customTTSConfig, setCustomTTSConfig] = useState<CustomEndpointState>(
     createCustomEndpointState()
   );
+  const [isAddingTTSEndpoint, setIsAddingTTSEndpoint] = useState(false);
 
   // STT state
   const [sttMode, setSTTMode] = useState<ProviderMode>('builtin');
+  const [selectedSTTEndpointId, setSelectedSTTEndpointId] = useState<string | null>(
+    providerSettings.sttEndpointId ?? null
+  );
   const [selectedSTTModel, setSelectedSTTModel] = useState<string>(
     providerSettings.sttModel ?? 'base'
   );
   const [customSTTConfig, setCustomSTTConfig] = useState<CustomEndpointState>(
     createCustomEndpointState()
   );
+  const [isAddingSTTEndpoint, setIsAddingSTTEndpoint] = useState(false);
 
   // Avatar state
   const [selectedAvatarModel, setSelectedAvatarModel] = useState<string>(
     providerSettings.avatarModel ?? 'aglit'
   );
 
+  // Filter endpoints by capability
+  const ttsEndpoints = useMemo(
+    () => registeredEndpoints.filter(ep => ep.capabilities.includes('tts')),
+    [registeredEndpoints]
+  );
+  const sttEndpoints = useMemo(
+    () => registeredEndpoints.filter(ep => ep.capabilities.includes('stt')),
+    [registeredEndpoints]
+  );
+
   // Sync state with store when dialog opens
   useEffect(() => {
     if (isOpen) {
+      // Load registered endpoints
+      setRegisteredEndpoints(providerSettings.customEndpoints ?? []);
+
+      // TTS state
       setSelectedTTSModel(providerSettings.ttsModel ?? 'kokoro-v1.0');
       setSelectedTTSVoice(providerSettings.ttsVoice ?? 'af_heart');
+      setSelectedTTSEndpointId(providerSettings.ttsEndpointId ?? null);
+      setTTSMode(providerSettings.ttsProvider === 'custom' ? 'custom' : 'builtin');
+      setIsAddingTTSEndpoint(false);
+      setCustomTTSConfig(createCustomEndpointState());
+
+      // STT state
       setSelectedSTTModel(providerSettings.sttModel ?? 'base');
+      setSelectedSTTEndpointId(providerSettings.sttEndpointId ?? null);
+      setSTTMode(providerSettings.sttProvider === 'custom' ? 'custom' : 'builtin');
+      setIsAddingSTTEndpoint(false);
+      setCustomSTTConfig(createCustomEndpointState());
+
+      // Avatar state
       setSelectedAvatarModel(providerSettings.avatarModel ?? 'aglit');
-      // Reset custom configs
-      setTTSMode('builtin');
-      setSTTMode('builtin');
     }
   }, [isOpen, providerSettings]);
+
+  // Register a new endpoint
+  const handleRegisterEndpoint = useCallback(
+    (capability: EndpointCapability, config: CustomEndpointState, name?: string) => {
+      if (!config.isConnected || !config.endpointUrl) return null;
+
+      const newEndpoint: RegisteredEndpoint = {
+        id: generateEndpointId(),
+        name: name || config.providerName || 'Custom Endpoint',
+        endpointUrl: config.endpointUrl,
+        capabilities: [capability],
+        headers: config.headers.map(h => ({
+          name: h.name,
+          value: h.value,
+          isSecret: h.isSecret,
+        })),
+        providerName: config.providerName,
+        models: {
+          [capability]: config.models.map(m => ({
+            id: m.id,
+            displayName: m.displayName,
+            voices: m.voices,
+          })),
+        },
+        createdAt: new Date().toISOString(),
+        lastVerifiedAt: new Date().toISOString(),
+        isHealthy: true,
+      };
+
+      setRegisteredEndpoints(prev => [...prev, newEndpoint]);
+      return newEndpoint.id;
+    },
+    []
+  );
+
+  // Remove a registered endpoint
+  const handleRemoveEndpoint = useCallback((endpointId: string) => {
+    setRegisteredEndpoints(prev => prev.filter(ep => ep.id !== endpointId));
+    // Clear selection if removing currently selected endpoint
+    if (selectedTTSEndpointId === endpointId) {
+      setSelectedTTSEndpointId(null);
+    }
+    if (selectedSTTEndpointId === endpointId) {
+      setSelectedSTTEndpointId(null);
+    }
+  }, [selectedTTSEndpointId, selectedSTTEndpointId]);
 
   const handleSave = useCallback(async () => {
     setIsSaving(true);
     try {
-      // Build the settings object based on mode
+      // Handle adding new endpoints if in "add" mode
+      let finalTTSEndpointId = selectedTTSEndpointId;
+      let finalSTTEndpointId = selectedSTTEndpointId;
+      let finalEndpoints = [...registeredEndpoints];
+
+      // If adding a new TTS endpoint, register it first
+      if (ttsMode === 'custom' && isAddingTTSEndpoint && customTTSConfig.isConnected) {
+        const newId = handleRegisterEndpoint('tts', customTTSConfig);
+        if (newId) {
+          finalTTSEndpointId = newId;
+          const newEndpoint: RegisteredEndpoint = {
+            id: newId,
+            name: customTTSConfig.providerName || 'Custom TTS',
+            endpointUrl: customTTSConfig.endpointUrl,
+            capabilities: ['tts'],
+            headers: customTTSConfig.headers.map(h => ({
+              name: h.name,
+              value: h.value,
+              isSecret: h.isSecret,
+            })),
+            providerName: customTTSConfig.providerName,
+            models: {
+              tts: customTTSConfig.models.map(m => ({
+                id: m.id,
+                displayName: m.displayName,
+                voices: m.voices,
+              })),
+            },
+            createdAt: new Date().toISOString(),
+            lastVerifiedAt: new Date().toISOString(),
+            isHealthy: true,
+          };
+          finalEndpoints = [...finalEndpoints, newEndpoint];
+        }
+      }
+
+      // If adding a new STT endpoint, register it first
+      if (sttMode === 'custom' && isAddingSTTEndpoint && customSTTConfig.isConnected) {
+        const newId = handleRegisterEndpoint('stt', customSTTConfig);
+        if (newId) {
+          finalSTTEndpointId = newId;
+          const newEndpoint: RegisteredEndpoint = {
+            id: newId,
+            name: customSTTConfig.providerName || 'Custom STT',
+            endpointUrl: customSTTConfig.endpointUrl,
+            capabilities: ['stt'],
+            headers: customSTTConfig.headers.map(h => ({
+              name: h.name,
+              value: h.value,
+              isSecret: h.isSecret,
+            })),
+            providerName: customSTTConfig.providerName,
+            models: {
+              stt: customSTTConfig.models.map(m => ({
+                id: m.id,
+                displayName: m.displayName,
+              })),
+            },
+            createdAt: new Date().toISOString(),
+            lastVerifiedAt: new Date().toISOString(),
+            isHealthy: true,
+          };
+          finalEndpoints = [...finalEndpoints, newEndpoint];
+        }
+      }
+
+      // Build the settings object
       const settings: Record<string, any> = {
         avatarModel: selectedAvatarModel,
+        customEndpoints: finalEndpoints,
       };
 
+      // TTS settings
       if (ttsMode === 'builtin') {
         settings.ttsProvider = 'kokoro';
         settings.ttsModel = selectedTTSModel;
         settings.ttsVoice = selectedTTSVoice;
-        settings.ttsEndpoint = null;
-        settings.ttsHeaders = null;
+        settings.ttsEndpointId = null;
       } else {
         settings.ttsProvider = 'custom';
-        settings.ttsEndpoint = customTTSConfig.endpointUrl;
-        settings.ttsHeaders = customTTSConfig.headers.map(h => ({
-          name: h.name,
-          value: h.value,
-        }));
-        settings.ttsModel = customTTSConfig.selectedModelId;
-        settings.ttsVoice = customTTSConfig.selectedVoiceId;
+        settings.ttsEndpointId = finalTTSEndpointId;
+        // Get model/voice from selected endpoint
+        const selectedEndpoint = finalEndpoints.find(ep => ep.id === finalTTSEndpointId);
+        const ttsModels = selectedEndpoint?.models?.tts ?? [];
+        settings.ttsModel = ttsModels[0]?.id ?? customTTSConfig.selectedModelId;
+        settings.ttsVoice = ttsModels[0]?.voices?.[0]?.id ?? customTTSConfig.selectedVoiceId;
       }
 
+      // STT settings
       if (sttMode === 'builtin') {
         settings.sttProvider = 'whisper';
         settings.sttModel = selectedSTTModel;
-        settings.sttEndpoint = null;
-        settings.sttHeaders = null;
+        settings.sttEndpointId = null;
       } else {
         settings.sttProvider = 'custom';
-        settings.sttEndpoint = customSTTConfig.endpointUrl;
-        settings.sttHeaders = customSTTConfig.headers.map(h => ({
-          name: h.name,
-          value: h.value,
-        }));
-        settings.sttModel = customSTTConfig.selectedModelId;
+        settings.sttEndpointId = finalSTTEndpointId;
+        // Get model from selected endpoint
+        const selectedEndpoint = finalEndpoints.find(ep => ep.id === finalSTTEndpointId);
+        const sttModels = selectedEndpoint?.models?.stt ?? [];
+        settings.sttModel = sttModels[0]?.id ?? customSTTConfig.selectedModelId;
       }
 
       // TODO: Call API to save settings
@@ -138,8 +303,14 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
     selectedTTSVoice,
     selectedSTTModel,
     selectedAvatarModel,
+    selectedTTSEndpointId,
+    selectedSTTEndpointId,
+    registeredEndpoints,
     customTTSConfig,
     customSTTConfig,
+    isAddingTTSEndpoint,
+    isAddingSTTEndpoint,
+    handleRegisterEndpoint,
     addToast,
     onClose,
   ]);
@@ -151,9 +322,9 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
   const sttModels = STT_MODELS['whisper'] ?? [];
 
   const tabs = [
-    { id: 'tts' as TabType, label: 'Text-to-Speech', icon: Speaker },
-    { id: 'stt' as TabType, label: 'Speech Recognition', icon: Mic },
-    { id: 'avatar' as TabType, label: 'Avatar', icon: User },
+    { id: 'tts' as TabType, label: t('settings.textToSpeech'), icon: Speaker },
+    { id: 'stt' as TabType, label: t('settings.speechRecognition'), icon: Mic },
+    { id: 'avatar' as TabType, label: t('settings.avatar'), icon: User },
   ];
 
   return (
@@ -197,6 +368,12 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
               voices={voices}
               selectedVoice={selectedTTSVoice}
               onSelectVoice={setSelectedTTSVoice}
+              registeredEndpoints={ttsEndpoints}
+              selectedEndpointId={selectedTTSEndpointId}
+              onSelectEndpoint={setSelectedTTSEndpointId}
+              onRemoveEndpoint={handleRemoveEndpoint}
+              isAddingEndpoint={isAddingTTSEndpoint}
+              onToggleAddEndpoint={setIsAddingTTSEndpoint}
               customConfig={customTTSConfig}
               onCustomConfigChange={setCustomTTSConfig}
             />
@@ -209,6 +386,12 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
               models={sttModels}
               selectedModel={selectedSTTModel}
               onSelectModel={setSelectedSTTModel}
+              registeredEndpoints={sttEndpoints}
+              selectedEndpointId={selectedSTTEndpointId}
+              onSelectEndpoint={setSelectedSTTEndpointId}
+              onRemoveEndpoint={handleRemoveEndpoint}
+              isAddingEndpoint={isAddingSTTEndpoint}
+              onToggleAddEndpoint={setIsAddingSTTEndpoint}
               customConfig={customSTTConfig}
               onCustomConfigChange={setCustomSTTConfig}
             />
@@ -224,25 +407,60 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
         </div>
 
         {/* Actions */}
-        <div className="flex justify-end gap-3 pt-4 border-t border-slate-700">
+        <div className="flex justify-between items-center pt-4 border-t border-slate-700">
           <button
-            onClick={onClose}
-            className="px-4 py-2 text-sm text-slate-400 hover:text-white transition-colors"
+            onClick={() =>
+              activeTab === 'avatar' ? setShowAvatarDocs(true) : setShowModelSpiDocs(true)
+            }
+            className="flex items-center gap-2 px-3 py-2 text-xs text-slate-400 hover:text-blue-400 transition-colors"
           >
-            Cancel
+            <BookOpen size={14} />
+            {activeTab === 'avatar' ? t('settings.avatarDocs') : t('settings.modelSpiDocs')}
           </button>
-          <GradientButton onClick={handleSave} disabled={isSaving}>
-            {isSaving ? (
-              <>
-                <Loader2 className="animate-spin mr-2" size={16} />
-                Saving...
-              </>
-            ) : (
-              'Save Settings'
-            )}
-          </GradientButton>
+          <div className="flex gap-3">
+            <button
+              onClick={onClose}
+              className="px-4 py-2 text-sm text-slate-400 hover:text-white transition-colors"
+            >
+              Cancel
+            </button>
+            <GradientButton onClick={handleSave} disabled={isSaving}>
+              {isSaving ? (
+                <>
+                  <Loader2 className="animate-spin mr-2" size={16} />
+                  Saving...
+                </>
+              ) : (
+                'Save Settings'
+              )}
+            </GradientButton>
+          </div>
         </div>
       </div>
+
+      {/* Model SPI Documentation Dialog */}
+      <Dialog
+        isOpen={showModelSpiDocs}
+        onClose={() => setShowModelSpiDocs(false)}
+        title="Custom Endpoint Documentation (Model SPI)"
+        maxWidth="4xl"
+      >
+        <div className="max-h-[70vh] overflow-y-auto px-4 pb-6 sm:px-6">
+          <MarkdownRenderer content={modelSpiDoc} />
+        </div>
+      </Dialog>
+
+      {/* Avatar Documentation Dialog */}
+      <Dialog
+        isOpen={showAvatarDocs}
+        onClose={() => setShowAvatarDocs(false)}
+        title="VRM Avatars & Scenes Documentation"
+        maxWidth="4xl"
+      >
+        <div className="max-h-[70vh] overflow-y-auto px-4 pb-6 sm:px-6">
+          <MarkdownRenderer content={avatarsDoc} />
+        </div>
+      </Dialog>
     </Dialog>
   );
 }
@@ -302,6 +520,13 @@ interface TTSSettingsProps {
   voices: string[];
   selectedVoice: string;
   onSelectVoice: (voice: string) => void;
+  // Multi-endpoint support
+  registeredEndpoints: RegisteredEndpoint[];
+  selectedEndpointId: string | null;
+  onSelectEndpoint: (id: string | null) => void;
+  onRemoveEndpoint: (id: string) => void;
+  isAddingEndpoint: boolean;
+  onToggleAddEndpoint: (adding: boolean) => void;
   customConfig: CustomEndpointState;
   onCustomConfigChange: (config: CustomEndpointState) => void;
 }
@@ -315,6 +540,12 @@ function TTSSettings({
   voices,
   selectedVoice,
   onSelectVoice,
+  registeredEndpoints,
+  selectedEndpointId,
+  onSelectEndpoint,
+  onRemoveEndpoint,
+  isAddingEndpoint,
+  onToggleAddEndpoint,
   customConfig,
   onCustomConfigChange,
 }: TTSSettingsProps) {
@@ -382,11 +613,83 @@ function TTSSettings({
           )}
         </>
       ) : (
-        <CustomEndpointConfig
-          capability="tts"
-          state={customConfig}
-          onChange={onCustomConfigChange}
-        />
+        <div className="space-y-4">
+          {/* Registered Endpoints List */}
+          {registeredEndpoints.length > 0 && !isAddingEndpoint && (
+            <div>
+              <h3 className="text-sm font-medium text-slate-300 mb-3">Select TTS Endpoint</h3>
+              <div className="space-y-2">
+                {registeredEndpoints.map(endpoint => (
+                  <div
+                    key={endpoint.id}
+                    className={`
+                      flex items-center justify-between p-3 rounded-lg border transition-all cursor-pointer
+                      ${
+                        selectedEndpointId === endpoint.id
+                          ? 'border-purple-500 bg-purple-500/10'
+                          : 'border-slate-700 hover:border-slate-600 bg-slate-800/50'
+                      }
+                    `}
+                    onClick={() => onSelectEndpoint(endpoint.id)}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Globe size={16} className="text-purple-400" />
+                      <div>
+                        <div className="font-medium text-white text-sm">{endpoint.name}</div>
+                        <div className="text-xs text-slate-500">{endpoint.endpointUrl}</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {selectedEndpointId === endpoint.id && (
+                        <Check size={16} className="text-purple-500" />
+                      )}
+                      <button
+                        onClick={e => {
+                          e.stopPropagation();
+                          onRemoveEndpoint(endpoint.id);
+                        }}
+                        className="p-1.5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 rounded transition-colors"
+                        title="Remove endpoint"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Add New Endpoint Button or Form */}
+          {!isAddingEndpoint ? (
+            <button
+              onClick={() => onToggleAddEndpoint(true)}
+              className="w-full flex items-center justify-center gap-2 p-3 border border-dashed border-slate-600 hover:border-purple-500 rounded-lg text-slate-400 hover:text-purple-400 transition-colors"
+            >
+              <Plus size={16} />
+              Add New TTS Endpoint
+            </button>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-medium text-slate-300">Configure New Endpoint</h3>
+                {registeredEndpoints.length > 0 && (
+                  <button
+                    onClick={() => onToggleAddEndpoint(false)}
+                    className="text-xs text-slate-400 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+              <CustomEndpointConfig
+                capability="tts"
+                state={customConfig}
+                onChange={onCustomConfigChange}
+              />
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -399,6 +702,13 @@ interface STTSettingsProps {
   models: STTModelInfo[];
   selectedModel: string;
   onSelectModel: (model: string) => void;
+  // Multi-endpoint support
+  registeredEndpoints: RegisteredEndpoint[];
+  selectedEndpointId: string | null;
+  onSelectEndpoint: (id: string | null) => void;
+  onRemoveEndpoint: (id: string) => void;
+  isAddingEndpoint: boolean;
+  onToggleAddEndpoint: (adding: boolean) => void;
   customConfig: CustomEndpointState;
   onCustomConfigChange: (config: CustomEndpointState) => void;
 }
@@ -409,6 +719,12 @@ function STTSettings({
   models,
   selectedModel,
   onSelectModel,
+  registeredEndpoints,
+  selectedEndpointId,
+  onSelectEndpoint,
+  onRemoveEndpoint,
+  isAddingEndpoint,
+  onToggleAddEndpoint,
   customConfig,
   onCustomConfigChange,
 }: STTSettingsProps) {
@@ -457,11 +773,83 @@ function STTSettings({
           </div>
         </div>
       ) : (
-        <CustomEndpointConfig
-          capability="stt"
-          state={customConfig}
-          onChange={onCustomConfigChange}
-        />
+        <div className="space-y-4">
+          {/* Registered Endpoints List */}
+          {registeredEndpoints.length > 0 && !isAddingEndpoint && (
+            <div>
+              <h3 className="text-sm font-medium text-slate-300 mb-3">Select STT Endpoint</h3>
+              <div className="space-y-2">
+                {registeredEndpoints.map(endpoint => (
+                  <div
+                    key={endpoint.id}
+                    className={`
+                      flex items-center justify-between p-3 rounded-lg border transition-all cursor-pointer
+                      ${
+                        selectedEndpointId === endpoint.id
+                          ? 'border-purple-500 bg-purple-500/10'
+                          : 'border-slate-700 hover:border-slate-600 bg-slate-800/50'
+                      }
+                    `}
+                    onClick={() => onSelectEndpoint(endpoint.id)}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Globe size={16} className="text-purple-400" />
+                      <div>
+                        <div className="font-medium text-white text-sm">{endpoint.name}</div>
+                        <div className="text-xs text-slate-500">{endpoint.endpointUrl}</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {selectedEndpointId === endpoint.id && (
+                        <Check size={16} className="text-purple-500" />
+                      )}
+                      <button
+                        onClick={e => {
+                          e.stopPropagation();
+                          onRemoveEndpoint(endpoint.id);
+                        }}
+                        className="p-1.5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 rounded transition-colors"
+                        title="Remove endpoint"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Add New Endpoint Button or Form */}
+          {!isAddingEndpoint ? (
+            <button
+              onClick={() => onToggleAddEndpoint(true)}
+              className="w-full flex items-center justify-center gap-2 p-3 border border-dashed border-slate-600 hover:border-purple-500 rounded-lg text-slate-400 hover:text-purple-400 transition-colors"
+            >
+              <Plus size={16} />
+              Add New STT Endpoint
+            </button>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-medium text-slate-300">Configure New Endpoint</h3>
+                {registeredEndpoints.length > 0 && (
+                  <button
+                    onClick={() => onToggleAddEndpoint(false)}
+                    className="text-xs text-slate-400 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+              <CustomEndpointConfig
+                capability="stt"
+                state={customConfig}
+                onChange={onCustomConfigChange}
+              />
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -480,7 +868,7 @@ function AvatarSettings({ models, selectedModel, onSelectModel }: AvatarSettings
       <div>
         <h3 className="text-sm font-medium text-slate-300 mb-3">Avatar Model</h3>
         <p className="text-xs text-slate-500 mb-4">
-          Select a VRM avatar model for voice interactions.
+          Select a VRM avatar model for voice interactions with lip-sync and expressions.
         </p>
         <div className="grid grid-cols-2 gap-4">
           {models.map(model => (
@@ -512,6 +900,47 @@ function AvatarSettings({ models, selectedModel, onSelectModel }: AvatarSettings
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Find VRM Avatars Info */}
+      <div className="rounded-xl border border-purple-500/20 bg-purple-500/5 p-4">
+        <h4 className="text-sm font-medium text-slate-200 mb-2">Finding VRM Avatars</h4>
+        <p className="text-xs text-slate-400 mb-3">
+          VRM is a standard 3D avatar format. Find free avatars or create your own:
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <a
+            href="https://hub.vroid.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-purple-300 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 rounded-lg transition-colors"
+          >
+            VRoid Hub
+            <ExternalLink size={12} />
+          </a>
+          <a
+            href="https://booth.pm/en/browse/3D%20Models"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-purple-300 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 rounded-lg transition-colors"
+          >
+            BOOTH
+            <ExternalLink size={12} />
+          </a>
+          <a
+            href="https://vroid.com/studio"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-purple-300 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 rounded-lg transition-colors"
+          >
+            VRoid Studio (Create)
+            <ExternalLink size={12} />
+          </a>
+        </div>
+        <p className="text-[11px] text-slate-500 mt-3">
+          Place VRM files in <code className="text-purple-400">~/.aglit-ai/models/</code> and see
+          documentation for registration steps.
+        </p>
       </div>
     </div>
   );

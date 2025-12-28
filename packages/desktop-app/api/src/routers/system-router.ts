@@ -256,8 +256,31 @@ export function createSystemRouter(
       };
     }
 
+    // Check ~/.claude/.credentials.json (new Claude CLI location)
+    const claudeCredentialsPath = path.join(homeDir, '.claude', '.credentials.json');
+    if (fs.existsSync(claudeCredentialsPath)) {
+      try {
+        const content = fs.readFileSync(claudeCredentialsPath, 'utf8');
+        const config = JSON.parse(content);
+
+        if (
+          config.claudeAiOauth &&
+          typeof config.claudeAiOauth === 'object' &&
+          (config.claudeAiOauth.accessToken || config.claudeAiOauth.refreshToken)
+        ) {
+          evidencePaths.push(claudeCredentialsPath);
+          console.log(`✅ [System] Found Claude CLI OAuth credentials in ${claudeCredentialsPath}`);
+        } else {
+          console.log(`ℹ️ [System] No Claude CLI OAuth credentials found in ${claudeCredentialsPath}`);
+        }
+      } catch (error) {
+        console.warn(`⚠️ [System] Failed to parse ${claudeCredentialsPath}:`, error);
+      }
+    }
+
+    // Also check legacy ~/.claude.json location
     const claudeJsonPath = path.join(homeDir, '.claude.json');
-    if (fs.existsSync(claudeJsonPath)) {
+    if (evidencePaths.length === 0 && fs.existsSync(claudeJsonPath)) {
       try {
         const content = fs.readFileSync(claudeJsonPath, 'utf8');
         const config = JSON.parse(content);
@@ -265,7 +288,8 @@ export function createSystemRouter(
         if (
           config.claudeAiOauth &&
           typeof config.claudeAiOauth === 'object' &&
-          (config.claudeAiOauth.access_token || config.claudeAiOauth.refresh_token)
+          (config.claudeAiOauth.access_token || config.claudeAiOauth.refresh_token ||
+           config.claudeAiOauth.accessToken || config.claudeAiOauth.refreshToken)
         ) {
           evidencePaths.push(claudeJsonPath);
           console.log(`✅ [System] Found Claude CLI OAuth credentials in ${claudeJsonPath}`);
@@ -890,6 +914,7 @@ export function createSystemRouter(
 
         const systemSettings = await systemSettingsService.getSettings();
         const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+        const agentModeEnabled = await systemSettingsService.isAgentModeEnabled();
         const providerSettings = systemSettings.providerSettings ?? {};
 
         // Get user and return their LLM provider setting and remote access setting
@@ -923,6 +948,7 @@ export function createSystemRouter(
               providerSettings,
               enableAnywhereAccess,
               requireTwoFactor: twoFactorRequired,
+              agentModeEnabled,
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
@@ -933,6 +959,7 @@ export function createSystemRouter(
             success: true,
             settings: {
               requireTwoFactor: twoFactorRequired,
+              agentModeEnabled,
             },
           });
         }
@@ -1120,14 +1147,13 @@ export function createSystemRouter(
   const getSettingsHandler = createTypedHandler<'/system/settings', 'get'>(async (_req, res) => {
     try {
       const systemSettingsService = container.resolve(SystemSettingsService);
-      const userInformationService = container.resolve(UserInformationService);
-      const userId = 'default-user';
 
       const systemSettings = await systemSettingsService.getSettings();
 
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
       const actionableNotifications =
         await systemSettingsService.isActionableNotificationsEnabled();
+      const agentModeEnabled = await systemSettingsService.isAgentModeEnabled();
 
       res.json({
         success: true,
@@ -1136,6 +1162,7 @@ export function createSystemRouter(
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
           requireTwoFactor: twoFactorRequired,
           enableActionableNotifications: actionableNotifications,
+          agentModeEnabled,
         },
       });
     } catch (error: any) {
@@ -1517,6 +1544,49 @@ export function createSystemRouter(
     path: '/settings',
     method: 'GET',
     handler: getSettingsHandler,
+  });
+
+  // General settings update handler (for agentModeEnabled and other boolean settings)
+  const updateSettingsHandler = createTypedHandler<'/system/settings', 'put'>(async (req, res) => {
+    try {
+      const { agentModeEnabled } = req.body as { agentModeEnabled?: boolean };
+      const systemSettingsService = container.resolve(SystemSettingsService);
+
+      const updates: Record<string, boolean | undefined> = {};
+      if (typeof agentModeEnabled === 'boolean') {
+        updates.agentModeEnabled = agentModeEnabled;
+      }
+
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'No valid settings provided',
+        });
+      }
+
+      await systemSettingsService.updateSettings(updates);
+
+      const agentModeEnabledResult = await systemSettingsService.isAgentModeEnabled();
+
+      res.json({
+        success: true,
+        settings: {
+          agentModeEnabled: agentModeEnabledResult,
+        },
+      });
+    } catch (error: any) {
+      console.error('❌ [SystemSettings] Failed to update settings:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to update settings',
+      });
+    }
+  });
+
+  baseRouter.registerRoute({
+    path: '/settings',
+    method: 'PUT',
+    handler: updateSettingsHandler,
   });
 
   baseRouter.registerRoute({

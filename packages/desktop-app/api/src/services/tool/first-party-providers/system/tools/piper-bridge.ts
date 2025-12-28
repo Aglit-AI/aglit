@@ -308,6 +308,88 @@ export interface SpeakOptions {
   speed?: number;
 }
 
+type WavInfo = {
+  dataOffset: number;
+  dataSize: number;
+  sampleRate: number;
+  numChannels: number;
+  bitsPerSample: number;
+};
+
+function parseWavInfo(buffer: Buffer): WavInfo | null {
+  if (buffer.length < 44) {
+    return null;
+  }
+  if (buffer.toString('ascii', 0, 4) !== 'RIFF') {
+    return null;
+  }
+  if (buffer.toString('ascii', 8, 12) !== 'WAVE') {
+    return null;
+  }
+
+  let offset = 12;
+  let sampleRate = 0;
+  let numChannels = 0;
+  let bitsPerSample = 0;
+  let dataOffset = 0;
+  let dataSize = 0;
+
+  while (offset + 8 <= buffer.length) {
+    const chunkId = buffer.toString('ascii', offset, offset + 4);
+    const chunkSize = buffer.readUInt32LE(offset + 4);
+    const chunkDataOffset = offset + 8;
+
+    if (chunkId === 'fmt ') {
+      const audioFormat = buffer.readUInt16LE(chunkDataOffset);
+      if (audioFormat !== 1) {
+        return null;
+      }
+      numChannels = buffer.readUInt16LE(chunkDataOffset + 2);
+      sampleRate = buffer.readUInt32LE(chunkDataOffset + 4);
+      bitsPerSample = buffer.readUInt16LE(chunkDataOffset + 14);
+    } else if (chunkId === 'data') {
+      dataOffset = chunkDataOffset;
+      dataSize = chunkSize;
+      break;
+    }
+
+    offset = chunkDataOffset + chunkSize + (chunkSize % 2);
+  }
+
+  if (!dataOffset || !dataSize || !sampleRate || !numChannels || !bitsPerSample) {
+    return null;
+  }
+
+  return { dataOffset, dataSize, sampleRate, numChannels, bitsPerSample };
+}
+
+function buildWavHeader(
+  dataSize: number,
+  sampleRate: number,
+  numChannels: number,
+  bitsPerSample: number
+): Buffer {
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(dataSize, 40);
+
+  return header;
+}
+
 export function getVoiceKey(language?: string, gender?: string, accent?: string): string {
   // Default values
   const lang = language || 'en';
@@ -423,6 +505,133 @@ export async function speakAndPlay(options: SpeakOptions): Promise<{ error?: str
   }
 
   return {};
+}
+
+export async function speakStreaming(
+  options: SpeakOptions,
+  handlers: {
+    onChunk: (chunk: Buffer) => void;
+    onDone?: () => void;
+    onError?: (message: string) => void;
+    chunkMs?: number;
+  }
+): Promise<{ error?: string }> {
+  try {
+    await ensurePiperEnvironment();
+
+    const { text, speed = 1.0 } = options;
+    const voiceKey = options.voice || DEFAULT_VOICE;
+    const modelName = AVAILABLE_VOICES[voiceKey] || AVAILABLE_VOICES[DEFAULT_VOICE];
+
+    await downloadVoiceModel(modelName);
+
+    const modelPath = path.join(getModelDir(), `${modelName}.onnx`);
+
+    if (!fs.existsSync(modelPath)) {
+      return { error: `Model ${modelName} not found` };
+    }
+
+    const piperArgs = [
+      '-m',
+      'piper',
+      '--model',
+      modelPath,
+      '--output_file',
+      '-',
+      '--length_scale',
+      String(1.0 / speed),
+    ];
+
+    const proc = spawn(getVenvPython(), piperArgs, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    proc.stdin.write(text);
+    proc.stdin.end();
+
+    let stderr = '';
+    let headerBuffer = Buffer.alloc(0);
+    let audioBuffer = Buffer.alloc(0);
+    let wavInfo: WavInfo | null = null;
+    let chunkSize = 0;
+    const desiredChunkMs = handlers.chunkMs ?? 160;
+
+    const flushChunks = () => {
+      if (!wavInfo || chunkSize === 0) {
+        return;
+      }
+      while (audioBuffer.length >= chunkSize) {
+        const slice = audioBuffer.subarray(0, chunkSize);
+        audioBuffer = audioBuffer.subarray(chunkSize);
+        const header = buildWavHeader(
+          slice.length,
+          wavInfo.sampleRate,
+          wavInfo.numChannels,
+          wavInfo.bitsPerSample
+        );
+        handlers.onChunk(Buffer.concat([header, slice]));
+      }
+    };
+
+    proc.stdout.on('data', chunk => {
+      if (!wavInfo) {
+        headerBuffer = Buffer.concat([headerBuffer, chunk]);
+        const parsed = parseWavInfo(headerBuffer);
+        if (parsed) {
+          wavInfo = parsed;
+          const bytesPerMs =
+            (parsed.sampleRate * parsed.numChannels * (parsed.bitsPerSample / 8)) / 1000;
+          chunkSize = Math.max(1, Math.floor(bytesPerMs * desiredChunkMs));
+          const dataStart = parsed.dataOffset;
+          if (headerBuffer.length > dataStart) {
+            audioBuffer = Buffer.concat([audioBuffer, headerBuffer.subarray(dataStart)]);
+          }
+          headerBuffer = Buffer.alloc(0);
+          flushChunks();
+        }
+        return;
+      }
+
+      audioBuffer = Buffer.concat([audioBuffer, chunk]);
+      flushChunks();
+    });
+
+    proc.stderr.on('data', chunk => {
+      stderr += chunk.toString();
+    });
+
+    return await new Promise(resolve => {
+      proc.on('close', code => {
+        if (code !== 0) {
+          const message = stderr || `exit code ${code}`;
+          handlers.onError?.(message);
+          resolve({ error: `Piper failed: ${message}` });
+          return;
+        }
+        if (wavInfo && audioBuffer.length > 0) {
+          const header = buildWavHeader(
+            audioBuffer.length,
+            wavInfo.sampleRate,
+            wavInfo.numChannels,
+            wavInfo.bitsPerSample
+          );
+          handlers.onChunk(Buffer.concat([header, audioBuffer]));
+        }
+        handlers.onDone?.();
+        resolve({});
+      });
+
+      proc.on('error', error => {
+        const message = error.message;
+        handlers.onError?.(message);
+        resolve({ error: `Failed to run piper: ${message}` });
+      });
+    });
+  } catch (error: any) {
+    const message = error.message || 'Streaming setup failed';
+    handlers.onError?.(message);
+    return { error: `Setup failed: ${message}` };
+  }
 }
 
 export function warmupPiperEnvironment(): void {

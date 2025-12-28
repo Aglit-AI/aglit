@@ -11,6 +11,12 @@ import * as os from 'os';
 
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 import {
+  addSpawnedObjectToSession,
+  removeSpawnedObjectFromSession,
+  updateSessionBackground,
+  updateSessionLighting,
+} from '../../../../chat/chat-history-service';
+import {
   MotionRecordingService,
   MotionRecordingMeta,
 } from '../../../../core/motion/motion-recording-service';
@@ -26,6 +32,12 @@ import {
 import { resolveSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { PathManager } from '../../../../../utils/path-manager';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
+import {
+  AVATAR_MODELS,
+  getAvatarModel,
+  getDefaultVoiceForAvatar,
+  DEFAULT_NEW_AGENT_VOICE_ID,
+} from '@aglit-ai/types';
 
 /** Get the sessions directory path for an agent */
 function getAgentSessionsPath(agentId: string): string {
@@ -47,7 +59,9 @@ type AvatarAction =
   | 'spawn_object'
   | 'remove_object'
   | 'modify_material'
-  | 'mimic';
+  | 'mimic'
+  | 'list_avatars'
+  | 'test_avatar';
 
 type MimicMode = 'start' | 'stop' | 'record' | 'playback' | 'list_recordings' | 'delete_recording';
 type FacingMode = 'user' | 'environment';
@@ -131,7 +145,16 @@ interface AvatarToolArgs {
   trackHands?: boolean;
   // TTS parameters for action=speak (voice comes from agent settings)
   language?: string;
+  speed?: number;
   use_cached?: boolean;
+  /** Optional custom output path for pre-caching audio (internal use) */
+  output_path?: string;
+  /** Follow-up suggestions to show after speaking (1-3 contextual prompts) */
+  suggestions?: string[];
+  /** Optional avatar ID - uses avatar's voice for speak action */
+  avatarId?: string;
+  /** Sample text for test_avatar action */
+  testText?: string;
   __remoteAccess?: boolean;
 }
 
@@ -164,6 +187,28 @@ export class AvatarTool extends BaseTool {
     return 'system';
   }
 
+  /**
+   * Auto-execute all avatar actions without requiring approval.
+   * Avatar actions are visual/audio only and don't affect system state.
+   */
+  get autoExecute(): string[] {
+    return [
+      'emotion',
+      'animation',
+      'speak',
+      'look_at',
+      'custom',
+      'set_background',
+      'set_lighting',
+      'spawn_object',
+      'remove_object',
+      'modify_material',
+      'mimic',
+      'list_avatars',
+      'test_avatar',
+    ];
+  }
+
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -188,9 +233,14 @@ export class AvatarTool extends BaseTool {
         trackFace,
         trackPose,
         trackHands,
-        // TTS parameters (only language and use_cached can be passed, voice comes from agent settings)
+        // TTS parameters (language, speed, and use_cached can be passed, voice comes from agent settings)
         language = 'en',
+        speed,
         use_cached,
+        output_path,
+        suggestions,
+        avatarId,
+        testText,
         __remoteAccess,
       } = args as AvatarToolArgs;
 
@@ -211,12 +261,43 @@ export class AvatarTool extends BaseTool {
         'remove_object',
         'modify_material',
         'mimic',
+        'list_avatars',
+        'test_avatar',
       ];
       if (!validActions.includes(action)) {
         return this.createErrorResult(
           `Invalid action: ${action}. Must be one of: ${validActions.join(', ')}`,
           { windowId: 'system' }
         );
+      }
+
+      // Handle list_avatars action early (no further validation needed)
+      if (action === 'list_avatars') {
+        const avatars = AVATAR_MODELS.map((avatar) => ({
+          id: avatar.id,
+          name: avatar.name,
+          description: avatar.description,
+          path: avatar.path,
+          defaultVoice: avatar.defaultVoice,
+          category: avatar.category,
+          isDefault: avatar.isDefault,
+        }));
+
+        return this.createSuccessResult(
+          {
+            success: true,
+            action: 'list_avatars',
+            avatars,
+            message: `Found ${avatars.length} available avatars`,
+          },
+          'system',
+          `Listed ${avatars.length} available avatars`
+        );
+      }
+
+      // Handle test_avatar action
+      if (action === 'test_avatar') {
+        return this.executeTestAvatar(avatarId, testText, language, speed, context);
       }
 
       // Validate action-specific parameters
@@ -407,30 +488,37 @@ export class AvatarTool extends BaseTool {
           resultData.animation = animation;
           break;
         case 'speak': {
-          console.log('[AvatarTool] 🎤 SPEAK action called with:', {
-            text: text?.substring(0, 50),
-            language,
-            use_cached,
-            agentId: context?.agentId,
-            sessionId: context?.sessionId,
-          });
-
-          // Get agent's TTS settings
+          // Get agent's TTS settings first (needed for cache lookup with voice ID)
           let voice: string | undefined;
-          if (context?.agentId) {
+          let agentSpeed: number | undefined;
+
+          // If avatarId is provided, use that avatar's default voice
+          if (avatarId) {
+            const avatarInfo = getAvatarModel(avatarId);
+            if (avatarInfo?.defaultVoice) {
+              voice = avatarInfo.defaultVoice;
+              console.log(`[AvatarTool] Using avatar "${avatarId}" voice: ${voice}`);
+            }
+          }
+
+          // Fall back to agent's configured voice if no avatarId or avatar has no voice
+          if (!voice && context?.agentId) {
             try {
               const agentService = container.resolve(AgentManagementService);
               const agent = await agentService.getAgent(context.agentId);
               voice = agent?.providerSettings?.ttsVoice;
-              console.log(`[AvatarTool] Agent ${context.agentId} TTS voice: ${voice || 'default'}`);
+              const configuredSpeed = agent?.providerSettings?.ttsSpeed;
+              if (typeof configuredSpeed === 'number' && Number.isFinite(configuredSpeed)) {
+                agentSpeed = configuredSpeed;
+              }
             } catch (err) {
               console.warn('[AvatarTool] Failed to get agent TTS settings:', err);
             }
           }
 
-          // Check for cached intro phrase audio if requested
+          // Check for cached intro phrase audio (includes voice ID in cache key)
           if (use_cached && context?.agentId && text) {
-            const cachedFilename = buildIntroPhraseFilename(text);
+            const cachedFilename = buildIntroPhraseFilename(text, voice);
             const agentSessionsPath = getAgentSessionsPath(context.agentId);
             const cachedFilePath = path.join(
               agentSessionsPath,
@@ -440,7 +528,6 @@ export class AvatarTool extends BaseTool {
             );
 
             if (fs.existsSync(cachedFilePath)) {
-              console.log('[AvatarTool] Found cached intro audio:', cachedFilePath);
               const audioPath = `/session-assets/${encodeURIComponent(
                 context.agentId
               )}/${INTRO_PHRASE_SESSION_ID}/${INTRO_PHRASE_ASSET_SUBDIR}/${encodeURIComponent(
@@ -453,7 +540,6 @@ export class AvatarTool extends BaseTool {
                 `🔊 **Avatar Speaking (Cached)**\n\n"${preview}"`
               );
             }
-            console.log('[AvatarTool] No cached audio found at:', cachedFilePath);
           }
 
           // Check if language is supported
@@ -469,32 +555,43 @@ export class AvatarTool extends BaseTool {
           const ttsVoice = voice || langConfig.voice;
           const ttsLang = langConfig.lang;
 
-          // Determine output path
+          // Determine output path - use custom path if provided (for pre-caching)
           let outputPath: string;
           let audioPath: string;
-          const sessionDirs = resolveSessionDirectories(context);
-          if (sessionDirs && context?.agentId && context?.sessionId) {
-            const sessionDir = path.join(sessionDirs.sessionPath, 'artifacts', 'speech');
-            fs.mkdirSync(sessionDir, { recursive: true });
-            const fileName = `speak-${Date.now()}.wav`;
-            outputPath = path.join(sessionDir, fileName);
-            audioPath = `/session-assets/${encodeURIComponent(
-              context.agentId
-            )}/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
-              fileName
-            )}`;
+          if (output_path) {
+            // Custom output path for pre-caching intro phrases
+            outputPath = output_path;
+            audioPath = output_path; // Internal use, not returned as URL
+            fs.mkdirSync(path.dirname(outputPath), { recursive: true });
           } else {
-            const fileName = `speak-${Date.now()}.wav`;
-            outputPath = path.join(os.tmpdir(), fileName);
-            audioPath = outputPath;
+            const sessionDirs = resolveSessionDirectories(context);
+            if (sessionDirs && context?.agentId && context?.sessionId) {
+              const sessionDir = path.join(sessionDirs.sessionPath, 'artifacts', 'speech');
+              fs.mkdirSync(sessionDir, { recursive: true });
+              const fileName = `speak-${Date.now()}.wav`;
+              outputPath = path.join(sessionDir, fileName);
+              audioPath = `/session-assets/${encodeURIComponent(
+                context.agentId
+              )}/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
+                fileName
+              )}`;
+            } else {
+              const fileName = `speak-${Date.now()}.wav`;
+              outputPath = path.join(os.tmpdir(), fileName);
+              audioPath = outputPath;
+            }
           }
 
+          // Use explicit speed from args, or fall back to agent's configured speed
+          const ttsSpeed = typeof speed === 'number' && Number.isFinite(speed) ? speed : agentSpeed;
+
           // Generate TTS
-          console.log('[AvatarTool] 🎤 Generating TTS with:', { voice: ttsVoice, lang: ttsLang, outputPath });
+          console.log('[AvatarTool] 🎤 Generating TTS with:', { voice: ttsVoice, lang: ttsLang, speed: ttsSpeed, outputPath });
           const result = await speak({
             text: text!,
             voice: ttsVoice,
             lang: ttsLang,
+            speed: ttsSpeed,
             outputPath,
           });
 
@@ -508,6 +605,15 @@ export class AvatarTool extends BaseTool {
           message = `Avatar speaking: "${preview}"`;
           resultData.text = text;
           resultData.audioPath = audioPath;
+          // Include follow-up suggestions if provided
+          if (suggestions && Array.isArray(suggestions) && suggestions.length > 0) {
+            const validSuggestions = suggestions
+              .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+              .slice(0, 3); // Max 3 suggestions
+            if (validSuggestions.length > 0) {
+              resultData.followUpSuggestions = validSuggestions;
+            }
+          }
           break;
         }
         case 'look_at':
@@ -519,30 +625,87 @@ export class AvatarTool extends BaseTool {
           message = `Avatar applying custom blend shapes: ${shapeNames}`;
           resultData.blend_shapes = blend_shapes;
           break;
-        case 'set_background':
+        case 'set_background': {
           if (background?.type === 'color') {
             message = `Scene background set to color: ${background.color}`;
           } else {
             message = `Scene background set to image`;
           }
           resultData.background = background;
+          // Persist background to session config
+          if (context?.agentId && context?.sessionId && background) {
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              context.agentId,
+              'sessions',
+              context.sessionId
+            );
+            void updateSessionBackground(sessionPath, background);
+          }
           break;
-        case 'set_lighting':
+        }
+        case 'set_lighting': {
           const lightParts: string[] = [];
           if (lighting?.ambient) lightParts.push('ambient');
           if (lighting?.directional) lightParts.push('directional');
           message = `Scene lighting updated: ${lightParts.join(', ') || 'default'}`;
           resultData.lighting = lighting;
+          // Persist lighting to session config
+          if (context?.agentId && context?.sessionId && lighting) {
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              context.agentId,
+              'sessions',
+              context.sessionId
+            );
+            void updateSessionLighting(sessionPath, lighting);
+          }
           break;
-        case 'spawn_object':
+        }
+        case 'spawn_object': {
           message = `Spawned ${object?.type} object with ID: ${objectId}`;
           resultData.objectId = objectId;
           resultData.object = { ...object, id: objectId };
+          // Persist spawned object to session config
+          if (context?.agentId && context?.sessionId && object && objectId) {
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              context.agentId,
+              'sessions',
+              context.sessionId
+            );
+            void addSpawnedObjectToSession(sessionPath, {
+              id: objectId,
+              type: object.type as 'box' | 'sphere' | 'cylinder' | 'plane' | 'model',
+              modelUrl: object.modelUrl,
+              position: object.position,
+              scale: object.scale,
+              rotation: object.rotation,
+              color: object.color,
+              texture: object.texture,
+            });
+          }
           break;
-        case 'remove_object':
+        }
+        case 'remove_object': {
           message = `Removed object with ID: ${object?.id}`;
           resultData.objectId = object?.id;
+          // Remove spawned object from session config
+          if (context?.agentId && context?.sessionId && object?.id) {
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              context.agentId,
+              'sessions',
+              context.sessionId
+            );
+            void removeSpawnedObjectFromSession(sessionPath, object.id);
+          }
           break;
+        }
         case 'modify_material':
           message = `Modified material for meshes matching: ${material?.meshPattern}`;
           resultData.material = material;
@@ -753,6 +916,137 @@ export class AvatarTool extends BaseTool {
     } catch (error: any) {
       console.error('[AvatarTool] Mimic error:', error);
       return this.createErrorResult(error.message || 'Mimic action failed', {
+        windowId: 'system',
+      });
+    }
+  }
+
+  /**
+   * Execute test_avatar action - preview an avatar by displaying it and speaking sample text
+   */
+  private async executeTestAvatar(
+    avatarId: string | undefined,
+    testText: string | undefined,
+    language: string,
+    speed: number | undefined,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    try {
+      // Get the target avatar (use default if not specified)
+      const avatarInfo = avatarId ? getAvatarModel(avatarId) : getAvatarModel(undefined);
+      if (!avatarInfo) {
+        return this.createErrorResult(`Avatar not found: ${avatarId}`, { windowId: 'system' });
+      }
+
+      const sessionId = context?.sessionId;
+      const sampleText =
+        testText || "Hello! I'm ready to assist you. How can I help today?";
+
+      // Emit event to switch avatar display
+      if (sessionId) {
+        emitEventToSession(sessionId, {
+          type: 'avatar_action' as const,
+          payload: {
+            action: 'set_avatar',
+            avatarId: avatarInfo.id,
+            avatarPath: avatarInfo.path,
+          },
+          timestamp: Date.now(),
+        });
+        console.log(`[AvatarTool] Switched to avatar: ${avatarInfo.id}`);
+      }
+
+      // Get avatar's default voice
+      const voice = avatarInfo.defaultVoice || DEFAULT_NEW_AGENT_VOICE_ID;
+
+      // Check if language is supported
+      if (!isLanguageSupported(language)) {
+        return this.createErrorResult(
+          `Language "${language}" requires espeak-ng to be installed. On macOS: brew install espeak-ng`,
+          { windowId: 'system' }
+        );
+      }
+
+      // Get voice and language settings
+      const langConfig = getVoiceForLanguage(language);
+      const ttsLang = langConfig.lang;
+
+      // Generate output path
+      const sessionDirs = resolveSessionDirectories(context);
+      let outputPath: string;
+      let audioPath: string;
+      if (sessionDirs && context?.agentId && context?.sessionId) {
+        const sessionDir = path.join(sessionDirs.sessionPath, 'artifacts', 'speech');
+        fs.mkdirSync(sessionDir, { recursive: true });
+        const fileName = `test-avatar-${Date.now()}.wav`;
+        outputPath = path.join(sessionDir, fileName);
+        audioPath = `/session-assets/${encodeURIComponent(
+          context.agentId
+        )}/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
+          fileName
+        )}`;
+      } else {
+        const fileName = `test-avatar-${Date.now()}.wav`;
+        outputPath = path.join(os.tmpdir(), fileName);
+        audioPath = outputPath;
+      }
+
+      // Generate TTS with avatar's voice
+      console.log('[AvatarTool] 🎤 Testing avatar with TTS:', {
+        avatar: avatarInfo.id,
+        voice,
+        lang: ttsLang,
+        speed,
+      });
+      const result = await speak({
+        text: sampleText,
+        voice,
+        lang: ttsLang,
+        speed,
+        outputPath,
+      });
+
+      if (result.error) {
+        console.error('[AvatarTool] ❌ Test avatar TTS error:', result.error);
+        return this.createErrorResult(result.error, { windowId: 'system' });
+      }
+
+      // Emit speak event with audio
+      if (sessionId) {
+        emitEventToSession(sessionId, {
+          type: 'avatar_action' as const,
+          payload: {
+            action: 'speak',
+            text: sampleText,
+            audioPath,
+          },
+          timestamp: Date.now(),
+        });
+      }
+
+      console.log('[AvatarTool] ✅ Avatar test completed:', avatarInfo.id);
+      return this.createSuccessResult(
+        {
+          success: true,
+          action: 'test_avatar',
+          avatarId: avatarInfo.id,
+          avatarConfig: {
+            id: avatarInfo.id,
+            name: avatarInfo.name,
+            description: avatarInfo.description,
+            path: avatarInfo.path,
+            defaultVoice: avatarInfo.defaultVoice,
+            category: avatarInfo.category,
+          },
+          audioPath,
+          message: `Testing avatar: ${avatarInfo.name} (voice: ${voice})`,
+        },
+        'system',
+        `Testing avatar: ${avatarInfo.name} with voice ${voice}`
+      );
+    } catch (error: any) {
+      console.error('[AvatarTool] Test avatar error:', error);
+      return this.createErrorResult(error.message || 'Test avatar failed', {
         windowId: 'system',
       });
     }

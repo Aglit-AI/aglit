@@ -470,6 +470,154 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   return finalResponse.text();
 }
 
+/**
+ * Fetch binary content (e.g., audio) with signed headers for remote session requests.
+ * Use this for loading binary session assets that need to be processed as ArrayBuffer.
+ *
+ * @param url - The URL to fetch (can be relative or absolute)
+ * @returns The binary content as ArrayBuffer, or throws on failure
+ */
+export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<ArrayBuffer> {
+  // If URL doesn't need secure fetch, use simple fetch
+  if (!urlNeedsSecureFetch(url)) {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
+    }
+    return response.arrayBuffer();
+  }
+
+  const sessionId = getRemoteSessionId();
+  const sessionToken = getRemoteSessionToken();
+
+  // Build the full URL
+  const baseUrl = url.startsWith('http') ? url : getApiUrl(url);
+  const addCacheBuster = (target: string) =>
+    `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
+  const needsCacheBuster = baseUrl.includes('/session-assets/');
+
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const maxRetries = 5;
+  const baseDelayMs = 300;
+
+  // Build headers - start with OAuth Authorization header
+  const authHeaders = getRemoteUserAuthHeaders();
+  const headers: Record<string, string> = { ...authHeaders };
+
+  // Add session token if available
+  if (sessionToken) {
+    headers['X-Aglit-Remote-Session'] = sessionToken;
+  }
+
+  // Add signing headers if we have a session ID
+  if (sessionId) {
+    try {
+      const signingHeaders = await getSigningHeaders({});
+      if (signingHeaders) {
+        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+      }
+    } catch (error) {
+      console.warn('[SecureMedia] Failed to get signing headers for binary fetch:', error);
+    }
+    headers['X-Aglit-Encrypted'] = '1';
+  }
+
+  let finalResponse: Response | null = null;
+  let lastUrlUsed = baseUrl;
+
+  for (let cacheAttempt = 0; cacheAttempt < 2; cacheAttempt++) {
+    const targetUrl = cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
+    lastUrlUsed = targetUrl;
+
+    let attempt = 0;
+    let response: Response | null = null;
+
+    // Fetch with signed headers, retrying on 202 while asset is still being prepared
+    while (attempt === 0 || (response && response.status === 202 && attempt < maxRetries)) {
+      if (attempt > 0) {
+        await sleep(baseDelayMs * attempt);
+      }
+
+      response = await fetch(targetUrl, {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+
+      if (response.status !== 202) {
+        break;
+      }
+
+      attempt += 1;
+    }
+
+    if (response && response.ok) {
+      finalResponse = response;
+      lastUrlUsed = targetUrl;
+      break;
+    }
+
+    if (cacheAttempt === 0 && needsCacheBuster) {
+      continue;
+    }
+
+    finalResponse = response;
+    lastUrlUsed = targetUrl;
+    break;
+  }
+
+  if (!finalResponse) {
+    throw new Error('Failed to fetch: no response received');
+  }
+
+  if (!finalResponse.ok) {
+    throw new Error(`Failed to fetch: ${finalResponse.status} ${finalResponse.statusText}`);
+  }
+
+  const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
+  const contentType = finalResponse.headers.get('content-type') || '';
+
+  if (encryptedHeader) {
+    console.debug('[SecureMedia] Detected encrypted binary payload via header:', { url });
+    const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
+    const dataUrl = await decryptBinaryEnvelope(envelope, lastUrlUsed);
+    return dataUrlToArrayBuffer(dataUrl);
+  }
+
+  if (contentType.includes('application/json')) {
+    try {
+      const clone = finalResponse.clone();
+      const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
+      if (isEncryptedEnvelope(envelope)) {
+        console.debug('[SecureMedia] Decrypting binary payload based on JSON envelope:', { url });
+        const dataUrl = await decryptBinaryEnvelope(envelope, lastUrlUsed);
+        return dataUrlToArrayBuffer(dataUrl);
+      }
+    } catch (parseError) {
+      console.warn('[SecureMedia] JSON parse failed while probing encrypted binary:', parseError);
+    }
+  }
+
+  console.debug('[SecureMedia] Treating binary response as plaintext:', { url, contentType });
+  return finalResponse.arrayBuffer();
+}
+
+/**
+ * Convert a data URL to an ArrayBuffer.
+ * Used when decrypted content needs to be returned as binary.
+ */
+function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer {
+  // Data URL format: data:[<mediatype>][;base64],<data>
+  const base64Index = dataUrl.indexOf(',');
+  if (base64Index === -1) {
+    throw new Error('Invalid data URL format');
+  }
+  const base64 = dataUrl.slice(base64Index + 1);
+  const bytes = base64ToUint8Array(base64);
+  return toArrayBuffer(bytes);
+}
+
 async function decryptBinaryEnvelope(
   envelope: EncryptedPayloadEnvelope,
   sourceUrl?: string

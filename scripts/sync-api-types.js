@@ -260,8 +260,13 @@ export type ResponseBody<P extends ApiPaths, M extends ApiMethods<P>> =
 export type Schemas = components['schemas'];
 `;
 
-    fs.writeFileSync(outputPath, generatedContent + helperTypes);
-    console.log('[sync-api-types] Added helper type exports');
+    // Only append helper types if they don't already exist (prevents duplication on re-runs)
+    if (!generatedContent.includes('Helper Types for Path-Literal Type Inference')) {
+      fs.writeFileSync(outputPath, generatedContent + helperTypes);
+      console.log('[sync-api-types] Added helper type exports');
+    } else {
+      console.log('[sync-api-types] Helper type exports already present, skipping');
+    }
     generateDocsExamples();
 
   } catch (error) {

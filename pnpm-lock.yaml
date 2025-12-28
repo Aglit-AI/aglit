@@ -9,23 +9,23 @@ importers:
   .:
     dependencies:
       '@anthropic-ai/claude-code':
-        specifier: ^2.0.69
+        specifier: ^2.0.76
         version: 2.0.76
       '@ffmpeg-installer/ffmpeg':
         specifier: ^1.1.0
         version: 1.1.0
       '@google/gemini-cli':
-        specifier: ^0.18.4
-        version: 0.18.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(react-devtools-core@6.1.5)
+        specifier: ^0.22.4
+        version: 0.22.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(react-devtools-core@6.1.5)
       '@google/gemini-cli-core':
-        specifier: ^0.20.0
-        version: 0.20.2(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)
+        specifier: ^0.22.4
+        version: 0.22.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)
       '@openai/codex':
-        specifier: ^0.75.0
-        version: 0.75.0
+        specifier: ^0.77.0
+        version: 0.77.0
       '@qwen-code/qwen-code':
-        specifier: ^0.4.0
-        version: 0.4.1
+        specifier: ^0.6.0
+        version: 0.6.0
       http-proxy-middleware:
         specifier: ^3.0.5
         version: 3.0.5
@@ -130,17 +130,17 @@ importers:
         specifier: workspace:*
         version: link:../types
       '@anthropic-ai/claude-code':
-        specifier: ^2.0.56
+        specifier: ^2.0.76
         version: 2.0.76
       '@electron/asar':
         specifier: ^3.2.0
         version: 3.4.1
       '@google/gemini-cli':
-        specifier: ^0.20.0
-        version: 0.20.2(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(hono@4.11.1)(react-devtools-core@6.1.5)
+        specifier: ^0.22.4
+        version: 0.22.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(hono@4.11.1)(react-devtools-core@6.1.5)
       '@google/gemini-cli-core':
-        specifier: ^0.18.4
-        version: 0.18.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)(hono@4.11.1)
+        specifier: ^0.22.4
+        version: 0.22.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)(hono@4.11.1)
       '@headlessui/react':
         specifier: ^2.2.9
         version: 2.2.9(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -160,14 +160,14 @@ importers:
         specifier: ^1.22.0
         version: 1.25.1(hono@4.11.1)(zod@4.2.1)
       '@openai/codex':
-        specifier: ^0.75.0
-        version: 0.75.0
+        specifier: ^0.77.0
+        version: 0.77.0
       '@pixiv/three-vrm':
         specifier: 3.4.4
         version: 3.4.4(three@0.182.0)
       '@qwen-code/qwen-code':
-        specifier: ^0.3.0
-        version: 0.3.0
+        specifier: ^0.6.0
+        version: 0.6.0
       '@tanstack/react-query':
         specifier: ^5.85.6
         version: 5.90.12(react@19.2.3)
@@ -2452,21 +2452,12 @@ packages:
     resolution: {integrity: sha512-Orxzlfb9c67A15cq2JQEyVc7wEsmFBmHjZWZYQMUyJ1qivXyMwdyNOs9odi79hze+2zqdTtu1E19IM/FtqZ10g==}
     engines: {node: '>=14'}
 
-  '@google/gemini-cli-core@0.18.4':
-    resolution: {integrity: sha512-nXYxwnllYlpIXMtESJNAoyCpykUbviBdRixpfn0eVC3aIeY7Z7GN3IYzOiz0sdVXjdTLsU0MePSfuaUjkpEE2A==}
+  '@google/gemini-cli-core@0.22.4':
+    resolution: {integrity: sha512-tJXajzxWXkSU8jVfwPG6rEFtUg9Bi3I+YAcTUzLEeaNITHJX+1IV0cVvi3/qguz6dWAnYM0mQ3U9jXvfyvIDPg==}
     engines: {node: '>=20'}
 
-  '@google/gemini-cli-core@0.20.2':
-    resolution: {integrity: sha512-Cn7OM14i0PWSesBSbuV3qGcEsrGlRiN54KXzpEea1KaPSAb+iPyd5BHTs1BKEbrBfhQeaLSYvOyjro4h3xsOtw==}
-    engines: {node: '>=20'}
-
-  '@google/gemini-cli@0.18.4':
-    resolution: {integrity: sha512-oEqmq3UuPtC5tuAX8iuJDjXpvmN73Hjb0ufzL/+Xqb3H+Vj0Uk3MxDKCOe3Jloq3uDkS2Xrp00XRwZ8Ocy4XLQ==}
-    engines: {node: '>=20'}
-    hasBin: true
-
-  '@google/gemini-cli@0.20.2':
-    resolution: {integrity: sha512-9+NKpbE6vSZiXBCELenOiJQqk2dnXvKaygaM+0QJoSs6dYyk3xeDLnPj1Wvc/DNXchPEj3hizDGovmGdLIDOtQ==}
+  '@google/gemini-cli@0.22.4':
+    resolution: {integrity: sha512-U7Z1WZoPxWZ21oO6PSkVARHb/9AaKDjhBlvYnUMSCkNoNTjHTNqqMj1NmMEjQGqUI2p+8OF0j0bCY50T9Sc2og==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -2918,19 +2909,6 @@ packages:
   '@joshua.litt/get-ripgrep@0.0.3':
     resolution: {integrity: sha512-rycdieAKKqXi2bsM7G2ayDiNk5CAX8ZOzsTQsirfOqUKPef04Xw40BWGGyimaOOuvPgLWYt3tPnLLG3TvPXi5Q==}
 
-  '@jrichman/ink@6.4.5':
-    resolution: {integrity: sha512-mIDkZqtJbedL9XDOoqoJt3S8aGQVqEJYnCnSeLlYzkpUWCsSWC0hW40yJ0DLH86lcl8k5R5lv/9C2i/3746nWw==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      '@types/react': '>=19.0.0'
-      react: '>=19.0.0'
-      react-devtools-core: ^6.1.2
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
-      react-devtools-core:
-        optional: true
-
   '@jrichman/ink@6.4.6':
     resolution: {integrity: sha512-QHl6l1cl3zPCaRMzt9TUbTX6Q5SzvkGEZDDad0DmSf5SPmT1/90k6pGPejEvDCJprkitwObXpPaTWGHItqsy4g==}
     engines: {node: '>=20'}
@@ -3241,8 +3219,8 @@ packages:
     engines: {node: '>=8.0.0', npm: '>=5.0.0'}
     hasBin: true
 
-  '@openai/codex@0.75.0':
-    resolution: {integrity: sha512-jYberZ+AhIww69b+//oMKlL8hAJl8sU7B1+4IPH8weJd2ugJ8GJqsiq0w3gr2xnk5RqjP48CEXW1JWwslpqaZw==}
+  '@openai/codex@0.77.0':
+    resolution: {integrity: sha512-1Z3tuJsePfQvBELmTT3Dpzm4GheQn0t4H8RtdZnYVBdj1vA2Hi6eGCrOHXxPSfXRKDrSZ4VvALcQmZpFmYsaHA==}
     engines: {node: '>=16'}
     hasBin: true
 
@@ -3659,13 +3637,8 @@ packages:
   '@protobufjs/utf8@1.1.0':
     resolution: {integrity: sha512-Vvn3zZrhQZkkBE8LSuW3em98c0FwgO4nxzv6OdSxPKJIEKY2bGbHn+mhGIPerzI4twdxaP8/0+06HBpwf345Lw==}
 
-  '@qwen-code/qwen-code@0.3.0':
-    resolution: {integrity: sha512-BGaNoa6hu6e4Z+H9MkpinTI1Twc5WJj/nAk55d+8OBGxmr95s4Q87rxyE1qYrjjXgZxYMVCo8b+W2Hb5+ZcmdA==}
-    engines: {node: '>=20.0.0'}
-    hasBin: true
-
-  '@qwen-code/qwen-code@0.4.1':
-    resolution: {integrity: sha512-2I8nQwxHDgrlcNdNwPcE3fAj/hpR58k80/gQDGZjbjkAhz7D+WCEGC1JgnRLgZYYj16sC0z4pNohzJHKUt+Phw==}
+  '@qwen-code/qwen-code@0.6.0':
+    resolution: {integrity: sha512-k5bBZat9+fFMyTDZMfvbQLo4wAChoNmQW9qjVdX3j2hJssKjSPw5yXStUSH+hlFUYegqMqULRNKpyWVsic6GHg==}
     engines: {node: '>=20.0.0'}
     hasBin: true
 
@@ -13489,7 +13462,7 @@ snapshots:
 
   '@google-cloud/promisify@4.0.0': {}
 
-  '@google/gemini-cli-core@0.18.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)':
+  '@google/gemini-cli-core@0.22.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)':
     dependencies:
       '@google-cloud/logging': 11.2.1(encoding@0.1.13)
       '@google-cloud/opentelemetry-cloud-monitoring-exporter': 0.21.0(@opentelemetry/api@1.9.0)(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)
@@ -13561,7 +13534,7 @@ snapshots:
       - tree-sitter
       - utf-8-validate
 
-  '@google/gemini-cli-core@0.18.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)(hono@4.11.1)':
+  '@google/gemini-cli-core@0.22.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)(hono@4.11.1)':
     dependencies:
       '@google-cloud/logging': 11.2.1(encoding@0.1.13)
       '@google-cloud/opentelemetry-cloud-monitoring-exporter': 0.21.0(@opentelemetry/api@1.9.0)(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)
@@ -13633,154 +13606,10 @@ snapshots:
       - tree-sitter
       - utf-8-validate
 
-  '@google/gemini-cli-core@0.20.2(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)':
+  '@google/gemini-cli@0.22.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(hono@4.11.1)(react-devtools-core@6.1.5)':
     dependencies:
-      '@google-cloud/logging': 11.2.1(encoding@0.1.13)
-      '@google-cloud/opentelemetry-cloud-monitoring-exporter': 0.21.0(@opentelemetry/api@1.9.0)(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)
-      '@google-cloud/opentelemetry-cloud-trace-exporter': 3.0.0(@opentelemetry/api@1.9.0)(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)
-      '@google/genai': 1.30.0(@modelcontextprotocol/sdk@1.25.1(zod@3.25.76))
-      '@iarna/toml': 2.2.5
-      '@joshua.litt/get-ripgrep': 0.0.3
-      '@modelcontextprotocol/sdk': 1.25.1(hono@4.11.1)(zod@3.25.76)
-      '@opentelemetry/api': 1.9.0
-      '@opentelemetry/exporter-logs-otlp-grpc': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/exporter-logs-otlp-http': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/exporter-metrics-otlp-grpc': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/exporter-metrics-otlp-http': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/exporter-trace-otlp-grpc': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/exporter-trace-otlp-http': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/instrumentation-http': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/resource-detector-gcp': 0.40.3(@opentelemetry/api@1.9.0)(encoding@0.1.13)
-      '@opentelemetry/sdk-node': 0.203.0(@opentelemetry/api@1.9.0)
-      '@types/glob': 8.1.0
-      '@types/html-to-text': 9.0.4
-      '@xterm/headless': 5.5.0
-      ajv: 8.17.1
-      ajv-formats: 3.0.1(ajv@8.17.1)
-      chardet: 2.1.1
-      diff: 7.0.0
-      dotenv: 17.2.3
-      fast-levenshtein: 2.0.6
-      fast-uri: 3.1.0
-      fdir: 6.5.0(picomatch@4.0.3)
-      fzf: 0.5.2
-      glob: 12.0.0
-      google-auth-library: 9.15.1(encoding@0.1.13)
-      html-to-text: 9.0.5
-      https-proxy-agent: 7.0.6(supports-color@10.2.2)
-      ignore: 7.0.5
-      marked: 15.0.12
-      mime: 4.0.7
-      mnemonist: 0.40.3
-      open: 10.2.0
-      picomatch: 4.0.3
-      read-package-up: 11.0.0
-      shell-quote: 1.8.3
-      simple-git: 3.30.0
-      strip-ansi: 7.1.2
-      tree-sitter-bash: 0.25.1
-      undici: 7.16.0
-      web-tree-sitter: 0.25.10
-      ws: 8.18.3
-      zod: 3.25.76
-    optionalDependencies:
-      '@lydell/node-pty': 1.1.0
-      '@lydell/node-pty-darwin-arm64': 1.1.0
-      '@lydell/node-pty-darwin-x64': 1.1.0
-      '@lydell/node-pty-linux-x64': 1.1.0
-      '@lydell/node-pty-win32-arm64': 1.1.0
-      '@lydell/node-pty-win32-x64': 1.1.0
-      node-pty: 1.1.0
-    transitivePeerDependencies:
-      - '@cfworker/json-schema'
-      - '@opentelemetry/core'
-      - '@opentelemetry/resources'
-      - '@opentelemetry/sdk-metrics'
-      - '@opentelemetry/sdk-trace-base'
-      - '@types/emscripten'
-      - bufferutil
-      - encoding
-      - hono
-      - supports-color
-      - tree-sitter
-      - utf-8-validate
-
-  '@google/gemini-cli-core@0.20.2(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)(hono@4.11.1)':
-    dependencies:
-      '@google-cloud/logging': 11.2.1(encoding@0.1.13)
-      '@google-cloud/opentelemetry-cloud-monitoring-exporter': 0.21.0(@opentelemetry/api@1.9.0)(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)
-      '@google-cloud/opentelemetry-cloud-trace-exporter': 3.0.0(@opentelemetry/api@1.9.0)(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)
+      '@google/gemini-cli-core': 0.22.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)(hono@4.11.1)
       '@google/genai': 1.30.0(@modelcontextprotocol/sdk@1.25.1(hono@4.11.1)(zod@4.2.1))
-      '@iarna/toml': 2.2.5
-      '@joshua.litt/get-ripgrep': 0.0.3
-      '@modelcontextprotocol/sdk': 1.25.1(hono@4.11.1)(zod@3.25.76)
-      '@opentelemetry/api': 1.9.0
-      '@opentelemetry/exporter-logs-otlp-grpc': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/exporter-logs-otlp-http': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/exporter-metrics-otlp-grpc': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/exporter-metrics-otlp-http': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/exporter-trace-otlp-grpc': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/exporter-trace-otlp-http': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/instrumentation-http': 0.203.0(@opentelemetry/api@1.9.0)
-      '@opentelemetry/resource-detector-gcp': 0.40.3(@opentelemetry/api@1.9.0)(encoding@0.1.13)
-      '@opentelemetry/sdk-node': 0.203.0(@opentelemetry/api@1.9.0)
-      '@types/glob': 8.1.0
-      '@types/html-to-text': 9.0.4
-      '@xterm/headless': 5.5.0
-      ajv: 8.17.1
-      ajv-formats: 3.0.1(ajv@8.17.1)
-      chardet: 2.1.1
-      diff: 7.0.0
-      dotenv: 17.2.3
-      fast-levenshtein: 2.0.6
-      fast-uri: 3.1.0
-      fdir: 6.5.0(picomatch@4.0.3)
-      fzf: 0.5.2
-      glob: 12.0.0
-      google-auth-library: 9.15.1(encoding@0.1.13)
-      html-to-text: 9.0.5
-      https-proxy-agent: 7.0.6(supports-color@10.2.2)
-      ignore: 7.0.5
-      marked: 15.0.12
-      mime: 4.0.7
-      mnemonist: 0.40.3
-      open: 10.2.0
-      picomatch: 4.0.3
-      read-package-up: 11.0.0
-      shell-quote: 1.8.3
-      simple-git: 3.30.0
-      strip-ansi: 7.1.2
-      tree-sitter-bash: 0.25.1
-      undici: 7.16.0
-      web-tree-sitter: 0.25.10
-      ws: 8.18.3
-      zod: 3.25.76
-    optionalDependencies:
-      '@lydell/node-pty': 1.1.0
-      '@lydell/node-pty-darwin-arm64': 1.1.0
-      '@lydell/node-pty-darwin-x64': 1.1.0
-      '@lydell/node-pty-linux-x64': 1.1.0
-      '@lydell/node-pty-win32-arm64': 1.1.0
-      '@lydell/node-pty-win32-x64': 1.1.0
-      node-pty: 1.1.0
-    transitivePeerDependencies:
-      - '@cfworker/json-schema'
-      - '@opentelemetry/core'
-      - '@opentelemetry/resources'
-      - '@opentelemetry/sdk-metrics'
-      - '@opentelemetry/sdk-trace-base'
-      - '@types/emscripten'
-      - bufferutil
-      - encoding
-      - hono
-      - supports-color
-      - tree-sitter
-      - utf-8-validate
-
-  '@google/gemini-cli@0.18.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(react-devtools-core@6.1.5)':
-    dependencies:
-      '@google/gemini-cli-core': 0.18.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)
-      '@google/genai': 1.30.0(@modelcontextprotocol/sdk@1.25.1(zod@3.25.76))
       '@iarna/toml': 2.2.5
       '@modelcontextprotocol/sdk': 1.25.1(hono@4.11.1)(zod@3.25.76)
       '@types/update-notifier': 6.0.8
@@ -13794,9 +13623,9 @@ snapshots:
       fzf: 0.5.2
       glob: 12.0.0
       highlight.js: 11.11.1
-      ink: '@jrichman/ink@6.4.5(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3)'
-      ink-gradient: 3.0.0(@jrichman/ink@6.4.5(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3))
-      ink-spinner: 5.0.0(@jrichman/ink@6.4.5(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3))(react@19.2.3)
+      ink: '@jrichman/ink@6.4.6(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3)'
+      ink-gradient: 3.0.0(@jrichman/ink@6.4.6(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3))
+      ink-spinner: 5.0.0(@jrichman/ink@6.4.6(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3))(react@19.2.3)
       latest-version: 9.0.0
       lowlight: 3.3.0
       mnemonist: 0.40.3
@@ -13831,10 +13660,10 @@ snapshots:
       - tree-sitter
       - utf-8-validate
 
-  '@google/gemini-cli@0.20.2(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(hono@4.11.1)(react-devtools-core@6.1.5)':
+  '@google/gemini-cli@0.22.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(@types/react@19.2.6)(encoding@0.1.13)(react-devtools-core@6.1.5)':
     dependencies:
-      '@google/gemini-cli-core': 0.20.2(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)(hono@4.11.1)
-      '@google/genai': 1.30.0(@modelcontextprotocol/sdk@1.25.1(hono@4.11.1)(zod@4.2.1))
+      '@google/gemini-cli-core': 0.22.4(@opentelemetry/core@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/resources@2.2.0(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-metrics@2.0.1(@opentelemetry/api@1.9.0))(@opentelemetry/sdk-trace-base@2.0.1(@opentelemetry/api@1.9.0))(encoding@0.1.13)
+      '@google/genai': 1.30.0(@modelcontextprotocol/sdk@1.25.1(zod@3.25.76))
       '@iarna/toml': 2.2.5
       '@modelcontextprotocol/sdk': 1.25.1(hono@4.11.1)(zod@3.25.76)
       '@types/update-notifier': 6.0.8
@@ -14394,39 +14223,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@jrichman/ink@6.4.5(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3)':
-    dependencies:
-      '@alcalzone/ansi-tokenize': 0.2.2
-      ansi-escapes: 7.2.0
-      ansi-styles: 6.2.3
-      auto-bind: 5.0.1
-      chalk: 5.6.2
-      cli-boxes: 3.0.0
-      cli-cursor: 4.0.0
-      cli-truncate: 4.0.0
-      code-excerpt: 4.0.0
-      es-toolkit: 1.43.0
-      indent-string: 5.0.0
-      is-in-ci: 2.0.0
-      mnemonist: 0.40.3
-      patch-console: 2.0.0
-      react: 19.2.3
-      react-reconciler: 0.32.0(react@19.2.3)
-      signal-exit: 3.0.7
-      slice-ansi: 7.1.2
-      stack-utils: 2.0.6
-      string-width: 8.1.0
-      type-fest: 4.41.0
-      wrap-ansi: 9.0.2
-      ws: 8.18.3
-      yoga-layout: 3.2.1
-    optionalDependencies:
-      '@types/react': 19.2.6
-      react-devtools-core: 6.1.5
-    transitivePeerDependencies:
-      - bufferutil
-      - utf-8-validate
-
   '@jrichman/ink@6.4.6(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3)':
     dependencies:
       '@alcalzone/ansi-tokenize': 0.2.2
@@ -14761,7 +14557,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@openai/codex@0.75.0': {}
+  '@openai/codex@0.77.0': {}
 
   '@openapitools/openapi-generator-cli@2.26.0(@types/node@22.19.3)(class-validator@0.14.3)(encoding@0.1.13)':
     dependencies:
@@ -15232,19 +15028,7 @@ snapshots:
 
   '@protobufjs/utf8@1.1.0': {}
 
-  '@qwen-code/qwen-code@0.3.0':
-    dependencies:
-      tiktoken: 1.0.22
-    optionalDependencies:
-      '@lydell/node-pty': 1.1.0
-      '@lydell/node-pty-darwin-arm64': 1.1.0
-      '@lydell/node-pty-darwin-x64': 1.1.0
-      '@lydell/node-pty-linux-x64': 1.1.0
-      '@lydell/node-pty-win32-arm64': 1.1.0
-      '@lydell/node-pty-win32-x64': 1.1.0
-      node-pty: 1.1.0
-
-  '@qwen-code/qwen-code@0.4.1':
+  '@qwen-code/qwen-code@0.6.0':
     dependencies:
       tiktoken: 1.0.22
     optionalDependencies:
@@ -20040,14 +19824,6 @@ snapshots:
 
   ini@4.1.1: {}
 
-  ink-gradient@3.0.0(@jrichman/ink@6.4.5(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3)):
-    dependencies:
-      '@types/gradient-string': 1.1.6
-      gradient-string: 2.0.2
-      ink: '@jrichman/ink@6.4.5(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3)'
-      prop-types: 15.8.1
-      strip-ansi: 7.1.2
-
   ink-gradient@3.0.0(@jrichman/ink@6.4.6(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3)):
     dependencies:
       '@types/gradient-string': 1.1.6
@@ -20055,12 +19831,6 @@ snapshots:
       ink: '@jrichman/ink@6.4.6(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3)'
       prop-types: 15.8.1
       strip-ansi: 7.1.2
-
-  ink-spinner@5.0.0(@jrichman/ink@6.4.5(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3))(react@19.2.3):
-    dependencies:
-      cli-spinners: 2.9.2
-      ink: '@jrichman/ink@6.4.5(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3)'
-      react: 19.2.3
 
   ink-spinner@5.0.0(@jrichman/ink@6.4.6(@types/react@19.2.6)(react-devtools-core@6.1.5)(react@19.2.3))(react@19.2.3):
     dependencies:

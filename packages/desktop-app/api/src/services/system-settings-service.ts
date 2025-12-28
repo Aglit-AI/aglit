@@ -30,6 +30,13 @@ export interface SystemSettings {
    * "An agent needs your attention" without revealing what the agent is doing)
    */
   enableActionableNotifications?: boolean;
+  /**
+   * When enabled, all agent sessions will auto-approve tool executions without
+   * requiring user confirmation. This is a global setting that affects all agents.
+   *
+   * Default: false (tools require explicit approval)
+   */
+  agentModeEnabled?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   updatedAt?: string;
@@ -155,6 +162,15 @@ export class SystemSettingsService {
     return setting === true;
   }
 
+  /**
+   * Check if agent mode is enabled globally (auto-approve tools for all agents).
+   * Default: false (tools require explicit approval)
+   */
+  async isAgentModeEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('agentModeEnabled');
+    return setting === true;
+  }
+
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
 
@@ -200,6 +216,14 @@ export class SystemSettingsService {
         result.enableActionableNotifications = result.enableActionableNotifications === true;
       } else {
         result.enableActionableNotifications = undefined;
+      }
+    }
+
+    if ('agentModeEnabled' in result) {
+      if (typeof result.agentModeEnabled === 'boolean') {
+        result.agentModeEnabled = result.agentModeEnabled === true;
+      } else {
+        result.agentModeEnabled = undefined;
       }
     }
 

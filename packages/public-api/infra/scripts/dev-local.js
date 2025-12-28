@@ -240,6 +240,8 @@ function startWorker(worker) {
     String(worker.port),
     '--inspector-port',
     String(worker.inspectorPort),
+    '--host',
+    '0.0.0.0', // Bind to all interfaces so mobile devices can connect
   ];
 
   if (isProdMode) {

@@ -5330,13 +5330,28 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
-    // Local tunnel provider does not support shared user tunnels
-    if (this.tunnelProvider?.id === 'local') {
+    const userId = this.userRemoteAccessUserId;
+    if (!userId) {
       return;
     }
 
-    const userId = this.userRemoteAccessUserId;
-    if (!userId) {
+    // Local tunnel provider: skip tunnel process management but still register with API
+    if (this.tunnelProvider?.id === 'local') {
+      const tunnelEntry = this.userRemoteAccessTunnel;
+      const tunnelUrl = tunnelEntry?.info.url;
+      if (!tunnelUrl) {
+        verboseLog(`⚠️ [UserRemoteAccess] Local provider: no tunnel URL available`);
+        return;
+      }
+      const shouldRegister =
+        !this.userRemoteAccessRegistrationAt ||
+        Date.now() - this.userRemoteAccessRegistrationAt > 5 * 60 * 1000;
+      if (shouldRegister) {
+        verboseLog(`📡 [UserRemoteAccess] Local provider heartbeat registration for ${tunnelUrl}`);
+        await this.registerUserRemoteAccessWithAPI(userId, tunnelUrl);
+      } else {
+        verboseLog(`⏭️ [UserRemoteAccess] Local provider: skipping registration (last: ${Math.floor((Date.now() - (this.userRemoteAccessRegistrationAt || 0)) / 1000)}s ago)`);
+      }
       return;
     }
 

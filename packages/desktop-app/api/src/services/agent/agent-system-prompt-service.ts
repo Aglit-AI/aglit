@@ -256,7 +256,11 @@ export function buildSystemPromptWithAssets(
     '- IMPORTANT: Finalization will FAIL if there are unresolved todos. Mark all todos as done first.',
   ].join('\n');
 
+  const toolReason = "IMPORTANT: When you specify reason in a tool, this will be spoken out loud in voice mode. Make sure reason is a natural sounding phrase"
+
   const parts: string[] = [];
+
+  parts.push(toolReason);
 
   // Always lead with the MCP-only directive so it takes precedence
   parts.push(mcpOnlyInstruction);

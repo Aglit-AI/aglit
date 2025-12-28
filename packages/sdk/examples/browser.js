@@ -18,11 +18,11 @@ async function runBrowserExample() {
       jsonrpc: '2.0',
       id: `nav-${sessionId}`,
       params: {
-        name: 'p1_browser_session',
+        name: 'p1_browser',
         arguments: {
-          operation: 'navigate',
+          action: 'navigate',
           url: 'https://example.com',
-          reason: 'SDK examples: load example.com',
+          reason: 'SDK example: load example.com',
         },
       },
       context: { sessionId, agentId },
@@ -42,12 +42,12 @@ async function runBrowserExample() {
       jsonrpc: '2.0',
       id: `js-${sessionId}`,
       params: {
-        name: 'p1_browser_action',
+        name: 'p1_browser',
         arguments: {
-          operation: 'execute_javascript',
+          action: 'execute_javascript',
           windowId,
           code: 'document.title',
-          reason read page title',
+          reason: 'SDK example: read page title',
         },
       },
       context: { sessionId, agentId },

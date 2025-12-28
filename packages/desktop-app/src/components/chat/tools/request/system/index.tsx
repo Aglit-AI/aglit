@@ -172,7 +172,7 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
 });
 FinalizeMessageRequest.displayName = 'FinalizeMessageRequest';
 
-// p1_system_speak
+// p1_avatar with action: speak (legacy: p1_system_speak, p1_system with action: speak)
 export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
   const text = args.text as string | undefined;
   const voice = args.voice as string | undefined;

@@ -33,14 +33,16 @@ const EXPECTED_TOOL_IDS = [
   // Model management (1)
   'p1_model', // consolidated model + provider management
 
-  // System tools (10)
+  // System tools (12)
   'p1_agent', // agent management
+  'p1_avatar', // avatar control and animation
   'p1_camera', // camera streams
   'p1_chat', // chat + config + public chat
   'p1_mcp', // MCP server management
   'p1_memory', // memory operations
   'p1_remote', // remote access management
   'p1_system', // core utilities + update
+  'p1_system_transcribe_speech', // speech-to-text transcription
   'p1_task', // task management
   'p1_todo', // todo operations
   'p1_tool', // tool discovery/execution
@@ -63,13 +65,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 25 first-party tools', () => {
+  it('verifies the schema has exactly 27 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(25);
+    expect(firstPartyIds.length).toBe(27);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 

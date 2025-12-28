@@ -609,25 +609,29 @@ export class ClaudeAdapter implements ProviderAdapter {
       );
 
       // Copy OAuth credentials from macOS Keychain to .credentials.json
+      // Also clean up any stale hashed credential entries that Claude Code creates per-project
       const endKeychainSync = timeStart('keychainCredentialsSync');
       try {
         const { execSync } = require('child_process');
-        // Use both service name (-s) and account name (-a) for exact matching
         const username = os.userInfo().username;
+
+        const extractExpiry = (content: string): number | null => {
+          try {
+            const parsed = JSON.parse(content);
+            const expiresAt = parsed?.claudeAiOauth?.expiresAt;
+            return typeof expiresAt === 'number' ? expiresAt : null;
+          } catch {
+            return null;
+          }
+        };
+
+        // Get the main (freshest) credentials from Keychain
         const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
         const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
 
         if (credentialsJson) {
           const credentialsPath = path.join(configDir, '.credentials.json');
-          const extractExpiry = (content: string): number | null => {
-            try {
-              const parsed = JSON.parse(content);
-              const expiresAt = parsed?.claudeAiOauth?.expiresAt;
-              return typeof expiresAt === 'number' ? expiresAt : null;
-            } catch {
-              return null;
-            }
-          };
+          const keychainExpiry = extractExpiry(credentialsJson);
 
           const credentialsPathExists = fs.existsSync(credentialsPath);
           let existingExpiry: number | null = null;
@@ -643,7 +647,6 @@ export class ClaudeAdapter implements ProviderAdapter {
             }
           }
 
-          const keychainExpiry = extractExpiry(credentialsJson);
           // Prefer whichever credential blob has the furthest expiration so we don't overwrite
           // freshly refreshed CLI tokens with stale Keychain copies.
           let shouldOverwrite = false;
@@ -665,6 +668,32 @@ export class ClaudeAdapter implements ProviderAdapter {
             console.log(
               `ℹ️ [ClaudeAdapter] Skipped Keychain credentials; existing ${credentialsPath} appears newer`
             );
+          }
+
+          // Claude Code creates per-project hashed keychain entries like "Claude Code-credentials-f8564f9b"
+          // that don't get refreshed when the main token refreshes. These can become stale.
+          // We update all hashed entries with fresh credentials from the main entry.
+          // Note: dump-keychain (no -d) and add-generic-password -U don't prompt for authorization.
+          try {
+            // Find existing hashed entries for this user and update them with fresh creds
+            const dumpCmd = `security dump-keychain 2>/dev/null | grep -B5 '"Claude Code-credentials-' | grep 'svce' | grep -o '"Claude Code-credentials-[a-f0-9]*"' | tr -d '"' | sort -u || true`;
+            const hashedServices = execSync(dumpCmd, { stdio: 'pipe', encoding: 'utf8' })
+              .trim()
+              .split('\n')
+              .filter((s: string) => s.startsWith('Claude Code-credentials-'));
+
+            for (const serviceName of hashedServices) {
+              try {
+                // Update the hashed keychain entry with fresh credentials (doesn't prompt)
+                const updateCmd = `security add-generic-password -U -s "${serviceName}" -a "${username}" -w '${credentialsJson.replace(/'/g, "'\\''")}'`;
+                execSync(updateCmd, { stdio: 'pipe' });
+                verboseLog(`✅ [ClaudeAdapter] Updated keychain entry: ${serviceName}`);
+              } catch {
+                // Entry might not exist or other error - ignore
+              }
+            }
+          } catch (updateError) {
+            verboseLog(`[ClaudeAdapter] Keychain update skipped:`, updateError);
           }
         }
       } catch (error) {

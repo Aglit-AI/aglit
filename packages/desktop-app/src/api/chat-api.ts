@@ -94,6 +94,7 @@ import {
   getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  setDesktopDirectUrl,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
 } from '../config/api';
@@ -499,6 +500,12 @@ const makeRequest = async <T>(
     body: payload !== undefined ? JSON.stringify(payload) : undefined,
     credentials: 'include',
   });
+
+  // Capture the desktop's direct URL from the proxy origin header (for WebSocket connections)
+  const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
+  if (proxiedOrigin) {
+    setDesktopDirectUrl(proxiedOrigin);
+  }
 
   const parsedBody = await parseResponsePayload(response, remoteSessionId, publicAuthSessionId);
 

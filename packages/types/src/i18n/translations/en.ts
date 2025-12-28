@@ -258,6 +258,7 @@ export const en = {
     settings: {
       title: 'Settings',
       general: 'General',
+      preferences: 'Preferences',
       providers: 'AI Providers',
       security: 'Security',
       appearance: 'Appearance',
@@ -265,6 +266,9 @@ export const en = {
       languageDescription: 'Choose your preferred language for the interface.',
       languageSystem: 'System Default',
       languageSystemDescription: 'Use your device language setting',
+      agentMode: 'Agent Mode',
+      agentModeDescription: 'Automatically approve tool executions for all agents.',
+      agentModeToggle: 'Enable for all agents',
       notifications: 'Notifications',
       privacy: 'Privacy',
       about: 'About',
@@ -284,6 +288,45 @@ export const en = {
       unableToDeleteAccount: 'Unable to Delete Account',
       signInRequired: 'Sign in required',
       signInRequiredToDelete: 'You need to sign in before deleting your account.',
+      // AI Providers
+      aiProviders: 'AI Providers',
+      chatAi: 'Chat AI',
+      visionAi: 'Vision AI',
+      notConfigured: 'Not configured',
+      configure: 'Configure',
+      setup: 'Setup',
+      // Voice & Avatar
+      textToSpeech: 'Text-to-Speech',
+      speechRecognition: 'Speech Recognition',
+      voiceSynthesis: 'Voice synthesis for agents',
+      voiceInputTranscription: 'Voice input transcription',
+      configureTts: 'Configure TTS',
+      configureStt: 'Configure STT',
+      // Custom Endpoints
+      customEndpoints: 'Custom Endpoints',
+      customEndpointsDescription:
+        'Connect to custom OpenAI-compatible or Model SPI endpoints for chat, vision, TTS, and STT. Configure custom headers for authentication.',
+      customEndpointsHint: 'Click "Configure" on any provider above to add a custom endpoint.',
+      viewDocumentation: 'View Documentation',
+      // Avatar
+      avatar: 'Avatar',
+      avatarModel: 'Avatar Model',
+      avatarModelDescription: 'Select a VRM avatar model for voice interactions with lip-sync.',
+      findingAvatars: 'Finding VRM Avatars',
+      findingAvatarsDescription: 'VRM is a standard 3D avatar format. Find free avatars or create your own:',
+      avatarInstallPath: 'Place VRM files in ~/.aglit-ai/models/ and see documentation for registration steps.',
+      // Documentation
+      modelSpiDocs: 'Custom Endpoint Docs',
+      avatarDocs: 'Avatar Documentation',
+    },
+    voice: {
+      fillers: [
+        'One moment.',
+        'Let me check.',
+        'Give me a second.',
+        'Okay, one sec.',
+        'Checking now.',
+      ],
     },
     mobile: {
       loadingAgents: 'Loading agents…',

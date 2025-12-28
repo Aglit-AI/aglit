@@ -9,7 +9,7 @@ type ViewInput = Extract<P1ChatInput, { action: 'view' }>;
 
 // All valid actions handled by ChatTool
 // Note: get_config, update_config, publish, unpublish are routed at SystemToolsProvider level
-type ChatAction = 'send_message' | 'view' | 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors' | 'set_agent_mode';
+type ChatAction = 'send_message' | 'view' | 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors' | 'set_agent_mode' | 'set_voice_mode';
 
 // History actions delegated to ChatHistoryTool
 type HistoryAction = 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors';
@@ -31,7 +31,7 @@ import {
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
 import { inferMimeTypeFromPath } from '../../file/file-tool-service';
-import { updateSessionAgentMode } from '../../../../chat/chat-history-service';
+import { updateSessionAgentMode, updateSessionVoiceMode } from '../../../../chat/chat-history-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
@@ -97,6 +97,8 @@ export class ChatTool extends ChatInvocationTool {
         return this.viewChat(args as ViewInput, context);
       case 'set_agent_mode':
         return this.setAgentMode(args as { sessionId?: string; autoApproveTools?: boolean }, context);
+      case 'set_voice_mode':
+        return this.setVoiceMode(args as { sessionId?: string; agentId?: string; voiceMode?: boolean }, context);
 
       // History actions delegated to ChatHistoryTool
       case 'list':
@@ -786,6 +788,57 @@ export class ChatTool extends ChatInvocationTool {
       const message = error instanceof Error ? error.message : String(error);
       console.error('[ChatTool] Failed to set agent mode:', error);
       return this.createErrorResult(`Failed to set agent mode: ${message}`);
+    }
+  }
+
+  /**
+   * Set voice mode for a session
+   */
+  private async setVoiceMode(
+    args: { sessionId?: string; agentId?: string; voiceMode?: boolean },
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId = args.agentId || this.resolveAgentId(undefined, context);
+    if (!agentId) {
+      return this.createErrorResult('Agent ID is required.');
+    }
+
+    const sessionId = this.resolveSessionId(args.sessionId, context);
+    if (!sessionId) {
+      return this.createErrorResult('Session ID is required to set voice mode.');
+    }
+
+    const voiceMode = args.voiceMode === true;
+
+    const sessionPath = path.join(
+      PathManager.getUserDataPath(),
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+
+    if (!this.sessionExists(sessionPath)) {
+      return this.createErrorResult(
+        `Session '${sessionId}' does not exist for agent '${agentId}'.`
+      );
+    }
+
+    try {
+      await updateSessionVoiceMode(sessionPath, voiceMode);
+
+      const modeLabel = voiceMode ? 'enabled' : 'disabled';
+      console.log(`[ChatTool] Voice mode ${modeLabel} for session ${sessionId}`);
+
+      return {
+        content: [{ type: 'text', text: `Voice mode ${modeLabel} for session ${sessionId}.` }],
+        isError: false,
+        _meta: { sessionId, voiceMode },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[ChatTool] Failed to set voice mode:', error);
+      return this.createErrorResult(`Failed to set voice mode: ${message}`);
     }
   }
 

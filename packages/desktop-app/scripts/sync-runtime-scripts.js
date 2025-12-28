@@ -20,6 +20,14 @@ const filesToCopy = [
     source: path.join(packageDir, 'api', 'scripts', 'whisper_transcribe.py'),
     target: path.join(runtimeScriptsDir, 'whisper_transcribe.py'),
   },
+  {
+    source: path.join(packageDir, 'api', 'scripts', 'moonshine_transcribe.py'),
+    target: path.join(runtimeScriptsDir, 'moonshine_transcribe.py'),
+  },
+  {
+    source: path.join(packageDir, 'api', 'scripts', 'moonshine_streaming_worker.py'),
+    target: path.join(runtimeScriptsDir, 'moonshine_streaming_worker.py'),
+  },
   // API standalone MCP server (built by build-mcp-stdio-server.js, no need to copy)
   // Root-level utilities that runtime code requires at execution time
   {
@@ -45,6 +53,10 @@ const filesToCopy = [
   {
     source: path.join(projectRoot, 'scripts', 'install-whisper.js'),
     target: path.join(runtimeScriptsDir, 'install-whisper.js'),
+  },
+  {
+    source: path.join(projectRoot, 'scripts', 'install-moonshine.js'),
+    target: path.join(runtimeScriptsDir, 'install-moonshine.js'),
   },
   {
     source: path.join(

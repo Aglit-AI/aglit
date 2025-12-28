@@ -18,7 +18,7 @@ async function runAppExample() {
       jsonrpc: '2.0',
       id: `todo-add-${sessionId}`,
       params: {
-        name: 'p1_system_todo',
+        name: 'p1_todo',
         arguments: {
           action: 'add',
           items: ['sdk example: verify system todo tool'],
@@ -36,10 +36,10 @@ async function runAppExample() {
       jsonrpc: '2.0',
       id: `todo-view-${sessionId}`,
       params: {
-        name: 'p1_system_todo',
+        name: 'p1_todo',
         arguments: {
           action: 'view',
-          reason view todos',
+          reason: 'SDK example: view todos',
         },
       },
       context: { sessionId, agentId },

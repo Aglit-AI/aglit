@@ -1,0 +1,1309 @@
+import {
+  LANGUAGE_METADATA,
+  type LanguagePreference,
+  type PrimaryLanguageCode,
+  SYSTEM_LANGUAGE,
+  getLanguageOptions,
+  getLanguagePreference,
+  getSystemLanguage,
+  setLanguagePreference,
+  useTranslation,
+} from '@/i18n';
+import {
+  type ProviderSetupStatus,
+  fetchProviderSetupStatus,
+} from '@/utils/setupChecks';
+
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+
+import {
+  type AggregatedBugReport,
+  type Provider,
+  type User as UserType,
+  getProviderLogoFile,
+  normalizeProviderInput,
+  providerDisplayLabel,
+} from '@aglit-ai/types';
+import {
+  AlertOctagon,
+  Bot,
+  Check,
+  CheckCircle,
+  ChevronDown,
+  Crown,
+  Download,
+  Earth,
+  Globe,
+  Mic,
+  Speaker,
+  Trash2,
+} from 'lucide-react';
+
+import { typedApi } from '../../api/desktop-api';
+import { getApiUrl } from '../../config/api';
+import { systemTools } from '../../generated/tool-client';
+import { useAutoUpdater } from '../../hooks/useAutoUpdater';
+import { useUserContext } from '../../hooks/useUser';
+import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
+import { useSettingsStore } from '../../stores/settingsStore';
+import { getAssetPath } from '../../utils/assets';
+import { Dialog } from '../Dialog';
+import { UpgradePlanDialog } from '../UpgradePlanDialog';
+import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
+
+type SystemBugReportRow = AggregatedBugReport;
+
+interface SettingsDialogProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export const SettingsDialog = memo(function SettingsDialog({
+  isOpen,
+  onClose,
+}: SettingsDialogProps) {
+  const { t } = useTranslation();
+  const { defaultTab } = useSettingsStore();
+  const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
+  const { subscription } = useUserContext();
+  const {
+    agentModeEnabled,
+    setAgentModeEnabled,
+    ttsProvider,
+    ttsModel,
+    ttsVoice,
+    sttProvider,
+    sttModel,
+  } = useProviderSettingsStore();
+
+  // Local state
+  const [user, setUser] = useState<UserType | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [systemBugReports, setSystemBugReports] = useState<SystemBugReportRow[]>([]);
+  const [systemBugLoading, setSystemBugLoading] = useState(false);
+  const [systemBugError, setSystemBugError] = useState<string | null>(null);
+  const [isBugDialogOpen, setIsBugDialogOpen] = useState(false);
+  const [apiHint, setApiHint] = useState<string | null>(null);
+
+  const [settingsTab, setSettingsTab] = useState<'account' | 'preferences' | 'ai' | 'system'>(
+    defaultTab === 'account' || defaultTab === 'preferences' || defaultTab === 'system'
+      ? defaultTab
+      : 'account'
+  );
+  const [showVoiceSettings, setShowVoiceSettings] = useState(false);
+
+  const [_canonicalProvider, setProvider] = useState<Provider>('claude');
+  const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
+  const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = useState(true);
+  const [actionableNotificationsEnabled, setActionableNotificationsEnabled] = useState(false);
+  const [isSavingBuilderAccess, setIsSavingBuilderAccess] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+
+  // Language preference state
+  const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
+  const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
+  const languageOptions = useMemo(() => getLanguageOptions(), []);
+  const systemLanguage = useMemo(() => getSystemLanguage(), []);
+
+  // Provider setup state
+  const [providerSetupStatus, setProviderSetupStatus] = useState<ProviderSetupStatus | null>(null);
+  const providerSetupStatusRef = React.useRef<ProviderSetupStatus | null>(null);
+
+  const chatProvider = providerSetupStatus?.providerSettings?.chatProvider;
+  const chatModel = providerSetupStatus?.providerSettings?.chatModel;
+  const visionProvider = providerSetupStatus?.providerSettings?.visionProvider;
+  const visionModel = providerSetupStatus?.providerSettings?.visionModel;
+
+  // Sync settings tab when modal opens with a specific tab
+  useEffect(() => {
+    if (isOpen) {
+      if (
+        defaultTab === 'account' ||
+        defaultTab === 'preferences' ||
+        defaultTab === 'ai' ||
+        defaultTab === 'system'
+      ) {
+        setSettingsTab(defaultTab);
+      } else {
+        setSettingsTab('account');
+      }
+    }
+  }, [isOpen, defaultTab]);
+
+  // Load language preference on mount
+  useEffect(() => {
+    setLanguagePref(getLanguagePreference());
+  }, []);
+
+  // Reset bug dialog when settings close
+  useEffect(() => {
+    if (!isOpen) {
+      setIsBugDialogOpen(false);
+    }
+  }, [isOpen]);
+
+  // API hint auto-dismiss
+  useEffect(() => {
+    if (!apiHint) return;
+    const timer = window.setTimeout(() => setApiHint(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [apiHint]);
+
+  // Refresh bug reports when dialog opens
+  const refreshSystemBugReports = useCallback(async () => {
+    setSystemBugLoading(true);
+    setSystemBugError(null);
+    try {
+      setSystemBugReports([]);
+    } catch (error: any) {
+      const message =
+        typeof error?.message === 'string' ? error.message : 'Failed to load bug reports';
+      setSystemBugError(message);
+    } finally {
+      setSystemBugLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isBugDialogOpen) {
+      void refreshSystemBugReports();
+    } else {
+      setApiHint(null);
+    }
+  }, [isBugDialogOpen, refreshSystemBugReports]);
+
+  // Refresh setup status
+  const refreshSetupStatus = useCallback(async () => {
+    try {
+      const providerStatus = await fetchProviderSetupStatus();
+      setProviderSetupStatus(providerStatus);
+      providerSetupStatusRef.current = providerStatus;
+
+      const chatProvider = providerStatus?.providerSettings?.chatProvider;
+      if (chatProvider) {
+        setProvider(chatProvider);
+      }
+    } catch (error) {
+      console.error('Failed to refresh setup status:', error);
+    }
+  }, []);
+
+  // Fetch user settings on mount
+  useEffect(() => {
+    const fetchUserSettings = async () => {
+      try {
+        const response = await typedApi.get('/system/settings');
+
+        if (response.success && response.settings) {
+          const rawProvider =
+            typeof response.settings.chatProvider === 'string' &&
+            response.settings.chatProvider.trim().length > 0
+              ? response.settings.chatProvider.trim()
+              : 'claude';
+          const normalized = normalizeProviderInput(rawProvider) ?? 'claude';
+          setProvider(normalized);
+
+          if (typeof response.settings.enableAnywhereAccess === 'boolean') {
+            setBuilderAccessEnabled(response.settings.enableAnywhereAccess);
+          }
+
+          if (typeof response.settings.requireTwoFactor === 'boolean') {
+            setBuilderAccessTwoFactorEnabled(response.settings.requireTwoFactor);
+          } else {
+            setBuilderAccessTwoFactorEnabled(true);
+          }
+
+          if (typeof response.settings.enableActionableNotifications === 'boolean') {
+            setActionableNotificationsEnabled(response.settings.enableActionableNotifications);
+          }
+        }
+      } catch (error) {
+        console.error('Failed to fetch user settings:', error);
+      }
+    };
+
+    fetchUserSettings();
+    void refreshSetupStatus();
+  }, [refreshSetupStatus]);
+
+  // Listen for provider setup updates
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleProviderSetupUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<ProviderSetupStatus | null>).detail;
+      if (!detail) return;
+
+      setProviderSetupStatus(detail);
+      providerSetupStatusRef.current = detail;
+      const chatProvider = detail.providerSettings?.chatProvider;
+      if (chatProvider) {
+        setProvider(chatProvider);
+      }
+    };
+
+    window.addEventListener('aglit-provider-setup-updated', handleProviderSetupUpdated);
+    return () => {
+      window.removeEventListener('aglit-provider-setup-updated', handleProviderSetupUpdated);
+    };
+  }, []);
+
+  // Fetch user on mount
+  useEffect(() => {
+    const fetchUser = async () => {
+      try {
+        const response = await typedApi.get('/oauth/user');
+        if (response.user) {
+          setUser(response.user as UserType);
+        }
+      } catch {
+        // No user signed in
+      }
+    };
+    fetchUser();
+  }, []);
+
+  // Get app version
+  useEffect(() => {
+    const getVersion = async () => {
+      try {
+        if (window.electronAPI?.getAppVersion) {
+          const version = await window.electronAPI.getAppVersion();
+          setAppVersion(version);
+        }
+      } catch {
+        // Ignore
+      }
+    };
+    getVersion();
+  }, []);
+
+  // Handlers
+  const handleLanguageChange = useCallback((preference: LanguagePreference) => {
+    setLanguagePref(preference);
+    setLanguagePreference(preference);
+    setShowLanguageDropdown(false);
+  }, []);
+
+  const currentLanguageLabel = useMemo(() => {
+    if (languagePreference === SYSTEM_LANGUAGE) {
+      const systemMeta = LANGUAGE_METADATA[systemLanguage];
+      return `${t('settings.languageSystem')} (${systemMeta?.nativeName || systemLanguage})`;
+    }
+    const meta = LANGUAGE_METADATA[languagePreference as PrimaryLanguageCode];
+    return meta?.nativeName || languagePreference;
+  }, [languagePreference, systemLanguage, t]);
+
+  const handleCheckForUpdates = async () => {
+    setIsCheckingUpdates(true);
+    try {
+      await checkForUpdates();
+    } finally {
+      setTimeout(() => setIsCheckingUpdates(false), 2000);
+    }
+  };
+
+  const pollForAuthCompletion = useCallback(async () => {
+    const maxAttempts = 30;
+    let attempts = 0;
+
+    const poll = async () => {
+      if (attempts >= maxAttempts) {
+        setIsSigningIn(false);
+        return;
+      }
+
+      try {
+        const response = await typedApi.get('/oauth/user');
+        if (response.user) {
+          setUser(response.user as UserType);
+          setIsSigningIn(false);
+          return;
+        }
+      } catch {
+        // No user cookie found yet
+      }
+
+      attempts++;
+      setTimeout(poll, 3000);
+    };
+
+    poll();
+  }, []);
+
+  const handleGoogleSignIn = async () => {
+    if (isSigningIn) return;
+
+    setIsSigningIn(true);
+    try {
+      const response = await typedApi.get('/oauth/google/auth-url');
+      if (!response.authUrl) {
+        throw new Error('Failed to get OAuth URL from server');
+      }
+
+      if (window.electronAPI?.openExternal) {
+        await window.electronAPI.openExternal(response.authUrl);
+      } else {
+        window.open(response.authUrl, '_blank');
+      }
+
+      pollForAuthCompletion();
+    } catch (error) {
+      console.error('Google sign-in failed:', error);
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleAppleSignIn = async () => {
+    if (isSigningIn) return;
+
+    setIsSigningIn(true);
+    try {
+      const response = await typedApi.get('/oauth/apple/auth-url');
+
+      if (response.error) {
+        console.warn('Apple Sign In not available:', response.message);
+        alert(response.message || 'Apple Sign In is not available.');
+        setIsSigningIn(false);
+        return;
+      }
+
+      if (!response.authUrl) {
+        throw new Error('Failed to get Apple OAuth URL from server');
+      }
+
+      if (window.electronAPI?.openExternal) {
+        await window.electronAPI.openExternal(response.authUrl);
+      } else {
+        window.open(response.authUrl, '_blank');
+      }
+
+      pollForAuthCompletion();
+    } catch (error) {
+      console.error('Apple sign-in failed:', error);
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await typedApi.post('/oauth/logout', {});
+      setUser(null);
+    } catch (error) {
+      console.error('Sign out failed:', error);
+      setUser(null);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (isDeletingAccount) return;
+
+    const confirmed =
+      typeof window === 'undefined'
+        ? true
+        : window.confirm(
+            'Deleting your Aglit account will remove every published agent config and cancel your subscription at the end of the current billing month. This action cannot be undone. Continue?'
+          );
+
+    if (!confirmed) return;
+
+    setIsDeletingAccount(true);
+    try {
+      const response = await typedApi.post('/oauth/delete-account', {
+        source: 'desktop-app',
+      });
+
+      const message =
+        typeof response?.message === 'string' && response.message.trim().length > 0
+          ? response.message
+          : 'Your account and published agents have been scheduled for deletion.';
+      alert(message);
+
+      setUser(null);
+      onClose();
+    } catch (error) {
+      console.error('Account deletion failed:', error);
+      alert('Failed to delete your account. Please try again or contact support.');
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  };
+
+  const handleAnywhereAccessToggle = async (enabled: boolean) => {
+    setIsSavingBuilderAccess(true);
+    try {
+      const response = await typedApi.put('/system/settings/anywhere-access', {
+        enableAnywhereAccess: enabled,
+        requireTwoFactor: builderAccessTwoFactorEnabled,
+      });
+
+      setBuilderAccessEnabled(enabled);
+      if (typeof response?.requireTwoFactor === 'boolean') {
+        setBuilderAccessTwoFactorEnabled(response.requireTwoFactor);
+      }
+    } catch (error: any) {
+      console.error('Failed to update anywhere access:', error);
+      alert(error.message || 'Failed to update anywhere access');
+    } finally {
+      setIsSavingBuilderAccess(false);
+    }
+  };
+
+  const handleAnywhereTwoFactorToggle = async (enabled: boolean) => {
+    if (!builderAccessEnabled) {
+      setBuilderAccessTwoFactorEnabled(enabled);
+      return;
+    }
+
+    setIsSavingBuilderAccess(true);
+    try {
+      const response = await typedApi.put('/system/settings/anywhere-access', {
+        enableAnywhereAccess: builderAccessEnabled,
+        requireTwoFactor: enabled,
+      });
+
+      if (typeof response?.requireTwoFactor === 'boolean') {
+        setBuilderAccessTwoFactorEnabled(response.requireTwoFactor);
+      } else {
+        setBuilderAccessTwoFactorEnabled(enabled);
+      }
+    } catch (error: any) {
+      console.error('Failed to update anywhere access 2FA:', error);
+      alert(error.message || 'Failed to update two-factor requirement');
+    } finally {
+      setIsSavingBuilderAccess(false);
+    }
+  };
+
+  const handleActionableNotificationsToggle = async (enabled: boolean) => {
+    if (!builderAccessEnabled) {
+      setActionableNotificationsEnabled(enabled);
+      return;
+    }
+
+    setIsSavingBuilderAccess(true);
+    try {
+      const response = await typedApi.put('/system/settings/anywhere-access', {
+        enableAnywhereAccess: builderAccessEnabled,
+        requireTwoFactor: builderAccessTwoFactorEnabled,
+        enableActionableNotifications: enabled,
+      });
+
+      if (typeof response?.enableActionableNotifications === 'boolean') {
+        setActionableNotificationsEnabled(response.enableActionableNotifications);
+      } else {
+        setActionableNotificationsEnabled(enabled);
+      }
+    } catch (error: any) {
+      console.error('Failed to update actionable notifications:', error);
+      alert(error.message || 'Failed to update actionable notifications');
+    } finally {
+      setIsSavingBuilderAccess(false);
+    }
+  };
+
+  const openSetupStepper = useCallback(
+    async (step?: string) => {
+      await refreshSetupStatus();
+      if (typeof window !== 'undefined' && (window as any).openSetupStepper) {
+        (window as any).openSetupStepper({ step: step ?? 'provider' });
+      }
+    },
+    [refreshSetupStatus]
+  );
+
+  const profilePicture =
+    user && typeof (user as any).profilePicture === 'string'
+      ? ((user as any).profilePicture as string)
+      : undefined;
+
+  const isSignedIn = Boolean(user);
+
+  const formatBugTimestamp = (value?: string | null): string => {
+    if (!value) return 'Unknown';
+    const parsed = Date.parse(value);
+    if (Number.isNaN(parsed)) return value;
+    return new Date(parsed).toLocaleString();
+  };
+
+  const canAccessGetBugsApi = useMemo(() => {
+    if (!user?.email) return false;
+    return user.email.toLowerCase().endsWith('@aglit.ai');
+  }, [user?.email]);
+
+  const handleCopySubmitApiSnippet = useCallback(async () => {
+    const endpoint = getApiUrl('/bug-reports');
+    const displayName =
+      user && (user.firstName || user.lastName)
+        ? [user.firstName, user.lastName].filter(Boolean).join(' ')
+        : undefined;
+    const payload = {
+      reporterEmail: user?.email || 'you@example.com',
+      ...(displayName ? { reporterName: displayName } : {}),
+      bugs: [
+        {
+          name: 'Desktop app crash',
+          description: 'Summarize what happened and how to reproduce it.',
+          stacktrace: 'Paste the stacktrace or log snippet here.',
+          date: new Date().toISOString(),
+        },
+      ],
+    };
+    const snippet = `curl -X POST ${endpoint} \\\n  -H 'Content-Type: application/json' \\\n  -d '${JSON.stringify(payload, null, 2)}'`;
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(snippet);
+      setApiHint('Submit Bugs API curl copied to clipboard.');
+    } catch (error) {
+      console.warn('Failed to copy Submit Bugs API snippet:', error);
+      setApiHint('Copy failed. Update the payload manually.');
+    }
+  }, [user]);
+
+  const handleOpenGetApi = useCallback(async () => {
+    const endpoint = getApiUrl('/bug-reports?limit=50');
+    try {
+      await typedApi.post('/system/open-external', { url: endpoint });
+      setApiHint('Opened Get Bugs API in your browser.');
+    } catch (error) {
+      console.warn('Failed to open Get Bugs API endpoint:', error);
+      setApiHint('Failed to open Get Bugs API endpoint.');
+    }
+  }, []);
+
+  return (
+    <>
+      <Dialog isOpen={isOpen} onClose={onClose} maxWidth="2xl">
+        <div className="flex flex-col gap-4">
+          {/* User Profile Section */}
+          <div className="flex items-center gap-3">
+            <div className="relative">
+              {profilePicture ? (
+                <img
+                  src={profilePicture}
+                  alt="Profile"
+                  className="w-10 h-10 rounded-full object-cover border-2 border-blue-400/50"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center border-2 border-blue-400/50">
+                  <span className="text-white font-semibold text-sm">
+                    {user?.firstName?.[0] || user?.email?.[0] || '?'}
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="flex-1 min-w-0">
+              {user ? (
+                <>
+                  <p className="text-sm font-medium text-slate-100 truncate">
+                    {user.firstName && user.lastName
+                      ? `${user.firstName} ${user.lastName}`
+                      : user.email}
+                  </p>
+                  {user.firstName && user.lastName && (
+                    <p className="text-xs text-slate-400 truncate">{user.email}</p>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-slate-400">Not signed in</p>
+              )}
+            </div>
+            {!isSignedIn ? (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleGoogleSignIn}
+                  disabled={isSigningIn}
+                  className="px-3 py-2 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm border border-gray-200"
+                  title="Sign in with Google"
+                >
+                  {isSigningIn ? (
+                    <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4" viewBox="0 0 24 24">
+                        <path
+                          fill="#4285F4"
+                          d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                        />
+                      </svg>
+                      Google
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={handleAppleSignIn}
+                  disabled={isSigningIn}
+                  className="px-3 py-2 text-xs font-medium text-white bg-black hover:bg-gray-900 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm"
+                  title="Sign in with Apple"
+                >
+                  {isSigningIn ? (
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4" viewBox="0 0 24 24">
+                        <path
+                          fill="white"
+                          d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"
+                        />
+                      </svg>
+                      Apple
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={handleSignOut}
+                className="px-3 py-2 text-xs font-medium text-blue-100 bg-slate-800/50 hover:bg-slate-800/70 border border-blue-400/30 rounded-lg transition-colors"
+              >
+                {t('common.auth.signOut')}
+              </button>
+            )}
+          </div>
+
+          {/* Settings Tabs */}
+          <div className="flex border-b border-blue-400/30 overflow-x-auto">
+            {[
+              { id: 'account' as const, label: t('common.nav.profile') },
+              { id: 'preferences' as const, label: t('settings.preferences') },
+              { id: 'ai' as const, label: 'AI Providers' },
+              { id: 'system' as const, label: 'System' },
+            ].map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => setSettingsTab(tab.id)}
+                className={`px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap border-b-2 -mb-[1px] ${
+                  settingsTab === tab.id
+                    ? 'text-blue-100 border-blue-400'
+                    : 'text-blue-100/50 border-transparent hover:text-blue-100/80 hover:border-blue-400/30'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="max-h-[50vh] overflow-y-auto pr-1 pt-4">
+            {/* Account Tab */}
+            {settingsTab === 'account' && (
+              <div className="space-y-3">
+                {/* Subscription Card */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
+                      <Crown size={16} className="text-amber-400" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Subscription</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {user ? `${subscription.plan} Plan` : 'Sign in to manage'}
+                      </p>
+                    </div>
+                    {user && subscription.plan !== 'Enterprise' ? (
+                      <UpgradePlanDialog
+                        currentTier={
+                          subscription.plan === 'Pro'
+                            ? 'pro'
+                            : subscription.plan === 'Business'
+                              ? 'business'
+                              : 'free'
+                        }
+                        size="sm"
+                      >
+                        Upgrade
+                      </UpgradePlanDialog>
+                    ) : user ? (
+                      <div className="flex items-center gap-1.5 text-xs text-emerald-400">
+                        <CheckCircle size={14} />
+                        <span>Active</span>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Anywhere Access Card */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
+                      <Earth size={16} className="text-slate-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
+                      <p className="text-[11px] text-slate-400 ">
+                        Web & mobile access to control and manage your agents with 2FA support and
+                        end to end encryption.
+                      </p>
+                    </div>
+                  </div>
+                  {user ? (
+                    <div className="space-y-2">
+                      <div
+                        className="flex items-center justify-between"
+                        title="Require two-factor authentication (2FA) for each new remote session. A 6-digit code will be shown on your desktop that must be entered on the mobile/web app."
+                      >
+                        <span className="text-xs text-slate-400 cursor-help">2FA Required</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)
+                          }
+                          disabled={isSavingBuilderAccess}
+                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                            ${builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                              builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                      <div
+                        className="flex items-center justify-between"
+                        title="⚠️ PRIVACY WARNING: When enabled, notifications include full details (tool names, reasons, session content) and action buttons. This content passes through Apple (APNs) or Google (FCM) servers UNENCRYPTED - meaning Apple/Google CAN READ your notification content. Disable for maximum privacy (notifications will only say 'An agent needs your attention')."
+                      >
+                        <span className="text-xs text-slate-400 cursor-help">
+                          Actionable Notifications
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleActionableNotificationsToggle(!actionableNotificationsEnabled)
+                          }
+                          disabled={isSavingBuilderAccess}
+                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                            ${actionableNotificationsEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                              actionableNotificationsEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                        disabled={isSavingBuilderAccess}
+                        title="Enable remote access to your desktop app from web and mobile devices. All communication is encrypted end-to-end."
+                        className={`w-full px-3 py-1.5 text-xs font-medium rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60
+                          ${
+                            builderAccessEnabled
+                              ? 'text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30'
+                              : 'text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40'
+                          }`}
+                      >
+                        {builderAccessEnabled ? 'Disable' : 'Enable'}
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">Sign in required</p>
+                  )}
+                </div>
+
+                {/* Delete Account */}
+                <div className="rounded-xl border border-red-500/20 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-red-500/10 flex items-center justify-center">
+                      <Trash2 size={16} className="text-red-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Delete Account</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        Permanently remove your account
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDeleteAccount}
+                    disabled={isDeletingAccount}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isDeletingAccount ? 'Deleting…' : 'Delete Account'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Preferences Tab */}
+            {settingsTab === 'preferences' && (
+              <div className="space-y-4">
+                {/* Language Card */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
+                      <Globe size={16} className="text-slate-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">{t('settings.language')}</p>
+                      <p className="text-[11px] text-slate-400">
+                        {t('settings.languageDescription')}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
+                      className="flex w-full items-center justify-between rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/70"
+                    >
+                      <span>{currentLanguageLabel}</span>
+                      <ChevronDown
+                        size={14}
+                        className={`text-slate-400 transition ${showLanguageDropdown ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                    {showLanguageDropdown && (
+                      <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-lg border border-slate-600/40 bg-slate-800 py-1 shadow-lg">
+                        {/* System Default Option */}
+                        <button
+                          type="button"
+                          onClick={() => handleLanguageChange(SYSTEM_LANGUAGE)}
+                          className="flex w-full items-center justify-between px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                        >
+                          <span className="flex flex-col items-start">
+                            <span>{t('settings.languageSystem')}</span>
+                            <span className="text-[11px] text-slate-400">
+                              {t('settings.languageSystemDescription')}
+                            </span>
+                          </span>
+                          {languagePreference === SYSTEM_LANGUAGE && (
+                            <Check size={14} className="text-sky-400" />
+                          )}
+                        </button>
+                        <div className="my-1 border-t border-slate-700/60" />
+                        {/* Language Options */}
+                        {languageOptions.map(option => (
+                          <button
+                            key={option.code}
+                            type="button"
+                            onClick={() => handleLanguageChange(option.code)}
+                            className="flex w-full items-center justify-between px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                          >
+                            <span className="flex flex-col items-start">
+                              <span>{option.nativeName}</span>
+                              <span className="text-[11px] text-slate-400">
+                                {option.englishName}
+                              </span>
+                            </span>
+                            {languagePreference === option.code && (
+                              <Check size={14} className="text-sky-400" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Agent Mode Card */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center">
+                      <Bot size={16} className="text-emerald-400" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settings.agentMode')}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {t('settings.agentModeDescription')}
+                      </p>
+                    </div>
+                  </div>
+                  <div
+                    className="flex items-center justify-between"
+                    title="When enabled, all agents will automatically execute tools without requiring your approval. Use with caution."
+                  >
+                    <span className="text-xs text-slate-400 cursor-help">
+                      {t('settings.agentModeToggle')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAgentModeEnabled(!agentModeEnabled)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                        ${agentModeEnabled ? 'bg-emerald-500' : 'bg-slate-600/50'}`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          agentModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* AI Providers Tab */}
+            {settingsTab === 'ai' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  {/* Chat AI Provider Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center overflow-hidden">
+                        {chatProvider ? (
+                          <img
+                            src={getAssetPath(getProviderLogoFile(chatProvider))}
+                            alt={chatProvider}
+                            className="w-5 h-5 object-contain"
+                          />
+                        ) : (
+                          <Bot size={16} className="text-blue-400" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Chat AI</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {chatProvider
+                            ? `${providerDisplayLabel(chatProvider)}${chatModel ? ` (${chatModel})` : ''}`
+                            : 'Not configured'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openSetupStepper('provider')}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                    >
+                      {chatProvider ? 'Configure' : 'Setup'}
+                    </button>
+                  </div>
+
+                  {/* Vision AI Provider Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center overflow-hidden">
+                        {visionProvider ? (
+                          <img
+                            src={getAssetPath(getProviderLogoFile(visionProvider))}
+                            alt={visionProvider}
+                            className="w-5 h-5 object-contain"
+                          />
+                        ) : (
+                          <Bot size={16} className="text-purple-400" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Vision AI</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {visionProvider
+                            ? `${providerDisplayLabel(visionProvider)}${visionModel ? ` (${visionModel})` : ''}`
+                            : 'Not configured'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openSetupStepper('vision')}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                    >
+                      {visionProvider ? 'Configure' : 'Setup'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Voice Settings */}
+                <div className="grid grid-cols-2 gap-3">
+                  {/* TTS Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-green-500/10 flex items-center justify-center">
+                        <Speaker size={16} className="text-green-400" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Text-to-Speech</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {ttsProvider
+                            ? `${ttsProvider}${ttsModel ? ` (${ttsModel})` : ''}${ttsVoice ? ` · ${ttsVoice}` : ''}`
+                            : 'Not configured'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowVoiceSettings(true)}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                    >
+                      Configure
+                    </button>
+                  </div>
+
+                  {/* STT Card */}
+                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
+                        <Mic size={16} className="text-amber-400" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Speech Recognition</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {sttProvider
+                            ? `${sttProvider}${sttModel ? ` (${sttModel})` : ''}`
+                            : 'Not configured'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowVoiceSettings(true)}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                    >
+                      Configure
+                    </button>
+                  </div>
+                </div>
+
+                {/* Custom Endpoints Info */}
+                <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
+                      <Globe size={16} className="text-blue-400" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Custom Endpoints</p>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        Connect to self-hosted or custom AI providers with OpenAI-compatible APIs
+                        for Chat, Vision, TTS, and STT. Configure custom headers for
+                        authentication.
+                      </p>
+                      <p className="text-[11px] text-blue-400 mt-2">
+                        Click "Configure" on any provider above to add a custom endpoint.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* System Tab */}
+            {settingsTab === 'system' && (
+              <div className="space-y-3">
+                {/* App Version & Updates */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
+                      <Download size={16} className="text-slate-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">
+                        {isElectron ? `Version ${appVersion || '0.4.0'}` : 'App Updates'}
+                      </p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {isElectron
+                          ? updateStatus.updateDownloaded
+                            ? 'Ready to install'
+                            : updateStatus.isDownloading
+                              ? 'Downloading...'
+                              : updateStatus.isChecking
+                                ? 'Checking...'
+                                : updateStatus.version
+                                  ? `v${updateStatus.version} available`
+                                  : 'Up to date'
+                          : 'Desktop app required'}
+                      </p>
+                    </div>
+                  </div>
+                  {isElectron ? (
+                    updateStatus.updateDownloaded ? (
+                      <div className="flex items-center justify-center gap-1.5 text-xs text-green-400">
+                        <CheckCircle size={14} />
+                        <span>Ready to install</span>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={
+                          updateStatus.version
+                            ? async () => {
+                                await systemTools.system(
+                                  { action: 'update', updateAction: 'download' },
+                                  'User clicked download update button'
+                                );
+                              }
+                            : handleCheckForUpdates
+                        }
+                        disabled={
+                          isCheckingUpdates ||
+                          updateStatus.isChecking ||
+                          updateStatus.isDownloading
+                        }
+                        className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
+                      >
+                        {isCheckingUpdates || updateStatus.isChecking
+                          ? 'Checking...'
+                          : updateStatus.isDownloading
+                            ? 'Downloading...'
+                            : updateStatus.version
+                              ? 'Download Update'
+                              : 'Check for Updates'}
+                      </button>
+                    )
+                  ) : (
+                    <p className="text-[11px] text-slate-500 text-center">
+                      Desktop app required
+                    </p>
+                  )}
+                </div>
+
+                {/* Clear Session Data */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
+                      <AlertOctagon size={16} className="text-amber-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Clear Session Data</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        Remove all local session history
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (
+                        window.confirm(
+                          'This will clear all local session history. Are you sure?'
+                        )
+                      ) {
+                        await systemTools.chat(
+                          { action: 'delete_all' },
+                          'User requested clear all sessions'
+                        );
+                        alert('Session data cleared.');
+                      }
+                    }}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-colors"
+                  >
+                    Clear All Sessions
+                  </button>
+                </div>
+
+                {/* Bug Reports */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-rose-500/10 flex items-center justify-center">
+                      <AlertOctagon size={16} className="text-rose-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Bug Reports</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        Issues reported by agents
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsBugDialogOpen(true)}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-rose-100 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 rounded-lg transition-colors"
+                  >
+                    View Bug Reports
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Voice Provider Setup Dialog */}
+      <VoiceProviderSetupDialog
+        isOpen={showVoiceSettings}
+        onClose={() => setShowVoiceSettings(false)}
+      />
+
+      {/* Bug Reports Dialog */}
+      <Dialog
+        isOpen={isBugDialogOpen}
+        onClose={() => setIsBugDialogOpen(false)}
+        maxWidth="4xl"
+        title="Bug Reports"
+      >
+        <div className="flex flex-col gap-4">
+          {systemBugLoading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : systemBugError ? (
+            <div className="text-center py-8">
+              <p className="text-red-400 text-sm">{systemBugError}</p>
+              <button
+                onClick={refreshSystemBugReports}
+                className="mt-3 px-4 py-2 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+              >
+                Retry
+              </button>
+            </div>
+          ) : systemBugReports.length === 0 ? (
+            <div className="text-center py-8">
+              <AlertOctagon size={32} className="text-slate-500 mx-auto mb-3" />
+              <p className="text-slate-400 text-sm">No bug reports found</p>
+            </div>
+          ) : (
+            <div className="space-y-3 max-h-[50vh] overflow-y-auto">
+              {systemBugReports.map((report, i) => (
+                <div
+                  key={report.id || i}
+                  className="rounded-lg border border-slate-600/30 bg-slate-800/40 p-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100 truncate">{report.bug.name}</p>
+                      <p className="text-[11px] text-slate-400 mt-1">{report.bug.description}</p>
+                    </div>
+                    <span className="text-[10px] text-slate-500 shrink-0">
+                      {formatBugTimestamp(report.recordedAt || report.bug.date)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {apiHint && (
+            <div className="text-center py-2">
+              <p className="text-xs text-blue-400">{apiHint}</p>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-700/50">
+            <button
+              onClick={handleCopySubmitApiSnippet}
+              className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+            >
+              Copy Submit API
+            </button>
+            {canAccessGetBugsApi && (
+              <button
+                onClick={handleOpenGetApi}
+                className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+              >
+                Open Get API
+              </button>
+            )}
+          </div>
+        </div>
+      </Dialog>
+    </>
+  );
+});
+
+export default SettingsDialog;
