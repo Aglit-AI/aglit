@@ -235,8 +235,28 @@ class VoiceWebSocketService {
     const url = new URL(req.url || '', `http://${req.headers.host}`);
     const e2eEnabled = url.searchParams.get('e2e') === '1';
 
+    // Detect if this is a remote session (requires E2E encryption)
+    const isRemoteSession =
+      url.pathname.startsWith('/remote-access/') || url.searchParams.has('remoteSession');
+
     // Check if encryption key was attached by remote-access-server
     const encryptionKey = (req as any).__e2eEncryptionKey as Buffer | undefined;
+
+    // Reject remote sessions without E2E encryption
+    if (isRemoteSession && !e2eEnabled) {
+      console.warn(`🚫 [VoiceWS] Rejecting remote session ${sessionId}: E2E encryption required`);
+      ws.close(4401, 'E2E encryption required for remote voice sessions');
+      return;
+    }
+
+    // Reject remote sessions with E2E enabled but no encryption key
+    if (isRemoteSession && e2eEnabled && !encryptionKey) {
+      console.warn(
+        `🚫 [VoiceWS] Rejecting remote session ${sessionId}: encryption key not provided`
+      );
+      ws.close(4401, 'Encryption key required for remote voice sessions');
+      return;
+    }
 
     const session: VoiceSession = {
       id: sessionId,

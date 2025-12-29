@@ -4239,10 +4239,7 @@ export class AgentManagementService {
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
         accessToken,
         agentId,
-        agentName,
-        sessionId,
-        finalMessage,
-        initialUserMessage
+        sessionId
       );
 
       console.log(`🔔 [AgentManagementService] Push notification results:`, results);
@@ -4287,12 +4284,7 @@ export class AgentManagementService {
       const results = await this.pushNotificationService.sendToolApprovalNotification(
         accessToken,
         agentId,
-        agentName,
-        sessionId,
-        toolExecutionId,
-        toolName,
-        toolReason,
-        toolArgs
+        sessionId
       );
 
       const successCount = results.filter(r => r.success).length;

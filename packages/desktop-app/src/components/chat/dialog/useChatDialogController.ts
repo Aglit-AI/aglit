@@ -3675,6 +3675,34 @@ export function useChatDialogController({
           );
         }
       }
+
+      // Handle live stream expand event - dispatch to UI component
+      if (event.type === 'live_stream_expand') {
+        const eventData = event as Record<string, any>;
+        window.dispatchEvent(
+          new CustomEvent(`aglit-session-event-${trackedSessionId}`, {
+            detail: {
+              type: 'live_stream_expand',
+              streamId: eventData.streamId,
+              sessionId: trackedSessionId,
+            },
+          })
+        );
+      }
+
+      // Handle live stream collapse event - dispatch to UI component
+      if (event.type === 'live_stream_collapse') {
+        const eventData = event as Record<string, any>;
+        window.dispatchEvent(
+          new CustomEvent(`aglit-session-event-${trackedSessionId}`, {
+            detail: {
+              type: 'live_stream_collapse',
+              streamId: eventData.streamId || null,
+              sessionId: trackedSessionId,
+            },
+          })
+        );
+      }
     },
     [
       hideToolEvents,

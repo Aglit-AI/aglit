@@ -127,6 +127,27 @@ const ALL_CHAT_PATH_PREFIXES: Array<{ scope: ChatScope; prefix: string }> = [
   { scope: 'user', prefix: CHAT_SCOPE_PREFIXES.user },
 ];
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Allowed WebSocket paths for remote access.
+ * WebSocket upgrades to paths not in this list will be rejected.
+ */
+const ALLOWED_WEBSOCKET_PATHS = new Set([
+  '/voice/ws',
+  '/remote-access/user/api/voice/ws',
+  '/remote-access/public/api/voice/ws',
+]);
+
+/**
+ * Check if a WebSocket path is allowed.
+ * Handles paths with query strings by extracting just the pathname.
+ */
+const isAllowedWebSocketPath = (pathname: string): boolean => {
+  // Normalize: remove trailing slashes and query strings
+  const normalizedPath = pathname.split('?')[0].replace(/\/+$/, '');
+  return ALLOWED_WEBSOCKET_PATHS.has(normalizedPath);
+};
+
 const generateNonce = (): string => {
   const array = new Uint8Array(16);
   crypto.getRandomValues(array);
@@ -2222,6 +2243,23 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   // Handle WebSocket upgrade requests (e.g., /voice/ws)
   const upgradeHeader = c.req.header('Upgrade');
   if (upgradeHeader?.toLowerCase() === 'websocket') {
+    // Validate WebSocket path against allowlist
+    if (!isAllowedWebSocketPath(forwardedPath) && !isAllowedWebSocketPath(url.pathname)) {
+      console.warn(
+        `[RemoteChatProxy] 🚫 Rejecting WebSocket: path not in allowlist: ${forwardedPath} (original: ${url.pathname})`
+      );
+      return respondWithError(
+        c,
+        {
+          status: 403,
+          code: 'websocket_path_not_allowed',
+          title: 'WebSocket path not allowed',
+          message: `The WebSocket path "${forwardedPath}" is not in the allowed list.`,
+        },
+        nonce
+      );
+    }
+
     console.log('[RemoteChatProxy] ========== WebSocket Upgrade Debug ==========');
     console.log('[RemoteChatProxy] Incoming WebSocket upgrade request');
     console.log('[RemoteChatProxy]   Original URL:', url.toString());

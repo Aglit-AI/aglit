@@ -1647,7 +1647,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // System provider settings from SSOT store
   const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
   const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
-  const systemTtsVoice = useProviderSettingsStore(state => state.ttsVoice);
   // Use agent-specific TTS voice if available, otherwise use agent-appropriate default
   const ttsVoice =
     agent?.providerSettings?.ttsVoice ??
@@ -4417,6 +4416,38 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setActiveStreamId(null);
     }
   }, [activeStreamId, liveStreams]);
+
+  // Listen for live stream expand/collapse events from tools
+  useEffect(() => {
+    if (!sessionId) {
+      return;
+    }
+
+    const handleEvent = (e: CustomEvent<{ type: string; streamId?: string | null }>) => {
+      if (e.detail?.type === 'live_stream_expand' && e.detail.streamId) {
+        setActiveStreamId(e.detail.streamId);
+        // Also remove from minimized if present
+        setMinimizedStreamIds(prev => {
+          if (!prev.has(e.detail.streamId!)) {
+            return prev;
+          }
+          const next = new Set(prev);
+          next.delete(e.detail.streamId!);
+          return next;
+        });
+      } else if (e.detail?.type === 'live_stream_collapse') {
+        setActiveStreamId(null);
+        setExpandedStreamStartFrame(null);
+      }
+    };
+
+    const eventName = `aglit-session-event-${sessionId}`;
+    window.addEventListener(eventName as any, handleEvent as any);
+
+    return () => {
+      window.removeEventListener(eventName as any, handleEvent as any);
+    };
+  }, [sessionId]);
 
   // Get the active stream entry from the liveStreamStore for expanded view
   const activeStreamEntry = useMemo(() => {

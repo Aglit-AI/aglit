@@ -347,6 +347,10 @@ export class SystemToolsProvider {
             return this.handleStopSession(args, context);
           case 'update':
             return this.updateSystemTool.execute(args, context);
+          case 'expand_live_stream':
+            return this.handleExpandLiveStream(args, context);
+          case 'collapse_live_stream':
+            return this.handleCollapseLiveStream(args, context);
           default:
             return {
               content: [{ type: 'text', text: `Unknown p1_system action: ${action}` }],
@@ -1705,6 +1709,98 @@ export class SystemToolsProvider {
   // ────────────────────────────────────────────
   // UI TOOL HANDLERS
   // ────────────────────────────────────────────
+
+  private async handleExpandLiveStream(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const streamId = args?.stream_id;
+    if (!streamId || typeof streamId !== 'string') {
+      return {
+        content: [{ type: 'text', text: 'stream_id is required' }],
+        isError: true,
+      };
+    }
+
+    const sessionId = context?.sessionId;
+    if (!sessionId) {
+      return {
+        content: [{ type: 'text', text: 'No active session context' }],
+        isError: true,
+      };
+    }
+
+    // Emit event to frontend to expand the stream
+    emitEventToSession(sessionId, {
+      type: 'live_stream_expand',
+      streamId,
+      expanded: true,
+    });
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            action: 'expand_live_stream',
+            success: true,
+            stream_id: streamId,
+            message: `Expanded live stream ${streamId} to full screen`,
+          }),
+        },
+      ],
+      isError: false,
+      _meta: {
+        action: 'expand_live_stream',
+        success: true,
+        stream_id: streamId,
+      },
+    };
+  }
+
+  private async handleCollapseLiveStream(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const streamId = args?.stream_id;
+    const sessionId = context?.sessionId;
+
+    if (!sessionId) {
+      return {
+        content: [{ type: 'text', text: 'No active session context' }],
+        isError: true,
+      };
+    }
+
+    // Emit event to frontend to collapse the stream
+    emitEventToSession(sessionId, {
+      type: 'live_stream_collapse',
+      streamId: streamId || null,
+      expanded: false,
+    });
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            action: 'collapse_live_stream',
+            success: true,
+            stream_id: streamId || null,
+            message: streamId
+              ? `Collapsed live stream ${streamId}`
+              : 'Collapsed currently expanded live stream',
+          }),
+        },
+      ],
+      isError: false,
+      _meta: {
+        action: 'collapse_live_stream',
+        success: true,
+        stream_id: streamId || null,
+      },
+    };
+  }
 
   private async handleStopSession(
     args: Record<string, any>,

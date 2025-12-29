@@ -1,6 +1,5 @@
 import type {
   DeviceRegistrationRequest,
-  PushNotificationCategory,
   PushNotificationDeliveryResult,
   PushNotificationPayload,
   PushNotificationService as PushService,
@@ -433,20 +432,11 @@ export class PushNotificationService {
 
   /**
    * Send a tool approval notification
-   *
-   * @param actionable - When true, sends rich notification with full details and action buttons.
-   *                     WARNING: Rich notifications are NOT end-to-end encrypted.
    */
   async sendToolApprovalNotification(
     accessToken: string,
     agentId: string,
-    agentName: string,
-    sessionId: string,
-    id: string,
-    toolName: string,
-    toolReason?: string,
-    toolArgs?: string,
-    actionable: boolean = false
+    sessionId: string
   ): Promise<PushNotificationDeliveryResult[]> {
     const title = 'Aglit AI';
     const body = 'An agent is asking for your approval';
@@ -468,22 +458,11 @@ export class PushNotificationService {
 
   /**
    * Send a session completed notification
-   *
-   * @param actionable - When true, sends rich notification with full details and reply capability.
-   *                     WARNING: Rich notifications are NOT end-to-end encrypted.
-   * @param followUpSuggestions - Optional array of follow-up suggestions to include in actionable notifications.
-   * @param imageUrl - Optional URL to an image to display in the notification (visual proof).
    */
   async sendSessionCompletedNotification(
     accessToken: string,
     agentId: string,
-    agentName: string,
-    sessionId: string,
-    finalMessage: string,
-    initialUserMessage: string,
-    actionable: boolean = false,
-    followUpSuggestions?: string[],
-    imageUrl?: string
+    sessionId: string
   ): Promise<PushNotificationDeliveryResult[]> {
     const title = 'Aglit AI';
     const body = 'An agent has finished your request';
@@ -509,9 +488,7 @@ export class PushNotificationService {
   async sendSessionErrorNotification(
     accessToken: string,
     agentId: string,
-    agentName: string,
-    sessionId: string,
-    errorMessage?: string
+    sessionId: string
   ): Promise<PushNotificationDeliveryResult[]> {
     const payload: PushNotificationPayload = {
       type: 'session_error',

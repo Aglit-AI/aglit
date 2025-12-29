@@ -1,0 +1,371 @@
+import type { CallToolResult } from '@aglit-ai/types';
+import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseTool } from '../../base-tool';
+import type {
+  ToolApprovalService,
+  PendingApprovalEntry,
+} from '../../../../agent/tool-approval-service';
+import type { AgentManagementService } from '../../../../agent/agent-management-service';
+
+/**
+ * Input types for p1_approvals tool
+ */
+type ApprovalsAction = 'list' | 'approve' | 'reject' | 'approve_all';
+
+interface ListInput {
+  action: 'list';
+  sessionId?: string;
+}
+
+interface ApproveInput {
+  action: 'approve';
+  toolExecutionId?: string;
+  reason?: string;
+  sessionId?: string;
+}
+
+interface RejectInput {
+  action: 'reject';
+  toolExecutionId?: string;
+  reason: string;
+  sessionId?: string;
+}
+
+interface ApproveAllInput {
+  action: 'approve_all';
+  reason?: string;
+  sessionId?: string;
+}
+
+type ApprovalsInput = ListInput | ApproveInput | RejectInput | ApproveAllInput;
+
+/**
+ * Internal-only tool for managing pending tool approvals via voice commands.
+ *
+ * This tool is NOT registered in the default system-tools provider.
+ * It is only available to the ephemeral intent-classifier agent for
+ * voice-based tool approval workflows.
+ *
+ * Actions:
+ * - list: List all pending tool approvals for the session
+ * - approve: Approve a specific pending tool execution
+ * - reject: Reject a pending tool execution with a reason
+ * - approve_all: Approve all pending tool executions
+ */
+export class ApprovalsTool extends BaseTool {
+  constructor(
+    private agentManagementService: AgentManagementService,
+    private toolApprovalService: ToolApprovalService
+  ) {
+    super();
+  }
+
+  get id(): string {
+    return 'p1_approvals';
+  }
+
+  get displayName(): string {
+    return 'Tool Approvals';
+  }
+
+  get shortDescription(): string {
+    return 'Manage pending tool approvals';
+  }
+
+  get categories(): string[] {
+    return ['System', 'Internal'];
+  }
+
+  /**
+   * Auto-execute all actions - this is an internal tool for voice approval
+   * and should execute immediately without requiring its own approval
+   */
+  get autoExecute(): boolean {
+    return true;
+  }
+
+  async execute(args: ApprovalsInput, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const sessionId = args.sessionId || context?.sessionId;
+
+    if (!sessionId) {
+      return this.createErrorResult(
+        'Missing sessionId - cannot determine which session to manage approvals for',
+        {
+          windowId: 'system',
+        }
+      );
+    }
+
+    switch (args.action) {
+      case 'list':
+        return this.listPendingApprovals(sessionId);
+      case 'approve':
+        return this.approveTool(sessionId, args.toolExecutionId, args.reason, context);
+      case 'reject':
+        return this.rejectTool(sessionId, args.toolExecutionId, args.reason, context);
+      case 'approve_all':
+        return this.approveAllTools(sessionId, args.reason, context);
+      default: {
+        const _exhaustiveCheck: never = args;
+        return this.createErrorResult(`Unknown action: ${(args as any).action}`, {
+          windowId: 'system',
+        });
+      }
+    }
+  }
+
+  /**
+   * List all pending tool approvals for the session
+   */
+  private async listPendingApprovals(sessionId: string): Promise<CallToolResult> {
+    try {
+      const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+
+      const summaries = pendingApprovals.map(entry => ({
+        id: entry.id,
+        toolName: entry.toolName,
+        displayName: entry.displayName || entry.toolName,
+        requestedAt: entry.requestedAt,
+        agentId: entry.agentId,
+      }));
+
+      const message =
+        pendingApprovals.length === 0
+          ? 'No pending tool approvals for this session.'
+          : `Found ${pendingApprovals.length} pending approval(s):\n${summaries.map((s, i) => `${i + 1}. ${s.displayName} (ID: ${s.id})`).join('\n')}`;
+
+      return this.createSuccessResult(
+        {
+          action: 'list',
+          success: true,
+          pendingApprovals: summaries,
+          count: pendingApprovals.length,
+        },
+        'system',
+        message
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to list pending approvals: ${errorMessage}`, {
+        windowId: 'system',
+      });
+    }
+  }
+
+  /**
+   * Approve a specific tool or the most recent pending tool
+   */
+  private async approveTool(
+    sessionId: string,
+    toolExecutionId: string | undefined,
+    reason: string | undefined,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    try {
+      const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+
+      if (pendingApprovals.length === 0) {
+        return this.createErrorResult('No pending tool approvals to approve.', {
+          windowId: 'system',
+        });
+      }
+
+      // Find the target approval
+      let targetApproval: PendingApprovalEntry;
+      if (toolExecutionId) {
+        const found = pendingApprovals.find(p => p.id === toolExecutionId);
+        if (!found) {
+          return this.createErrorResult(
+            `Tool execution ID "${toolExecutionId}" not found in pending approvals.`,
+            { windowId: 'system' }
+          );
+        }
+        targetApproval = found;
+      } else {
+        // Approve the most recent pending tool
+        targetApproval = pendingApprovals[pendingApprovals.length - 1];
+      }
+
+      // Call the existing approval method
+      const result = await this.agentManagementService.approvePendingTool(
+        targetApproval.agentId,
+        targetApproval.id,
+        {
+          toolName: targetApproval.resolvedToolId || targetApproval.toolName,
+          arguments: targetApproval.arguments,
+          sessionId,
+        }
+      );
+
+      this.logExecution('approve', {
+        toolExecutionId: targetApproval.id,
+        toolName: targetApproval.displayName || targetApproval.toolName,
+        reason,
+      });
+
+      return this.createSuccessResult(
+        {
+          action: 'approve',
+          success: true,
+          toolExecutionId: targetApproval.id,
+          toolName: targetApproval.displayName || targetApproval.toolName,
+          message: `Approved tool: ${targetApproval.displayName || targetApproval.toolName}`,
+        },
+        'system',
+        `Approved tool: ${targetApproval.displayName || targetApproval.toolName}${reason ? ` (Reason: ${reason})` : ''}`
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to approve tool: ${errorMessage}`, {
+        windowId: 'system',
+      });
+    }
+  }
+
+  /**
+   * Reject a specific tool or the most recent pending tool
+   */
+  private async rejectTool(
+    sessionId: string,
+    toolExecutionId: string | undefined,
+    reason: string,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    try {
+      const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+
+      if (pendingApprovals.length === 0) {
+        return this.createErrorResult('No pending tool approvals to reject.', {
+          windowId: 'system',
+        });
+      }
+
+      // Find the target approval
+      let targetApproval: PendingApprovalEntry;
+      if (toolExecutionId) {
+        const found = pendingApprovals.find(p => p.id === toolExecutionId);
+        if (!found) {
+          return this.createErrorResult(
+            `Tool execution ID "${toolExecutionId}" not found in pending approvals.`,
+            { windowId: 'system' }
+          );
+        }
+        targetApproval = found;
+      } else {
+        // Reject the most recent pending tool
+        targetApproval = pendingApprovals[pendingApprovals.length - 1];
+      }
+
+      // Call the existing rejection method
+      await this.agentManagementService.rejectPendingTool(
+        targetApproval.agentId,
+        targetApproval.id,
+        reason,
+        {
+          fallbackToolInfo: {
+            toolName: targetApproval.resolvedToolId || targetApproval.toolName,
+            arguments: targetApproval.arguments,
+            sessionId,
+          },
+        }
+      );
+
+      this.logExecution('reject', {
+        toolExecutionId: targetApproval.id,
+        toolName: targetApproval.displayName || targetApproval.toolName,
+        reason,
+      });
+
+      return this.createSuccessResult(
+        {
+          action: 'reject',
+          success: true,
+          toolExecutionId: targetApproval.id,
+          toolName: targetApproval.displayName || targetApproval.toolName,
+          reason,
+          message: `Rejected tool: ${targetApproval.displayName || targetApproval.toolName}`,
+        },
+        'system',
+        `Rejected tool: ${targetApproval.displayName || targetApproval.toolName}. Reason: ${reason}`
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to reject tool: ${errorMessage}`, {
+        windowId: 'system',
+      });
+    }
+  }
+
+  /**
+   * Approve all pending tools for the session
+   */
+  private async approveAllTools(
+    sessionId: string,
+    reason: string | undefined,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    try {
+      const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+
+      if (pendingApprovals.length === 0) {
+        return this.createSuccessResult(
+          {
+            action: 'approve_all',
+            success: true,
+            approvedCount: 0,
+            approvedTools: [],
+            message: 'No pending tool approvals to approve.',
+          },
+          'system',
+          'No pending tool approvals to approve.'
+        );
+      }
+
+      const approvedTools: string[] = [];
+      const errors: string[] = [];
+
+      // Approve each pending tool
+      for (const approval of pendingApprovals) {
+        try {
+          await this.agentManagementService.approvePendingTool(approval.agentId, approval.id, {
+            toolName: approval.resolvedToolId || approval.toolName,
+            arguments: approval.arguments,
+            sessionId,
+          });
+          approvedTools.push(approval.displayName || approval.toolName);
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          errors.push(`${approval.displayName || approval.toolName}: ${errMsg}`);
+        }
+      }
+
+      this.logExecution('approve_all', {
+        approvedCount: approvedTools.length,
+        errorCount: errors.length,
+        reason,
+      });
+
+      const message =
+        errors.length > 0
+          ? `Approved ${approvedTools.length} tool(s), ${errors.length} failed:\n- Approved: ${approvedTools.join(', ')}\n- Errors: ${errors.join('; ')}`
+          : `Approved all ${approvedTools.length} pending tool(s): ${approvedTools.join(', ')}${reason ? ` (Reason: ${reason})` : ''}`;
+
+      return this.createSuccessResult(
+        {
+          action: 'approve_all',
+          success: errors.length === 0,
+          approvedCount: approvedTools.length,
+          approvedTools,
+          message,
+        },
+        'system',
+        message
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to approve all tools: ${errorMessage}`, {
+        windowId: 'system',
+      });
+    }
+  }
+}

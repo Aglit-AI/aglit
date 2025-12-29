@@ -172,8 +172,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 }: AvatarModeContainerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const dialogScrollRef = useRef<HTMLDivElement>(null);
-  const { avatarModel: globalAvatarModel, avatarScene: globalAvatarScene } =
-    useProviderSettingsStore();
+  const globalAvatarScene = useProviderSettingsStore(state => state.avatarScene);
   // Use agent-specific avatar if provided, otherwise use agent-appropriate default
   // Root agent gets 'aglit' avatar, other agents get 'vroid-sample-a'
   const avatarModel =

@@ -20,6 +20,8 @@ p1_system:
     - reject: Reject a pending tool execution
     - stop_session: Stop a running chat session
     - update: Check for, download, or install desktop app updates
+    - expand_live_stream: Expand a live stream to full screen view
+    - collapse_live_stream: Collapse the currently expanded live stream
   inputSchema:
     type: object
     oneOf:
@@ -195,6 +197,28 @@ p1_system:
             type: string
             enum: [check, download, install]
             description: 'The update operation: "check" to check for updates, "download" to download available update, "install" to install and restart'
+      # Expand live stream action
+      - type: object
+        additionalProperties: false
+        required: [action, stream_id]
+        properties:
+          action:
+            type: string
+            const: expand_live_stream
+          stream_id:
+            type: string
+            description: The ID of the live stream to expand to full screen
+      # Collapse live stream action
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: collapse_live_stream
+          stream_id:
+            type: string
+            description: Optional stream ID to collapse (if not provided, collapses any currently expanded stream)
     discriminator:
       propertyName: action
   outputSchema:
@@ -298,6 +322,36 @@ p1_system:
             type: string
             description: Human-readable status message
         required: [action, success, message]
+      # Expand live stream action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: expand_live_stream
+          success:
+            type: boolean
+          stream_id:
+            type: string
+            description: The stream ID that was expanded
+          message:
+            type: string
+            description: Status message
+        required: [action, success, stream_id]
+      # Collapse live stream action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: collapse_live_stream
+          success:
+            type: boolean
+          stream_id:
+            type: string
+            description: The stream ID that was collapsed (if any)
+          message:
+            type: string
+            description: Status message
+        required: [action, success]
     discriminator:
       propertyName: action
 p1_camera:
