@@ -26,6 +26,7 @@ import { inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentManagementService } from '../../../agent/agent-management-service';
+import { ToolApprovalService } from '../../../agent/tool-approval-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
 import * as appMemoryService from '../../../memory/app-memory-service';
@@ -83,6 +84,7 @@ import { TranscribeSpeechTool } from './tools/transcribe-speech-tool';
 import { AvatarTool } from './tools/avatar-tool';
 import { TaskWebhookTool } from './tools/task-webhook-tool';
 import { TodoTool } from './tools/todo-tool';
+import { ApprovalsTool } from './tools/approvals-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
@@ -129,6 +131,7 @@ export class SystemToolsProvider {
   private chatTool: ChatTool;
   private chatHistoryTool: ChatHistoryTool;
   private todoTool: TodoTool;
+  private approvalsTool: ApprovalsTool;
   private taskTool: TaskTool;
   private taskWebhookTool: TaskWebhookTool;
   private publicChatTool: PublicChatTool;
@@ -164,7 +167,8 @@ export class SystemToolsProvider {
     @inject(RemoteCameraService) private readonly remoteCameraService: RemoteCameraService,
     @inject(DesktopService) private readonly desktopService: DesktopService,
     @inject(WindowRecordingService)
-    private readonly windowRecordingService: WindowRecordingService
+    private readonly windowRecordingService: WindowRecordingService,
+    @inject(ToolApprovalService) private readonly toolApprovalService: ToolApprovalService
   ) {
     // System runtime tools
     this.listToolsTool = new ListToolNamesTool();
@@ -190,6 +194,7 @@ export class SystemToolsProvider {
       this.chatHistoryTool
     );
     this.todoTool = new TodoTool(this.sessionTodoService, this.chatHistoryService);
+    this.approvalsTool = new ApprovalsTool(this.agentService, this.toolApprovalService);
     this.taskTool = new TaskTool(this.taskService);
     this.taskWebhookTool = new TaskWebhookTool(this.taskWebhookService);
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
@@ -235,6 +240,7 @@ export class SystemToolsProvider {
     const consolidatedBuilderTools = [
       { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
+      { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.taskWebhookTool), categories: ['Builder', 'System'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
@@ -425,6 +431,9 @@ export class SystemToolsProvider {
         }
         return result;
       }
+
+      case 'p1_approvals':
+        return this.approvalsTool.execute(args as any, context);
 
       case 'p1_task':
       case 'p1_system_task':

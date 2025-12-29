@@ -161,13 +161,14 @@ class VoiceWebSocketService {
     try {
       // Dynamically import to avoid circular dependencies
       const { VoiceApprovalHandler: Handler } = require('./voice-approval-handler');
+      const { ToolApprovalService: TAS } = require('../agent/tool-approval-service');
       const AgentManagementService = container.resolve('AgentManagementService') as any;
-      const ToolApprovalService = container.resolve('ToolApprovalService') as any;
+      const ToolApprovalServiceInstance = container.resolve(TAS) as any;
       const ToolsProviderService = container.resolve('ToolsProviderService') as any;
 
       this._voiceApprovalHandler = new Handler(
         AgentManagementService,
-        ToolApprovalService,
+        ToolApprovalServiceInstance,
         ToolsProviderService
       );
       return this._voiceApprovalHandler;
@@ -736,7 +737,7 @@ class VoiceWebSocketService {
       // Check audio quality before transcription
       // Skip if audio is too quiet (likely noise/silence that slipped through VAD)
       const audioEnergy = this.calculateEnergy(combinedAudio);
-      const MIN_AUDIO_ENERGY = 0.015; // Minimum RMS energy for valid speech
+      const MIN_AUDIO_ENERGY = 0.005; // Minimum RMS energy for valid speech (lowered for natural audio without AGC)
       if (audioEnergy < MIN_AUDIO_ENERGY) {
         voiceLog(
           `🎤 [VoiceWS] Audio energy too low (${audioEnergy.toFixed(6)} < ${MIN_AUDIO_ENERGY}), skipping transcription`
