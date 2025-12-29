@@ -455,7 +455,10 @@ export const setPublicChatSessionOwnerToken = (
     const map = getOwnerTokenMap();
     map[trimmedSessionId] = trimmedToken;
     try {
-      window.localStorage.setItem(`${PUBLIC_CHAT_OWNER_TOKEN_PREFIX}${trimmedSessionId}`, trimmedToken);
+      window.localStorage.setItem(
+        `${PUBLIC_CHAT_OWNER_TOKEN_PREFIX}${trimmedSessionId}`,
+        trimmedToken
+      );
     } catch (error) {
       console.warn('⚠️ Failed to persist public chat owner token:', error);
     }
@@ -589,6 +592,31 @@ export const getRemoteSessionToken = (): string | null => {
     }
   } catch (error) {
     console.warn('⚠️ Failed to read remote session token from storage:', error);
+  }
+
+  return null;
+};
+
+/**
+ * Get the OAuth access token from cookies (for WebSocket auth which can't send cookies).
+ * Mobile injects this as 'aglit_access_token' cookie.
+ */
+export const getAccessTokenFromCookie = (): string | null => {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+
+  try {
+    const cookies = document.cookie.split(';');
+    for (const cookie of cookies) {
+      const [name, ...valueParts] = cookie.trim().split('=');
+      if (name === 'aglit_access_token') {
+        const value = valueParts.join('='); // Handle '=' in token value
+        return decodeURIComponent(value) || null;
+      }
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read access token from cookie:', error);
   }
 
   return null;

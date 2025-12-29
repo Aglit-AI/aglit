@@ -33,10 +33,15 @@ function resolveMoonshineScriptPath(): string {
   const dir = __dirname;
   const candidates: string[] = [];
 
-  // Development paths first (most common during dev)
-  candidates.push(
-    path.resolve(process.cwd(), 'packages/desktop-app/api/scripts/moonshine_transcribe.py')
-  );
+  // Development paths - check if cwd is workspace root or package root
+  const cwd = process.cwd();
+  if (cwd.endsWith('packages/desktop-app')) {
+    // Running from packages/desktop-app (electron dev mode)
+    candidates.push(path.resolve(cwd, 'api/scripts/moonshine_transcribe.py'));
+  } else {
+    // Running from workspace root
+    candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/moonshine_transcribe.py'));
+  }
 
   // Try PathManager.getAppInstallationPath() for packaged app
   try {
@@ -68,10 +73,15 @@ function resolveMoonshineServerPath(): string {
   const dir = __dirname;
   const candidates: string[] = [];
 
-  // Development paths first (most common during dev)
-  candidates.push(
-    path.resolve(process.cwd(), 'packages/desktop-app/api/scripts/moonshine_server.py')
-  );
+  // Development paths - check if cwd is workspace root or package root
+  const cwd = process.cwd();
+  if (cwd.endsWith('packages/desktop-app')) {
+    // Running from packages/desktop-app (electron dev mode)
+    candidates.push(path.resolve(cwd, 'api/scripts/moonshine_server.py'));
+  } else {
+    // Running from workspace root
+    candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/moonshine_server.py'));
+  }
 
   // Try PathManager.getAppInstallationPath() for packaged app
   try {
@@ -128,11 +138,14 @@ interface MoonshineResponse {
 class MoonshineServer {
   private process: ChildProcess | null = null;
   private rl: readline.Interface | null = null;
-  private pendingRequests: Map<string, {
-    resolve: (response: MoonshineResponse) => void;
-    reject: (error: Error) => void;
-    timeout: NodeJS.Timeout;
-  }> = new Map();
+  private pendingRequests: Map<
+    string,
+    {
+      resolve: (response: MoonshineResponse) => void;
+      reject: (error: Error) => void;
+      timeout: NodeJS.Timeout;
+    }
+  > = new Map();
   private startPromise: Promise<void> | null = null;
   private isReady = false;
   private restartCount = 0;
@@ -169,12 +182,14 @@ class MoonshineServer {
         crlfDelay: Infinity,
       });
 
-      this.rl.on('line', (line) => {
+      this.rl.on('line', line => {
         try {
           const response: MoonshineResponse = JSON.parse(line);
 
           if (response.ready) {
-            console.log(`✅ [MoonshineServer] Ready (preload: ${response.pong ? 'cached' : `${(response as any).preload_time?.toFixed(1)}s`})`);
+            console.log(
+              `✅ [MoonshineServer] Ready (preload: ${response.pong ? 'cached' : `${(response as any).preload_time?.toFixed(1)}s`})`
+            );
             this.isReady = true;
             this.restartCount = 0;
             resolve();
@@ -199,14 +214,14 @@ class MoonshineServer {
         }
       });
 
-      this.process.stderr?.on('data', (data) => {
+      this.process.stderr?.on('data', data => {
         const msg = data.toString().trim();
         if (msg) {
           console.log(`🎤 [MoonshineServer] ${msg}`);
         }
       });
 
-      this.process.on('error', (err) => {
+      this.process.on('error', err => {
         console.error(`❌ [MoonshineServer] Process error: ${err.message}`);
         this.cleanup();
         reject(err);
@@ -226,7 +241,9 @@ class MoonshineServer {
         // Try to restart if not shutting down
         if (this.restartCount < this.maxRestarts && !signal) {
           this.restartCount++;
-          console.log(`🎤 [MoonshineServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`);
+          console.log(
+            `🎤 [MoonshineServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`
+          );
           this.startPromise = null;
           this.start().catch(console.error);
         }
@@ -287,14 +304,14 @@ class MoonshineServer {
       const id = randomUUID();
       const request: MoonshineRequest = { id, cmd: 'ping' };
 
-      return new Promise((resolve) => {
+      return new Promise(resolve => {
         const timeout = setTimeout(() => {
           this.pendingRequests.delete(id);
           resolve(false);
         }, 5000);
 
         this.pendingRequests.set(id, {
-          resolve: (response) => resolve(!!response.pong),
+          resolve: response => resolve(!!response.pong),
           reject: () => resolve(false),
           timeout,
         });
@@ -438,9 +455,10 @@ async function isPythonEnvReady(): Promise<boolean> {
     return false;
   }
 
-  const checkCommand = STT_BACKEND === 'moonshine'
-    ? 'import moonshine_onnx'
-    : 'from faster_whisper import WhisperModel';
+  const checkCommand =
+    STT_BACKEND === 'moonshine'
+      ? 'import moonshine_onnx'
+      : 'from faster_whisper import WhisperModel';
 
   return new Promise(resolve => {
     const proc = spawn(getVenvPython(), ['-c', checkCommand], {
@@ -544,7 +562,13 @@ async function manualInstallation(): Promise<void> {
     console.log('📥 Installing Moonshine ONNX (this may take a minute)...');
     const installResult = spawnSync(
       getVenvPython(),
-      ['-m', 'pip', 'install', '--quiet', 'useful-moonshine-onnx@git+https://github.com/usefulsensors/moonshine.git#subdirectory=moonshine-onnx'],
+      [
+        '-m',
+        'pip',
+        'install',
+        '--quiet',
+        'useful-moonshine-onnx@git+https://github.com/usefulsensors/moonshine.git#subdirectory=moonshine-onnx',
+      ],
       {
         encoding: 'utf8',
         timeout: 300000, // 5 minutes for installation
@@ -556,14 +580,10 @@ async function manualInstallation(): Promise<void> {
     }
 
     // Verify installation
-    const verifyResult = spawnSync(
-      getVenvPython(),
-      ['-c', 'import moonshine_onnx; print("ok")'],
-      {
-        encoding: 'utf8',
-        timeout: 5000,
-      }
-    );
+    const verifyResult = spawnSync(getVenvPython(), ['-c', 'import moonshine_onnx; print("ok")'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
 
     if (verifyResult.status !== 0) {
       throw new Error(`Failed to verify moonshine-onnx installation: ${verifyResult.stderr}`);
@@ -769,10 +789,14 @@ async function runPythonScript<T>(
 
       // Success case - log stderr for debugging (filter out progress bars)
       if (stderr.trim().length > 0) {
-        const stderrLines = stderr.trim().split('\n').filter(line =>
-          !line.includes('%|') && // Filter progress bars
-          line.trim().length > 0
-        );
+        const stderrLines = stderr
+          .trim()
+          .split('\n')
+          .filter(
+            line =>
+              !line.includes('%|') && // Filter progress bars
+              line.trim().length > 0
+          );
         if (stderrLines.length > 0) {
           console.log('ℹ️ [STT] Python output:', stderrLines.join('\n'));
         }
@@ -870,10 +894,7 @@ export async function transcribeAudio(
   audioPath: string,
   options: TranscribeOptions = {}
 ): Promise<WhisperInvocationResult<WhisperTranscriptionResult>> {
-  console.log(
-    `🎤 [STTBridge] transcribeAudio called with path: ${audioPath}, options:`,
-    options
-  );
+  console.log(`🎤 [STTBridge] transcribeAudio called with path: ${audioPath}, options:`, options);
 
   // Use persistent Moonshine server for faster transcription
   if (USE_PERSISTENT_SERVER) {
@@ -896,7 +917,9 @@ export async function transcribeAudio(
         segments: response.segments || [],
       };
 
-      console.log(`🎤 [STTBridge] transcribeAudio result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`);
+      console.log(
+        `🎤 [STTBridge] transcribeAudio result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`
+      );
       return { data: result };
     } catch (error: any) {
       // Only log the error once to avoid spam
@@ -928,7 +951,11 @@ export async function transcribeAudioStreaming(
   audioPath: string,
   options: TranscribeOptions,
   handlers: {
-    onInfo?: (info: { language?: string; language_probability?: number; duration?: number }) => void;
+    onInfo?: (info: {
+      language?: string;
+      language_probability?: number;
+      duration?: number;
+    }) => void;
     onSegment?: (segment: WhisperTranscriptionSegment) => void;
     onDone?: () => void;
   }

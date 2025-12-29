@@ -2691,6 +2691,24 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
               console.log(
                 `✅ [VoiceWS] Remote session validated for ${pathname}, session: ${session.sessionId?.substring(0, 8)}...`
               );
+
+              // Check if E2E encryption is requested
+              const e2eEnabled = url.searchParams.get('e2e') === '1';
+              if (e2eEnabled && session.sessionId) {
+                try {
+                  const { key } = await remoteSessionService.getEncryptionContext(
+                    session.sessionId
+                  );
+                  // Attach the encryption key to the request for the voice service to use
+                  (request as any).__e2eEncryptionKey = key;
+                  console.log(
+                    `🔐 [VoiceWS] E2E encryption key prepared for session ${session.sessionId.substring(0, 8)}...`
+                  );
+                } catch (keyError) {
+                  console.warn(`⚠️ [VoiceWS] Failed to get encryption key:`, keyError);
+                  // Continue without E2E - the voice service will handle missing key
+                }
+              }
             } catch (error) {
               console.error(`❌ [VoiceWS] Session validation error:`, error);
               socket.write('HTTP/1.1 500 Internal Server Error\r\n\r\n');

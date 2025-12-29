@@ -9,10 +9,7 @@ import {
   setLanguagePreference,
   useTranslation,
 } from '@/i18n';
-import {
-  type ProviderSetupStatus,
-  fetchProviderSetupStatus,
-} from '@/utils/setupChecks';
+import { type ProviderSetupStatus, fetchProviderSetupStatus } from '@/utils/setupChecks';
 
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -97,7 +94,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = useState(true);
-  const [actionableNotificationsEnabled, setActionableNotificationsEnabled] = useState(false);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
@@ -213,10 +209,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             setBuilderAccessTwoFactorEnabled(response.settings.requireTwoFactor);
           } else {
             setBuilderAccessTwoFactorEnabled(true);
-          }
-
-          if (typeof response.settings.enableActionableNotifications === 'boolean') {
-            setActionableNotificationsEnabled(response.settings.enableActionableNotifications);
           }
         }
       } catch (error) {
@@ -472,33 +464,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     } catch (error: any) {
       console.error('Failed to update anywhere access 2FA:', error);
       alert(error.message || 'Failed to update two-factor requirement');
-    } finally {
-      setIsSavingBuilderAccess(false);
-    }
-  };
-
-  const handleActionableNotificationsToggle = async (enabled: boolean) => {
-    if (!builderAccessEnabled) {
-      setActionableNotificationsEnabled(enabled);
-      return;
-    }
-
-    setIsSavingBuilderAccess(true);
-    try {
-      const response = await typedApi.put('/system/settings/anywhere-access', {
-        enableAnywhereAccess: builderAccessEnabled,
-        requireTwoFactor: builderAccessTwoFactorEnabled,
-        enableActionableNotifications: enabled,
-      });
-
-      if (typeof response?.enableActionableNotifications === 'boolean') {
-        setActionableNotificationsEnabled(response.enableActionableNotifications);
-      } else {
-        setActionableNotificationsEnabled(enabled);
-      }
-    } catch (error: any) {
-      console.error('Failed to update actionable notifications:', error);
-      alert(error.message || 'Failed to update actionable notifications');
     } finally {
       setIsSavingBuilderAccess(false);
     }
@@ -770,29 +735,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                           <span
                             className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
                               builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                      <div
-                        className="flex items-center justify-between"
-                        title="⚠️ PRIVACY WARNING: When enabled, notifications include full details (tool names, reasons, session content) and action buttons. This content passes through Apple (APNs) or Google (FCM) servers UNENCRYPTED - meaning Apple/Google CAN READ your notification content. Disable for maximum privacy (notifications will only say 'An agent needs your attention')."
-                      >
-                        <span className="text-xs text-slate-400 cursor-help">
-                          Actionable Notifications
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleActionableNotificationsToggle(!actionableNotificationsEnabled)
-                          }
-                          disabled={isSavingBuilderAccess}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
-                            ${actionableNotificationsEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              actionableNotificationsEnabled ? 'translate-x-4' : 'translate-x-0.5'
                             }`}
                           />
                         </button>
@@ -1082,8 +1024,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <p className="text-sm font-medium text-slate-100">Custom Endpoints</p>
                       <p className="text-[11px] text-slate-400 mt-1">
                         Connect to self-hosted or custom AI providers with OpenAI-compatible APIs
-                        for Chat, Vision, TTS, and STT. Configure custom headers for
-                        authentication.
+                        for Chat, Vision, TTS, and STT. Configure custom headers for authentication.
                       </p>
                       <p className="text-[11px] text-blue-400 mt-2">
                         Click "Configure" on any provider above to add a custom endpoint.
@@ -1141,9 +1082,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                             : handleCheckForUpdates
                         }
                         disabled={
-                          isCheckingUpdates ||
-                          updateStatus.isChecking ||
-                          updateStatus.isDownloading
+                          isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
                         }
                         className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
                       >
@@ -1157,9 +1096,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       </button>
                     )
                   ) : (
-                    <p className="text-[11px] text-slate-500 text-center">
-                      Desktop app required
-                    </p>
+                    <p className="text-[11px] text-slate-500 text-center">Desktop app required</p>
                   )}
                 </div>
 
@@ -1180,9 +1117,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     type="button"
                     onClick={async () => {
                       if (
-                        window.confirm(
-                          'This will clear all local session history. Are you sure?'
-                        )
+                        window.confirm('This will clear all local session history. Are you sure?')
                       ) {
                         await systemTools.chat(
                           { action: 'delete_all' },
@@ -1266,7 +1201,9 @@ export const SettingsDialog = memo(function SettingsDialog({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100 truncate">{report.bug.name}</p>
+                      <p className="text-sm font-medium text-slate-100 truncate">
+                        {report.bug.name}
+                      </p>
                       <p className="text-[11px] text-slate-400 mt-1">{report.bug.description}</p>
                     </div>
                     <span className="text-[10px] text-slate-500 shrink-0">

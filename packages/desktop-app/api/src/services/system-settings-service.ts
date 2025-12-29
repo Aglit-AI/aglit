@@ -19,18 +19,6 @@ export interface SystemSettings {
   enableAnywhereAccess?: boolean;
   requireAnywhereAccessTwoFactor?: boolean;
   /**
-   * When enabled, push notifications include full details (tool names, reasons, session content)
-   * and action buttons (Approve/Reject).
-   *
-   * ⚠️ PRIVACY WARNING: Actionable notifications are NOT end-to-end encrypted.
-   * Content passes through Apple (APNs) or Google (FCM) servers unencrypted,
-   * meaning Apple/Google can read the notification content.
-   *
-   * Default: false (for maximum privacy - notifications only show generic messages like
-   * "An agent needs your attention" without revealing what the agent is doing)
-   */
-  enableActionableNotifications?: boolean;
-  /**
    * When enabled, all agent sessions will auto-approve tool executions without
    * requiring user confirmation. This is a global setting that affects all agents.
    *
@@ -154,15 +142,6 @@ export class SystemSettingsService {
   }
 
   /**
-   * Check if actionable notifications are enabled (with full details and action buttons).
-   * Default: false (for privacy - notifications only show generic messages)
-   */
-  async isActionableNotificationsEnabled(): Promise<boolean> {
-    const setting = await this.getSetting<boolean>('enableActionableNotifications');
-    return setting === true;
-  }
-
-  /**
    * Check if agent mode is enabled globally (auto-approve tools for all agents).
    * Default: false (tools require explicit approval)
    */
@@ -208,14 +187,6 @@ export class SystemSettingsService {
         result.requireAnywhereAccessTwoFactor = result.requireAnywhereAccessTwoFactor !== false;
       } else {
         result.requireAnywhereAccessTwoFactor = undefined;
-      }
-    }
-
-    if ('enableActionableNotifications' in result) {
-      if (typeof result.enableActionableNotifications === 'boolean') {
-        result.enableActionableNotifications = result.enableActionableNotifications === true;
-      } else {
-        result.enableActionableNotifications = undefined;
       }
     }
 

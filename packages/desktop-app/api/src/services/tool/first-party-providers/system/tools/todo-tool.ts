@@ -54,8 +54,9 @@ export class TodoTool extends BaseTool {
     return ['System'];
   }
 
-  get autoExecute(): string[] {
-    return ['view'];
+  get autoExecute(): boolean {
+    // All todo actions should auto-execute without approval - it's internal state management
+    return true;
   }
 
   async execute(args: P1TodoInput, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -162,10 +163,9 @@ export class TodoTool extends BaseTool {
     }
 
     if (actionCount > 1) {
-      return this.createErrorResult(
-        'Provide only ONE of: toolExecutionId or cancelledType',
-        { windowId: 'system' }
-      );
+      return this.createErrorResult('Provide only ONE of: toolExecutionId or cancelledType', {
+        windowId: 'system',
+      });
     }
 
     if (hasCancellation && (!cancelledReason || cancelledReason.trim().length === 0)) {
@@ -410,7 +410,9 @@ export class TodoTool extends BaseTool {
         id: executionId,
         toolName: execution.toolName || fallbackToolName || 'unknown_tool',
         displayName:
-          execution.displayName || (metadata.displayName as string | undefined) || fallbackDisplayName,
+          execution.displayName ||
+          (metadata.displayName as string | undefined) ||
+          fallbackDisplayName,
         timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
         description: (metadata.description as string | undefined) || undefined,
         success: execution.isError === true ? false : true,

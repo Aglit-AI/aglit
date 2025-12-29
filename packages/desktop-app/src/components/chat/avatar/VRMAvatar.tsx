@@ -3,7 +3,6 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { VRM, VRMHumanBoneName, VRMLoaderPlugin } from '@pixiv/three-vrm';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-// @ts-ignore - Reserved for future Mixamo animation loading
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -99,13 +98,13 @@ export async function preloadVRM(modelPath: string): Promise<boolean> {
     return result !== null;
   }
 
-  const loadPromise = new Promise<CachedVRM | null>((resolve) => {
+  const loadPromise = new Promise<CachedVRM | null>(resolve => {
     const loader = new GLTFLoader();
     loader.register(parser => new VRMLoaderPlugin(parser));
 
     loader.load(
       modelPath,
-      (gltf) => {
+      gltf => {
         const vrm = gltf.userData.vrm as VRM | undefined;
         if (!vrm) {
           resolve(null);
@@ -252,7 +251,6 @@ const MIXAMO_VRM_RIG_MAP: Record<string, string> = {
 };
 
 // Animation file paths (relative to public folder)
-// @ts-ignore - Reserved for future Mixamo animation loading
 const ANIMATION_FILES: Record<string, string> = {
   idle: '/models/idle.fbx',
   walk: '/models/walking.fbx',
@@ -268,14 +266,9 @@ const ANIMATION_FILES: Record<string, string> = {
 /**
  * Convert Mixamo FBX animation to VRM-compatible animation clip
  */
-// @ts-ignore - Reserved for future Mixamo animation loading
-function loadMixamoAnimation(
-  fbxAsset: THREE.Group,
-  vrm: VRM
-): THREE.AnimationClip | null {
+function loadMixamoAnimation(fbxAsset: THREE.Group, vrm: VRM): THREE.AnimationClip | null {
   const clip =
-    THREE.AnimationClip.findByName(fbxAsset.animations, 'mixamo.com') ||
-    fbxAsset.animations[0];
+    THREE.AnimationClip.findByName(fbxAsset.animations, 'mixamo.com') || fbxAsset.animations[0];
   if (!clip) return null;
 
   const tracks: THREE.KeyframeTrack[] = [];
@@ -296,9 +289,7 @@ function loadMixamoAnimation(
     const vrmBoneName = MIXAMO_VRM_RIG_MAP[mixamoRigName];
     if (!vrmBoneName) return;
 
-    const vrmBoneNode = vrm.humanoid?.getNormalizedBoneNode(
-      vrmBoneName as VRMHumanBoneName
-    );
+    const vrmBoneNode = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName as VRMHumanBoneName);
     const vrmNodeName = vrmBoneNode?.name;
     const mixamoRigNode = fbxAsset.getObjectByName(mixamoRigName);
 
@@ -332,11 +323,7 @@ function loadMixamoAnimation(
         (v, i) => (isVrm0 && i % 3 !== 1 ? -v : v) * hipsPositionScale
       );
       tracks.push(
-        new THREE.VectorKeyframeTrack(
-          `${vrmNodeName}.${propertyName}`,
-          track.times,
-          values
-        )
+        new THREE.VectorKeyframeTrack(`${vrmNodeName}.${propertyName}`, track.times, values)
       );
     }
   });
@@ -403,9 +390,7 @@ export const VRMAvatar = memo(function VRMAvatar({
   // Mixamo animation refs
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
   const currentActionRef = useRef<THREE.AnimationAction | null>(null);
-  // @ts-ignore - Reserved for future Mixamo animation loading
   const fbxLoaderRef = useRef<FBXLoader | null>(null);
-  // @ts-ignore - Reserved for future Mixamo animation loading
   const loadedAnimationsRef = useRef<Map<string, THREE.AnimationClip>>(new Map());
 
   // Deferred object creation queue
@@ -428,7 +413,6 @@ export const VRMAvatar = memo(function VRMAvatar({
     animationValuesRef.current.audioLevel = audioLevel;
     animationValuesRef.current.currentAnimation = animation;
   }, [isSpeaking, audioLevel, animation]);
-
 
   // Apply idle pose to bones (gets model out of T-pose)
   const applyIdlePose = useCallback((vrm: VRM) => {
@@ -602,8 +586,32 @@ export const VRMAvatar = memo(function VRMAvatar({
 
             isLoadingRef.current = false;
             setIsVRMLoaded(true);
-            console.log('[VRMAvatar] VRM loaded, calling onLoad');
-            onLoad?.();
+
+            // Preload greeting animation FBX before signaling ready
+            const greetingFile = ANIMATION_FILES['greeting'];
+            if (greetingFile && !loadedAnimationsRef.current.has('greeting')) {
+              if (!fbxLoaderRef.current) {
+                fbxLoaderRef.current = new FBXLoader();
+              }
+              fbxLoaderRef.current.load(
+                greetingFile,
+                fbx => {
+                  const clip = loadMixamoAnimation(fbx, vrm);
+                  if (clip) {
+                    loadedAnimationsRef.current.set('greeting', clip);
+                    console.log('[VRMAvatar] Preloaded greeting, calling onLoad');
+                  }
+                  onLoad?.();
+                },
+                undefined,
+                () => {
+                  // Even if greeting fails, still call onLoad
+                  onLoad?.();
+                }
+              );
+            } else {
+              onLoad?.();
+            }
           }, 0);
         }, 0);
       }, 0);
@@ -635,7 +643,11 @@ export const VRMAvatar = memo(function VRMAvatar({
 
     // Check cache first - instant load if available
     const cached = getCachedVRM(modelPath);
-    console.log('[VRMAvatar] loadModel:', { modelPath, cached: !!cached, isLoading: isLoadingRef.current });
+    console.log('[VRMAvatar] loadModel:', {
+      modelPath,
+      cached: !!cached,
+      isLoading: isLoadingRef.current,
+    });
     if (cached) {
       console.log('[VRMAvatar] Using cached VRM');
       onProgress?.(100);
@@ -657,7 +669,7 @@ export const VRMAvatar = memo(function VRMAvatar({
 
       loader.load(
         modelPath,
-        (gltf) => {
+        gltf => {
           // Cache the loaded model for future use
           const vrm = gltf.userData.vrm as VRM | undefined;
           if (vrm) {
@@ -695,7 +707,6 @@ export const VRMAvatar = memo(function VRMAvatar({
       return;
     }
 
-
     const delta = clockRef.current.getDelta();
 
     // Update VRM LookAt - make avatar look at camera for eye contact
@@ -718,7 +729,7 @@ export const VRMAvatar = memo(function VRMAvatar({
     if (vrmRef.current?.scene) {
       const vrm = vrmRef.current;
       const time = clockRef.current.getElapsedTime();
-      const { audioLevel: level, isSpeaking: speaking, currentAnimation } = animationValuesRef.current;
+      const { audioLevel: level, isSpeaking: speaking } = animationValuesRef.current;
 
       // Scene-level breathing motion - subtle vertical movement
       const breathingOffset = Math.sin(time * 1.5) * 0.003;
@@ -727,7 +738,8 @@ export const VRMAvatar = memo(function VRMAvatar({
       // Use exponential smoothing: new = old + alpha * (target - old)
       const targetAudioLevel = speaking ? level : 0;
       const smoothingFactor = 0.15; // Lower = smoother but slower response
-      smoothedAudioLevelRef.current += smoothingFactor * (targetAudioLevel - smoothedAudioLevelRef.current);
+      smoothedAudioLevelRef.current +=
+        smoothingFactor * (targetAudioLevel - smoothedAudioLevelRef.current);
 
       // Audio-reactive movement when speaking - use smoothed level with reduced intensity
       // Only apply subtle head/shoulder movement instead of whole-body bounce
@@ -806,7 +818,6 @@ export const VRMAvatar = memo(function VRMAvatar({
         const audioIntensity = Math.min(0.7, level * 2.5);
         const intensity = Math.max(baseIntensity, audioIntensity);
 
-
         // Reset all visemes first
         VISEMES.forEach(v => {
           vrm.expressionManager?.setValue(v, 0);
@@ -872,7 +883,8 @@ export const VRMAvatar = memo(function VRMAvatar({
         if (mimicFrame.leftHand && vrm.humanoid) {
           Object.entries(mimicFrame.leftHand).forEach(([boneName, quaternion]) => {
             // Convert finger bone names to VRM format (e.g., "thumbProximal" -> "leftThumbProximal")
-            const vrmBoneName = `left${boneName.charAt(0).toUpperCase()}${boneName.slice(1)}` as VRMHumanBoneName;
+            const vrmBoneName =
+              `left${boneName.charAt(0).toUpperCase()}${boneName.slice(1)}` as VRMHumanBoneName;
             const bone = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName);
             if (bone && quaternion) {
               const [x, y, z, w] = quaternion;
@@ -884,7 +896,8 @@ export const VRMAvatar = memo(function VRMAvatar({
         // Apply right hand rotations
         if (mimicFrame.rightHand && vrm.humanoid) {
           Object.entries(mimicFrame.rightHand).forEach(([boneName, quaternion]) => {
-            const vrmBoneName = `right${boneName.charAt(0).toUpperCase()}${boneName.slice(1)}` as VRMHumanBoneName;
+            const vrmBoneName =
+              `right${boneName.charAt(0).toUpperCase()}${boneName.slice(1)}` as VRMHumanBoneName;
             const bone = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName);
             if (bone && quaternion) {
               const [x, y, z, w] = quaternion;
@@ -919,15 +932,69 @@ export const VRMAvatar = memo(function VRMAvatar({
   }, [emotion]);
 
   // Play Mixamo animation when animation prop changes or VRM loads
-  // NOTE: FBX animation loading disabled for performance testing
   useEffect(() => {
     const vrm = vrmRef.current;
     if (!vrm || !isSceneReady || !isVRMLoaded) return;
 
-    // Disabled FBX loading for performance - use procedural animations only
-    if (currentActionRef.current) {
-      currentActionRef.current.fadeOut(0.5);
-      currentActionRef.current = null;
+    const animFile = ANIMATION_FILES[animation];
+    if (!animFile) {
+      // No FBX file for this animation, use procedural animation
+      if (currentActionRef.current) {
+        currentActionRef.current.fadeOut(0.5);
+        currentActionRef.current = null;
+      }
+      return;
+    }
+
+    // Check if animation is already cached
+    const cachedClip = loadedAnimationsRef.current.get(animation);
+    if (cachedClip) {
+      playAnimationClip(vrm, cachedClip);
+      return;
+    }
+
+    // Load FBX animation
+    if (!fbxLoaderRef.current) {
+      fbxLoaderRef.current = new FBXLoader();
+    }
+
+    fbxLoaderRef.current.load(
+      animFile,
+      fbx => {
+        const clip = loadMixamoAnimation(fbx, vrm);
+        if (clip) {
+          loadedAnimationsRef.current.set(animation, clip);
+          playAnimationClip(vrm, clip);
+        }
+      },
+      undefined,
+      error => {
+        console.error('[VRMAvatar] Failed to load animation FBX:', animation, error);
+      }
+    );
+
+    function playAnimationClip(vrm: VRM, clip: THREE.AnimationClip) {
+      if (!mixerRef.current) {
+        mixerRef.current = new THREE.AnimationMixer(vrm.scene);
+      }
+
+      if (currentActionRef.current) {
+        currentActionRef.current.fadeOut(0.5);
+      }
+
+      const action = mixerRef.current.clipAction(clip);
+      action.reset();
+
+      // Some animations should play once (not loop)
+      const oneTimeAnimations = ['greeting', 'wave', 'nod', 'shake_head', 'celebrate'];
+      if (oneTimeAnimations.includes(animation)) {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      }
+
+      action.fadeIn(0.5);
+      action.play();
+      currentActionRef.current = action;
     }
   }, [animation, isSceneReady, isVRMLoaded]);
 
@@ -1002,100 +1069,108 @@ export const VRMAvatar = memo(function VRMAvatar({
   }, [isSceneReady, sceneState?.lighting]);
 
   // Helper to create a single spawned object
-  const createSpawnedObject = useCallback((id: string, objConfig: any, scene: THREE.Scene, currentObjects: Map<string, THREE.Object3D>) => {
-    let geometry: THREE.BufferGeometry | null = null;
-    let mesh: THREE.Mesh | null = null;
+  const createSpawnedObject = useCallback(
+    (
+      id: string,
+      objConfig: any,
+      scene: THREE.Scene,
+      currentObjects: Map<string, THREE.Object3D>
+    ) => {
+      let geometry: THREE.BufferGeometry | null = null;
+      let mesh: THREE.Mesh | null = null;
 
-    switch (objConfig.type) {
-      case 'box':
-        geometry = new THREE.BoxGeometry(1, 1, 1);
-        break;
-      case 'sphere':
-        // Reduce sphere segments for performance (16 instead of 32)
-        geometry = new THREE.SphereGeometry(0.5, 16, 16);
-        break;
-      case 'cylinder':
-        // Reduce cylinder segments for performance (16 instead of 32)
-        geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 16);
-        break;
-      case 'plane':
-        geometry = new THREE.PlaneGeometry(1, 1);
-        break;
-      case 'model':
-        // Load GLTF model
-        if (objConfig.modelUrl && gltfLoaderRef.current) {
-          gltfLoaderRef.current.load(
-            objConfig.modelUrl,
-            gltf => {
-              const model = gltf.scene;
-              model.name = id;
+      switch (objConfig.type) {
+        case 'box':
+          geometry = new THREE.BoxGeometry(1, 1, 1);
+          break;
+        case 'sphere':
+          // Reduce sphere segments for performance (16 instead of 32)
+          geometry = new THREE.SphereGeometry(0.5, 16, 16);
+          break;
+        case 'cylinder':
+          // Reduce cylinder segments for performance (16 instead of 32)
+          geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 16);
+          break;
+        case 'plane':
+          geometry = new THREE.PlaneGeometry(1, 1);
+          break;
+        case 'model':
+          // Load GLTF model
+          if (objConfig.modelUrl && gltfLoaderRef.current) {
+            gltfLoaderRef.current.load(
+              objConfig.modelUrl,
+              gltf => {
+                const model = gltf.scene;
+                model.name = id;
 
-              if (objConfig.position) {
-                model.position.set(
-                  objConfig.position.x ?? 0,
-                  objConfig.position.y ?? 0,
-                  objConfig.position.z ?? 0
-                );
-              }
-              if (objConfig.rotation) {
-                model.rotation.set(
-                  objConfig.rotation.x ?? 0,
-                  objConfig.rotation.y ?? 0,
-                  objConfig.rotation.z ?? 0
-                );
-              }
-              if (objConfig.scale) {
-                model.scale.set(
-                  objConfig.scale.x ?? 1,
-                  objConfig.scale.y ?? 1,
-                  objConfig.scale.z ?? 1
-                );
-              }
-              scene.add(model);
-              currentObjects.set(id, model);
-            },
-            undefined,
-            undefined
+                if (objConfig.position) {
+                  model.position.set(
+                    objConfig.position.x ?? 0,
+                    objConfig.position.y ?? 0,
+                    objConfig.position.z ?? 0
+                  );
+                }
+                if (objConfig.rotation) {
+                  model.rotation.set(
+                    objConfig.rotation.x ?? 0,
+                    objConfig.rotation.y ?? 0,
+                    objConfig.rotation.z ?? 0
+                  );
+                }
+                if (objConfig.scale) {
+                  model.scale.set(
+                    objConfig.scale.x ?? 1,
+                    objConfig.scale.y ?? 1,
+                    objConfig.scale.z ?? 1
+                  );
+                }
+                scene.add(model);
+                currentObjects.set(id, model);
+              },
+              undefined,
+              undefined
+            );
+          }
+          return; // Model loading is async
+      }
+
+      if (geometry) {
+        const materialOptions: THREE.MeshStandardMaterialParameters = {
+          color: objConfig.color ? parseHexColor(objConfig.color) : 0x888888,
+        };
+
+        if (objConfig.type === 'plane') {
+          materialOptions.side = THREE.DoubleSide;
+        }
+
+        const material = new THREE.MeshStandardMaterial(materialOptions);
+        mesh = new THREE.Mesh(geometry, material);
+        mesh.name = id;
+
+        if (objConfig.position) {
+          mesh.position.set(
+            objConfig.position.x ?? 0,
+            objConfig.position.y ?? 0,
+            objConfig.position.z ?? 0
           );
         }
-        return; // Model loading is async
-    }
+        if (objConfig.rotation) {
+          mesh.rotation.set(
+            objConfig.rotation.x ?? 0,
+            objConfig.rotation.y ?? 0,
+            objConfig.rotation.z ?? 0
+          );
+        }
+        if (objConfig.scale) {
+          mesh.scale.set(objConfig.scale.x ?? 1, objConfig.scale.y ?? 1, objConfig.scale.z ?? 1);
+        }
 
-    if (geometry) {
-      const materialOptions: THREE.MeshStandardMaterialParameters = {
-        color: objConfig.color ? parseHexColor(objConfig.color) : 0x888888,
-      };
-
-      if (objConfig.type === 'plane') {
-        materialOptions.side = THREE.DoubleSide;
+        scene.add(mesh);
+        currentObjects.set(id, mesh);
       }
-
-      const material = new THREE.MeshStandardMaterial(materialOptions);
-      mesh = new THREE.Mesh(geometry, material);
-      mesh.name = id;
-
-      if (objConfig.position) {
-        mesh.position.set(
-          objConfig.position.x ?? 0,
-          objConfig.position.y ?? 0,
-          objConfig.position.z ?? 0
-        );
-      }
-      if (objConfig.rotation) {
-        mesh.rotation.set(
-          objConfig.rotation.x ?? 0,
-          objConfig.rotation.y ?? 0,
-          objConfig.rotation.z ?? 0
-        );
-      }
-      if (objConfig.scale) {
-        mesh.scale.set(objConfig.scale.x ?? 1, objConfig.scale.y ?? 1, objConfig.scale.z ?? 1);
-      }
-
-      scene.add(mesh);
-      currentObjects.set(id, mesh);
-    }
-  }, []);
+    },
+    []
+  );
 
   // Process deferred object creation queue (2 objects per frame)
   const processObjectQueue = useCallback(() => {

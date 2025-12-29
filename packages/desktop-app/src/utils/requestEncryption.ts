@@ -98,7 +98,8 @@ export async function storeEncryptionKeyPair(
       createdAt: new Date().toISOString(),
     };
     const request = store.put(entry);
-    request.onerror = () => reject(request.error ?? new Error('Failed to store encryption keypair'));
+    request.onerror = () =>
+      reject(request.error ?? new Error('Failed to store encryption keypair'));
     request.onsuccess = () => resolve();
   });
 }
@@ -110,7 +111,8 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
   cachedDeviceKey = null; // Clear cache when server key changes
 
   // Check for injected keys from mobile app WebView
-  const injected = typeof window !== 'undefined' && (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
+  const injected =
+    typeof window !== 'undefined' && (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
   if (injected && typeof injected.aesKeyBase64 === 'string') {
     return; // Using injected keys, no need to update IndexedDB
   }
@@ -121,7 +123,8 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
     const store = tx.objectStore(STORE_NAME);
     const getRequest = store.get(DEVICE_KEY);
 
-    getRequest.onerror = () => reject(getRequest.error ?? new Error('Failed to load encryption key'));
+    getRequest.onerror = () =>
+      reject(getRequest.error ?? new Error('Failed to load encryption key'));
     getRequest.onsuccess = () => {
       const entry = getRequest.result as StoredEncryptionEntry | undefined;
       if (!entry) {
@@ -213,13 +216,10 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
   if (injectedKeys) {
     try {
       const keyBuffer = base64ToArrayBuffer(injectedKeys.aesKeyBase64);
-      const aesKey = await crypto.subtle.importKey(
-        'raw',
-        keyBuffer,
-        { name: 'AES-GCM' },
-        false,
-        ['encrypt', 'decrypt']
-      );
+      const aesKey = await crypto.subtle.importKey('raw', keyBuffer, { name: 'AES-GCM' }, false, [
+        'encrypt',
+        'decrypt',
+      ]);
       cachedDeviceKey = aesKey;
       console.log('[requestEncryption] Using injected AES key from mobile app');
       return aesKey;
@@ -257,13 +257,10 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
   // Hash the shared secret with SHA-256 to derive the AES key
   // This matches the server, mobile, and web-app implementations
   const hashedSecret = await crypto.subtle.digest('SHA-256', sharedSecret);
-  const aesKey = await crypto.subtle.importKey(
-    'raw',
-    hashedSecret,
-    { name: 'AES-GCM' },
-    false,
-    ['encrypt', 'decrypt']
-  );
+  const aesKey = await crypto.subtle.importKey('raw', hashedSecret, { name: 'AES-GCM' }, false, [
+    'encrypt',
+    'decrypt',
+  ]);
 
   cachedDeviceKey = aesKey;
   return aesKey;
@@ -325,6 +322,57 @@ export function isEncryptedEnvelope(payload: unknown): payload is EncryptedPaylo
   }
   const envelope = payload as Partial<EncryptedPayloadEnvelope>;
   return envelope._aglitEncrypted === true && envelope.algorithm === ENCRYPTED_PAYLOAD_ALGORITHM;
+}
+
+/**
+ * Encrypt binary data for WebSocket transmission.
+ * Returns: [12-byte nonce][ciphertext] as ArrayBuffer
+ * This format is more efficient than base64 for binary audio data.
+ */
+export async function encryptBinary(data: ArrayBuffer): Promise<ArrayBuffer> {
+  const key = await getDerivedAesKey();
+  const nonce = crypto.getRandomValues(new Uint8Array(AES_GCM_NONCE_LENGTH));
+
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, data);
+
+  // Combine nonce + ciphertext into single buffer
+  const result = new Uint8Array(AES_GCM_NONCE_LENGTH + ciphertext.byteLength);
+  result.set(nonce, 0);
+  result.set(new Uint8Array(ciphertext), AES_GCM_NONCE_LENGTH);
+
+  return result.buffer;
+}
+
+/**
+ * Decrypt binary data from WebSocket.
+ * Expects: [12-byte nonce][ciphertext] as ArrayBuffer
+ */
+export async function decryptBinary(encryptedData: ArrayBuffer): Promise<ArrayBuffer> {
+  if (encryptedData.byteLength < AES_GCM_NONCE_LENGTH + 1) {
+    throw new Error('Encrypted data too short');
+  }
+
+  const key = await getDerivedAesKey();
+  const dataView = new Uint8Array(encryptedData);
+
+  const nonce = dataView.slice(0, AES_GCM_NONCE_LENGTH);
+  const ciphertext = dataView.slice(AES_GCM_NONCE_LENGTH);
+
+  const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce }, key, ciphertext);
+
+  return plaintext;
+}
+
+/**
+ * Check if E2E encryption is available (keys are set up).
+ */
+export async function isE2EEncryptionReady(): Promise<boolean> {
+  try {
+    await getDerivedAesKey();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

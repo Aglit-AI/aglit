@@ -743,6 +743,10 @@ export class SystemToolsProvider {
         .map(line => line.trim())
         .filter(Boolean)[0] || '';
 
+    // p1_system and p1_todo should auto-execute - they're internal system operations
+    const autoExecuteTools = ['p1_system', 'p1_system_core', 'p1_todo'];
+    const shouldAutoExecute = autoExecuteTools.includes(toolId);
+
     return {
       id: toolId,
       name: toolId,
@@ -754,7 +758,7 @@ export class SystemToolsProvider {
       providerType,
       providerName,
       requiresAuth: false,
-      autoExecute: false,
+      autoExecute: shouldAutoExecute,
       inputSchema: this.ensureObjectSchema(spec?.inputSchema as ExtendedJSONSchema | undefined),
       outputSchema: spec?.outputSchema
         ? this.ensureObjectSchema(spec.outputSchema as ExtendedJSONSchema)

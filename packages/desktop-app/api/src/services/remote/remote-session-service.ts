@@ -981,6 +981,42 @@ export class RemoteSessionService {
   }
 
   /**
+   * Encrypt raw binary data for WebSocket transmission.
+   * Returns: [12-byte nonce][ciphertext with GCM tag] as Buffer
+   * This format matches the client's encryptBinary() function.
+   */
+  encryptBinaryRaw(key: Buffer, data: Buffer): Buffer {
+    const nonce = randomBytes(AES_GCM_NONCE_LENGTH);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    const ciphertext = Buffer.concat([cipher.update(data), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    // Combine: nonce + ciphertext + tag
+    return Buffer.concat([nonce, ciphertext, tag]);
+  }
+
+  /**
+   * Decrypt raw binary data from WebSocket.
+   * Expects: [12-byte nonce][ciphertext with GCM tag] as Buffer
+   * This format matches the client's decryptBinary() function.
+   */
+  decryptBinaryRaw(key: Buffer, encryptedData: Buffer): Buffer {
+    if (encryptedData.length < AES_GCM_NONCE_LENGTH + AES_GCM_TAG_LENGTH + 1) {
+      throw new Error('Encrypted data too short');
+    }
+
+    const nonce = encryptedData.subarray(0, AES_GCM_NONCE_LENGTH);
+    const ciphertext = encryptedData.subarray(
+      AES_GCM_NONCE_LENGTH,
+      encryptedData.length - AES_GCM_TAG_LENGTH
+    );
+    const tag = encryptedData.subarray(encryptedData.length - AES_GCM_TAG_LENGTH);
+
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  }
+
+  /**
    * Get a session by ID (for internal use by middleware).
    */
   async getSessionById(sessionId: string): Promise<RemoteClientSession | null> {

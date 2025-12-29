@@ -13,7 +13,15 @@ import { PathManager } from '../utils/path-manager';
 
 // Types
 export interface STTStreamEvent {
-  type: 'partial' | 'final' | 'error' | 'session_started' | 'ready' | 'loading' | 'pong' | 'shutdown_ack';
+  type:
+    | 'partial'
+    | 'final'
+    | 'error'
+    | 'session_started'
+    | 'ready'
+    | 'loading'
+    | 'pong'
+    | 'shutdown_ack';
   id?: string;
   text?: string;
   confidence?: number;
@@ -36,7 +44,7 @@ type WorkerState = 'starting' | 'ready' | 'error' | 'stopped';
 let worker: ChildProcess | null = null;
 let workerState: WorkerState = 'stopped';
 let workerReadyPromise: Promise<void> | null = null;
-let sessionCallbacks = new Map<string, (event: STTStreamEvent) => void>();
+const sessionCallbacks = new Map<string, (event: STTStreamEvent) => void>();
 let pendingLines = '';
 
 function getVenvDir(): string {
@@ -49,16 +57,37 @@ function getVenvPython(): string {
 
 function resolveWorkerScript(): string {
   const dir = __dirname;
-  const candidates = [
-    // Dev paths first (most common during development)
-    path.resolve(process.cwd(), 'packages/desktop-app/api/scripts/moonshine_streaming_worker.py'),
-    // Relative paths from __dirname
+  const cwd = process.cwd();
+  const candidates: string[] = [];
+
+  // Try PathManager.getAppInstallationPath() first (works for packaged app)
+  try {
+    const appPath = PathManager.getAppInstallationPath();
+    candidates.push(path.join(appPath, 'api/scripts/moonshine_streaming_worker.py'));
+    candidates.push(path.join(appPath, 'scripts/moonshine_streaming_worker.py'));
+  } catch {
+    // PathManager may not be available yet
+  }
+
+  // Development paths - check if cwd is workspace root or package root
+  if (cwd.endsWith('packages/desktop-app')) {
+    // Running from packages/desktop-app (electron dev mode)
+    candidates.push(path.resolve(cwd, 'api/scripts/moonshine_streaming_worker.py'));
+  } else {
+    // Running from workspace root
+    candidates.push(
+      path.resolve(cwd, 'packages/desktop-app/api/scripts/moonshine_streaming_worker.py')
+    );
+  }
+
+  // Relative paths from __dirname
+  candidates.push(
     path.resolve(dir, '../../scripts/moonshine_streaming_worker.py'),
     path.resolve(dir, '../../../scripts/moonshine_streaming_worker.py'),
     path.resolve(dir, '../../../../scripts/moonshine_streaming_worker.py'),
     path.resolve(dir, '../scripts/moonshine_streaming_worker.py'),
-    path.resolve(process.cwd(), 'scripts/moonshine_streaming_worker.py'),
-  ];
+    path.resolve(cwd, 'scripts/moonshine_streaming_worker.py')
+  );
 
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
@@ -190,7 +219,7 @@ export async function ensureWorkerRunning(): Promise<void> {
       console.log(`[StreamingSTT:stderr] ${chunk.trim()}`);
     });
 
-    worker.on('error', (err) => {
+    worker.on('error', err => {
       console.error('❌ [StreamingSTT] Worker process error:', err);
       workerState = 'error';
       if (!resolved) {
@@ -228,7 +257,7 @@ export function createStreamingSession(
   const emitter = new EventEmitter() as StreamingSession;
 
   // Register callback for this session
-  sessionCallbacks.set(sessionId, (event) => {
+  sessionCallbacks.set(sessionId, event => {
     emitter.emit(event.type, event);
   });
 
@@ -241,7 +270,7 @@ export function createStreamingSession(
         language: options.language || 'en',
       });
     })
-    .catch((err) => {
+    .catch(err => {
       emitter.emit('error', { type: 'error', id: sessionId, error: err.message });
     });
 

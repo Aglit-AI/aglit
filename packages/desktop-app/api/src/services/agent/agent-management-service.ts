@@ -585,7 +585,9 @@ export class AgentManagementService {
       return;
     }
 
-    console.log(`🎤 [AgentManagement] Queuing ${introPhrases.length} intro + ${fillerPhrases.length} filler phrases for ${agent.id}`);
+    console.log(
+      `🎤 [AgentManagement] Queuing ${introPhrases.length} intro + ${fillerPhrases.length} filler phrases for ${agent.id}`
+    );
 
     const agentId = agent.id;
     const sessionId = INTRO_PHRASE_SESSION_ID;
@@ -823,10 +825,9 @@ export class AgentManagementService {
       // Merge: use new defaults but preserve user overrides
       const mergedAgent: AgentConfig = {
         ...defaultRootAgent,
-        ...Object.fromEntries(
-          Object.entries(preservedFields).filter(([_, v]) => v !== undefined)
-        ),
-        providerSettings: Object.keys(mergedProviderSettings).length > 0 ? mergedProviderSettings : undefined,
+        ...Object.fromEntries(Object.entries(preservedFields).filter(([_, v]) => v !== undefined)),
+        providerSettings:
+          Object.keys(mergedProviderSettings).length > 0 ? mergedProviderSettings : undefined,
       };
 
       this.userCreatedAgents.set(ROOT_AGENT_ID, mergedAgent);
@@ -2762,7 +2763,9 @@ export class AgentManagementService {
       const preExecMs = toolStartTimeMs - executeStart;
       // Log ALL tool timings to file for debugging (async to not block)
       const perfLog = `[${new Date().toISOString()}] ${toolName}: preExec=${preExecMs}ms\n`;
-      fs.promises.appendFile(path.join(os.homedir(), '.aglit-ai-dev/logs/perf.log'), perfLog).catch(() => {});
+      fs.promises
+        .appendFile(path.join(os.homedir(), '.aglit-ai-dev/logs/perf.log'), perfLog)
+        .catch(() => {});
       const toolExecutionId = toolExecutionIdForNonStreaming;
       const toolStartIso = new Date(toolStartTimeMs).toISOString();
       const hideToolExecutionFromConversation = this.shouldHideToolExecutionFromConversation(_meta);
@@ -2948,10 +2951,12 @@ export class AgentManagementService {
           racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
         const execMs = Date.now() - toolStartTimeMs;
         // Log tool execution time to file (async to not block)
-        fs.promises.appendFile(
-          path.join(os.homedir(), '.aglit-ai-dev/logs/perf.log'),
-          `[${new Date().toISOString()}] ${toolName}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
-        ).catch(() => {});
+        fs.promises
+          .appendFile(
+            path.join(os.homedir(), '.aglit-ai-dev/logs/perf.log'),
+            `[${new Date().toISOString()}] ${toolName}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
+          )
+          .catch(() => {});
       } finally {
         if (timeoutHandle) {
           clearTimeout(timeoutHandle);
@@ -3718,10 +3723,7 @@ export class AgentManagementService {
     const instruction =
       'When calling any tool, include `reason` with a brief justification (e.g., "checking current page state", "clicking submit button").';
 
-    if (
-      typeof agent.systemPrompt === 'string' &&
-      agent.systemPrompt.includes('reason')
-    ) {
+    if (typeof agent.systemPrompt === 'string' && agent.systemPrompt.includes('reason')) {
       return agent;
     }
 
@@ -4070,7 +4072,9 @@ export class AgentManagementService {
         updateConversationLogEntry(conversationLogPath, toolUseId, toolLogEntry);
       if (!wasUpdated) {
         // Async append to not block - conversation logs are not critical path
-        fs.promises.appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8').catch(() => {});
+        fs.promises
+          .appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8')
+          .catch(() => {});
       }
       verboseLog(
         `📝 [AgentManagementService] ${wasUpdated ? 'Updated' : 'Logged'} MCP tool to conversation.jsonl: ${toolName}`
@@ -4141,7 +4145,9 @@ export class AgentManagementService {
       };
 
       // Async append to not block - conversation logs are not critical path
-      fs.promises.appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8').catch(() => {});
+      fs.promises
+        .appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8')
+        .catch(() => {});
 
       const toolUseDir = path.join(sessionPath, 'tool-use');
       // Use async mkdir - creates if needed, no-op if exists
@@ -4229,19 +4235,6 @@ export class AgentManagementService {
       return;
     }
 
-    // Check if actionable notifications are enabled
-    let actionable = false;
-    if (this.systemSettingsService) {
-      try {
-        actionable = await this.systemSettingsService.isActionableNotificationsEnabled();
-      } catch (error) {
-        console.warn(
-          '⚠️ [AgentManagementService] Failed to check actionable notifications setting:',
-          error
-        );
-      }
-    }
-
     try {
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
         accessToken,
@@ -4249,17 +4242,14 @@ export class AgentManagementService {
         agentName,
         sessionId,
         finalMessage,
-        initialUserMessage,
-        actionable,
-        followUpSuggestions,
-        imageUrl
+        initialUserMessage
       );
 
       console.log(`🔔 [AgentManagementService] Push notification results:`, results);
       const successCount = results.filter(r => r.success).length;
       if (successCount > 0) {
         console.log(
-          `🔔 [AgentManagementService] Sent session completed push notification to ${successCount} device(s) (actionable=${actionable})`
+          `🔔 [AgentManagementService] Sent session completed push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
         console.log('🔔 [AgentManagementService] No devices registered for push notifications');
@@ -4293,19 +4283,6 @@ export class AgentManagementService {
       return;
     }
 
-    // Check if actionable notifications are enabled
-    let actionable = false;
-    if (this.systemSettingsService) {
-      try {
-        actionable = await this.systemSettingsService.isActionableNotificationsEnabled();
-      } catch (error) {
-        console.warn(
-          '⚠️ [AgentManagementService] Failed to check actionable notifications setting:',
-          error
-        );
-      }
-    }
-
     try {
       const results = await this.pushNotificationService.sendToolApprovalNotification(
         accessToken,
@@ -4315,14 +4292,13 @@ export class AgentManagementService {
         toolExecutionId,
         toolName,
         toolReason,
-        toolArgs,
-        actionable
+        toolArgs
       );
 
       const successCount = results.filter(r => r.success).length;
       if (successCount > 0) {
         console.log(
-          `🔔 [AgentManagementService] Sent tool approval push notification to ${successCount} device(s) (actionable=${actionable})`
+          `🔔 [AgentManagementService] Sent tool approval push notification to ${successCount} device(s)`
         );
       } else if (results.length === 0) {
         verboseLog('🔔 [AgentManagementService] No devices registered for push notifications');
@@ -5196,7 +5172,9 @@ export class AgentManagementService {
       };
 
       // Async append to not block - conversation logs are not critical path
-      fs.promises.appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8').catch(() => {});
+      fs.promises
+        .appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8')
+        .catch(() => {});
 
       // If user provided a rejection reason, add it as a user message so the LLM can see it
       if (rejection.reason && rejection.reason.trim()) {
@@ -5212,7 +5190,9 @@ export class AgentManagementService {
           },
           ...hiddenFlags,
         };
-        fs.promises.appendFile(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8').catch(() => {});
+        fs.promises
+          .appendFile(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8')
+          .catch(() => {});
       }
 
       const toolUseDir = path.join(sessionPath, 'tool-use');

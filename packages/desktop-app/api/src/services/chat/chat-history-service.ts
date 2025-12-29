@@ -1292,9 +1292,7 @@ ${toolsList}
         ? sessionConfig.autoApproveTools
         : undefined;
     const voiceMode =
-      typeof sessionConfig?.voiceMode === 'boolean'
-        ? sessionConfig.voiceMode
-        : undefined;
+      typeof sessionConfig?.voiceMode === 'boolean' ? sessionConfig.voiceMode : undefined;
     const sceneState = sessionConfig?.sceneState as SessionSceneState | undefined;
 
     const sessionChatProvider = sessionConfig?.providerSettings?.chatProvider;
@@ -1359,10 +1357,11 @@ ${toolsList}
                 ...(configProfiles ? { profiles: configProfiles } : {}),
                 ...(configToolIds ? { toolIds: configToolIds } : {}),
                 ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
-                ...(sceneState ? { sceneState } : {}),
                 ...(contextText ? { contextText } : {}),
                 ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
                 ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+                ...(voiceMode !== undefined ? { voiceMode } : {}),
+                ...(sceneState ? { sceneState } : {}),
               };
             }
           } catch (error) {
@@ -1965,7 +1964,9 @@ export async function updateSessionSceneState(
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
     await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
-    console.log(`✅ [SessionConfig] Updated sceneState for ${sessionPath} (${sceneState.spawnedObjects.length} objects)`);
+    console.log(
+      `✅ [SessionConfig] Updated sceneState for ${sessionPath} (${sceneState.spawnedObjects.length} objects)`
+    );
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session scene state:', error);
   }
@@ -2002,7 +2003,9 @@ export async function addSpawnedObjectToSession(
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
     await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
-    console.log(`✅ [SessionConfig] Added object ${object.id} to scene (${sceneState.spawnedObjects.length} total)`);
+    console.log(
+      `✅ [SessionConfig] Added object ${object.id} to scene (${sceneState.spawnedObjects.length} total)`
+    );
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to add spawned object:', error);
   }
@@ -2036,7 +2039,9 @@ export async function removeSpawnedObjectFromSession(
       config.sceneState = sceneState;
       config.updatedAt = new Date().toISOString();
       await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
-      console.log(`✅ [SessionConfig] Removed object ${objectId} from scene (${sceneState.spawnedObjects.length} remaining)`);
+      console.log(
+        `✅ [SessionConfig] Removed object ${objectId} from scene (${sceneState.spawnedObjects.length} remaining)`
+      );
     }
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to remove spawned object:', error);

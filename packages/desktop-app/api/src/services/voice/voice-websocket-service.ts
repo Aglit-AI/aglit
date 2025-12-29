@@ -40,7 +40,7 @@ import {
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
+import { randomUUID, createCipheriv, createDecipheriv, randomBytes } from 'crypto';
 import {
   transcribeAudio,
   transcribeAudioStreaming,
@@ -86,6 +86,10 @@ const VOICE_WHISPER_MODEL = (() => {
 })();
 const STREAMING_STT_ENABLED = process.env.AGLIT_VOICE_STREAMING_STT !== '0';
 
+// E2E encryption constants (must match client)
+const AES_GCM_NONCE_LENGTH = 12;
+const AES_GCM_TAG_LENGTH = 16;
+
 export interface VoiceWebSocketConfig {
   sessionId?: string; // Chat session ID for context
   agentId?: string; // Optional - for context only, not used for LLM
@@ -129,6 +133,10 @@ interface VoiceSession {
   streamingSession?: StreamingSession;
   /** Last partial transcription (for deduplication) */
   lastPartialText?: string;
+  /** Whether E2E encryption is enabled for this session */
+  e2eEnabled: boolean;
+  /** Derived AES key for E2E encryption/decryption */
+  encryptionKey: Buffer | null;
 }
 
 class VoiceWebSocketService {
@@ -163,11 +171,72 @@ class VoiceWebSocketService {
   }
 
   /**
+   * Set the encryption key for a voice session.
+   * Called by remote-access-server after validating the remote session.
+   */
+  setSessionEncryptionKey(voiceSessionId: string, encryptionKey: Buffer): boolean {
+    const session = this.sessions.get(voiceSessionId);
+    if (!session) {
+      console.warn(`⚠️ [VoiceWS] Cannot set encryption key: session ${voiceSessionId} not found`);
+      return false;
+    }
+    if (!session.e2eEnabled) {
+      console.warn(
+        `⚠️ [VoiceWS] Cannot set encryption key: E2E not enabled for session ${voiceSessionId}`
+      );
+      return false;
+    }
+    session.encryptionKey = encryptionKey;
+    console.log(`🔐 [VoiceWS] Encryption key set for session ${voiceSessionId}`);
+    return true;
+  }
+
+  /**
+   * Encrypt binary data for WebSocket transmission.
+   * Returns: [12-byte nonce][ciphertext with GCM tag]
+   */
+  private encryptBinary(key: Buffer, data: Buffer): Buffer {
+    const nonce = randomBytes(AES_GCM_NONCE_LENGTH);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    const ciphertext = Buffer.concat([cipher.update(data), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return Buffer.concat([nonce, ciphertext, tag]);
+  }
+
+  /**
+   * Decrypt binary data from WebSocket.
+   * Expects: [12-byte nonce][ciphertext with GCM tag]
+   */
+  private decryptBinary(key: Buffer, encryptedData: Buffer): Buffer {
+    if (encryptedData.length < AES_GCM_NONCE_LENGTH + AES_GCM_TAG_LENGTH + 1) {
+      throw new Error('Encrypted data too short');
+    }
+
+    const nonce = encryptedData.subarray(0, AES_GCM_NONCE_LENGTH);
+    const ciphertext = encryptedData.subarray(
+      AES_GCM_NONCE_LENGTH,
+      encryptedData.length - AES_GCM_TAG_LENGTH
+    );
+    const tag = encryptedData.subarray(encryptedData.length - AES_GCM_TAG_LENGTH);
+
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  }
+
+  /**
    * Handle new WebSocket connection
    */
   private handleConnection(ws: WebSocket, req: IncomingMessage): void {
     const sessionId = randomUUID();
     console.log(`🎤 [VoiceWS] New connection: ${sessionId}`);
+
+    // Check for E2E encryption flag in query params (passed by client)
+    const url = new URL(req.url || '', `http://${req.headers.host}`);
+    const e2eEnabled = url.searchParams.get('e2e') === '1';
+
+    // Check if encryption key was attached by remote-access-server
+    const encryptionKey = (req as any).__e2eEncryptionKey as Buffer | undefined;
 
     const session: VoiceSession = {
       id: sessionId,
@@ -188,7 +257,15 @@ class VoiceWebSocketService {
       isProcessing: false,
       interruptBuffer: [],
       preSpeechBuffer: [],
+      e2eEnabled,
+      encryptionKey: encryptionKey ?? null,
     };
+
+    if (e2eEnabled) {
+      console.log(
+        `🔐 [VoiceWS] E2E encryption enabled for session ${sessionId}, key: ${encryptionKey ? 'present' : 'missing'}`
+      );
+    }
 
     this.sessions.set(sessionId, session);
 
@@ -299,12 +376,27 @@ class VoiceWebSocketService {
    * Supports continuous listening and interruption (barge-in)
    */
   private handleAudioData(session: VoiceSession, audioData: Buffer): void {
+    // Decrypt audio if E2E encryption is enabled
+    let decryptedData = audioData;
+    if (session.e2eEnabled && session.encryptionKey) {
+      try {
+        decryptedData = this.decryptBinary(session.encryptionKey, audioData);
+      } catch (err) {
+        console.error(`❌ [VoiceWS] Failed to decrypt audio:`, err);
+        return; // Skip corrupted frame
+      }
+    } else if (session.e2eEnabled && !session.encryptionKey) {
+      // E2E enabled but no key yet - wait for it
+      console.warn(`⚠️ [VoiceWS] E2E enabled but no encryption key yet, dropping frame`);
+      return;
+    }
+
     // Track frames received for debugging
     if (!session.frameCount) session.frameCount = 0;
     session.frameCount++;
 
     // Calculate audio energy for VAD
-    const energy = this.calculateEnergy(audioData);
+    const energy = this.calculateEnergy(decryptedData);
     const isSpeech = energy > VAD_SPEECH_THRESHOLD;
     const isSilence = energy < VAD_SILENCE_THRESHOLD;
 
@@ -316,7 +408,7 @@ class VoiceWebSocketService {
     // send 'interrupt' command or stop sending audio during TTS playback
     if (isSpeech && session.isProcessing) {
       // Collect interrupt audio
-      session.interruptBuffer.push(audioData);
+      session.interruptBuffer.push(decryptedData);
 
       // If we have significant speech during processing, trigger interrupt
       if (session.interruptBuffer.length > 5) {
@@ -359,7 +451,9 @@ class VoiceWebSocketService {
       session.preSpeechBuffer = []; // Clear the ring buffer
 
       this.sendJson(session.ws, { type: 'vad_start', timestamp: Date.now() });
-      voiceLog(`🎤 [VoiceWS] *** SPEECH STARTED *** (energy: ${energy.toFixed(6)}, threshold: ${VAD_SPEECH_THRESHOLD}, pre-buffer: ${session.audioBuffer.length} frames)`);
+      voiceLog(
+        `🎤 [VoiceWS] *** SPEECH STARTED *** (energy: ${energy.toFixed(6)}, threshold: ${VAD_SPEECH_THRESHOLD}, pre-buffer: ${session.audioBuffer.length} frames)`
+      );
 
       // Create streaming STT session for real-time partial transcriptions
       if (STREAMING_STT_ENABLED && isStreamingAvailable()) {
@@ -376,12 +470,12 @@ class VoiceWebSocketService {
 
     if (session.isSpeaking) {
       // Accumulate audio
-      session.audioBuffer.push(audioData);
-      session.totalAudioBytes += audioData.length;
+      session.audioBuffer.push(decryptedData);
+      session.totalAudioBytes += decryptedData.length;
 
       // Send audio to streaming STT for partial results
       if (session.streamingSession) {
-        session.streamingSession.send(audioData);
+        session.streamingSession.send(decryptedData);
       }
 
       if (!isSilence) {
@@ -391,7 +485,9 @@ class VoiceWebSocketService {
       // Force flush if buffer exceeds max duration (Moonshine works best with shorter chunks)
       if (session.totalAudioBytes >= MAX_AUDIO_BUFFER_BYTES && !session.isProcessing) {
         const duration = session.totalAudioBytes / (SAMPLE_RATE * BYTES_PER_SAMPLE);
-        voiceLog(`🎤 [VoiceWS] Buffer at ${duration.toFixed(1)}s - forcing intermediate transcription`);
+        voiceLog(
+          `🎤 [VoiceWS] Buffer at ${duration.toFixed(1)}s - forcing intermediate transcription`
+        );
 
         // End current streaming session to finalize
         if (session.streamingSession) {
@@ -421,7 +517,7 @@ class VoiceWebSocketService {
     } else {
       // Not speaking - maintain a rolling buffer of recent audio
       // This captures audio just before speech is detected
-      session.preSpeechBuffer.push(audioData);
+      session.preSpeechBuffer.push(decryptedData);
       if (session.preSpeechBuffer.length > PRE_SPEECH_BUFFER_FRAMES) {
         session.preSpeechBuffer.shift(); // Remove oldest frame
       }
@@ -581,7 +677,9 @@ class VoiceWebSocketService {
       session.totalAudioBytes = 0;
 
       const audioDuration = combinedAudio.length / (SAMPLE_RATE * BYTES_PER_SAMPLE);
-      voiceLog(`🎤 [VoiceWS] Processing ${combinedAudio.length} bytes of audio (${audioDuration.toFixed(2)}s)`);
+      voiceLog(
+        `🎤 [VoiceWS] Processing ${combinedAudio.length} bytes of audio (${audioDuration.toFixed(2)}s)`
+      );
 
       // Check audio quality before transcription
       // Skip if audio is too quiet (likely noise/silence that slipped through VAD)
@@ -595,7 +693,9 @@ class VoiceWebSocketService {
         session.isProcessing = false;
         return;
       }
-      voiceLog(`🎤 [VoiceWS] Audio energy: ${audioEnergy.toFixed(6)} (threshold: ${MIN_AUDIO_ENERGY})`);
+      voiceLog(
+        `🎤 [VoiceWS] Audio energy: ${audioEnergy.toFixed(6)} (threshold: ${MIN_AUDIO_ENERGY})`
+      );
 
       // If we have a good streaming result, use it directly (faster!)
       if (streamingResult && streamingResult.length > 0 && session.streamingSession) {
@@ -623,16 +723,15 @@ class VoiceWebSocketService {
       const audioPath = path.join(tempDir, `voice-ws-${session.id}-${timestamp}.wav`);
       await this.writeWavFile(audioPath, combinedAudio, session.config.sampleRate || SAMPLE_RATE);
 
-      // Debug: Save a copy for analysis if enabled
-      if (process.env.AGLIT_VOICE_DEBUG_AUDIO === '1') {
-        try {
-          const debugAudioDir = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-debug');
-          fs.mkdirSync(debugAudioDir, { recursive: true });
-          const debugPath = path.join(debugAudioDir, `voice-${timestamp}.wav`);
-          fs.copyFileSync(audioPath, debugPath);
-        } catch (e) {
-          // Ignore debug save errors
-        }
+      // Debug: Save a copy for analysis (always enabled temporarily for debugging)
+      try {
+        const debugAudioDir = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-debug');
+        fs.mkdirSync(debugAudioDir, { recursive: true });
+        const debugPath = path.join(debugAudioDir, `voice-${timestamp}.wav`);
+        fs.copyFileSync(audioPath, debugPath);
+        voiceLog(`🎤 [VoiceWS] Saved debug audio: ${debugPath}`);
+      } catch (e) {
+        // Ignore debug save errors
       }
 
       // Transcribe with Whisper (with or without diarization)
@@ -643,31 +742,26 @@ class VoiceWebSocketService {
         language: session.config.language,
       };
 
-
       let transcription = '';
       let speakerSegments: SpeakerTranscription[] = [];
 
       if (!session.config.diarize && STREAMING_STT_ENABLED) {
         const collectedSegments: string[] = [];
-        const streamResult = await transcribeAudioStreaming(
-          audioPath,
-          transcribeOptions,
-          {
-            onSegment: segment => {
-              if (segment.text && typeof segment.text === 'string') {
-                collectedSegments.push(segment.text.trim());
-                const partialText = collectedSegments.join(' ').trim();
-                if (partialText.length > 0) {
-                  this.sendJson(session.ws, {
-                    type: 'transcription_partial',
-                    text: partialText,
-                    timestamp: Date.now(),
-                  });
-                }
+        const streamResult = await transcribeAudioStreaming(audioPath, transcribeOptions, {
+          onSegment: segment => {
+            if (segment.text && typeof segment.text === 'string') {
+              collectedSegments.push(segment.text.trim());
+              const partialText = collectedSegments.join(' ').trim();
+              if (partialText.length > 0) {
+                this.sendJson(session.ws, {
+                  type: 'transcription_partial',
+                  text: partialText,
+                  timestamp: Date.now(),
+                });
               }
-            },
-          }
-        );
+            }
+          },
+        });
         if (streamResult.error) {
           this.sendJson(session.ws, { type: 'error', message: streamResult.error });
         }
@@ -739,7 +833,10 @@ class VoiceWebSocketService {
 
       // Filter out empty or very short transcriptions (likely noise/silence)
       if (!transcription || transcription.length < 2) {
-        voiceLog('🎤 [VoiceWS] Empty/short transcription, skipping:', JSON.stringify(transcription));
+        voiceLog(
+          '🎤 [VoiceWS] Empty/short transcription, skipping:',
+          JSON.stringify(transcription)
+        );
         session.isProcessing = false;
         return;
       }
@@ -804,16 +901,16 @@ class VoiceWebSocketService {
     const blockAlign = (numChannels * bitsPerSample) / 8;
     const durationSeconds = pcmData.length / (sampleRate * numChannels * (bitsPerSample / 8));
 
-    // Normalize audio to improve transcription accuracy
-    // Target peak at -3dB (about 23000 out of 32767)
-    const normalizedData = this.normalizeAudio(pcmData);
+    // NOTE: Audio normalization disabled - it breaks Moonshine STT
+    // Moonshine expects audio in its natural dynamic range, not normalized
+    // const normalizedData = this.normalizeAudio(pcmData);
 
     // WAV header (44 bytes)
     const header = Buffer.alloc(44);
 
     // RIFF chunk
     header.write('RIFF', 0);
-    header.writeUInt32LE(36 + normalizedData.length, 4);
+    header.writeUInt32LE(36 + pcmData.length, 4);
     header.write('WAVE', 8);
 
     // fmt chunk
@@ -828,9 +925,9 @@ class VoiceWebSocketService {
 
     // data chunk
     header.write('data', 36);
-    header.writeUInt32LE(normalizedData.length, 40);
+    header.writeUInt32LE(pcmData.length, 40);
 
-    fs.writeFileSync(filePath, Buffer.concat([header, normalizedData]));
+    fs.writeFileSync(filePath, Buffer.concat([header, pcmData]));
   }
 
   /**
@@ -851,7 +948,7 @@ class VoiceWebSocketService {
     }
 
     voiceLog(
-      `🔊 [VoiceWS] Audio peak: ${maxAbsSample} (${((20 * Math.log10(maxAbsSample / 32767)) | 0)}dB)`
+      `🔊 [VoiceWS] Audio peak: ${maxAbsSample} (${(20 * Math.log10(maxAbsSample / 32767)) | 0}dB)`
     );
 
     // If audio is already loud enough or essentially silence, return as-is
@@ -898,7 +995,12 @@ class VoiceWebSocketService {
     }
 
     this.sendJson(session.ws, { type: 'tts_start', format });
-    session.ws.send(audioData);
+    // Encrypt audio if E2E is enabled
+    const dataToSend =
+      session.e2eEnabled && session.encryptionKey
+        ? this.encryptBinary(session.encryptionKey, audioData)
+        : audioData;
+    session.ws.send(dataToSend);
     this.sendJson(session.ws, { type: 'tts_end', format });
     return true;
   }
@@ -921,7 +1023,12 @@ class VoiceWebSocketService {
 
     this.sendJson(session.ws, { type: 'tts_start', format, chunks: chunks.length });
     for (const chunk of chunks) {
-      session.ws.send(chunk);
+      // Encrypt chunk if E2E is enabled
+      const dataToSend =
+        session.e2eEnabled && session.encryptionKey
+          ? this.encryptBinary(session.encryptionKey, chunk)
+          : chunk;
+      session.ws.send(dataToSend);
     }
     this.sendJson(session.ws, { type: 'tts_end', format });
     return true;
@@ -953,7 +1060,12 @@ class VoiceWebSocketService {
     if (!session || session.ws.readyState !== WebSocket.OPEN) {
       return false;
     }
-    session.ws.send(chunk);
+    // Encrypt chunk if E2E is enabled
+    const dataToSend =
+      session.e2eEnabled && session.encryptionKey
+        ? this.encryptBinary(session.encryptionKey, chunk)
+        : chunk;
+    session.ws.send(dataToSend);
     return true;
   }
 

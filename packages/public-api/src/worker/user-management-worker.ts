@@ -1691,14 +1691,14 @@ app.post('/create-with-oauth', async c => {
     }
     // Use SameSite=Lax to allow cookies to be sent on OAuth redirects
     // Strict would block cookies from being sent when redirecting from OAuth providers
-    // Use Secure=false for localhost (HTTP) development
-    const isLocalDev = c.env.ENVIRONMENT === 'development';
+    // Secure flag depends on request protocol (same code path for dev/prod)
+    const isSecure = new URL(c.req.url).protocol === 'https:';
     const hostSessionOptions = authService.getSecureCookieOptions({
-      secure: !isLocalDev,
+      secure: isSecure,
       sameSite: 'Lax',
     });
     const hostCsrfOptions = authService.getCsrfCookieOptions({
-      secure: !isLocalDev,
+      secure: isSecure,
       sameSite: 'Lax',
     });
     const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${hostSessionOptions}`;
@@ -1712,7 +1712,7 @@ app.post('/create-with-oauth', async c => {
 
     if (accessToken) {
       const accessTokenOptions = authService.getSecureCookieOptions({
-        secure: !isLocalDev,
+        secure: isSecure,
         sameSite: 'Lax',
         maxAgeSeconds: expiresInSeconds ?? 3600,
       });
@@ -1725,7 +1725,7 @@ app.post('/create-with-oauth', async c => {
 
     if (refreshToken) {
       const refreshTokenOptions = authService.getSecureCookieOptions({
-        secure: !isLocalDev,
+        secure: isSecure,
         sameSite: 'Lax',
         maxAgeSeconds: 60 * 60 * 24 * 30,
       });
@@ -1738,7 +1738,7 @@ app.post('/create-with-oauth', async c => {
 
     if (accessTokenExpiresAt) {
       const expiresCookieOptions = authService.getSecureCookieOptions({
-        secure: !isLocalDev,
+        secure: isSecure,
         sameSite: 'Lax',
         maxAgeSeconds: expiresInSeconds ?? 3600,
       });
@@ -2093,11 +2093,11 @@ app.post('/me/logout', requireAuth, async c => {
       await authService.invalidateSession(sessionId);
     }
 
-    // Use Secure=false for localhost (HTTP) development
-    const isLocalDev = c.env.ENVIRONMENT === 'development';
+    // Secure flag depends on request protocol (same code path for dev/prod)
+    const isSecure = new URL(c.req.url).protocol === 'https:';
     const cookieName = authService.getSessionCookieName();
     const baseCookieOptions = authService.getSecureCookieOptions({
-      secure: !isLocalDev,
+      secure: isSecure,
       sameSite: 'Strict',
       maxAgeSeconds: 0,
     });
@@ -2105,14 +2105,14 @@ app.post('/me/logout', requireAuth, async c => {
 
     const csrfCookieName = authService.getCsrfCookieName();
     const baseCsrfOptions = authService.getCsrfCookieOptions({
-      secure: !isLocalDev,
+      secure: isSecure,
       sameSite: 'Strict',
       maxAgeSeconds: 0,
     });
     c.header('Set-Cookie', `${csrfCookieName}=; ${baseCsrfOptions}`, { append: true });
 
     const tokenExpireOptions = authService.getSecureCookieOptions({
-      secure: !isLocalDev,
+      secure: isSecure,
       sameSite: 'Strict',
       maxAgeSeconds: 0,
     });
@@ -2594,7 +2594,11 @@ app.put('/:userId/agents/:agentId/picture', requireAuth, async c => {
 
     const formData = await c.req.formData();
     const image = formData.get('image');
-    if (!image || typeof image === 'string' || typeof (image as unknown as Blob).arrayBuffer !== 'function') {
+    if (
+      !image ||
+      typeof image === 'string' ||
+      typeof (image as unknown as Blob).arrayBuffer !== 'function'
+    ) {
       return c.json(
         {
           error: 'Bad Request',
@@ -2656,11 +2660,9 @@ app.put('/:userId/agents/:agentId/picture', requireAuth, async c => {
       size: buffer.byteLength,
     };
 
-    await c.env.AGENT_STORE.put(
-      buildAgentPictureKey(resolvedUser.userId, publicAgentId),
-      buffer,
-      { metadata: pictureMetadata }
-    );
+    await c.env.AGENT_STORE.put(buildAgentPictureKey(resolvedUser.userId, publicAgentId), buffer, {
+      metadata: pictureMetadata,
+    });
 
     const domainRoot = c.env.DOMAIN_NAME || 'aglit.ai';
     const pictureUrl = `https://store.${domainRoot}/agents/${publicAgentId}/picture`;

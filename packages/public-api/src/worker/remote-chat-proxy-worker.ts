@@ -482,10 +482,12 @@ const setTokenCookies = (
 ) => {
   const { accessToken, refreshToken, expiresAt, expiresInSeconds } = tokens;
   const effectiveExpiresIn = expiresInSeconds ?? 3600;
+  // Secure flag depends on request protocol (same code path for dev/prod)
+  const isSecure = new URL(c.req.url).protocol === 'https:';
 
   if (accessToken) {
     const accessTokenOptions = authService.getSecureCookieOptions({
-      secure: true,
+      secure: isSecure,
       sameSite: 'Strict',
       maxAgeSeconds: effectiveExpiresIn,
     });
@@ -498,7 +500,7 @@ const setTokenCookies = (
 
   if (refreshToken) {
     const refreshTokenOptions = authService.getSecureCookieOptions({
-      secure: true,
+      secure: isSecure,
       sameSite: 'Strict',
       maxAgeSeconds: 60 * 60 * 24 * 30,
     });
@@ -511,7 +513,7 @@ const setTokenCookies = (
 
   if (expiresAt) {
     const expiresOptions = authService.getSecureCookieOptions({
-      secure: true,
+      secure: isSecure,
       sameSite: 'Strict',
       maxAgeSeconds: effectiveExpiresIn,
     });
@@ -1213,9 +1215,12 @@ const handleSessionSync = async (c: HonoRequestContext) => {
       );
     }
 
+    // Secure flag depends on request protocol (same code path for dev/prod)
+    const isSecure = new URL(c.req.url).protocol === 'https:';
+
     const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${authService.getSecureCookieOptions(
       {
-        secure: true,
+        secure: isSecure,
         sameSite: 'Strict',
         maxAgeSeconds: Math.floor((new Date(session.expiresAt).getTime() - Date.now()) / 1000),
       }
@@ -1224,7 +1229,7 @@ const handleSessionSync = async (c: HonoRequestContext) => {
 
     const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${authService.getCsrfCookieOptions(
       {
-        secure: true,
+        secure: isSecure,
         sameSite: 'Strict',
       }
     )}`;
@@ -1305,7 +1310,7 @@ const resolveAuthenticatedUser = async (
   if (remoteSessionFromQuery) {
     // Remote session token is present - this means user already completed OAuth + 2FA
     // The desktop will validate the token; we just need enough info for the proxy
-    // Try to get user info from cookies first, fall back to session-based auth
+    // Try to get user info from cookies first, fall back to token-based auth
     const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie') ?? null;
     const sessionId = authService.extractSessionFromCookie(cookieHeader);
 
@@ -1321,14 +1326,27 @@ const resolveAuthenticatedUser = async (
       }
     }
 
-    // No valid session cookie, but we have remoteSession - allow through with minimal info
-    // Desktop validates the token and rejects if invalid
-    console.log('[RemoteChatProxy] WebSocket auth via remoteSession query param only');
-    return {
-      email: 'websocket-session@aglit.ai',
-      id: `remote_${remoteSessionFromQuery.substring(0, 8)}`,
-      source: 'remote-session',
-    };
+    // Try Bearer token from query param (for mobile WebSocket which can't set headers or cookies)
+    const tokenFromQuery = url.searchParams.get('token');
+    if (tokenFromQuery) {
+      const mappedUser = await mapTokenToUser(tokenFromQuery);
+      if (mappedUser) {
+        console.log('[RemoteChatProxy] WebSocket auth via remoteSession + token query param');
+        return {
+          email: mappedUser.email,
+          id: mappedUser.id,
+          source: 'remote-session-token',
+          accessToken: tokenFromQuery,
+        };
+      }
+    }
+
+    // No valid session cookie or token - cannot authenticate
+    // The remoteSession token alone is insufficient for proxy routing (we need userId for tunnel lookup)
+    console.warn(
+      '[RemoteChatProxy] WebSocket auth failed: remoteSession present but no valid session cookie or token'
+    );
+    return null;
   }
 
   const bearerToken =
@@ -1344,18 +1362,6 @@ const resolveAuthenticatedUser = async (
         email: mappedUser.email,
         id: mappedUser.id,
         source: 'oauth-token',
-        accessToken: token,
-      };
-    }
-
-    // DEV BYPASS: In development, allow any Bearer token if Google validation fails
-    // This helps with local testing when OAuth tokens are expired
-    if (env.ENVIRONMENT === 'development' && token.length > 10) {
-      console.warn('[RemoteChatProxy] DEV BYPASS: Accepting unvalidated token in development mode');
-      return {
-        email: 'dev-bypass@aglit.ai',
-        id: 'google_100000000000000000001', // Use real user ID for tunnel lookup
-        source: 'dev-bypass',
         accessToken: token,
       };
     }
@@ -1597,18 +1603,6 @@ const resolveAgentBaseUrl = async (
   });
 
   if (!tunnelInfo?.tunnelUrl || tunnelInfo.enabled === false) {
-    // In development mode, fall back to localhost if tunnel lookup fails
-    // This supports WebSocket auth with remoteSession where we don't know the real user ID
-    const env = getRemoteEnv(c);
-    if (env.ENVIRONMENT === 'development') {
-      const devFallbackUrl = 'http://localhost:49218';
-      console.log('[RemoteChatProxy] DEV MODE: Tunnel not found, falling back to localhost:', {
-        userId: user.id,
-        fallbackUrl: devFallbackUrl,
-      });
-      return devFallbackUrl;
-    }
-
     console.warn('[RemoteChatProxy] Tunnel not available:', {
       userId: user.id,
       reason: !tunnelInfo
@@ -2234,7 +2228,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     console.log('[RemoteChatProxy]   forwardedPath:', forwardedPath);
     console.log('[RemoteChatProxy]   agentBaseUrl (tunnel):', currentAgentBaseUrl);
     console.log('[RemoteChatProxy]   agentId:', agentId);
-    console.log('[RemoteChatProxy]   authenticatedUser:', { email: authenticatedUser.email, id: authenticatedUser.id, source: authenticatedUser.source });
+    console.log('[RemoteChatProxy]   authenticatedUser:', {
+      email: authenticatedUser.email,
+      id: authenticatedUser.id,
+      source: authenticatedUser.source,
+    });
 
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const target = new URL(`${proxyAgentOrigin}${forwardedPath}${url.search}`);
@@ -2258,7 +2256,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
 
     console.log('[RemoteChatProxy]   hasRemoteSession:', !!remoteSessionFromQuery);
-    console.log('[RemoteChatProxy]   Headers being sent:', Object.fromEntries((wsHeaders as any).entries()));
+    console.log(
+      '[RemoteChatProxy]   Headers being sent:',
+      Object.fromEntries((wsHeaders as any).entries())
+    );
     console.log('[RemoteChatProxy] =============================================');
 
     // Check if we're in local development mode (targeting localhost)

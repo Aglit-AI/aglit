@@ -448,34 +448,17 @@ export class PushNotificationService {
     toolArgs?: string,
     actionable: boolean = false
   ): Promise<PushNotificationDeliveryResult[]> {
-    let title: string;
-    let body: string;
-
-    if (actionable) {
-      // Actionable mode: Include full details (NOT E2E encrypted)
-      const lowerFirst = (str: string) => str.charAt(0).toLowerCase() + str.slice(1);
-      title = `${agentName} needs approval`;
-      body = toolReason ? `${toolName}: ${lowerFirst(toolReason)}` : `Wants to use ${toolName}`;
-    } else {
-      // Privacy mode: Generic messages only (E2E encrypted content stays in-app)
-      title = 'Aglit AI';
-      body = 'An agent is asking for your approval';
-    }
+    const title = 'Aglit AI';
+    const body = 'An agent is asking for your approval';
 
     const payload: PushNotificationPayload = {
       type: 'tool_approval_required',
       title,
       body,
-      actionable,
-      category: actionable ? 'tool_approval' : undefined,
+      actionable: false,
       data: {
         agentId,
-        agentName,
         sessionId,
-        id,
-        toolName,
-        toolReason,
-        toolArgs: actionable ? toolArgs : undefined,
         deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
       },
     };
@@ -502,64 +485,18 @@ export class PushNotificationService {
     followUpSuggestions?: string[],
     imageUrl?: string
   ): Promise<PushNotificationDeliveryResult[]> {
-    let title: string;
-    let body: string;
-
-    if (actionable) {
-      // Actionable mode: Include full details (NOT E2E encrypted)
-      const MAX_TITLE_USER_MSG_LENGTH = 50;
-      const truncatedUserMsg =
-        initialUserMessage.length > MAX_TITLE_USER_MSG_LENGTH
-          ? `${initialUserMessage.slice(0, MAX_TITLE_USER_MSG_LENGTH)}…`
-          : initialUserMessage;
-      title = `${agentName} responded to "${truncatedUserMsg}"`;
-      // For actionable, show more content - iOS can expand notifications
-      const MAX_BODY_LENGTH = 500;
-      body =
-        finalMessage.length > MAX_BODY_LENGTH
-          ? `${finalMessage.slice(0, MAX_BODY_LENGTH)}…`
-          : finalMessage;
-    } else {
-      // Privacy mode: Generic messages only (E2E encrypted content stays in-app)
-      title = 'Aglit AI';
-      body = 'An agent has finished your request';
-    }
-
-    // Determine notification category based on number of follow-ups
-    // session_reply: basic view/reply, session_reply_1/2/3: includes follow-up buttons
-    let category: PushNotificationCategory | undefined;
-    if (actionable) {
-      const numFollowUps = followUpSuggestions?.length ?? 0;
-      if (numFollowUps >= 3) {
-        category = 'session_reply_3';
-      } else if (numFollowUps === 2) {
-        category = 'session_reply_2';
-      } else if (numFollowUps === 1) {
-        category = 'session_reply_1';
-      } else {
-        category = 'session_reply';
-      }
-    }
+    const title = 'Aglit AI';
+    const body = 'An agent has finished your request';
 
     const payload: PushNotificationPayload = {
       type: 'session_completed',
       title,
       body,
-      actionable,
-      category,
-      // Include image URL for rich notifications (visual proof)
-      ...(actionable && imageUrl ? { imageUrl } : {}),
+      actionable: false,
       data: {
         agentId,
-        agentName,
         sessionId,
-        finalMessage: actionable ? finalMessage : undefined,
-        userMessage: actionable ? initialUserMessage : undefined,
         deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
-        // Include up to 3 follow-up suggestions for actionable notifications
-        followUp1: actionable && followUpSuggestions?.[0] ? followUpSuggestions[0] : undefined,
-        followUp2: actionable && followUpSuggestions?.[1] ? followUpSuggestions[1] : undefined,
-        followUp3: actionable && followUpSuggestions?.[2] ? followUpSuggestions[2] : undefined,
       },
     };
 
@@ -578,11 +515,10 @@ export class PushNotificationService {
   ): Promise<PushNotificationDeliveryResult[]> {
     const payload: PushNotificationPayload = {
       type: 'session_error',
-      title: `${agentName} encountered an error`,
-      body: errorMessage ?? 'An error occurred during your conversation.',
+      title: 'Aglit AI',
+      body: 'An agent encountered an error.',
       data: {
         agentId,
-        agentName,
         sessionId,
         deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
       },

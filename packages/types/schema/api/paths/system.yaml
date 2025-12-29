@@ -95,8 +95,6 @@
                         type: boolean
                       requireTwoFactor:
                         type: boolean
-                      enableActionableNotifications:
-                        type: boolean
                       agentModeEnabled:
                         type: boolean
 
@@ -178,8 +176,6 @@
                   type: boolean
                 requireTwoFactor:
                   type: boolean
-                enableActionableNotifications:
-                  type: boolean
       responses:
         '200':
           description: Updated settings
@@ -198,8 +194,6 @@
                   publicUrl:
                     type: string
                   requireTwoFactor:
-                    type: boolean
-                  enableActionableNotifications:
                     type: boolean
 
   /system/user-settings:

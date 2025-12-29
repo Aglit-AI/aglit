@@ -6,8 +6,14 @@ import { getAssetPath } from '@/utils/assets';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream, SessionPausedAction } from '@aglit-ai/types';
-import { AVATAR_MODELS, getAvatarModel } from '@aglit-ai/types';
+import {
+  AVATAR_MODELS,
+  DEFAULT_NEW_AGENT_AVATAR_ID,
+  ROOT_AGENT_AVATAR_ID,
+  getAvatarModel,
+} from '@aglit-ai/types';
 import { ChevronLeft, ChevronRight, Maximize2, Monitor } from 'lucide-react';
+
 import { AvatarScene } from './AvatarScene';
 import { ThoughtBubble } from './ThoughtBubble';
 import { useAvatarController } from './useAvatarController';
@@ -78,6 +84,10 @@ interface AvatarModeContainerProps {
   showExamplePhrases?: boolean;
   /** Suggested follow-up actions */
   suggestedFollowUps?: string[];
+  /** Agent-specific avatar model ID (overrides global setting) */
+  avatarModelOverride?: string | null;
+  /** Agent-specific avatar scene ID (overrides global setting) */
+  avatarSceneOverride?: string | null;
   /** Callback when a suggestion is clicked */
   onSuggestionSelect?: (value: string) => void;
   /** Pending tool approval for avatar mode controls */
@@ -103,8 +113,24 @@ interface AvatarModeContainerProps {
   /** Initial scene state to restore when opening a saved session */
   initialSceneState?: {
     background?: { type: 'color' | 'image'; color?: string; imageUrl?: string } | null;
-    lighting?: { ambient?: { color?: string; intensity?: number }; directional?: { color?: string; intensity?: number; position?: { x: number; y: number; z: number } } } | null;
-    spawnedObjects?: Array<{ id: string; type: 'box' | 'sphere' | 'cylinder' | 'plane' | 'model'; modelUrl?: string; position?: { x: number; y: number; z: number }; scale?: { x: number; y: number; z: number }; rotation?: { x: number; y: number; z: number }; color?: string; texture?: string }>;
+    lighting?: {
+      ambient?: { color?: string; intensity?: number };
+      directional?: {
+        color?: string;
+        intensity?: number;
+        position?: { x: number; y: number; z: number };
+      };
+    } | null;
+    spawnedObjects?: Array<{
+      id: string;
+      type: 'box' | 'sphere' | 'cylinder' | 'plane' | 'model';
+      modelUrl?: string;
+      position?: { x: number; y: number; z: number };
+      scale?: { x: number; y: number; z: number };
+      rotation?: { x: number; y: number; z: number };
+      color?: string;
+      texture?: string;
+    }>;
   } | null;
 }
 
@@ -141,10 +167,19 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   agentId,
   onPlayTTS,
   initialSceneState,
+  avatarModelOverride,
+  avatarSceneOverride,
 }: AvatarModeContainerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const dialogScrollRef = useRef<HTMLDivElement>(null);
-  const { avatarModel, avatarScene } = useProviderSettingsStore();
+  const { avatarModel: globalAvatarModel, avatarScene: globalAvatarScene } =
+    useProviderSettingsStore();
+  // Use agent-specific avatar if provided, otherwise use agent-appropriate default
+  // Root agent gets 'aglit' avatar, other agents get 'vroid-sample-a'
+  const avatarModel =
+    avatarModelOverride ??
+    (agentId === 'root-agent' ? ROOT_AGENT_AVATAR_ID : DEFAULT_NEW_AGENT_AVATAR_ID);
+  const avatarScene = avatarSceneOverride ?? globalAvatarScene;
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [phase, setPhase] = useState<AvatarPhase>('entering');
@@ -191,7 +226,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     }
   }, [initialSceneState, restoreSceneState, sessionId]);
 
-
   const trimmedExamplePhrases = useMemo(
     () =>
       examplePhrases
@@ -207,17 +241,23 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     [suggestedFollowUps]
   );
   // Only show example phrases after avatar is loaded and walk-in animation is complete
-  const showExampleList = showExamplePhrases && trimmedExamplePhrases.length > 0 && isLoaded && phase !== 'entering';
+  const showExampleList =
+    showExamplePhrases && trimmedExamplePhrases.length > 0 && isLoaded && phase !== 'entering';
   const showFollowUpList = trimmedFollowUps.length > 0 && isLoaded && phase !== 'entering';
 
-  const showApprovalActions = Boolean(pendingToolApproval && pendingToolApproval.status === 'pending');
+  const showApprovalActions = Boolean(
+    pendingToolApproval && pendingToolApproval.status === 'pending'
+  );
   const approvalActionsDisabled = isApproving || isRejecting;
 
   // Filter voiceAssistantResponse - only show if it looks like natural text, not JSON
   const filteredVoiceResponse = useMemo(() => {
     if (!voiceAssistantResponse) return null;
     // Don't show raw JSON in dialog
-    if (voiceAssistantResponse.trim().startsWith('{') || voiceAssistantResponse.trim().startsWith('[')) {
+    if (
+      voiceAssistantResponse.trim().startsWith('{') ||
+      voiceAssistantResponse.trim().startsWith('[')
+    ) {
       return null;
     }
     return voiceAssistantResponse;
@@ -268,7 +308,11 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   // Dialog should only show speak tool text, intro phrases, tool reasons, and finalize messages
   // NOT raw streaming text which may contain JSON
   const shouldRenderDialog = Boolean(
-    filteredVoiceResponse || speakingText || introDialogText || currentToolReason || showApprovalActions
+    filteredVoiceResponse ||
+    speakingText ||
+    introDialogText ||
+    currentToolReason ||
+    showApprovalActions
   );
   const dialogText =
     filteredVoiceResponse ||
@@ -284,7 +328,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       dialogScrollRef.current.scrollTop = dialogScrollRef.current.scrollHeight;
     }
   }, [filteredVoiceResponse, speakingText, introDialogText]);
-
 
   // Effective speaking state - either from avatar controller or TTS playback
   const effectivelySpeaking = isSpeaking || isTTSPlaying;
@@ -333,20 +376,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     setEmotion,
   ]);
 
-  // Ref to track if intro has been spoken and entrance started
+  // Track if intro has been spoken for this mount
   const introSpokenRef = useRef(false);
-  const entranceStartedRef = useRef(false);
-
-  // Reset entrance state when component mounts (ensures greeting plays on each voice mode activation)
-  useEffect(() => {
-    console.log('[AvatarModeContainer] Component MOUNTED - resetting entrance state');
-    entranceStartedRef.current = false;
-    introSpokenRef.current = false;
-    setPhase('entering');
-    return () => {
-      console.log('[AvatarModeContainer] Component UNMOUNTING');
-    };
-  }, []);
 
   // Get a random intro phrase
   const getRandomIntroPhrase = useCallback(() => {
@@ -393,35 +424,31 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     [agentId, onPlayTTS]
   );
 
-  // Entrance animation when avatar loads: greeting wave + speak → idle
+  // Entrance animation when avatar loads
   useEffect(() => {
-    console.log('[AvatarModeContainer] Entrance effect:', { isLoaded, phase, entranceStarted: entranceStartedRef.current });
-    if (isLoaded && phase === 'entering' && !entranceStartedRef.current) {
-      entranceStartedRef.current = true;
-      console.log('[AvatarModeContainer] Starting greeting animation');
+    console.log('🎭 [AvatarModeContainer] Entrance check:', { isLoaded, phase });
+    if (isLoaded && phase === 'entering') {
+      console.log('🎭 [AvatarModeContainer] Entrance triggered!');
       setAnimation('greeting');
 
-      // Delay intro phrase slightly to let animations start
-      const speakTimer = setTimeout(() => {
-        if (!introSpokenRef.current) {
-          introSpokenRef.current = true;
-          const phrase = getRandomIntroPhrase();
-          console.log('[AvatarModeContainer] Intro phrase selected:', phrase);
-          if (phrase) void speakIntroPhrase(phrase);
+      // Speak intro phrase
+      if (!introSpokenRef.current) {
+        introSpokenRef.current = true;
+        const phrase = getRandomIntroPhrase();
+        console.log('🎭 [AvatarModeContainer] Intro phrase:', phrase);
+        if (phrase) {
+          void speakIntroPhrase(phrase);
         }
-      }, 100);
+      }
 
-      // Transition to idle after greeting completes
-      const idleTimer = setTimeout(() => {
+      // Transition to listening after greeting
+      const timer = setTimeout(() => {
         setAnimation('idle');
         setPhase('listening');
         onIntroReady?.();
       }, 4000);
 
-      return () => {
-        clearTimeout(speakTimer);
-        clearTimeout(idleTimer);
-      };
+      return () => clearTimeout(timer);
     }
   }, [isLoaded, phase, setAnimation, onIntroReady, getRandomIntroPhrase, speakIntroPhrase]);
 
@@ -490,7 +517,10 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         audioLevel={audioLevel}
         sceneState={sceneState}
         sceneId={avatarScene}
-        onLoad={() => setIsLoaded(true)}
+        onLoad={() => {
+          console.log('🎭 [AvatarModeContainer] onLoad callback fired!');
+          setIsLoaded(true);
+        }}
         onProgress={setLoadingProgress}
       />
 
@@ -554,7 +584,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           )}
         </div>
       )}
-
 
       {/* User messages - livestream chat style overlay (top left) */}
       {(speakerSegments.length > 0 || voiceTranscription || lastUserMessage) && (
@@ -655,140 +684,145 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                     </button>
                   </>
                 )}
-                {showExampleList && (() => {
-                  const startIdx = choicePage * CHOICES_PER_PAGE;
-                  const pageItems = trimmedExamplePhrases.slice(startIdx, startIdx + CHOICES_PER_PAGE);
-                  const totalPages = Math.ceil(trimmedExamplePhrases.length / CHOICES_PER_PAGE);
-                  const hasMultiplePages = totalPages > 1;
-                  return (
-                    <div className="relative">
-                      {/* Left floating arrow */}
-                      {hasMultiplePages && choicePage > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setChoicePage(p => p - 1)}
-                          className="absolute -left-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-l-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-l border-y border-slate-600/40 transition-colors"
-                        >
-                          <ChevronLeft className="w-4 h-4 text-slate-400" />
-                        </button>
-                      )}
-
-                      {/* Choice buttons */}
-                      <div className="flex flex-col gap-1.5">
-                        {pageItems.map((phrase) => (
+                {showExampleList &&
+                  (() => {
+                    const startIdx = choicePage * CHOICES_PER_PAGE;
+                    const pageItems = trimmedExamplePhrases.slice(
+                      startIdx,
+                      startIdx + CHOICES_PER_PAGE
+                    );
+                    const totalPages = Math.ceil(trimmedExamplePhrases.length / CHOICES_PER_PAGE);
+                    const hasMultiplePages = totalPages > 1;
+                    return (
+                      <div className="relative">
+                        {/* Left floating arrow */}
+                        {hasMultiplePages && choicePage > 0 && (
                           <button
-                            key={phrase}
                             type="button"
-                            onClick={() => onSuggestionSelect?.(phrase)}
-                            className="relative w-full rounded-md p-[1.5px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
-                            style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                            title={phrase}
+                            onClick={() => setChoicePage(p => p - 1)}
+                            className="absolute -left-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-l-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-l border-y border-slate-600/40 transition-colors"
                           >
-                            <div className="bg-slate-900/90 backdrop-blur-sm rounded px-3 py-1.5 text-left text-xs font-medium text-blue-200 truncate">
-                              {phrase}
-                            </div>
+                            <ChevronLeft className="w-4 h-4 text-slate-400" />
                           </button>
-                        ))}
-                      </div>
+                        )}
 
-                      {/* Right floating arrow */}
-                      {hasMultiplePages && choicePage < totalPages - 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setChoicePage(p => p + 1)}
-                          className="absolute -right-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-r-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-r border-y border-slate-600/40 transition-colors"
-                        >
-                          <ChevronRight className="w-4 h-4 text-slate-400" />
-                        </button>
-                      )}
-
-                      {/* Page indicator dots */}
-                      {hasMultiplePages && (
-                        <div className="flex justify-center gap-1.5 mt-2">
-                          {Array.from({ length: totalPages }).map((_, i) => (
+                        {/* Choice buttons */}
+                        <div className="flex flex-col gap-1.5">
+                          {pageItems.map(phrase => (
                             <button
-                              key={i}
+                              key={phrase}
                               type="button"
-                              onClick={() => setChoicePage(i)}
-                              className={`w-1.5 h-1.5 rounded-full transition-all ${
-                                i === choicePage
-                                  ? 'bg-blue-400 scale-125'
-                                  : 'bg-slate-600 hover:bg-slate-500'
-                              }`}
-                            />
+                              onClick={() => onSuggestionSelect?.(phrase)}
+                              className="relative w-full rounded-md p-[1.5px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
+                              style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
+                              title={phrase}
+                            >
+                              <div className="bg-slate-900/90 backdrop-blur-sm rounded px-3 py-1.5 text-left text-xs font-medium text-blue-200 truncate">
+                                {phrase}
+                              </div>
+                            </button>
                           ))}
                         </div>
-                      )}
-                    </div>
-                  );
-                })()}
-                {showFollowUpList && (() => {
-                  const startIdx = choicePage * CHOICES_PER_PAGE;
-                  const pageItems = trimmedFollowUps.slice(startIdx, startIdx + CHOICES_PER_PAGE);
-                  const totalPages = Math.ceil(trimmedFollowUps.length / CHOICES_PER_PAGE);
-                  const hasMultiplePages = totalPages > 1;
-                  return (
-                    <div className="relative">
-                      {/* Left floating arrow */}
-                      {hasMultiplePages && choicePage > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setChoicePage(p => p - 1)}
-                          className="absolute -left-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-l-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-l border-y border-slate-600/40 transition-colors"
-                        >
-                          <ChevronLeft className="w-4 h-4 text-slate-400" />
-                        </button>
-                      )}
 
-                      {/* Choice buttons */}
-                      <div className="flex flex-col gap-1.5">
-                        {pageItems.map((phrase, index) => (
+                        {/* Right floating arrow */}
+                        {hasMultiplePages && choicePage < totalPages - 1 && (
                           <button
-                            key={`${phrase}-${index}`}
                             type="button"
-                            onClick={() => onSuggestionSelect?.(phrase)}
-                            className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
-                            style={{ background: 'linear-gradient(135deg, #06b6d4, #0891b2)' }}
-                            title={phrase}
+                            onClick={() => setChoicePage(p => p + 1)}
+                            className="absolute -right-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-r-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-r border-y border-slate-600/40 transition-colors"
                           >
-                            <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-left text-sm font-medium text-cyan-200 truncate">
-                              {startIdx + index + 1}. {phrase}
-                            </div>
+                            <ChevronRight className="w-4 h-4 text-slate-400" />
                           </button>
-                        ))}
+                        )}
+
+                        {/* Page indicator dots */}
+                        {hasMultiplePages && (
+                          <div className="flex justify-center gap-1.5 mt-2">
+                            {Array.from({ length: totalPages }).map((_, i) => (
+                              <button
+                                key={i}
+                                type="button"
+                                onClick={() => setChoicePage(i)}
+                                className={`w-1.5 h-1.5 rounded-full transition-all ${
+                                  i === choicePage
+                                    ? 'bg-blue-400 scale-125'
+                                    : 'bg-slate-600 hover:bg-slate-500'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        )}
                       </div>
+                    );
+                  })()}
+                {showFollowUpList &&
+                  (() => {
+                    const startIdx = choicePage * CHOICES_PER_PAGE;
+                    const pageItems = trimmedFollowUps.slice(startIdx, startIdx + CHOICES_PER_PAGE);
+                    const totalPages = Math.ceil(trimmedFollowUps.length / CHOICES_PER_PAGE);
+                    const hasMultiplePages = totalPages > 1;
+                    return (
+                      <div className="relative">
+                        {/* Left floating arrow */}
+                        {hasMultiplePages && choicePage > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setChoicePage(p => p - 1)}
+                            className="absolute -left-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-l-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-l border-y border-slate-600/40 transition-colors"
+                          >
+                            <ChevronLeft className="w-4 h-4 text-slate-400" />
+                          </button>
+                        )}
 
-                      {/* Right floating arrow */}
-                      {hasMultiplePages && choicePage < totalPages - 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setChoicePage(p => p + 1)}
-                          className="absolute -right-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-r-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-r border-y border-slate-600/40 transition-colors"
-                        >
-                          <ChevronRight className="w-4 h-4 text-slate-400" />
-                        </button>
-                      )}
-
-                      {/* Page indicator dots */}
-                      {hasMultiplePages && (
-                        <div className="flex justify-center gap-1.5 mt-2">
-                          {Array.from({ length: totalPages }).map((_, i) => (
+                        {/* Choice buttons */}
+                        <div className="flex flex-col gap-1.5">
+                          {pageItems.map((phrase, index) => (
                             <button
-                              key={i}
+                              key={`${phrase}-${index}`}
                               type="button"
-                              onClick={() => setChoicePage(i)}
-                              className={`w-1.5 h-1.5 rounded-full transition-all ${
-                                i === choicePage
-                                  ? 'bg-cyan-400 scale-125'
-                                  : 'bg-slate-600 hover:bg-slate-500'
-                              }`}
-                            />
+                              onClick={() => onSuggestionSelect?.(phrase)}
+                              className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
+                              style={{ background: 'linear-gradient(135deg, #06b6d4, #0891b2)' }}
+                              title={phrase}
+                            >
+                              <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-left text-sm font-medium text-cyan-200 truncate">
+                                {startIdx + index + 1}. {phrase}
+                              </div>
+                            </button>
                           ))}
                         </div>
-                      )}
-                    </div>
-                  );
-                })()}
+
+                        {/* Right floating arrow */}
+                        {hasMultiplePages && choicePage < totalPages - 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setChoicePage(p => p + 1)}
+                            className="absolute -right-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-r-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-r border-y border-slate-600/40 transition-colors"
+                          >
+                            <ChevronRight className="w-4 h-4 text-slate-400" />
+                          </button>
+                        )}
+
+                        {/* Page indicator dots */}
+                        {hasMultiplePages && (
+                          <div className="flex justify-center gap-1.5 mt-2">
+                            {Array.from({ length: totalPages }).map((_, i) => (
+                              <button
+                                key={i}
+                                type="button"
+                                onClick={() => setChoicePage(i)}
+                                className={`w-1.5 h-1.5 rounded-full transition-all ${
+                                  i === choicePage
+                                    ? 'bg-cyan-400 scale-125'
+                                    : 'bg-slate-600 hover:bg-slate-500'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
               </div>
             </div>
           )}
@@ -853,7 +887,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           </div>
         </div>
       )}
-
 
       {/* Voice error display */}
       {voiceError && (

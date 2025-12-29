@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import {
   memo,
   useCallback,
@@ -26,17 +28,18 @@ import type {
 import {
   ALWAYS_ENABLED_TOOL_IDS,
   AVATAR_MODELS,
+  DEFAULT_NEW_AGENT_VOICE_ID,
+  ROOT_AGENT_VOICE_ID,
   deriveStreamTitle,
   getAvatarModel,
   getToolSchema,
-  normalizeProviderInput,
   normalizeLanguageCode,
+  normalizeProviderInput,
   providerDisplayLabel,
   resolveToolIcon,
 } from '@aglit-ai/types';
 import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
-import { useTranslation } from '@/i18n';
 import { systemTools } from '../../../generated/tool-client';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -67,13 +70,13 @@ import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { Dialog } from '../../Dialog';
 import { DocsExamples } from '../../docs/DocsExamples';
+import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolDetailDialog } from '../ToolDetailDialog';
-import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import { AvatarModeContainer, preloadVRM } from '../avatar';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
@@ -638,8 +641,7 @@ const collectFollowUpSuggestions = (
 
   // Accept suggestions from finalize tool OR avatar speak action
   const isFinalize = normalizedId === FINALIZE_TOOL_ID;
-  const isAvatarSpeak = normalizedId === 'p1_avatar' &&
-    (execution as any).args?.action === 'speak';
+  const isAvatarSpeak = normalizedId === 'p1_avatar' && (execution as any).args?.action === 'speak';
 
   if (!isFinalize && !isAvatarSpeak) {
     return null;
@@ -911,7 +913,10 @@ const shouldEndpointPartial = (value: string): boolean => {
     return true;
   }
   const words = trimmed.split(/\s+/).filter(Boolean);
-  if (words.length <= EARLY_ENDPOINT_SHORT_WORDS && trimmed.length <= EARLY_ENDPOINT_MAX_SHORT_CHARS) {
+  if (
+    words.length <= EARLY_ENDPOINT_SHORT_WORDS &&
+    trimmed.length <= EARLY_ENDPOINT_MAX_SHORT_CHARS
+  ) {
     return true;
   }
   return false;
@@ -1642,7 +1647,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // System provider settings from SSOT store
   const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
   const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
-  const ttsVoice = useProviderSettingsStore(state => state.ttsVoice);
+  const systemTtsVoice = useProviderSettingsStore(state => state.ttsVoice);
+  // Use agent-specific TTS voice if available, otherwise use agent-appropriate default
+  const ttsVoice =
+    agent?.providerSettings?.ttsVoice ??
+    (agentId === 'root-agent' ? ROOT_AGENT_VOICE_ID : DEFAULT_NEW_AGENT_VOICE_ID);
   const avatarModel = useProviderSettingsStore(state => state.avatarModel);
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
     null
@@ -2265,18 +2274,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [queueTTSAudio]
   );
 
-  const voiceLanguage = useMemo(
-    () => normalizeLanguageCode(i18n.language),
-    [i18n.language]
-  );
+  const voiceLanguage = useMemo(() => normalizeLanguageCode(i18n.language), [i18n.language]);
 
   const fillerPhrases = useMemo(() => {
     const raw = t('voice.fillers', { returnObjects: true }) as unknown;
     if (Array.isArray(raw)) {
       return raw
-        .filter(
-          (item): item is string => typeof item === 'string' && item.trim().length > 0
-        )
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
         .map(item => item.trim());
     }
     if (typeof raw === 'string' && raw.trim().length > 0) {
@@ -2481,6 +2485,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
 
   useEffect(() => {
+    // Only play TTS from tool executions in avatar mode
+    if (!isAvatarMode) {
+      return;
+    }
     const executions = currentSession?.toolExecutions ?? [];
     const hasSpeakToolExecution = executions.some(execution => {
       if (!execution) return false;
@@ -2519,7 +2527,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       playedSpeakAudioRef.current.add(execution.id);
       void playTTSAudioFromUrl(audioInfo.audioPath);
     }
-  }, [currentSession?.toolExecutions, playTTSAudioFromUrl, stopTTSPlayback]);
+  }, [currentSession?.toolExecutions, isAvatarMode, playTTSAudioFromUrl, stopTTSPlayback]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevSessionIdRef = useRef<string | null>(null);
@@ -2667,7 +2675,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const hasActiveToolExecution = useMemo(
     () =>
       (currentSession?.toolExecutions ?? []).some(
-        execution => (execution?.metadata as Record<string, unknown> | undefined)?.isExecuting === true
+        execution =>
+          (execution?.metadata as Record<string, unknown> | undefined)?.isExecuting === true
       ),
     [currentSession?.toolExecutions]
   );
@@ -2716,9 +2725,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     const isUserSpeaking = recordingState === 'recording' && micAudioLevel > 0.05;
     const shouldConsiderFiller =
-      !isTTSPlaying &&
-      !isUserSpeaking &&
-      (loading || hasActiveToolExecution);
+      !isTTSPlaying && !isUserSpeaking && (loading || hasActiveToolExecution);
 
     if (!shouldConsiderFiller) {
       if (fillerTimerRef.current !== null) {
@@ -4558,15 +4565,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   initialSceneState={(() => {
                     const sceneState = currentSession?.sessionContext?.sceneState;
                     if (sceneState) {
-                      console.log('[ChatDialog] Passing initialSceneState to AvatarModeContainer:', {
-                        sessionId: currentSession?.id,
-                        objectCount: (sceneState as any)?.spawnedObjects?.length ?? 0,
-                        hasBackground: !!(sceneState as any)?.background,
-                        hasLighting: !!(sceneState as any)?.lighting,
-                      });
+                      console.log(
+                        '[ChatDialog] Passing initialSceneState to AvatarModeContainer:',
+                        {
+                          sessionId: currentSession?.id,
+                          objectCount: (sceneState as any)?.spawnedObjects?.length ?? 0,
+                          hasBackground: !!(sceneState as any)?.background,
+                          hasLighting: !!(sceneState as any)?.lighting,
+                        }
+                      );
                     }
                     return sceneState as any;
                   })()}
+                  avatarModelOverride={agent?.providerSettings?.avatarModel}
+                  avatarSceneOverride={agent?.providerSettings?.avatarScene}
                 />
               </div>
             ) : (

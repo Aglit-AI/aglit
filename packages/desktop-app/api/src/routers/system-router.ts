@@ -271,7 +271,9 @@ export function createSystemRouter(
           evidencePaths.push(claudeCredentialsPath);
           console.log(`✅ [System] Found Claude CLI OAuth credentials in ${claudeCredentialsPath}`);
         } else {
-          console.log(`ℹ️ [System] No Claude CLI OAuth credentials found in ${claudeCredentialsPath}`);
+          console.log(
+            `ℹ️ [System] No Claude CLI OAuth credentials found in ${claudeCredentialsPath}`
+          );
         }
       } catch (error) {
         console.warn(`⚠️ [System] Failed to parse ${claudeCredentialsPath}:`, error);
@@ -288,8 +290,10 @@ export function createSystemRouter(
         if (
           config.claudeAiOauth &&
           typeof config.claudeAiOauth === 'object' &&
-          (config.claudeAiOauth.access_token || config.claudeAiOauth.refresh_token ||
-           config.claudeAiOauth.accessToken || config.claudeAiOauth.refreshToken)
+          (config.claudeAiOauth.access_token ||
+            config.claudeAiOauth.refresh_token ||
+            config.claudeAiOauth.accessToken ||
+            config.claudeAiOauth.refreshToken)
         ) {
           evidencePaths.push(claudeJsonPath);
           console.log(`✅ [System] Found Claude CLI OAuth credentials in ${claudeJsonPath}`);
@@ -352,7 +356,10 @@ export function createSystemRouter(
           evidencePaths.push(`oauth_creds.json in ${geminiConfigDir}`);
         }
       } catch (error) {
-        console.warn('⚠️ [System] Failed to parse Gemini oauth_creds.json during login check:', error);
+        console.warn(
+          '⚠️ [System] Failed to parse Gemini oauth_creds.json during login check:',
+          error
+        );
       }
     }
 
@@ -633,9 +640,8 @@ export function createSystemRouter(
       try {
         console.log(`🖥️ [System] Opening terminal for Codex CLI setup`);
 
-        const { openNativeTerminalWindow: dynamicOpenNativeTerminalWindow } = await import(
-          '../utils/open-native-terminal'
-        );
+        const { openNativeTerminalWindow: dynamicOpenNativeTerminalWindow } =
+          await import('../utils/open-native-terminal');
 
         let fullCommand: string;
         try {
@@ -1151,8 +1157,6 @@ export function createSystemRouter(
       const systemSettings = await systemSettingsService.getSettings();
 
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
-      const actionableNotifications =
-        await systemSettingsService.isActionableNotificationsEnabled();
       const agentModeEnabled = await systemSettingsService.isAgentModeEnabled();
 
       res.json({
@@ -1161,7 +1165,6 @@ export function createSystemRouter(
           providerSettings: systemSettings.providerSettings ?? {},
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
           requireTwoFactor: twoFactorRequired,
-          enableActionableNotifications: actionableNotifications,
           agentModeEnabled,
         },
       });
@@ -1234,12 +1237,10 @@ export function createSystemRouter(
   const updateAnywhereAccessHandler = createTypedHandler<'/system/settings/anywhere-access', 'put'>(
     async (req, res) => {
       try {
-        const { enableAnywhereAccess, requireTwoFactor, enableActionableNotifications } =
-          req.body as {
-            enableAnywhereAccess: boolean;
-            requireTwoFactor?: boolean;
-            enableActionableNotifications?: boolean;
-          };
+        const { enableAnywhereAccess, requireTwoFactor } = req.body as {
+          enableAnywhereAccess: boolean;
+          requireTwoFactor?: boolean;
+        };
 
         if (typeof enableAnywhereAccess !== 'boolean') {
           return res.status(400).json({
@@ -1252,16 +1253,6 @@ export function createSystemRouter(
           return res.status(400).json({
             success: false,
             error: 'Invalid requireTwoFactor. Must be a boolean when provided',
-          });
-        }
-
-        if (
-          enableActionableNotifications !== undefined &&
-          typeof enableActionableNotifications !== 'boolean'
-        ) {
-          return res.status(400).json({
-            success: false,
-            error: 'Invalid enableActionableNotifications. Must be a boolean when provided',
           });
         }
 
@@ -1304,7 +1295,6 @@ export function createSystemRouter(
           ...(requireTwoFactor !== undefined
             ? { requireAnywhereAccessTwoFactor: requireTwoFactor }
             : {}),
-          ...(enableActionableNotifications !== undefined ? { enableActionableNotifications } : {}),
         });
 
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
@@ -1320,8 +1310,6 @@ export function createSystemRouter(
         );
 
         const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
-        const actionableNotificationsEnabled =
-          await systemSettingsService.isActionableNotificationsEnabled();
         try {
           const remoteSessionService = container.resolve(RemoteSessionService);
           remoteSessionService.publishSummaryUpdate();
@@ -1338,7 +1326,6 @@ export function createSystemRouter(
           enableAnywhereAccess,
           publicUrl: result.publicUrl,
           requireTwoFactor: twoFactorRequired,
-          enableActionableNotifications: actionableNotificationsEnabled,
         });
       } catch (error: any) {
         console.error('❌ [SystemSettings] Failed to update anywhere access:', error);
