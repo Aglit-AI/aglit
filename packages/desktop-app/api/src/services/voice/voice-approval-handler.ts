@@ -143,7 +143,8 @@ IMPORTANT:
 - The sessionId for the pending approvals is: ${chatSessionId}
 - Only use the p1_approvals tool, nothing else`,
       providerSettings: {
-        chatProvider: 'gemini-flash', // Fast model for quick response
+        chatProvider: 'gemini', // Use gemini for fast response
+        chatModel: 'gemini-2.5-flash', // Flash model for quick classification
       },
     };
 
@@ -206,10 +207,19 @@ IMPORTANT:
     reason?: string
   ): Promise<VoiceApprovalResult> {
     try {
-      const result = await this.approvalsTool.execute(
-        { action, reason, sessionId },
-        { agentId: 'voice-approval', sessionId }
-      );
+      // Build the appropriate input based on action type
+      let input: Record<string, unknown>;
+      if (action === 'reject') {
+        input = { action, reason: reason || 'User rejected via voice', sessionId };
+      } else {
+        input = { action, reason, sessionId };
+      }
+
+      const result = await this.approvalsTool.execute(input as any, {
+        id: `voice-approval-${Date.now()}`,
+        agentId: 'voice-approval',
+        sessionId,
+      });
 
       const resultData = (result as any)?._meta?.result;
       const success = resultData?.success === true;
@@ -256,8 +266,10 @@ IMPORTANT:
     // executed the approval/rejection. We need to determine what happened.
 
     const resultMeta = (chatResult as any)?._meta;
-    const resultText =
-      chatResult.content?.[0]?.type === 'text' ? (chatResult.content[0] as any).text : '';
+    // Extract text from result content - handle different content formats
+    const contentArray = Array.isArray(chatResult.content) ? chatResult.content : [];
+    const firstContent = contentArray[0] as { type?: string; text?: string } | undefined;
+    const resultText = firstContent?.type === 'text' && firstContent?.text ? firstContent.text : '';
 
     // Check if there was an error
     if (chatResult.isError) {

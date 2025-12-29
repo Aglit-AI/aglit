@@ -50,6 +50,8 @@ import {
 } from '../stt-bridge.js';
 import { warmupKokoroEnvironment } from '../tool/first-party-providers/system/tools/kokoro-bridge';
 import { prewarmWhisper } from '../stt-bridge';
+import { container } from 'tsyringe';
+import type { VoiceApprovalHandler } from './voice-approval-handler';
 
 // Debug file logging for voice websocket
 const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-ws.log');
@@ -145,6 +147,36 @@ class VoiceWebSocketService {
   private activeTtsStreams = new Set<string>();
   private wss: WebSocketServer | null = null;
   private _debugSampleCount = 0;
+  private _voiceApprovalHandler: VoiceApprovalHandler | null = null;
+
+  /**
+   * Lazily resolve the voice approval handler.
+   * This avoids circular dependencies during module initialization.
+   */
+  private getVoiceApprovalHandler(): VoiceApprovalHandler | null {
+    if (this._voiceApprovalHandler) {
+      return this._voiceApprovalHandler;
+    }
+
+    try {
+      // Dynamically import to avoid circular dependencies
+      const { VoiceApprovalHandler: Handler } = require('./voice-approval-handler');
+      const AgentManagementService = container.resolve('AgentManagementService') as any;
+      const ToolApprovalService = container.resolve('ToolApprovalService') as any;
+      const ToolsProviderService = container.resolve('ToolsProviderService') as any;
+
+      this._voiceApprovalHandler = new Handler(
+        AgentManagementService,
+        ToolApprovalService,
+        ToolsProviderService
+      );
+      return this._voiceApprovalHandler;
+    } catch (error) {
+      // Services not yet available - this is expected during early initialization
+      voiceLog('⚠️ [VoiceWS] Voice approval handler not available yet:', error);
+      return null;
+    }
+  }
 
   /**
    * Initialize WebSocket server
@@ -859,6 +891,59 @@ class VoiceWebSocketService {
         );
         session.isProcessing = false;
         return;
+      }
+
+      // Check for pending tool approvals - route to voice approval handler if present
+      const chatSessionId = session.config.sessionId;
+      const agentId = session.config.agentId;
+
+      if (chatSessionId && agentId) {
+        const approvalHandler = this.getVoiceApprovalHandler();
+        if (approvalHandler && approvalHandler.hasPendingApprovals(chatSessionId)) {
+          voiceLog(
+            `🎤 [VoiceWS] Pending approvals detected for session ${chatSessionId}, routing to approval handler`
+          );
+
+          try {
+            const approvalResult = await approvalHandler.handleVoiceApproval(
+              session.id,
+              transcription,
+              chatSessionId,
+              agentId
+            );
+
+            if (approvalResult.handled) {
+              // Send approval result to client instead of transcription
+              this.sendJson(session.ws, {
+                type: 'voice_approval_result',
+                action: approvalResult.action,
+                spokenResponse: approvalResult.spokenResponse,
+                result: approvalResult.result,
+                originalTranscription: transcription,
+                timestamp: Date.now(),
+              });
+
+              voiceLog(
+                `🎤 [VoiceWS] Voice approval handled: ${approvalResult.action}`,
+                approvalResult.spokenResponse
+              );
+
+              // Note: The spokenResponse is sent to the client via the voice_approval_result event.
+              // The client can use p1_system speak tool to speak the response if desired.
+              // We don't stream TTS here to keep the voice approval flow simple.
+
+              return; // Don't send transcription to client - approval was handled
+            } else {
+              voiceLog(
+                `🎤 [VoiceWS] Voice approval not handled, falling through to normal transcription`
+              );
+              // Fall through to send transcription normally
+            }
+          } catch (approvalError) {
+            voiceLog('⚠️ [VoiceWS] Error handling voice approval:', approvalError);
+            // Fall through to send transcription normally
+          }
+        }
       }
 
       // Send transcription with speaker segments if available
