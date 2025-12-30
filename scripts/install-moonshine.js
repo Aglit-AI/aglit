@@ -234,6 +234,21 @@ class MoonshineInstaller {
     }
 
     this.log('✅ Moonshine ONNX installed successfully');
+
+    // Install audio preprocessing dependencies (scipy, noisereduce)
+    // These improve STT quality with high-pass filtering and spectral denoising
+    this.log('📥 Installing audio preprocessing dependencies...');
+    const preprocessResult = await this.runCommand(
+      `"${this.venvPython}" -m pip install --upgrade --disable-pip-version-check scipy noisereduce`,
+      { allowFail: true, timeout: 300000 }
+    );
+
+    if (preprocessResult.code !== 0) {
+      this.warn('⚠️ Audio preprocessing dependencies failed to install (optional)');
+      this.warn('   STT will work but without noise reduction');
+    } else {
+      this.log('✅ Audio preprocessing dependencies installed');
+    }
   }
 
   async predownloadModel() {

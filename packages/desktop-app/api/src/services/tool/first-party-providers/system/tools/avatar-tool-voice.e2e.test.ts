@@ -8,14 +8,14 @@
  * 4. Follow-up suggestions in avatar speak
  * 5. Tool reason speaking
  *
- * Run with: npx tsx tests/e2e/voice-parity-e2e.test.ts
+ * Run with: npx tsx api/src/services/tool/first-party-providers/system/tools/avatar-tool-voice.e2e.test.ts
  *
  * Prerequisites:
  * - Desktop app running locally (pnpm run dev)
  * - Kokoro TTS environment available
  */
 
-import { TestHarness } from '../../api/src/testing/tool-test-harness';
+import { TestHarness } from '../../../../../../testing/tool-test-harness';
 
 // ============================================================================
 // Configuration
@@ -56,7 +56,9 @@ function test(name: string, fn: () => Promise<void>): Promise<void> {
 
 function assertEqual(actual: unknown, expected: unknown, message: string): void {
   if (actual !== expected) {
-    throw new Error(`${message}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    throw new Error(
+      `${message}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
+    );
   }
 }
 
@@ -132,11 +134,7 @@ async function testAvatarSpeak(): Promise<void> {
     const rawResult = result.rawResult;
     assertTruthy(rawResult?.audioPath, 'Should return audioPath');
     assertTruthy(rawResult?.followUpSuggestions, 'Should return followUpSuggestions');
-    assertEqual(
-      rawResult?.followUpSuggestions?.length,
-      2,
-      'Should have 2 suggestions'
-    );
+    assertEqual(rawResult?.followUpSuggestions?.length, 2, 'Should have 2 suggestions');
     console.log(`     Suggestions: ${JSON.stringify(rawResult?.followUpSuggestions)}`);
   });
 
@@ -155,11 +153,7 @@ async function testAvatarSpeak(): Promise<void> {
 
     assertTruthy(result.success, 'Speak action should succeed');
     const rawResult = result.rawResult;
-    assertEqual(
-      rawResult?.followUpSuggestions?.length,
-      1,
-      'Should only have 1 valid suggestion'
-    );
+    assertEqual(rawResult?.followUpSuggestions?.length, 1, 'Should only have 1 valid suggestion');
   });
 
   // Test 5: Speak with different languages
@@ -392,7 +386,9 @@ async function testSceneControl(): Promise<void> {
 async function main(): Promise<void> {
   const available = await harness.ensureServerAvailable();
   if (!available) {
-    throw new Error(`Server not available at ${harness.baseUrl}. Start desktop app with 'pnpm run dev' first.`);
+    throw new Error(
+      `Server not available at ${harness.baseUrl}. Start desktop app with 'pnpm run dev' first.`
+    );
   }
 
   console.log('🎙️ Voice Parity E2E Tests\n');

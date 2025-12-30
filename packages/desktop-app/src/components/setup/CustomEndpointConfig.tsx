@@ -13,8 +13,9 @@
  * - Dynamic model discovery via /v1/models endpoint
  * - Voice selection for TTS endpoints
  */
-
 import { useCallback, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
 import {
   Check,
   ChevronDown,
@@ -128,6 +129,7 @@ export function CustomEndpointConfig({
   onChange,
   className = '',
 }: CustomEndpointConfigProps) {
+  const { t } = useTranslation();
   const [showHeaders, setShowHeaders] = useState(state.headers.length > 0);
 
   // Fetch models from the endpoint
@@ -165,8 +167,7 @@ export function CustomEndpointConfig({
         ...state,
         models,
         selectedModelId: defaultModel?.id ?? '',
-        selectedVoiceId:
-          capability === 'tts' ? (defaultModel?.voices?.[0]?.id ?? '') : undefined,
+        selectedVoiceId: capability === 'tts' ? (defaultModel?.voices?.[0]?.id ?? '') : undefined,
         providerName: catalog.displayName ?? catalog.providerId,
         isLoading: false,
         isConnected: models.length > 0,
@@ -222,9 +223,7 @@ export function CustomEndpointConfig({
 
   // Add Authorization header shortcut
   const handleAddAuthHeader = useCallback(() => {
-    const existing = state.headers.find(
-      h => h.name.toLowerCase() === 'authorization'
-    );
+    const existing = state.headers.find(h => h.name.toLowerCase() === 'authorization');
     if (!existing) {
       const newHeader: CustomHeader = {
         id: generateId(),
@@ -253,9 +252,7 @@ export function CustomEndpointConfig({
             <Globe size={16} className="text-purple-400" />
             Custom {getCapabilityLabel(capability)} Endpoint
           </h3>
-          <p className="text-xs text-slate-400 mt-1">
-            {getCapabilityDescription(capability)}
-          </p>
+          <p className="text-xs text-slate-400 mt-1">{getCapabilityDescription(capability)}</p>
         </div>
         {state.isConnected && (
           <span className="flex items-center gap-1 px-2 py-1 rounded-full bg-green-500/10 border border-green-500/30 text-green-400 text-xs">
@@ -267,22 +264,20 @@ export function CustomEndpointConfig({
 
       {/* Endpoint URL */}
       <div>
-        <label className="block text-sm font-medium text-slate-300 mb-2">
-          Endpoint URL
-        </label>
+        <label className="block text-sm font-medium text-slate-300 mb-2">Endpoint URL</label>
         <div className="flex gap-2">
           <input
             type="url"
             value={state.endpointUrl}
             onChange={e => onChange({ ...state, endpointUrl: e.target.value })}
-            placeholder="https://api.example.com"
+            placeholder={t('dialogs.customEndpoint.placeholder')}
             className="flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
           />
           <button
             onClick={handleFetchModels}
             disabled={!state.endpointUrl || state.isLoading}
             className="px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors flex items-center gap-2 text-white text-sm"
-            title="Connect and fetch available models"
+            title={t('dialogs.customEndpoint.connectAndFetch')}
           >
             {state.isLoading ? (
               <Loader2 size={16} className="animate-spin" />
@@ -348,38 +343,36 @@ export function CustomEndpointConfig({
                     <input
                       type="text"
                       value={header.name}
-                      onChange={e =>
-                        handleUpdateHeader(header.id, { name: e.target.value })
-                      }
-                      placeholder="Header name"
+                      onChange={e => handleUpdateHeader(header.id, { name: e.target.value })}
+                      placeholder={t('dialogs.customEndpoint.headerName')}
                       className="w-40 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 text-sm focus:border-purple-500 focus:outline-none"
                     />
                     <input
                       type={header.isSecret ? 'password' : 'text'}
                       value={header.value}
-                      onChange={e =>
-                        handleUpdateHeader(header.id, { value: e.target.value })
-                      }
-                      placeholder="Header value"
+                      onChange={e => handleUpdateHeader(header.id, { value: e.target.value })}
+                      placeholder={t('dialogs.customEndpoint.headerValue')}
                       className="flex-1 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white placeholder-slate-500 text-sm focus:border-purple-500 focus:outline-none"
                     />
                     <button
-                      onClick={() =>
-                        handleUpdateHeader(header.id, { isSecret: !header.isSecret })
-                      }
+                      onClick={() => handleUpdateHeader(header.id, { isSecret: !header.isSecret })}
                       className={`p-2 rounded-lg transition-colors ${
                         header.isSecret
                           ? 'bg-purple-500/20 text-purple-400'
                           : 'bg-slate-700 text-slate-400 hover:text-white'
                       }`}
-                      title={header.isSecret ? 'Show value' : 'Hide value'}
+                      title={
+                        header.isSecret
+                          ? t('dialogs.customEndpoint.showValue')
+                          : t('dialogs.customEndpoint.hideValue')
+                      }
                     >
                       <Key size={16} />
                     </button>
                     <button
                       onClick={() => handleRemoveHeader(header.id)}
                       className="p-2 bg-slate-700 hover:bg-red-500/20 text-slate-400 hover:text-red-400 rounded-lg transition-colors"
-                      title="Remove header"
+                      title={t('dialogs.customEndpoint.removeHeader')}
                     >
                       <Trash2 size={16} />
                     </button>
@@ -411,9 +404,7 @@ export function CustomEndpointConfig({
       {/* Model Selection */}
       {state.models.length > 0 && (
         <div>
-          <label className="block text-sm font-medium text-slate-300 mb-2">
-            Model
-          </label>
+          <label className="block text-sm font-medium text-slate-300 mb-2">Model</label>
           <div className="grid grid-cols-2 gap-2">
             {state.models.map(model => (
               <button
@@ -458,9 +449,7 @@ export function CustomEndpointConfig({
       {/* Voice Selection (TTS only) */}
       {capability === 'tts' && voices.length > 0 && (
         <div>
-          <label className="block text-sm font-medium text-slate-300 mb-2">
-            Voice
-          </label>
+          <label className="block text-sm font-medium text-slate-300 mb-2">Voice</label>
           <div className="grid grid-cols-3 gap-2">
             {voices.map(voice => (
               <button

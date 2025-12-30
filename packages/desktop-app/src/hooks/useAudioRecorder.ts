@@ -47,6 +47,8 @@ export interface VoiceEvent {
     | 'tts_start'
     | 'tts_end'
     | 'interrupt'
+    | 'session_stop_command'
+    | 'voice_approval_result'
     | 'warning'
     | 'error'
     | 'pong';
@@ -58,13 +60,23 @@ export interface VoiceEvent {
   speakers?: SpeakerSegment[];
   /** Number of distinct speakers detected */
   speakerCount?: number;
+  /** Transcription text (for session_stop_command) */
+  transcription?: string;
+  /** Detected intent (for session_stop_command) */
+  intent?: string;
+  /** Voice approval action (for voice_approval_result) */
+  action?: 'approve' | 'reject' | 'approve_all' | 'list' | 'unknown';
+  /** Spoken response for TTS (for voice_approval_result) */
+  spokenResponse?: string;
+  /** Original transcription that triggered approval (for voice_approval_result) */
+  originalTranscription?: string;
 }
 
 interface UseAudioRecorderOptions {
   /** Agent ID to use for LLM responses (required for voice chat) */
   agentId: string;
-  /** Chat session ID for context */
-  sessionId?: string;
+  /** Chat session ID - REQUIRED for voice approval and context */
+  sessionId: string;
   /** Sample rate for recording (default: 16000) */
   sampleRate?: number;
   /** Language for STT (default: 'en') */
@@ -407,6 +419,29 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             setRecordingState('recording');
             break;
 
+          case 'session_stop_command':
+            // LLM validated this as a real stop command - abort session
+            log('Session stop command validated:', msg.transcription, msg.intent);
+            onEvent?.({
+              type: 'session_stop_command',
+              transcription: msg.transcription,
+              intent: msg.intent,
+              timestamp: msg.timestamp,
+            });
+            break;
+
+          case 'voice_approval_result':
+            // Voice approval was handled by the server
+            log('Voice approval result:', msg.action, msg.spokenResponse);
+            onEvent?.({
+              type: 'voice_approval_result',
+              action: msg.action,
+              spokenResponse: msg.spokenResponse,
+              originalTranscription: msg.originalTranscription,
+              timestamp: msg.timestamp,
+            });
+            break;
+
           case 'error':
             setError(msg.message || 'Voice processing error');
             break;
@@ -711,12 +746,24 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           workletNodeRef.current = workletNode;
 
           // Handle PCM data from worklet
+          // Debug frame counter
+          let clientFrameCount = 0;
+
           workletNode.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
             const pcmData = new Int16Array(e.data);
             const energy = computePcmEnergy(pcmData);
+            clientFrameCount++;
+
+            // Log energy every 50 frames (~1 second)
+            if (clientFrameCount % 50 === 0) {
+              console.log(
+                `🎤 [Client] Sending audio | Energy: ${energy.toFixed(4)} | Frame: ${clientFrameCount} | WS: ${ws.readyState === WebSocket.OPEN ? 'OPEN' : 'CLOSED'}`
+              );
+            }
 
             if (isTTSPlayingRef.current) {
-              if (energy < 0.02) {
+              // Only filter very quiet audio during TTS to allow barge-in with quieter mics
+              if (energy < 0.01) {
                 return;
               }
               if (!bargeInSentRef.current) {
@@ -832,7 +879,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
         const energy = computePcmEnergy(pcmData);
         if (isTTSPlayingRef.current) {
-          if (energy < 0.02) {
+          // Only filter very quiet audio during TTS to allow barge-in with quieter mics
+          if (energy < 0.01) {
             return;
           }
           if (!bargeInSentRef.current) {

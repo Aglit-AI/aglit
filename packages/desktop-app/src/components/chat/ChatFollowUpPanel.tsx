@@ -778,7 +778,9 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
             </div>
             <VoiceWaveButton
               onClick={onMicrophoneClick}
-              disabled={isSending || isStreaming}
+              // Only disable if sending/streaming AND not already recording
+              // This allows continuous listening during LLM responses
+              disabled={(isSending || isStreaming) && recordingState === 'idle'}
               recordingState={recordingState}
               audioLevel={audioLevel}
               size={32}

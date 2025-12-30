@@ -1092,42 +1092,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             error
           );
         }
-
-        // Add initial user message as a todo item for new sessions
-        // This helps users track what they asked and see proof of completion
-        if (sessionTodoService && !hasConversationHistory) {
-          try {
-            // Create a concise todo from the user's request
-            const todoContent =
-              typeof query === 'string' && query.length > 200
-                ? `${query.slice(0, 197)}...`
-                : String(query);
-
-            const { addedItems, allItems } = await sessionTodoService.addTodos(
-              agentId,
-              actualSessionId,
-              [todoContent]
-            );
-
-            if (addedItems.length > 0) {
-              verboseLog(
-                `📋 [ProviderInvocationRouter] Created initial todo from user message (id: ${addedItems[0].id})`
-              );
-
-              // Emit todos_updated event so UI can display the new todo
-              const summary = await sessionTodoService.getSummary(agentId, actualSessionId);
-              emitEventToSession(actualSessionId, {
-                type: 'todos_updated',
-                data: { todos: allItems, summary },
-              });
-            }
-          } catch (todoError) {
-            console.warn(
-              '⚠️ [ProviderInvocationRouter] Failed to create initial todo from user message:',
-              todoError
-            );
-          }
-        }
       } else {
         verboseLog(
           '🔇 [ProviderInvocationRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)'
@@ -1336,7 +1300,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               pid: invocationHandle.pid,
               lastActivity: Date.now(),
               agentName: agentConfig?.name,
-              title: String(query || agentConfig?.name || 'Session'),
+              // For recovery sessions, use agent name (not the recovery prompt) as title
+              title: isRecoverySession
+                ? String(agentConfig?.name || 'Session')
+                : String(query || agentConfig?.name || 'Session'),
               provider: effectiveProviderForAgent,
               autoApproveTools: sessionAutoApproveTools,
             });

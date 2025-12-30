@@ -36,6 +36,15 @@ import numpy as np
 from typing import Optional, Dict, Any
 from collections import defaultdict
 
+# Import audio preprocessing (gracefully degrades if dependencies missing)
+try:
+    from audio_preprocessing import preprocess_audio
+    PREPROCESSING_AVAILABLE = True
+except ImportError:
+    PREPROCESSING_AVAILABLE = False
+    def preprocess_audio(audio, sr=16000, **kwargs):
+        return audio
+
 # Suppress warnings
 import warnings
 warnings.filterwarnings("ignore")
@@ -133,6 +142,10 @@ def transcribe_chunk(audio_float: np.ndarray, session: StreamingSession) -> Opti
 
     if len(audio_float) < 1600:  # Too short (< 0.1s)
         return None
+
+    # Apply audio preprocessing (high-pass filter, denoise, pre-emphasis)
+    if PREPROCESSING_AVAILABLE:
+        audio_float = preprocess_audio(audio_float, sr=SAMPLE_RATE, verbose=False)
 
     try:
         # Use transformers if available (ONNX is broken)

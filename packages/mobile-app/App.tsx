@@ -69,6 +69,7 @@ import {
   Globe,
   LogOut,
   MessageSquare,
+  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -260,6 +261,11 @@ const getMobileWebAppUrl = (): string => {
 // Anywhere Access setup detection
 const DEVICE_SETUP_REQUIRED = 'device_setup_required';
 const DESKTOP_UNREACHABLE = 'desktop_unreachable';
+const CONNECTION_LOST = 'connection_lost'; // Desktop restarted or session expired
+
+// Max reconnection attempts before showing manual reconnect button
+const MAX_RECONNECT_ATTEMPTS = 3;
+const RECONNECT_BACKOFF_MS = [2000, 5000, 10000]; // Exponential backoff delays
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
   'signing_key_missing',
@@ -1131,6 +1137,11 @@ export default function App(): React.JSX.Element {
   const forceNewChallengeRef = useRef(false);
   // Guard against multiple simultaneous auth repair attempts
   const authRepairInProgressRef = useRef(false);
+  // Track if we ever had a valid remote session (to distinguish connection lost vs first-time setup)
+  const hadValidSessionRef = useRef(false);
+  // Track reconnection attempts (resets when user manually reconnects or succeeds)
+  const reconnectAttemptRef = useRef(0);
+  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Native 2FA form state
   const [twoFactorChallenge, setTwoFactorChallenge] = useState<{
     challengeId: string;
@@ -3230,15 +3241,63 @@ true;
           return;
         }
 
+        // Clear any pending reconnect timeout
+        if (reconnectTimeoutRef.current) {
+          clearTimeout(reconnectTimeoutRef.current);
+          reconnectTimeoutRef.current = null;
+        }
+
+        // Check if this is a "connection lost" scenario (we had a valid session before)
+        // vs a first-time setup scenario
+        const isConnectionLost = hadValidSessionRef.current;
+        const currentAttempt = reconnectAttemptRef.current;
+
+        // If we've exceeded max reconnect attempts, show the connection lost dialog
+        if (isConnectionLost && currentAttempt >= MAX_RECONNECT_ATTEMPTS) {
+          console.warn(
+            `[2FA] Max reconnect attempts (${MAX_RECONNECT_ATTEMPTS}) exceeded, showing connection lost dialog`
+          );
+          // Clear keys and show connection lost error
+          signingKeysRef.current = null;
+          encryptionKeysRef.current = null;
+          derivedAesKeyRef.current = null;
+          forceNewChallengeRef.current = true;
+          void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+          void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+          void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
+          remoteSessionTokenRef.current = null;
+          setAgentsError(CONNECTION_LOST);
+          setChatsError(CONNECTION_LOST);
+          closeChatModal();
+          return;
+        }
+
         // If we have valid keys in memory, try re-injecting them into the WebView
         // This handles cases where the WebView lost state but keys are still valid
         const hasKeysInMemory =
           derivedAesKeyRef.current !== null && encryptionKeysRef.current !== null;
 
         if (hasKeysInMemory && reason === 'no_encryption_key') {
-          console.log('[2FA] Attempting repair by re-injecting existing keys');
-          // Force WebView remount to re-inject the keys via injectedJavaScriptBeforeContentLoaded
-          setWebViewReloadKey(prev => prev + 1);
+          // Only do immediate re-injection once, then count as reconnect attempt
+          if (currentAttempt === 0) {
+            console.log('[2FA] Attempting repair by re-injecting existing keys');
+            reconnectAttemptRef.current = 1;
+            // Force WebView remount to re-inject the keys via injectedJavaScriptBeforeContentLoaded
+            setWebViewReloadKey(prev => prev + 1);
+            return;
+          }
+          // If we're here again, the re-injected keys didn't work (desktop restarted)
+          // Schedule a retry with backoff
+          reconnectAttemptRef.current = currentAttempt + 1;
+          const backoffDelay =
+            RECONNECT_BACKOFF_MS[Math.min(currentAttempt, RECONNECT_BACKOFF_MS.length - 1)];
+          console.log(
+            `[2FA] Re-injected keys failed, scheduling retry ${currentAttempt + 1}/${MAX_RECONNECT_ATTEMPTS} in ${backoffDelay}ms`
+          );
+          reconnectTimeoutRef.current = setTimeout(() => {
+            reconnectTimeoutRef.current = null;
+            setWebViewReloadKey(prev => prev + 1);
+          }, backoffDelay);
           return;
         }
 
@@ -3289,17 +3348,24 @@ true;
                 }
                 // Force WebView remount with restored keys
                 authRepairInProgressRef.current = false;
+                reconnectAttemptRef.current = 1; // Count this as first attempt
                 setWebViewReloadKey(prev => prev + 1);
                 return;
               }
             }
-            // Keys not in SecureStore either - force re-auth
-            console.warn('[2FA] Keys not in SecureStore, forcing re-auth');
+            // Keys not in SecureStore either - check if this is connection lost or first-time
             authRepairInProgressRef.current = false;
+            if (isConnectionLost) {
+              console.warn('[2FA] Keys not in SecureStore but had valid session - connection lost');
+              setAgentsError(CONNECTION_LOST);
+              setChatsError(CONNECTION_LOST);
+            } else {
+              console.warn('[2FA] Keys not in SecureStore, forcing re-auth');
+              forceNewChallengeRef.current = true;
+            }
             signingKeysRef.current = null;
             encryptionKeysRef.current = null;
             derivedAesKeyRef.current = null;
-            forceNewChallengeRef.current = true;
             void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
             void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
             void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
@@ -3839,6 +3905,8 @@ true;
                 parsed.serverPublicKeyBase64
               );
               console.log('[auth] Restored device encryption keys from storage');
+              // Mark that we had a valid session (for connection lost detection)
+              hadValidSessionRef.current = true;
               // Sync private key to shared keychain for NotificationService extension (iOS only)
               if (SharedKeychainModule) {
                 void SharedKeychainModule.storeEncryptionKey(parsed.privateKeyBase64).catch(err =>
@@ -5036,12 +5104,14 @@ true;
     }
   }, [hasSession, loadAgents, loadChats]);
 
-  // Show Anywhere Access setup dialog when device setup is required or desktop is unreachable
+  // Show Anywhere Access setup dialog when device setup is required, desktop is unreachable, or connection lost
   const needsSetupDialog =
     agentsError === DEVICE_SETUP_REQUIRED ||
     agentsError === DESKTOP_UNREACHABLE ||
+    agentsError === CONNECTION_LOST ||
     chatsError === DEVICE_SETUP_REQUIRED ||
-    chatsError === DESKTOP_UNREACHABLE;
+    chatsError === DESKTOP_UNREACHABLE ||
+    chatsError === CONNECTION_LOST;
 
   useEffect(() => {
     if (needsSetupDialog && !openedAnywhereAccessDialogRef.current) {
@@ -5109,6 +5179,12 @@ true;
     openedAnywhereAccessDialogRef.current = false;
     forceNewChallengeRef.current = false; // Reset force challenge flag on successful completion
     autoTwoFactorRequestedRef.current = false;
+    hadValidSessionRef.current = true; // Mark that we now have a valid session
+    reconnectAttemptRef.current = 0; // Reset reconnect attempts on success
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = null;
+    }
     setTwoFactorChallenge(null);
     setTwoFactorCode('');
     setTwoFactorError(null);
@@ -5428,11 +5504,13 @@ true;
     userEmail,
   ]);
 
-  // Request challenge once when dialog opens (but not for "Desktop Unreachable" case)
-  // When desktop is unreachable, we don't auto-request a challenge since it will just fail
-  // and cause infinite request spam. User must manually press "Retry" to try again.
+  // Request challenge once when dialog opens (but not for "Desktop Unreachable" or "Connection Lost" cases)
+  // When desktop is unreachable or connection lost, we don't auto-request a challenge since it will just fail
+  // and cause infinite request spam. User must manually press "Retry" / "Reconnect" to try again.
   const isDialogForDesktopUnreachable =
     agentsError === DESKTOP_UNREACHABLE || chatsError === DESKTOP_UNREACHABLE;
+  const isDialogForConnectionLost =
+    agentsError === CONNECTION_LOST || chatsError === CONNECTION_LOST;
 
   useEffect(() => {
     // Don't auto-request if:
@@ -5441,6 +5519,7 @@ true;
     // - Already have a challenge
     // - Currently loading
     // - Desktop is unreachable (would just fail)
+    // - Connection lost (need user to manually reconnect)
     // - Previous request already failed (twoFactorError is set)
     const shouldRequest =
       showAnywhereAccessDialog &&
@@ -5448,6 +5527,7 @@ true;
       !twoFactorChallenge &&
       !isTwoFactorLoading &&
       !isDialogForDesktopUnreachable &&
+      !isDialogForConnectionLost &&
       !twoFactorError; // Don't retry if previous request already failed
 
     console.log('[2FA-Effect] Running:', {
@@ -5456,6 +5536,7 @@ true;
       hasTwoFactorChallenge: !!twoFactorChallenge,
       isTwoFactorLoading,
       isDialogForDesktopUnreachable,
+      isDialogForConnectionLost,
       hasTwoFactorError: !!twoFactorError,
       shouldRequest,
     });
@@ -5475,6 +5556,7 @@ true;
     isTwoFactorLoading,
     requestTwoFactorChallenge,
     isDialogForDesktopUnreachable,
+    isDialogForConnectionLost,
     twoFactorError,
   ]);
 
@@ -5912,7 +5994,8 @@ true;
                   onPress={() => {
                     if (
                       chatsError === DEVICE_SETUP_REQUIRED ||
-                      chatsError === DESKTOP_UNREACHABLE
+                      chatsError === DESKTOP_UNREACHABLE ||
+                      chatsError === CONNECTION_LOST
                     ) {
                       setShowAnywhereAccessDialog(true);
                     }
@@ -5922,9 +6005,11 @@ true;
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
                     <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
-                      {chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE
-                        ? 'Desktop app unavailable — tap to set up Anywhere Access'
-                        : chatsError}
+                      {chatsError === CONNECTION_LOST
+                        ? 'Connection lost — tap to reconnect'
+                        : chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE
+                          ? 'Desktop app unavailable — tap to set up Anywhere Access'
+                          : chatsError}
                     </Text>
                   </View>
                 </TouchableOpacity>
@@ -6262,9 +6347,26 @@ true;
       loadChats();
     };
 
+    const handleReconnect = () => {
+      // Reset reconnect attempts and clear error states
+      reconnectAttemptRef.current = 0;
+      hadValidSessionRef.current = false; // Reset so next attempt is treated as fresh setup
+      setAgentsError(null);
+      setChatsError(null);
+      setTwoFactorChallenge(null);
+      setTwoFactorCode('');
+      setTwoFactorError(null);
+      forceNewChallengeRef.current = true;
+      // Trigger a reload which will start fresh 2FA
+      loadAgents();
+      loadChats();
+    };
+
     // Check if this is a desktop unreachable error (vs device setup required)
     const isDesktopUnreachable =
       agentsError === DESKTOP_UNREACHABLE || chatsError === DESKTOP_UNREACHABLE;
+    // Check if this is a connection lost error (desktop restarted while connected)
+    const isConnectionLost = agentsError === CONNECTION_LOST || chatsError === CONNECTION_LOST;
 
     return (
       <Modal
@@ -6278,12 +6380,16 @@ true;
             <View
               style={[
                 styles.anywhereAccessHeader,
-                !isDesktopUnreachable && styles.anywhereAccessHeaderBlue,
+                !isDesktopUnreachable && !isConnectionLost && styles.anywhereAccessHeaderBlue,
               ]}
             >
               <View style={styles.anywhereAccessHeaderContent}>
-                {isDesktopUnreachable ? (
-                  <WifiOff size={16} color="#f59e0b" strokeWidth={2.2} />
+                {isDesktopUnreachable || isConnectionLost ? (
+                  <WifiOff
+                    size={16}
+                    color={isConnectionLost ? '#f59e0b' : '#f59e0b'}
+                    strokeWidth={2.2}
+                  />
                 ) : (
                   <View style={styles.shieldIconContainer}>
                     <ShieldCheck size={20} color="#93c5fd" strokeWidth={2} />
@@ -6293,27 +6399,35 @@ true;
                   <Text
                     style={[
                       styles.anywhereAccessTitle,
-                      !isDesktopUnreachable && styles.anywhereAccessTitleBlue,
+                      !isDesktopUnreachable && !isConnectionLost && styles.anywhereAccessTitleBlue,
                     ]}
                   >
-                    {isDesktopUnreachable ? 'Desktop Unreachable' : 'Verify this device'}
+                    {isConnectionLost
+                      ? 'Connection Lost'
+                      : isDesktopUnreachable
+                        ? 'Desktop Unreachable'
+                        : 'Verify this device'}
                   </Text>
                   <Text
                     style={[
                       styles.anywhereAccessSubtitle,
-                      !isDesktopUnreachable && styles.anywhereAccessSubtitleBlue,
+                      !isDesktopUnreachable &&
+                        !isConnectionLost &&
+                        styles.anywhereAccessSubtitleBlue,
                     ]}
                   >
-                    {isDesktopUnreachable
-                      ? 'Enable Anywhere Access on your desktop'
-                      : 'Enter the one-time code from your desktop app'}
+                    {isConnectionLost
+                      ? 'Your desktop app may have restarted'
+                      : isDesktopUnreachable
+                        ? 'Enable Anywhere Access on your desktop'
+                        : 'Enter the one-time code from your desktop app'}
                   </Text>
                 </View>
               </View>
               <TouchableOpacity style={styles.menuCloseButton} onPress={handleClose}>
                 <X
                   size={20}
-                  color={isDesktopUnreachable ? '#94a3b8' : '#93c5fd'}
+                  color={isDesktopUnreachable || isConnectionLost ? '#94a3b8' : '#93c5fd'}
                   strokeWidth={2.2}
                 />
               </TouchableOpacity>
@@ -6324,7 +6438,37 @@ true;
               contentContainerStyle={styles.twoFactorContent}
               showsVerticalScrollIndicator={false}
             >
-              {isDesktopUnreachable ? (
+              {isConnectionLost ? (
+                <>
+                  <Text style={styles.twoFactorInstructions}>
+                    The connection to your desktop app was lost. This usually happens when the
+                    desktop app restarts.
+                  </Text>
+                  <View style={styles.setupStepsList}>
+                    <View style={styles.setupStep}>
+                      <Text style={styles.setupStepNumber}>1</Text>
+                      <Text style={styles.setupStepText}>
+                        Make sure your desktop app is running
+                      </Text>
+                    </View>
+                    <View style={styles.setupStep}>
+                      <Text style={styles.setupStepNumber}>2</Text>
+                      <Text style={styles.setupStepText}>
+                        Tap "Reconnect" below to re-establish the connection
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.anywhereAccessFooter}>
+                    <TouchableOpacity
+                      style={styles.anywhereAccessRetryButton}
+                      onPress={handleReconnect}
+                    >
+                      <RefreshCw size={14} color="#fff" strokeWidth={2.2} />
+                      <Text style={styles.twoFactorVerifyButtonText}>Reconnect</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : isDesktopUnreachable ? (
                 <>
                   <Text style={styles.twoFactorInstructions}>
                     Your desktop app is not reachable. To use Anywhere Access:
@@ -6943,7 +7087,8 @@ true;
                     onPress={() => {
                       if (
                         agentsError === DEVICE_SETUP_REQUIRED ||
-                        agentsError === DESKTOP_UNREACHABLE
+                        agentsError === DESKTOP_UNREACHABLE ||
+                        agentsError === CONNECTION_LOST
                       ) {
                         setShowAnywhereAccessDialog(true);
                       }
@@ -6953,10 +7098,12 @@ true;
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
                       <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
-                        {agentsError === DEVICE_SETUP_REQUIRED ||
-                        agentsError === DESKTOP_UNREACHABLE
-                          ? 'Desktop app unavailable — tap to set up Anywhere Access'
-                          : agentsError}
+                        {agentsError === CONNECTION_LOST
+                          ? 'Connection lost — tap to reconnect'
+                          : agentsError === DEVICE_SETUP_REQUIRED ||
+                              agentsError === DESKTOP_UNREACHABLE
+                            ? 'Desktop app unavailable — tap to set up Anywhere Access'
+                            : agentsError}
                       </Text>
                     </View>
                   </TouchableOpacity>

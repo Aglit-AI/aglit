@@ -6,7 +6,7 @@
  * 2. Public chat symmetric crypto (HMAC + HKDF)
  * 3. User chat asymmetric crypto (Ed25519 + ECDH)
  *
- * Run with: npx tsx tests/e2e/crypto-e2e.test.ts
+ * Run with: npx tsx api/src/services/remote/remote-session-crypto.e2e.test.ts
  *
  * Prerequisites:
  * - Desktop app running locally with AGLIT_TUNNEL_PROVIDER=local
@@ -25,7 +25,7 @@ import {
   randomBytes,
   sign,
 } from 'crypto';
-import { TestHarness } from '../integration/helpers/tool-test-harness';
+import { TestHarness } from '../../../../testing/tool-test-harness';
 
 // ============================================================================
 // Configuration
@@ -395,7 +395,9 @@ function test(name: string, fn: () => Promise<void>): Promise<void> {
 
 function assertEqual(actual: unknown, expected: unknown, message: string): void {
   if (actual !== expected) {
-    throw new Error(`${message}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    throw new Error(
+      `${message}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
+    );
   }
 }
 
@@ -622,7 +624,9 @@ async function testPublicChatCrypto(): Promise<void> {
     });
 
     const data2 = await response2.json();
-    console.log(`     Second request - Status: ${response2.status}, Response: ${JSON.stringify(data2)}`);
+    console.log(
+      `     Second request - Status: ${response2.status}, Response: ${JSON.stringify(data2)}`
+    );
 
     assertEqual(response2.status, 401, 'Status code should be 401');
     assertEqual(data2.error, 'nonce_reused', 'Error should be nonce_reused');
@@ -896,7 +900,10 @@ async function testLocalTunnelSetup(): Promise<{ apiKey: string; publicChatUrl: 
       const urlMatch = publicChatUrl.match(/http:\/\/localhost:(\d+)/);
       assertTruthy(urlMatch, 'Local tunnel URL should match localhost:port pattern');
       const port = parseInt(urlMatch![1], 10);
-      assertTruthy(port >= 49200 && port < 50000, `Port ${port} should be in expected range (49200-50000)`);
+      assertTruthy(
+        port >= 49200 && port < 50000,
+        `Port ${port} should be in expected range (49200-50000)`
+      );
       console.log(`     ✓ Local tunnel port: ${port}`);
     }
   });
@@ -1031,7 +1038,9 @@ async function testLocalTunnelCrypto(apiKey: string, publicChatUrl: string): Pro
 async function main(): Promise<void> {
   const available = await harness.ensureServerAvailable();
   if (!available) {
-    throw new Error(`Server not available at ${harness.baseUrl}. Start desktop app before running.`);
+    throw new Error(
+      `Server not available at ${harness.baseUrl}. Start desktop app before running.`
+    );
   }
 
   console.log('🔒 Session Crypto E2E Tests\n');

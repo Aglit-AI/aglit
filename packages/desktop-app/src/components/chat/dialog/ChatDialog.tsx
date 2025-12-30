@@ -2259,6 +2259,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const playTTSAudioFromUrl = useCallback(
     async (audioPath: string) => {
       const t0 = performance.now();
+      console.log(
+        `🎯 [Filler] playTTSAudioFromUrl called, isTTSPlaying before fetch: ${isTTSPlaying}`
+      );
       if (Date.now() < bargeInUntilRef.current) return;
 
       const resolved =
@@ -2268,21 +2271,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       try {
         const audioBuffer = await fetchArrayBufferWithSignedHeaders(resolved);
+        const fetchElapsed = performance.now() - t0;
+        console.log(`🎯 [Filler] Audio fetched in ${fetchElapsed.toFixed(0)}ms, queuing...`);
         queueTTSAudio(audioBuffer);
         const elapsed = performance.now() - t0;
-        if (elapsed > 100) {
-          console.log(`⏱️ [TTS] Fetch+queue: ${elapsed.toFixed(0)}ms`);
-        }
+        console.log(`🎯 [Filler] Fetch+queue total: ${elapsed.toFixed(0)}ms`);
       } catch {
         // Ignore
       }
     },
-    [queueTTSAudio]
+    [isTTSPlaying, queueTTSAudio]
   );
 
   const voiceLanguage = useMemo(() => normalizeLanguageCode(i18n.language), [i18n.language]);
 
   const fillerPhrases = useMemo(() => {
+    // First check if agent has custom filler phrases
+    if (Array.isArray(agent?.fillerPhrases) && agent.fillerPhrases.length > 0) {
+      return agent.fillerPhrases
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map(item => item.trim());
+    }
+    // Fall back to i18n translations
     const raw = t('voice.fillers', { returnObjects: true }) as unknown;
     if (Array.isArray(raw)) {
       return raw
@@ -2293,7 +2303,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return [raw.trim()];
     }
     return [];
-  }, [i18n.language, t]);
+  }, [agent?.fillerPhrases, i18n.language, t]);
 
   const pickFillerPhrase = useCallback((): string | null => {
     if (fillerPhrases.length === 0) {
@@ -2387,8 +2397,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [processAutoSpeakQueue]
   );
 
-  // Effective session ID for voice recording
-  const voiceSessionId = currentSession?.id ?? sessionId ?? null;
+  // Generate a stable fallback session ID for voice mode if no session exists yet
+  // This ensures voice approval and other features work even before a chat session is created
+  const fallbackVoiceSessionId = useMemo(() => `voice-${crypto.randomUUID()}`, []);
+
+  // Effective session ID for voice recording - MUST always have a value
+  const voiceSessionId = currentSession?.id ?? sessionId ?? fallbackVoiceSessionId;
 
   // Debug: Log agentId for voice recording
   useEffect(() => {
@@ -2404,7 +2418,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     error: voiceError,
     speakerSegments,
   } = useAudioRecorder({
-    sessionId: voiceSessionId ?? undefined,
+    sessionId: voiceSessionId, // Always has a value now (fallback generated if needed)
     agentId, // Required prop - validation is done in handleMicrophoneClick
     debug: true,
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
@@ -2483,9 +2497,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       queueTTSAudio(buffer);
     },
     onEvent: event => {
-      // Handle interrupt - stop TTS, abort current session, clear state
+      // Handle interrupt - stop TTS only, don't abort session
+      // Session abort is controlled by intent validation on the backend
+      // (voice-interrupt-handler.ts validates if user actually wants to stop)
       if (event.type === 'interrupt') {
-        console.log('🛑 Interrupt detected - stopping TTS and aborting session');
+        console.log('🛑 Interrupt detected - stopping TTS (session continues)');
         bargeInUntilRef.current = Date.now() + 2000;
         autoSpeakQueueRef.current = [];
         autoSpeakBufferRef.current = '';
@@ -2495,8 +2511,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         earlyCommitRef.current = null;
         stopTTSPlayback();
-        void abortStreaming();
+        // DON'T call abortStreaming() - session continues running
+        // Backend will validate if the transcription is a real stop command
+        // via intent manager before triggering session_stop
         setVoiceAssistantResponse(null);
+      }
+
+      // Handle validated stop command from LLM intent classification
+      if (event.type === 'session_stop_command') {
+        console.log('🛑 Session stop command validated - aborting session');
+        void abortStreaming();
+      }
+
+      // Handle voice approval result from server
+      if (event.type === 'voice_approval_result') {
+        console.log('🎤 Voice approval result:', event.action, event.spokenResponse);
+        // Show the spoken response in the dialog
+        if (event.spokenResponse) {
+          setVoiceAssistantResponse(event.spokenResponse);
+        }
+        // Refresh pending approvals since they may have changed
+        // The approval service will emit events that update the UI
       }
     },
   });
@@ -2763,6 +2798,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [agentId, fillerLanguage, fillerPhrases, isAvatarMode, ttsVoice]);
 
   useEffect(() => {
+    console.log(`🎯 [Filler] isTTSPlaying changed to: ${isTTSPlaying}`);
     if (!isTTSPlaying) {
       fillerActiveRef.current = false;
     }
@@ -2801,18 +2837,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     fillerTimerRef.current = window.setTimeout(() => {
       fillerTimerRef.current = null;
       if (!shouldConsiderFiller) {
+        console.log('🎯 [Filler] Timer fired but shouldConsiderFiller=false, skipping');
         return;
       }
       const elapsed = Date.now() - fillerCooldownRef.current;
       if (elapsed < FILLER_COOLDOWN_MS) {
+        console.log(
+          `🎯 [Filler] Timer fired but cooldown not expired (${elapsed}ms < ${FILLER_COOLDOWN_MS}ms), skipping`
+        );
         return;
       }
       const phrase = pickFillerPhrase();
       if (!phrase || !agentId) {
         return;
       }
+      console.log(
+        `🎯 [Filler] TRIGGERING: "${phrase}" | cooldown age: ${elapsed}ms | isTTSPlaying: ${isTTSPlaying}`
+      );
       fillerCooldownRef.current = Date.now();
       fillerActiveRef.current = true;
+      const triggerTime = Date.now();
       void executeTool({
         toolName: 'p1_avatar',
         args: {
@@ -2825,12 +2869,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         reason: 'UI: Voice filler playback',
         agentId,
       }).then(result => {
+        const execTime = Date.now() - triggerTime;
+        console.log(
+          `🎯 [Filler] executeTool returned in ${execTime}ms, success: ${result.success}`
+        );
         if (!result.success || !result.data) {
           fillerActiveRef.current = false;
           return;
         }
         const data = result.data as { audioPath?: string; streamed?: boolean };
         if (data.audioPath && data.streamed !== true) {
+          console.log(`🎯 [Filler] Playing audio: ${data.audioPath}`);
           void playTTSAudioFromUrl(data.audioPath);
         } else {
           fillerActiveRef.current = false;
@@ -4656,6 +4705,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   onViewApprovalDetails={handleAvatarViewApprovalDetails}
                   onIntroReady={handleAvatarIntroReady}
                   introductionPhrases={agent?.introductionPhrases}
+                  hasExistingMessages={timelineItems.some(item => item.data?.role === 'user')}
                   agentId={agentId}
                   onPlayTTS={playTTSAudioFromUrl}
                   initialSceneState={(() => {

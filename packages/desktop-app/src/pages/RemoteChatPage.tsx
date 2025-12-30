@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
@@ -265,6 +266,8 @@ const normalizeAgentForRemoteChat = (agent: ApiAgent | null | undefined): ApiAge
  * This reuses the ChatDialog component but renders it in a standalone page context
  */
 export function RemoteChatPage() {
+  const { t } = useTranslation();
+
   // Set chat mode based on the scope from the proxy (falls back to 'public' for local dev)
   if (typeof window !== 'undefined' && !(window as any).__CHAT_MODE__) {
     (window as any).__CHAT_MODE__ = 'public';
@@ -1829,9 +1832,11 @@ export function RemoteChatPage() {
               <ShieldCheck className="h-5 w-5" />
             </span>
             <div className="space-y-1">
-              <h1 className="text-xl font-semibold text-blue-50">Verify this device</h1>
+              <h1 className="text-xl font-semibold text-blue-50">
+                {t('security.twoFactor.verifyDevice')}
+              </h1>
               <p className="text-xs text-blue-200/70">
-                Enter the one-time code shown on your desktop app to continue.
+                {t('security.twoFactor.enterCodeDescription')}
               </p>
             </div>
           </div>
@@ -1844,7 +1849,7 @@ export function RemoteChatPage() {
                     htmlFor={twoFactorCodeInputId}
                     className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70"
                   >
-                    6-digit code
+                    {t('security.twoFactor.sixDigitCode')}
                   </label>
                   <button
                     type="button"
@@ -1852,7 +1857,9 @@ export function RemoteChatPage() {
                     disabled={verifyingTwoFactor || requestingNewCode}
                     className="text-[11px] font-semibold uppercase tracking-[0.2em] text-blue-200/80 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
                   >
-                    {requestingNewCode ? 'Sending…' : 'Send new code'}
+                    {requestingNewCode
+                      ? t('security.twoFactor.sending')
+                      : t('security.twoFactor.sendNewCode')}
                   </button>
                 </div>
                 <input
@@ -1872,18 +1879,18 @@ export function RemoteChatPage() {
 
               <div className="space-y-2">
                 <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
-                  Device name
+                  {t('security.twoFactor.deviceName')}
                 </label>
                 <input
                   type="text"
-                  placeholder="Friendly name for this device"
+                  placeholder={t('security.twoFactor.deviceNamePlaceholder')}
                   value={twoFactorDeviceLabel}
                   onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
                   disabled={verifyingTwoFactor}
                   className="w-full rounded-2xl border border-blue-400/30 bg-slate-950/60 px-4 py-2.5 text-sm text-blue-100 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60"
                 />
                 <p className="text-[11px] text-blue-200/60">
-                  This name appears in the desktop app when approving remote devices.
+                  {t('security.twoFactor.deviceNameHelp')}
                 </p>
               </div>
 
@@ -1901,24 +1908,21 @@ export function RemoteChatPage() {
                 {verifyingTwoFactor ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Verifying…
+                    {t('security.twoFactor.verifying')}
                   </>
                 ) : (
-                  'Verify & Connect'
+                  t('security.twoFactor.verifyAndConnect')
                 )}
               </button>
             </form>
           ) : (
             <div className="flex items-center gap-3 rounded-2xl border border-blue-400/40 bg-blue-500/10 px-4 py-3 text-sm text-blue-100/80">
               <Loader2 className="h-4 w-4 animate-spin" />
-              Waiting for a code from your desktop app…
+              {t('security.twoFactor.waitingForCode')}
             </div>
           )}
 
-          <p className="text-[11px] text-blue-200/60">
-            Need the code? Open the Aglit desktop app and look for the Anywhere Access approval
-            dialog.
-          </p>
+          <p className="text-[11px] text-blue-200/60">{t('security.twoFactor.needCode')}</p>
         </div>
       </div>
     );
@@ -1942,8 +1946,8 @@ export function RemoteChatPage() {
           <div className="w-12 h-12 mx-auto bg-red-900/20 rounded-full flex items-center justify-center">
             <span className="text-2xl">⚠️</span>
           </div>
-          <h1 className="text-xl font-semibold text-neutral-100">Failed to Load</h1>
-          <p className="text-sm text-neutral-400">{error || 'Agent not found'}</p>
+          <h1 className="text-xl font-semibold text-neutral-100">{t('common.error.loadFailed')}</h1>
+          <p className="text-sm text-neutral-400">{error || t('common.error.notFound')}</p>
           <div className="pt-2">
             <button
               type="button"
@@ -1968,7 +1972,7 @@ export function RemoteChatPage() {
               }}
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800 px-12 py-3 min-w-[160px] text-lg font-semibold text-slate-100 shadow-sm transition hover:border-slate-500 hover:bg-slate-700"
             >
-              Back
+              {t('common.action.back')}
             </button>
           </div>
         </div>
@@ -1994,7 +1998,7 @@ export function RemoteChatPage() {
         <div className="flex flex-1 items-center justify-center">
           <div className="flex flex-col items-center gap-3">
             <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
-            <p className="text-sm text-slate-400">Loading conversation...</p>
+            <p className="text-sm text-slate-400">{t('webApp.loadingConversations')}</p>
           </div>
         </div>
       ) : hasMainContent ? (

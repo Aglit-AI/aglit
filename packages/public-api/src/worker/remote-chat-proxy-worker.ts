@@ -224,7 +224,7 @@ const buildSecurityHeaders = (
     'Content-Security-Policy': [
       "default-src 'self'",
       `script-src 'self' 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
-      `connect-src 'self' https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${extraConnectSrc}`,
+      `connect-src 'self' blob: https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${extraConnectSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       // Allow https images so markdown/rendered content can load external assets
@@ -240,7 +240,7 @@ const buildSecurityHeaders = (
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': isDev ? 'SAMEORIGIN' : 'DENY',
-    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
   };
 };
 
@@ -1356,7 +1356,7 @@ const resolveAuthenticatedUser = async (
         return {
           email: mappedUser.email,
           id: mappedUser.id,
-          source: 'remote-session-token',
+          source: 'remote-session',
           accessToken: tokenFromQuery,
         };
       }

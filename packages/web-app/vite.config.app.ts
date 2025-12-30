@@ -34,16 +34,19 @@ export default defineConfig(({ mode }) => ({
       },
       // Proxy remote-access routes for Anywhere Access chat
       // Set REMOTE_CHAT_URL env var to override
+      // ws: true enables WebSocket upgrade proxying for /voice/ws
       '/remote-access/user': {
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        ws: true,
         cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/public': {
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        ws: true,
         cookieDomainRewrite: { '*': '' },
       },
       // Proxy /agents/* to worker - matches production behavior where worker serves chat pages directly
@@ -59,6 +62,13 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },
+      },
+      // Proxy /models/* to worker for avatar FBX animations
+      // The worker proxies these to the desktop app's Vite server
+      '/models': {
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        changeOrigin: true,
+        secure: false,
       },
       // Note: /oauth/callback and /auth/apple/callback are frontend routes handled by React Router
       // They capture the OAuth code/token, then POST to /api/users/create-with-oauth (which IS proxied)

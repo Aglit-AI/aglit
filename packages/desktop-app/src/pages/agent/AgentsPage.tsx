@@ -243,6 +243,8 @@ type AgentDetailsFormData = {
   categories: string[];
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
+  introductionPhrases: string[];
+  fillerPhrases: string[];
   assets: AgentAsset[];
   chatProvider: Provider | 'system';
   chatModel: string;
@@ -1117,6 +1119,8 @@ export function AgentsPage() {
     categories: [] as string[],
     startDirectory: '',
     examplePhrases: [] as AgentExamplePhrase[],
+    introductionPhrases: [] as string[],
+    fillerPhrases: [] as string[],
     assets: [] as AgentAsset[],
     chatProvider: 'system',
     chatModel: '',
@@ -1167,6 +1171,12 @@ export function AgentsPage() {
       categories: [...(detailsFormData.categories || [])].sort(),
       startDirectory: (detailsFormData.startDirectory || '').trim(),
       examplePhrases: sanitizedCurrentExamplePhrases,
+      introductionPhrases: (detailsFormData.introductionPhrases || [])
+        .map(p => (typeof p === 'string' ? p.trim() : ''))
+        .filter(Boolean),
+      fillerPhrases: (detailsFormData.fillerPhrases || [])
+        .map(p => (typeof p === 'string' ? p.trim() : ''))
+        .filter(Boolean),
       assets: sanitizedCurrentAssets,
       chatProvider: detailsFormData.chatProvider || 'system',
       chatModel: (detailsFormData.chatModel || '').trim(),
@@ -1191,6 +1201,18 @@ export function AgentsPage() {
         ? detailsComparisonSource.startDirectory.trim()
         : '',
       examplePhrases: sanitizedSavedExamplePhrases,
+      introductionPhrases: Array.isArray(detailsComparisonSource.introductionPhrases)
+        ? detailsComparisonSource.introductionPhrases
+            .filter((p): p is string => typeof p === 'string')
+            .map(p => p.trim())
+            .filter(Boolean)
+        : [],
+      fillerPhrases: Array.isArray(detailsComparisonSource.fillerPhrases)
+        ? detailsComparisonSource.fillerPhrases
+            .filter((p): p is string => typeof p === 'string')
+            .map(p => p.trim())
+            .filter(Boolean)
+        : [],
       assets: sanitizedSavedAssets,
       chatProvider: savedChatProvider || 'system',
       chatModel: (detailsComparisonSource.providerSettings?.chatModel || '').trim(),
@@ -1862,6 +1884,12 @@ export function AgentsPage() {
         categories: Array.isArray(source.categories) ? source.categories : [],
         startDirectory: typeof source.startDirectory === 'string' ? source.startDirectory : '',
         examplePhrases: resolvedExamplePhrases,
+        introductionPhrases: Array.isArray(source.introductionPhrases)
+          ? source.introductionPhrases.filter((p): p is string => typeof p === 'string')
+          : [],
+        fillerPhrases: Array.isArray(source.fillerPhrases)
+          ? source.fillerPhrases.filter((p): p is string => typeof p === 'string')
+          : [],
         assets: sanitizeAgentAssets(source.assets as AgentAsset[] | undefined),
         chatProvider: chatProviderSelection,
         chatModel:
@@ -2235,6 +2263,12 @@ export function AgentsPage() {
       categories: agentConfig.categories || [],
       startDirectory: agentConfig.startDirectory || '',
       examplePhrases: resolvedExamplePhrases,
+      introductionPhrases: Array.isArray(agentConfig.introductionPhrases)
+        ? agentConfig.introductionPhrases.filter((p): p is string => typeof p === 'string')
+        : [],
+      fillerPhrases: Array.isArray(agentConfig.fillerPhrases)
+        ? agentConfig.fillerPhrases.filter((p): p is string => typeof p === 'string')
+        : [],
       assets: sanitizeAgentAssets(agentConfig.assets),
       chatProvider:
         normalizeProviderInput(
@@ -2521,6 +2555,12 @@ export function AgentsPage() {
           categories: current.categories || [],
           startDirectory: current.startDirectory || '',
           examplePhrases: current.examplePhrases || [],
+          introductionPhrases: Array.isArray(current.introductionPhrases)
+            ? current.introductionPhrases.filter((p): p is string => typeof p === 'string')
+            : [],
+          fillerPhrases: Array.isArray(current.fillerPhrases)
+            ? current.fillerPhrases.filter((p): p is string => typeof p === 'string')
+            : [],
           assets: sanitizeAgentAssets(current.assets),
           chatProvider:
             normalizeProviderInput(
@@ -2570,6 +2610,12 @@ export function AgentsPage() {
       const trimmedChatModel = detailsFormData.chatModel.trim();
       const trimmedVisionModel = detailsFormData.visionModel.trim();
       const sanitizedExamplePhrases = sanitizeExamplePhrases(detailsFormData.examplePhrases);
+      const sanitizedIntroductionPhrases = (detailsFormData.introductionPhrases || [])
+        .map(p => (typeof p === 'string' ? p.trim() : ''))
+        .filter(Boolean);
+      const sanitizedFillerPhrases = (detailsFormData.fillerPhrases || [])
+        .map(p => (typeof p === 'string' ? p.trim() : ''))
+        .filter(Boolean);
       const sanitizedAssets = sanitizeAgentAssets(detailsFormData.assets);
       const updates: ApiUpdateAgentRequest = {
         name: detailsFormData.name.trim() || current.name,
@@ -2579,6 +2625,8 @@ export function AgentsPage() {
         categories: detailsFormData.categories,
         startDirectory: trimmedStartDirectory || undefined,
         examplePhrases: sanitizedExamplePhrases as ApiUpdateAgentRequest['examplePhrases'],
+        introductionPhrases: sanitizedIntroductionPhrases,
+        fillerPhrases: sanitizedFillerPhrases,
         assets: sanitizedAssets as ApiUpdateAgentRequest['assets'],
         providerSettings: {
           chatProvider: chatProviderSelection,
@@ -2630,6 +2678,12 @@ export function AgentsPage() {
         categories: updatedAgent.categories || updates.categories || [],
         startDirectory: updatedAgent.startDirectory ?? updates.startDirectory ?? '',
         examplePhrases: persistedExamplePhrases,
+        introductionPhrases: Array.isArray(updatedAgent.introductionPhrases)
+          ? updatedAgent.introductionPhrases.filter((p): p is string => typeof p === 'string')
+          : sanitizedIntroductionPhrases,
+        fillerPhrases: Array.isArray(updatedAgent.fillerPhrases)
+          ? updatedAgent.fillerPhrases.filter((p): p is string => typeof p === 'string')
+          : sanitizedFillerPhrases,
         assets: persistedAssets,
         chatProvider: updatedChatProviderNormalized ?? 'system',
         chatModel:
@@ -2677,6 +2731,12 @@ export function AgentsPage() {
       categories: agentConfig.categories || [],
       startDirectory: agentConfig.startDirectory || '',
       examplePhrases: resolvedExamplePhrases,
+      introductionPhrases: Array.isArray(agentConfig.introductionPhrases)
+        ? agentConfig.introductionPhrases.filter((p): p is string => typeof p === 'string')
+        : [],
+      fillerPhrases: Array.isArray(agentConfig.fillerPhrases)
+        ? agentConfig.fillerPhrases.filter((p): p is string => typeof p === 'string')
+        : [],
       assets: sanitizeAgentAssets(agentConfig.assets),
       chatProvider:
         normalizeProviderInput(

@@ -5,14 +5,14 @@
  * generate 3D cat models and other scene elements. The chat remains visible
  * in the UI so you can watch the interaction.
  *
- * Run with: npx tsx tests/e2e/avatar-scene-e2e.test.ts
+ * Run with: npx tsx api/src/services/tool/first-party-providers/system/tools/avatar-tool.e2e.test.ts
  *
  * Prerequisites:
  * - Desktop app running locally (pnpm run dev)
  * - Claude API key configured
  */
 
-import { TestHarness, TestAgent } from '../../api/src/testing/tool-test-harness';
+import { TestHarness, TestAgent } from '../../../../../../testing/tool-test-harness';
 
 // ============================================================================
 // Configuration
@@ -83,11 +83,14 @@ interface ChatSession {
  * Initialize a new chat session (visible in UI)
  */
 async function initSession(agentId: string): Promise<ChatSession> {
-  const response = await fetch(`${CONFIG.baseUrl}/agents/${encodeURIComponent(agentId)}/sessions/init`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({}),
-  });
+  const response = await fetch(
+    `${CONFIG.baseUrl}/agents/${encodeURIComponent(agentId)}/sessions/init`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    }
+  );
 
   if (!response.ok) {
     const error = await response.text();
@@ -120,7 +123,9 @@ async function setVoiceMode(session: ChatSession, enabled: boolean): Promise<voi
     throw new Error(`Failed to set voice mode: ${response.status} ${error}`);
   }
 
-  console.log(`     Voice mode ${enabled ? 'enabled' : 'disabled'} for session ${session.sessionId}`);
+  console.log(
+    `     Voice mode ${enabled ? 'enabled' : 'disabled'} for session ${session.sessionId}`
+  );
 }
 
 /**
@@ -189,7 +194,9 @@ async function sendMessageOnce(
     });
 
     clearTimeout(timeoutId);
-    console.log(`     Status: ${response.status}, Content-Type: ${response.headers.get('content-type')}`);
+    console.log(
+      `     Status: ${response.status}, Content-Type: ${response.headers.get('content-type')}`
+    );
 
     if (!response.ok) {
       const error = await response.text();
@@ -327,13 +334,19 @@ async function sendMessageOnce(
       }
     }
 
-    console.log(`     Response: "${fullResponse.substring(0, 100)}${fullResponse.length > 100 ? '...' : ''}"`);
+    console.log(
+      `     Response: "${fullResponse.substring(0, 100)}${fullResponse.length > 100 ? '...' : ''}"`
+    );
     if (toolExecutions.length > 0) {
       console.log(`     Tools used: ${toolExecutions.map(t => t.name).join(', ')}`);
     }
 
     // Check for API errors in the response
-    if (fullResponse.includes('API Error:') || fullResponse.includes('authentication_error') || fullResponse.includes('OAuth token')) {
+    if (
+      fullResponse.includes('API Error:') ||
+      fullResponse.includes('authentication_error') ||
+      fullResponse.includes('OAuth token')
+    ) {
       throw new Error(`API Error: ${fullResponse.substring(0, 200)}`);
     }
 
@@ -348,7 +361,10 @@ async function sendMessageOnce(
 
     // If stream terminated but we got tool executions, consider it a success
     // This happens when TTS generation completes and the stream closes
-    if ((error.message === 'terminated' || error.cause?.message === 'other side closed') && toolExecutions.length > 0) {
+    if (
+      (error.message === 'terminated' || error.cause?.message === 'other side closed') &&
+      toolExecutions.length > 0
+    ) {
       console.log(`     Stream terminated but tools executed successfully`);
       return { response: fullResponse, toolExecutions };
     }
@@ -441,7 +457,8 @@ async function testCatSceneGeneration(): Promise<void> {
 
     // Test 1: Simple test - just ask Claude to spawn an object
     await test('Spawn a single orange sphere (cat body)', async () => {
-      const result = await sendMessage(session!,
+      const result = await sendMessage(
+        session!,
         'Use the p1_avatar tool to spawn a single orange sphere in the scene. Use action: "spawn_object" with type: "sphere" and color: "#ff8c00". This will be a cat body.',
         { timeout: 120000 }
       );
@@ -458,7 +475,9 @@ async function testCatSceneGeneration(): Promise<void> {
       console.log(`     Avatar tool calls: ${avatarTools.length}`);
 
       if (avatarTools.length > 0) {
-        console.log(`     First tool input: ${JSON.stringify(avatarTools[0].input).substring(0, 100)}`);
+        console.log(
+          `     First tool input: ${JSON.stringify(avatarTools[0].input).substring(0, 100)}`
+        );
       }
 
       // Assert that the tool was actually called
@@ -469,7 +488,8 @@ async function testCatSceneGeneration(): Promise<void> {
 
     // Test 2: Add more objects
     await test('Add cat head and ears', async () => {
-      const result = await sendMessage(session!,
+      const result = await sendMessage(
+        session!,
         'Now add 3 more objects to make the cat: a smaller orange sphere for the head, and two small black boxes for the ears. Use p1_avatar spawn_object for each.',
         { timeout: 120000 }
       );
@@ -482,7 +502,8 @@ async function testCatSceneGeneration(): Promise<void> {
 
     // Test 3: Have the avatar speak
     await test('Avatar speaks about the cat', async () => {
-      const result = await sendMessage(session!,
+      const result = await sendMessage(
+        session!,
         'Use the p1_avatar tool with action: "speak" to say "I made a cute cat out of spheres and boxes!"',
         { timeout: 120000 }
       );
@@ -500,7 +521,6 @@ async function testCatSceneGeneration(): Promise<void> {
     console.log('     NOTE: Spawned objects are only visible during the LIVE session.');
     console.log('     When reopening the session later, objects will not be rendered');
     console.log('     (scene state is not persisted - this is a known limitation).');
-
   } finally {
     // Don't clean up the agent - leave it visible for inspection
     console.log('\n     Note: Agent and session left in place for inspection.');
@@ -530,8 +550,9 @@ async function runInteractiveDemo(): Promise<void> {
   // Send an initial message to kick things off
   console.log('📤 Sending initial message...\n');
 
-  await sendMessage(session,
-    'Hello! I want you to help me create a fun 3D scene with cats. Let\'s start by setting a nice background color - something warm and cozy like sunset orange. Then we\'ll add some cat friends!',
+  await sendMessage(
+    session,
+    "Hello! I want you to help me create a fun 3D scene with cats. Let's start by setting a nice background color - something warm and cozy like sunset orange. Then we'll add some cat friends!",
     { timeout: 120000 }
   );
 
@@ -562,7 +583,9 @@ async function main(): Promise<void> {
     const data = await response.json();
     console.log(`Server available (test session: ${data.sessionId})\n`);
   } catch (error: any) {
-    throw new Error(`Server not available at ${CONFIG.baseUrl}. Start desktop app with 'pnpm run dev' first. Error: ${error.message}`);
+    throw new Error(
+      `Server not available at ${CONFIG.baseUrl}. Start desktop app with 'pnpm run dev' first. Error: ${error.message}`
+    );
   }
 
   console.log('🐱 Avatar Scene E2E Tests\n');

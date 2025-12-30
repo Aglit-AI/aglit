@@ -14,7 +14,59 @@ import argparse
 import json
 import sys
 import os
-from typing import Optional, Generator
+import wave
+from typing import Optional, Generator, Tuple
+import numpy as np
+
+# Import audio preprocessing (gracefully degrades if dependencies missing)
+try:
+    from audio_preprocessing import preprocess_audio, get_preprocessing_status
+    PREPROCESSING_AVAILABLE = True
+except ImportError:
+    PREPROCESSING_AVAILABLE = False
+    def preprocess_audio(audio, sr=16000, **kwargs):
+        return audio
+    def get_preprocessing_status():
+        return {"available": False}
+
+
+def fast_load_audio(audio_path: str, target_sr: int = 16000) -> Tuple[np.ndarray, int]:
+    """
+    Fast audio loading using stdlib wave module for WAV files.
+    Falls back to librosa for other formats.
+    """
+    if audio_path.lower().endswith('.wav'):
+        try:
+            with wave.open(audio_path, 'rb') as w:
+                sample_rate = w.getframerate()
+                n_channels = w.getnchannels()
+                sample_width = w.getsampwidth()
+                frames = w.readframes(w.getnframes())
+
+            if sample_width == 2:
+                audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+            elif sample_width == 4:
+                audio = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+            else:
+                raise ValueError(f"Unsupported sample width: {sample_width}")
+
+            if n_channels == 2:
+                audio = audio.reshape(-1, 2).mean(axis=1)
+            elif n_channels > 2:
+                audio = audio.reshape(-1, n_channels).mean(axis=1)
+
+            if sample_rate != target_sr:
+                import librosa
+                audio = librosa.resample(audio, orig_sr=sample_rate, target_sr=target_sr)
+                sample_rate = target_sr
+
+            return audio.astype(np.float32), sample_rate
+        except Exception:
+            pass  # Fall through to librosa
+
+    import librosa
+    return librosa.load(audio_path, sr=target_sr)
+
 
 # Check for moonshine backends
 # Prefer transformers over ONNX because ONNX models are currently broken
@@ -147,8 +199,12 @@ def transcribe_with_transformers(
     processor = _processor_cache[hf_model_name]
     model = _model_cache[hf_model_name]
 
-    # Load audio
-    audio_array, sr = librosa.load(audio_path, sr=16000)
+    # Load audio (fast path for WAV files)
+    audio_array, sr = fast_load_audio(audio_path, target_sr=16000)
+
+    # Apply audio preprocessing (high-pass filter, denoise, pre-emphasis)
+    if PREPROCESSING_AVAILABLE:
+        audio_array = preprocess_audio(audio_array, sr=sr, verbose=False)
 
     # Process
     inputs = processor(audio_array, sampling_rate=16000, return_tensors="pt")

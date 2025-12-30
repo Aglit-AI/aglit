@@ -1,15 +1,18 @@
 import React from 'react';
 
 import type { AgentAsset, AgentExamplePhrase, ImportSource, Provider } from '@aglit-ai/types';
-import { providerDisplayLabel, getProviderModels, getVisionModels } from '@aglit-ai/types';
+import { getProviderModels, getVisionModels, providerDisplayLabel } from '@aglit-ai/types';
 import { ChevronDown, ExternalLink, Plus, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
-import { AgentVersions } from '../shared/AgentVersions';
 import { useSettingsStore } from '../../../../stores/settingsStore';
 import { getAssetPath } from '../../../../utils/assets';
-import { getDefaultModelForProvider, getDefaultVisionModelForProvider } from '../../../../utils/providerSettings';
+import {
+  getDefaultModelForProvider,
+  getDefaultVisionModelForProvider,
+} from '../../../../utils/providerSettings';
+import { AgentVersions } from '../shared/AgentVersions';
 
 /** Dialog showing import source details */
 function ImportSourceDialog({
@@ -120,6 +123,8 @@ interface AgentDetailsFormData {
   categories: string[];
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
+  introductionPhrases: string[];
+  fillerPhrases: string[];
   assets: AgentAsset[];
   chatProvider: 'system' | Provider;
   chatModel: string;
@@ -171,12 +176,14 @@ export function DetailsTab({
   const EXAMPLE_PHRASES_PER_PAGE = 5;
 
   // Get effective providers for models
-  const effectiveChatProvider = formData.chatProvider === 'system' || !formData.chatProvider
-    ? effectiveSystemChatProvider
-    : formData.chatProvider;
-  const effectiveVisionProvider = formData.visionProvider === 'system' || !formData.visionProvider
-    ? effectiveSystemVisionProvider
-    : formData.visionProvider;
+  const effectiveChatProvider =
+    formData.chatProvider === 'system' || !formData.chatProvider
+      ? effectiveSystemChatProvider
+      : formData.chatProvider;
+  const effectiveVisionProvider =
+    formData.visionProvider === 'system' || !formData.visionProvider
+      ? effectiveSystemVisionProvider
+      : formData.visionProvider;
 
   // Get default models
   const defaultChatModel = getDefaultModelForProvider(effectiveChatProvider);
@@ -198,7 +205,10 @@ export function DetailsTab({
     return getAssetPath(iconMap[provider] || 'chat-gpt.png');
   };
 
-  const getProviderLabel = (provider: 'system' | Provider | undefined, useVision = false): string => {
+  const getProviderLabel = (
+    provider: 'system' | Provider | undefined,
+    useVision = false
+  ): string => {
     if (!provider || provider === 'system') {
       const labelMap: Record<Provider, string> = {
         claude: 'Anthropic',
@@ -223,9 +233,12 @@ export function DetailsTab({
   };
 
   const getAvailableModels = (provider: Provider | 'system', useVision = false): string[] => {
-    const effectiveProvider = provider === 'system'
-      ? (useVision ? effectiveSystemVisionProvider : effectiveSystemChatProvider)
-      : provider;
+    const effectiveProvider =
+      provider === 'system'
+        ? useVision
+          ? effectiveSystemVisionProvider
+          : effectiveSystemChatProvider
+        : provider;
 
     const models = useVision
       ? getVisionModels(effectiveProvider)
@@ -403,13 +416,15 @@ export function DetailsTab({
                 </button>
                 {providerMenuOpen && !isSystemAgent && (
                   <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/80 shadow-xl">
-                    {([
-                      { value: 'system' as const },
-                      { value: 'claude' as const },
-                      { value: 'codex' as const },
-                      { value: 'gemini' as const },
-                      { value: 'qwen' as const },
-                    ] as const).map(option => (
+                    {(
+                      [
+                        { value: 'system' as const },
+                        { value: 'claude' as const },
+                        { value: 'codex' as const },
+                        { value: 'gemini' as const },
+                        { value: 'qwen' as const },
+                      ] as const
+                    ).map(option => (
                       <button
                         type="button"
                         key={option.value}
@@ -478,9 +493,7 @@ export function DetailsTab({
                   disabled={isSystemAgent}
                   className="flex w-full items-center justify-between rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <span className="truncate">
-                    {chatModelDisplayValue}
-                  </span>
+                  <span className="truncate">{chatModelDisplayValue}</span>
                   <ChevronDown size={14} className="text-slate-400 flex-shrink-0 ml-2" />
                 </button>
                 {chatModelMenuOpen && !isSystemAgent && (
@@ -520,11 +533,9 @@ export function DetailsTab({
                 )}
               </div>
               <p className="mt-2 text-xs text-slate-400">
-                {!formData.chatModel || formData.chatModel.trim() === '' ? (
-                  'Uses system default.'
-                ) : (
-                  'Overrides system default.'
-                )}
+                {!formData.chatModel || formData.chatModel.trim() === ''
+                  ? 'Uses system default.'
+                  : 'Overrides system default.'}
               </p>
             </div>
           </div>
@@ -557,13 +568,15 @@ export function DetailsTab({
                 </button>
                 {visionProviderMenuOpen && !isSystemAgent && (
                   <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/80 shadow-xl">
-                    {([
-                      { value: 'system' as const },
-                      { value: 'claude' as const },
-                      { value: 'codex' as const },
-                      { value: 'gemini' as const },
-                      { value: 'qwen' as const },
-                    ] as const).map(option => (
+                    {(
+                      [
+                        { value: 'system' as const },
+                        { value: 'claude' as const },
+                        { value: 'codex' as const },
+                        { value: 'gemini' as const },
+                        { value: 'qwen' as const },
+                      ] as const
+                    ).map(option => (
                       <button
                         type="button"
                         key={option.value}
@@ -632,9 +645,7 @@ export function DetailsTab({
                   disabled={isSystemAgent}
                   className="flex w-full items-center justify-between rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <span className="truncate">
-                    {visionModelDisplayValue}
-                  </span>
+                  <span className="truncate">{visionModelDisplayValue}</span>
                   <ChevronDown size={14} className="text-slate-400 flex-shrink-0 ml-2" />
                 </button>
                 {visionModelMenuOpen && !isSystemAgent && (
@@ -651,7 +662,9 @@ export function DetailsTab({
                           : 'text-slate-200 hover:bg-slate-900/40'
                       }`}
                     >
-                      <span>System Default{defaultVisionModel ? ` (${defaultVisionModel})` : ''}</span>
+                      <span>
+                        System Default{defaultVisionModel ? ` (${defaultVisionModel})` : ''}
+                      </span>
                     </button>
                     {getAvailableModels(formData.visionProvider || 'system', true).map(model => (
                       <button
@@ -674,11 +687,9 @@ export function DetailsTab({
                 )}
               </div>
               <p className="mt-2 text-xs text-slate-400">
-                {!formData.visionModel || formData.visionModel.trim() === '' ? (
-                  'Uses system default.'
-                ) : (
-                  'Overrides system default.'
-                )}
+                {!formData.visionModel || formData.visionModel.trim() === ''
+                  ? 'Uses system default.'
+                  : 'Overrides system default.'}
               </p>
             </div>
           </div>
@@ -915,6 +926,138 @@ export function DetailsTab({
                 disabled={isSystemAgent}
               >
                 <Plus size={14} /> Add example phrase
+              </button>
+            </div>
+          )}
+        </div>
+      </DetailSectionCard>
+
+      <DetailSectionCard
+        title="Introduction Phrases"
+        description="Short greetings the agent can use when entering voice/avatar mode."
+      >
+        <div className="space-y-4">
+          {(formData.introductionPhrases || []).length === 0 && (
+            <p className="text-xs text-slate-400">
+              {isSystemAgent
+                ? 'System agents do not expose introduction phrases.'
+                : 'No introduction phrases yet. Add greetings for voice mode.'}
+            </p>
+          )}
+
+          <div className="space-y-2">
+            {(formData.introductionPhrases || []).map((phrase, index) => (
+              <div key={index} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  className="flex-1 rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm"
+                  value={phrase}
+                  onChange={e => {
+                    const newPhrases = [...(formData.introductionPhrases || [])];
+                    newPhrases[index] = e.target.value;
+                    onFormChange('introductionPhrases', newPhrases);
+                  }}
+                  placeholder="Enter an introduction phrase..."
+                  disabled={isSystemAgent}
+                />
+                {!isSystemAgent && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newPhrases = (formData.introductionPhrases || []).filter(
+                        (_, i) => i !== index
+                      );
+                      onFormChange('introductionPhrases', newPhrases);
+                    }}
+                    disabled={isSystemAgent}
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-700/60 px-2 py-2 text-slate-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Remove phrase"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {!isSystemAgent && (
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  const newPhrases = [...(formData.introductionPhrases || []), ''];
+                  onFormChange('introductionPhrases', newPhrases);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-900/40"
+                disabled={isSystemAgent}
+              >
+                <Plus size={14} /> Add introduction phrase
+              </button>
+            </div>
+          )}
+        </div>
+      </DetailSectionCard>
+
+      <DetailSectionCard
+        title="Filler Phrases"
+        description="Quick acknowledgment phrases the agent uses while processing complex tasks in voice mode."
+      >
+        <div className="space-y-4">
+          {(formData.fillerPhrases || []).length === 0 && (
+            <p className="text-xs text-slate-400">
+              {isSystemAgent
+                ? 'System agents do not expose filler phrases.'
+                : 'No filler phrases yet. Add phrases like "One moment..." or "Let me check..."'}
+            </p>
+          )}
+
+          <div className="space-y-2">
+            {(formData.fillerPhrases || []).map((phrase, index) => (
+              <div key={index} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  className="flex-1 rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm"
+                  value={phrase}
+                  onChange={e => {
+                    const newPhrases = [...(formData.fillerPhrases || [])];
+                    newPhrases[index] = e.target.value;
+                    onFormChange('fillerPhrases', newPhrases);
+                  }}
+                  placeholder="Enter a filler phrase..."
+                  disabled={isSystemAgent}
+                />
+                {!isSystemAgent && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newPhrases = (formData.fillerPhrases || []).filter(
+                        (_, i) => i !== index
+                      );
+                      onFormChange('fillerPhrases', newPhrases);
+                    }}
+                    disabled={isSystemAgent}
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-700/60 px-2 py-2 text-slate-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Remove phrase"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {!isSystemAgent && (
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  const newPhrases = [...(formData.fillerPhrases || []), ''];
+                  onFormChange('fillerPhrases', newPhrases);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-900/40"
+                disabled={isSystemAgent}
+              >
+                <Plus size={14} /> Add filler phrase
               </button>
             </div>
           )}

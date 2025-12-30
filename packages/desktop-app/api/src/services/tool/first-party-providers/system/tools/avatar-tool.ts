@@ -4,6 +4,16 @@ import {
   INTRO_PHRASE_SESSION_ID,
   INTRO_PHRASE_ASSET_SUBDIR,
 } from '@aglit-ai/types';
+
+// IDs of objects that cannot be removed by the agent (desk, monitor, keyboard)
+const PROTECTED_OBJECT_IDS = [
+  'office-desk-top',
+  'office-desk-leg-left',
+  'office-desk-leg-right',
+  'office-monitor',
+  'office-monitor-screen',
+  'office-keyboard',
+];
 import { container } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -440,8 +450,16 @@ export class AvatarTool extends BaseTool {
 
       // Generate object ID if not provided for spawn_object
       let objectId: string | undefined;
+      let spawnObject: ObjectConfig | undefined;
       if (action === 'spawn_object' && object) {
         objectId = object.id || `obj_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+        // Default position is on the floor (y=0) in front of avatar
+        spawnObject = {
+          ...object,
+          id: objectId,
+          position: object.position || { x: 0, y: 0, z: -1 },
+          scale: object.scale || { x: 1, y: 1, z: 1 },
+        };
       }
 
       // Emit avatar action event to UI
@@ -459,7 +477,7 @@ export class AvatarTool extends BaseTool {
             duration,
             background,
             lighting,
-            object: object ? { ...object, id: objectId || object.id } : undefined,
+            object: spawnObject || object,
             material,
           },
           timestamp: Date.now(),
@@ -675,11 +693,11 @@ export class AvatarTool extends BaseTool {
           break;
         }
         case 'spawn_object': {
-          message = `Spawned ${object?.type} object with ID: ${objectId}`;
+          message = `Spawned ${spawnObject?.type} object with ID: ${objectId} at position (${spawnObject?.position?.x}, ${spawnObject?.position?.y}, ${spawnObject?.position?.z})`;
           resultData.objectId = objectId;
-          resultData.object = { ...object, id: objectId };
+          resultData.object = spawnObject;
           // Persist spawned object to session config
-          if (context?.agentId && context?.sessionId && object && objectId) {
+          if (context?.agentId && context?.sessionId && spawnObject && objectId) {
             const sessionPath = path.join(
               PathManager.getUserDataPath(),
               'agents',
@@ -689,18 +707,29 @@ export class AvatarTool extends BaseTool {
             );
             void addSpawnedObjectToSession(sessionPath, {
               id: objectId,
-              type: object.type as 'box' | 'sphere' | 'cylinder' | 'plane' | 'model',
-              modelUrl: object.modelUrl,
-              position: object.position,
-              scale: object.scale,
-              rotation: object.rotation,
-              color: object.color,
-              texture: object.texture,
+              type: spawnObject.type as 'box' | 'sphere' | 'cylinder' | 'plane' | 'model',
+              modelUrl: spawnObject.modelUrl,
+              position: spawnObject.position,
+              scale: spawnObject.scale,
+              rotation: spawnObject.rotation,
+              color: spawnObject.color,
+              texture: spawnObject.texture,
             });
           }
           break;
         }
         case 'remove_object': {
+          // Check if the object is protected (desk, monitor, keyboard)
+          if (object?.id && PROTECTED_OBJECT_IDS.includes(object.id)) {
+            return this.createSuccessResult(
+              {
+                success: false,
+                action,
+                message: `Cannot remove protected object: ${object.id}. The desk, monitor, and keyboard are essential for the avatar's workspace.`,
+              },
+              'system'
+            );
+          }
           message = `Removed object with ID: ${object?.id}`;
           resultData.objectId = object?.id;
           // Remove spawned object from session config

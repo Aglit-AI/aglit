@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { DetailHeader } from './DetailHeader';
 import { DetailPanelProps, TabConfig } from './types';
@@ -77,6 +78,7 @@ export function DetailPanel<T>({
   activeTabId,
   onTabChange,
 }: DetailPanelProps<T>) {
+  const { t } = useTranslation();
   const [internalActiveTab, setInternalActiveTab] = useState(tabs.length > 0 ? tabs[0].id : '');
 
   useEffect(() => {
@@ -119,7 +121,7 @@ export function DetailPanel<T>({
       <div className="flex-1 flex items-center justify-center bg-slate-950">
         <div className="flex items-center gap-3">
           <div className="w-5 h-5 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
-          <span className="text-slate-400">Loading...</span>
+          <span className="text-slate-400">{t('common.status.loading')}</span>
         </div>
       </div>
     );
@@ -168,7 +170,7 @@ export function DetailPanel<T>({
           />
         ) : (
           <div className="p-6">
-            <div className="text-center text-slate-500">No content available for this tab</div>
+            <div className="text-center text-slate-500">{t('dialogs.noContentAvailable')}</div>
           </div>
         )}
       </div>

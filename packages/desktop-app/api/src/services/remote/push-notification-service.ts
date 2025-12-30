@@ -415,9 +415,14 @@ export class PushNotificationService {
       );
 
       // In dev mode, include sensitivePayload directly in data (no encryption needed for local dev)
+      // Also use sensitive title/body if provided (so dev mode shows the same content as production)
+      const sensTitle = sensitivePayload?.title as string | undefined;
+      const sensBody = sensitivePayload?.body as string | undefined;
       const devPayload: PushNotificationPayload = sensitivePayload
         ? {
             ...payload,
+            title: sensTitle || payload.title,
+            body: sensBody || payload.body,
             data: {
               ...payload.data,
               ...sensitivePayload,
@@ -624,13 +629,25 @@ export class PushNotificationService {
   async sendSessionCompletedNotification(
     accessToken: string,
     agentId: string,
-    sessionId: string
+    sessionId: string,
+    options?: {
+      agentName?: string;
+      finalMessage?: string;
+      imageUrl?: string;
+    }
   ): Promise<PushNotificationDeliveryResult[]> {
-    const title = 'Aglit AI';
-    const body = 'Your task is complete';
+    // Generic title/body for unencrypted envelope (what Apple servers see)
+    const genericTitle = 'Aglit AI';
+    const genericBody = 'Your task is complete';
+
+    // Sensitive title/body for encrypted payload (what user sees after decryption)
+    const sensitiveTitle = options?.agentName || 'Aglit AI';
+    const sensitiveBody = options?.finalMessage || 'Your task is complete';
 
     const sensitivePayload = {
       type: 'session_completed',
+      title: sensitiveTitle,
+      body: sensitiveBody,
       agentId,
       sessionId,
       deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
@@ -638,10 +655,11 @@ export class PushNotificationService {
 
     const payload: PushNotificationPayload = {
       type: 'session_completed',
-      title,
-      body,
+      title: genericTitle,
+      body: genericBody,
       actionable: false,
       data: {},
+      ...(options?.imageUrl ? { imageUrl: options.imageUrl } : {}),
     };
 
     return this.sendToUser(accessToken, payload, sensitivePayload);

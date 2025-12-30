@@ -35,12 +35,14 @@ export default defineConfig(({ mode }) => ({
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        ws: true,
         cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/public': {
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
+        ws: true,
         cookieDomainRewrite: { '*': '' },
       },
       '/agents': {

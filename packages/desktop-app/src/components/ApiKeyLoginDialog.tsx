@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { AlertTriangle, Key } from 'lucide-react';
 
@@ -17,7 +18,11 @@ interface ApiKeyLoginDialogProps {
   onSuccess: () => void;
 }
 
-export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps) {
+export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
+  isOpen,
+  onSuccess,
+}: ApiKeyLoginDialogProps) {
+  const { t } = useTranslation();
   const [apiKey, setApiKey] = useState('');
   const [validating, setValidating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +44,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({ isOpen, onSuc
       const trimmedKey = rawKey.trim();
       if (!trimmedKey) {
         if (!isAuto) {
-          setError('Please enter an API key');
+          setError(t('dialogs.apiKeyLogin.emptyKey'));
         }
         return;
       }
@@ -82,22 +87,22 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({ isOpen, onSuc
           responseBody && typeof responseBody.message === 'string' ? responseBody.message : null;
 
         if (response.status === 401) {
-          setError(messageFromServer ?? 'Invalid API key. Please check and try again.');
+          setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidKey'));
           clearPublicChatApiKey();
         } else if (response.status === 400) {
-          setError(messageFromServer ?? 'Please provide a valid API key.');
+          setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidFormat'));
           clearPublicChatApiKey();
         } else {
-          setError(messageFromServer ?? 'Unable to create a session. Please try again.');
+          setError(messageFromServer ?? t('dialogs.apiKeyLogin.sessionError'));
         }
       } catch (err) {
         console.error('API key validation error:', err);
-        setError('Connection error. Please try again.');
+        setError(t('dialogs.apiKeyLogin.connectionError'));
       } finally {
         setValidating(false);
       }
     },
-    [onSuccess, remoteChatApiBasePath]
+    [onSuccess, remoteChatApiBasePath, t]
   );
 
   useEffect(() => {
@@ -137,10 +142,15 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({ isOpen, onSuc
   };
 
   return (
-    <Dialog isOpen={isOpen} onClose={() => {}} title="API Key Required" showCloseButton={false}>
+    <Dialog
+      isOpen={isOpen}
+      onClose={() => {}}
+      title={t('dialogs.apiKeyLogin.title')}
+      showCloseButton={false}
+    >
       <form onSubmit={handleSubmit} className="space-y-4">
         <p className="text-sm text-blue-100/80 leading-relaxed">
-          This chat requires an API key to access. Please enter your API key below.
+          {t('dialogs.apiKeyLogin.description')}
         </p>
 
         {error && (
@@ -153,10 +163,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({ isOpen, onSuc
         )}
 
         <div className="space-y-2">
-          <label className="block text-sm font-medium text-blue-200">API Key</label>
+          <label className="block text-sm font-medium text-blue-200">
+            {t('dialogs.apiKeyLogin.label')}
+          </label>
           <input
             type="password"
-            placeholder="Enter your API key"
+            placeholder={t('dialogs.apiKeyLogin.placeholder')}
             value={apiKey}
             onChange={e => setApiKey(e.target.value)}
             className="w-full px-3 py-2 bg-slate-800/50 border border-slate-600/60 rounded-lg text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 font-mono text-sm"
@@ -172,7 +184,11 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({ isOpen, onSuc
             className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
           >
             <Key className="h-4 w-4" />
-            <span>{validating ? 'Validating...' : 'Access Chat'}</span>
+            <span>
+              {validating
+                ? t('dialogs.apiKeyLogin.validating')
+                : t('dialogs.apiKeyLogin.accessChat')}
+            </span>
           </button>
         </div>
       </form>

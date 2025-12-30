@@ -106,6 +106,8 @@ interface AvatarModeContainerProps {
   onIntroReady?: () => void;
   /** Introduction phrases for the agent */
   introductionPhrases?: string[];
+  /** Whether the session has existing messages (skip intro if true) */
+  hasExistingMessages?: boolean;
   /** Agent ID for tool execution */
   agentId?: string;
   /** Callback to play TTS audio */
@@ -164,6 +166,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   onViewApprovalDetails,
   onIntroReady,
   introductionPhrases = [],
+  hasExistingMessages = false,
   agentId,
   onPlayTTS,
   initialSceneState,
@@ -184,6 +187,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   const [phase, setPhase] = useState<AvatarPhase>('entering');
   const [choicePage, setChoicePage] = useState(0);
   const [introDialogText, setIntroDialogText] = useState<string | null>(null);
+  // Game-style persisted dialog - only gets replaced, never cleared
+  const [persistedDialogText, setPersistedDialogText] = useState<string | null>(null);
   const CHOICES_PER_PAGE = 3;
 
   const {
@@ -244,46 +249,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   );
   const approvalActionsDisabled = isApproving || isRejecting;
 
-  // Filter voiceAssistantResponse - only show if it looks like natural text, not JSON
-  const filteredVoiceResponse = useMemo(() => {
-    if (!voiceAssistantResponse) return null;
-    // Don't show raw JSON in dialog
-    if (
-      voiceAssistantResponse.trim().startsWith('{') ||
-      voiceAssistantResponse.trim().startsWith('[')
-    ) {
-      return null;
-    }
-    return voiceAssistantResponse;
-  }, [voiceAssistantResponse]);
-
-  // Filter streaming text for thought bubble - extract just thought/reason, not raw JSON
-  const thoughtBubbleText = useMemo(() => {
-    if (!streamingText) return null;
-    const trimmed = streamingText.trim();
-
-    // If it looks like JSON, try to extract useful content
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      try {
-        // Try to parse and extract reason or text
-        const parsed = JSON.parse(trimmed);
-        // Check for common patterns in tool use
-        if (parsed?.input?.reason) return parsed.input.reason;
-        if (parsed?.reason) return parsed.reason;
-        if (parsed?.text && typeof parsed.text === 'string') return parsed.text;
-        // Don't show raw JSON
-        return null;
-      } catch {
-        // Incomplete JSON - try to extract reason using regex
-        const reasonMatch = trimmed.match(/"reason"\s*:\s*"([^"]+)"/);
-        if (reasonMatch) return reasonMatch[1];
-        return null;
-      }
-    }
-
-    // It's natural text - show it
-    return trimmed;
-  }, [streamingText]);
+  // Thought bubble shows streaming/thinking text directly
+  // No complex filtering - just show what the LLM is thinking
+  const thoughtBubbleText = streamingText?.trim() || null;
 
   // Extract tool reason from pending approval if available
   const approvalDialogText = useMemo(() => {
@@ -299,29 +267,30 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     return 'Tool approval pending.';
   }, [showApprovalActions, pendingToolApproval]);
 
-  // Dialog should only show speak tool text, intro phrases, tool reasons, and finalize messages
-  // NOT raw streaming text which may contain JSON
-  const shouldRenderDialog = Boolean(
-    filteredVoiceResponse ||
-    speakingText ||
-    introDialogText ||
-    currentToolReason ||
-    showApprovalActions
-  );
-  const dialogText =
-    filteredVoiceResponse ||
-    speakingText ||
-    introDialogText ||
-    currentToolReason ||
-    approvalDialogText ||
-    '';
+  // Dialog shows: tool reason, spoken text, approval text, or intro phrases
+  // Tool reason has priority so it shows when a tool is executing
+  // Streaming/thinking text goes to the thought bubble, not here
+  const currentDialogText =
+    currentToolReason || speakingText || approvalDialogText || introDialogText || null;
+
+  // Update persisted dialog when new content arrives (game-style persistence)
+  useEffect(() => {
+    if (currentDialogText && currentDialogText.trim()) {
+      setPersistedDialogText(currentDialogText);
+    }
+    // Only update when new content arrives - never clear
+  }, [currentDialogText]);
+
+  // Show dialog if we have persisted text (game-style: always visible once shown)
+  const shouldRenderDialog = Boolean(persistedDialogText || showApprovalActions);
+  const dialogText = persistedDialogText || '';
 
   // Auto-scroll dialog when content changes
   useEffect(() => {
     if (dialogScrollRef.current) {
       dialogScrollRef.current.scrollTop = dialogScrollRef.current.scrollHeight;
     }
-  }, [filteredVoiceResponse, speakingText, introDialogText]);
+  }, [persistedDialogText]);
 
   // Effective speaking state - either from avatar controller or TTS playback
   const effectivelySpeaking = isSpeaking || isTTSPlaying;
@@ -423,7 +392,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         setTimeout(() => setIntroDialogText(null), 3000);
       }
     },
-    [agentId, onPlayTTS]
+    [agentId, sessionId, onPlayTTS]
   );
 
   // Entrance animation when avatar loads
@@ -431,8 +400,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     if (isLoaded && phase === 'entering') {
       setAnimation('greeting');
 
-      // Speak intro phrase
-      if (!introSpokenRef.current) {
+      // Speak intro phrase only for new sessions (no existing messages)
+      if (!introSpokenRef.current && !hasExistingMessages) {
         introSpokenRef.current = true;
         const phrase = getRandomIntroPhrase();
         if (phrase) {
@@ -449,7 +418,15 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
       return () => clearTimeout(timer);
     }
-  }, [isLoaded, phase, setAnimation, onIntroReady, getRandomIntroPhrase, speakIntroPhrase]);
+  }, [
+    isLoaded,
+    phase,
+    setAnimation,
+    onIntroReady,
+    getRandomIntroPhrase,
+    speakIntroPhrase,
+    hasExistingMessages,
+  ]);
 
   // Speak tool reason when it changes (auto-narrate what the agent is doing)
   const lastSpokenReasonRef = useRef<string | null>(null);
@@ -484,7 +461,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         console.error('[AvatarModeContainer] Tool reason speak error:', err);
       }
     })();
-  }, [currentToolReason, agentId, onPlayTTS]);
+  }, [currentToolReason, agentId, sessionId, onPlayTTS]);
 
   // Use the animation from the controller directly - it's set by setAnimation() calls
   // This includes entrance animations (walking, greeting), tool execution animations, and phase-based animations
@@ -526,10 +503,11 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         onProgress={setLoadingProgress}
       />
 
-      {/* Thought Bubble for streaming text during thinking phase - shows thought/reason only */}
-      {(phase === 'thinking' || thoughtBubbleText || currentToolReason) && (
+      {/* Thought Bubble - shows during thinking phase, hides when speaking/tool active */}
+      {/* Tool reasons go to the dialog box below, not the thought bubble */}
+      {phase === 'thinking' && !isTTSPlaying && !currentToolReason && (
         <ThoughtBubble
-          text={thoughtBubbleText || currentToolReason || 'Thinking...'}
+          text={thoughtBubbleText || 'Thinking...'}
           position="top-left"
           isVisible={true}
         />
@@ -625,13 +603,15 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       )}
 
       {/* Assistant response + selectable suggestions */}
+      {/* Include shouldRenderDialog to prevent panel from unmounting when dialog has persisted text */}
       {(showExampleList ||
         showFollowUpList ||
         showApprovalActions ||
         voiceAssistantResponse ||
         streamingText ||
         speakingText ||
-        introDialogText) && (
+        introDialogText ||
+        shouldRenderDialog) && (
         <div className="absolute bottom-0 left-0 right-0 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
           {/* Game-style choices panel - right side, above dialog */}
           {(showApprovalActions || showExampleList || showFollowUpList) && (

@@ -22,6 +22,41 @@ const INTENT_CLASSIFIER_AGENT_PREFIX = 'voice-approval-intent-classifier';
 const INTENT_CLASSIFIER_TTL_MS = 60_000; // 1 minute TTL for ephemeral agent
 
 /**
+ * Normalize common voice transcription errors for approval commands.
+ * STT models often mishear "approve" as similar-sounding words.
+ */
+function normalizeApprovalTranscription(text: string): string {
+  let normalized = text;
+
+  // Common mistranscriptions of "approve"
+  const approvePatterns = [
+    /\bto prove\b/gi, // "To prove all" → "Approve all"
+    /\bim prove\b/gi, // "Im prove" → "Approve"
+    /\ba prove\b/gi, // "A prove" → "Approve"
+    /\bimprove\b(?!\s+(?:the|this|it|my|your|our))/gi, // "Improve" when not followed by article
+  ];
+
+  for (const pattern of approvePatterns) {
+    normalized = normalized.replace(pattern, 'approve');
+  }
+
+  // Common mistranscriptions of "reject"
+  const rejectPatterns = [
+    /\bre-?ject\b/gi, // hyphenated version
+  ];
+
+  for (const pattern of rejectPatterns) {
+    normalized = normalized.replace(pattern, 'reject');
+  }
+
+  if (normalized !== text) {
+    console.log(`🎤 [VoiceApproval] Normalized transcription: "${text}" → "${normalized}"`);
+  }
+
+  return normalized;
+}
+
+/**
  * Result of voice approval handling
  */
 export interface VoiceApprovalResult {
@@ -98,12 +133,18 @@ export class VoiceApprovalHandler {
       return { handled: false };
     }
 
+    // 2. Normalize common transcription errors
+    const normalizedTranscription = normalizeApprovalTranscription(transcription);
+
     console.log(
       `🎤 [VoiceApprovalHandler] Processing voice approval for session ${chatSessionId}`,
-      { pendingCount: pendingApprovals.length, transcription: transcription.substring(0, 100) }
+      {
+        pendingCount: pendingApprovals.length,
+        transcription: normalizedTranscription.substring(0, 100),
+      }
     );
 
-    // 2. Create hidden intent classifier agent
+    // 3. Create hidden intent classifier agent
     const intentClassifierId = `${INTENT_CLASSIFIER_AGENT_PREFIX}-${voiceSessionId}`;
 
     const pendingToolsList = pendingApprovals
@@ -151,20 +192,20 @@ IMPORTANT:
     let hiddenAgent: AgentConfig | null = null;
 
     try {
-      // 3. Register ephemeral agent
+      // 4. Register ephemeral agent
       hiddenAgent = this.agentManagementService.registerEphemeralAgent(intentClassifierConfig, {
         ttlMs: INTENT_CLASSIFIER_TTL_MS,
       });
 
       console.log(`🎤 [VoiceApprovalHandler] Created hidden agent: ${hiddenAgent.id}`);
 
-      // 4. Execute chat with hidden agent
-      // We use the p1_system_chat tool to send the transcription to the intent classifier
+      // 5. Execute chat with hidden agent
+      // We use the p1_system_chat tool to send the normalized transcription to the intent classifier
       const chatResult = await this.toolsProviderService.executeTool(
         'p1_system_chat',
         {
           action: 'send_message',
-          message: transcription,
+          message: normalizedTranscription,
           agentId: hiddenAgent.id,
           sessionId: 'hidden', // Use hidden session to skip history
         },
@@ -177,7 +218,7 @@ IMPORTANT:
 
       console.log(`🎤 [VoiceApprovalHandler] Intent classifier response:`, chatResult);
 
-      // 5. Parse the result and generate spoken response
+      // 6. Parse the result and generate spoken response
       return this.parseIntentClassifierResult(chatResult, pendingApprovals);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -189,7 +230,7 @@ IMPORTANT:
         spokenResponse: `Sorry, I couldn't process that approval command. ${errorMessage}`,
       };
     } finally {
-      // 6. Cleanup ephemeral agent
+      // 7. Cleanup ephemeral agent
       if (hiddenAgent) {
         this.agentManagementService.unregisterEphemeralAgent(hiddenAgent.id);
         console.log(`🎤 [VoiceApprovalHandler] Cleaned up hidden agent: ${hiddenAgent.id}`);

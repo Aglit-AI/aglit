@@ -83,6 +83,7 @@ export type ChatAgentSummary = {
   picture?: string | null;
   examplePhrases?: AgentExamplePhrase[];
   introductionPhrases?: string[];
+  fillerPhrases?: string[];
   version?: number | null;
   toolIds?: ToolId[];
   /** Security config with profile IDs for browser, terminal, and desktop app */

@@ -1,6 +1,12 @@
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
-import { Provider, ProviderModelSettings } from '@aglit-ai/types';
+import {
+  Provider,
+  ProviderModelSettings,
+  RegisteredEndpoint,
+  TTSProvider,
+  STTProvider,
+} from '@aglit-ai/types';
 
 export interface VmExecutionConfig {
   selectedVmId?: string | null;
@@ -155,6 +161,8 @@ export class SystemSettingsService {
 
     if (updates.providerSettings && typeof updates.providerSettings === 'object') {
       const ps: ProviderModelSettings = {};
+
+      // Chat provider settings
       if ('chatProvider' in updates.providerSettings) {
         const val = updates.providerSettings.chatProvider;
         ps.chatProvider = typeof val === 'string' ? (val as Provider) : undefined;
@@ -163,6 +171,12 @@ export class SystemSettingsService {
         const val = updates.providerSettings.chatModel;
         ps.chatModel = typeof val === 'string' ? val : undefined;
       }
+      if ('chatEndpointId' in updates.providerSettings) {
+        const val = updates.providerSettings.chatEndpointId;
+        ps.chatEndpointId = typeof val === 'string' ? val : undefined;
+      }
+
+      // Vision provider settings
       if ('visionProvider' in updates.providerSettings) {
         const val = updates.providerSettings.visionProvider;
         ps.visionProvider = typeof val === 'string' ? (val as Provider) : undefined;
@@ -171,6 +185,90 @@ export class SystemSettingsService {
         const val = updates.providerSettings.visionModel;
         ps.visionModel = typeof val === 'string' ? val : undefined;
       }
+      if ('visionEndpointId' in updates.providerSettings) {
+        const val = updates.providerSettings.visionEndpointId;
+        ps.visionEndpointId = typeof val === 'string' ? val : undefined;
+      }
+
+      // TTS provider settings
+      if ('ttsProvider' in updates.providerSettings) {
+        const val = updates.providerSettings.ttsProvider;
+        const validTtsProviders: TTSProvider[] = ['kokoro', 'custom'];
+        ps.ttsProvider =
+          typeof val === 'string' && validTtsProviders.includes(val as TTSProvider)
+            ? (val as TTSProvider)
+            : undefined;
+      }
+      if ('ttsModel' in updates.providerSettings) {
+        const val = updates.providerSettings.ttsModel;
+        ps.ttsModel = typeof val === 'string' ? val : undefined;
+      }
+      if ('ttsVoice' in updates.providerSettings) {
+        const val = updates.providerSettings.ttsVoice;
+        ps.ttsVoice = typeof val === 'string' ? val : undefined;
+      }
+      if ('ttsEndpointId' in updates.providerSettings) {
+        const val = updates.providerSettings.ttsEndpointId;
+        ps.ttsEndpointId = typeof val === 'string' ? val : undefined;
+      }
+      if ('ttsSpeed' in updates.providerSettings) {
+        const val = updates.providerSettings.ttsSpeed;
+        // Validate speed is between 0.5 and 2.0
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          ps.ttsSpeed = Math.max(0.5, Math.min(2.0, val));
+        }
+      }
+      if ('voicePersonality' in updates.providerSettings) {
+        const val = updates.providerSettings.voicePersonality;
+        const validPersonalities = [
+          'professional',
+          'casual',
+          'energetic',
+          'calm',
+          'empathetic',
+        ] as const;
+        ps.voicePersonality =
+          typeof val === 'string' && validPersonalities.includes(val as any)
+            ? (val as (typeof validPersonalities)[number])
+            : undefined;
+      }
+
+      // STT provider settings
+      if ('sttProvider' in updates.providerSettings) {
+        const val = updates.providerSettings.sttProvider;
+        const validSttProviders: STTProvider[] = ['whisper', 'custom'];
+        ps.sttProvider =
+          typeof val === 'string' && validSttProviders.includes(val as STTProvider)
+            ? (val as STTProvider)
+            : undefined;
+      }
+      if ('sttModel' in updates.providerSettings) {
+        const val = updates.providerSettings.sttModel;
+        ps.sttModel = typeof val === 'string' ? val : undefined;
+      }
+      if ('sttEndpointId' in updates.providerSettings) {
+        const val = updates.providerSettings.sttEndpointId;
+        ps.sttEndpointId = typeof val === 'string' ? val : undefined;
+      }
+
+      // Avatar settings
+      if ('avatarModel' in updates.providerSettings) {
+        const val = updates.providerSettings.avatarModel;
+        ps.avatarModel = typeof val === 'string' ? val : undefined;
+      }
+      if ('avatarScene' in updates.providerSettings) {
+        const val = updates.providerSettings.avatarScene;
+        ps.avatarScene = typeof val === 'string' ? val : undefined;
+      }
+
+      // Custom endpoints
+      if ('customEndpoints' in updates.providerSettings) {
+        const endpoints = updates.providerSettings.customEndpoints;
+        if (Array.isArray(endpoints)) {
+          ps.customEndpoints = this.sanitizeCustomEndpoints(endpoints);
+        }
+      }
+
       result.providerSettings = ps;
     }
 
@@ -266,5 +364,97 @@ export class SystemSettingsService {
     }
 
     return sanitized;
+  }
+
+  /**
+   * Sanitize custom endpoints array for Model SPI
+   */
+  private sanitizeCustomEndpoints(endpoints: unknown[]): RegisteredEndpoint[] {
+    const validCapabilities = ['chat', 'vision', 'tts', 'stt', 'embedding'] as const;
+    type EndpointCapability = (typeof validCapabilities)[number];
+
+    return endpoints
+      .filter((ep): ep is Record<string, unknown> => ep !== null && typeof ep === 'object')
+      .map((ep): RegisteredEndpoint | null => {
+        // Required fields
+        const id = typeof ep.id === 'string' && ep.id.trim() ? ep.id.trim() : null;
+        const name = typeof ep.name === 'string' && ep.name.trim() ? ep.name.trim() : null;
+        const endpointUrl =
+          typeof ep.endpointUrl === 'string' && ep.endpointUrl.trim()
+            ? ep.endpointUrl.trim()
+            : null;
+
+        if (!id || !name || !endpointUrl) {
+          return null;
+        }
+
+        // Validate capabilities array
+        const rawCapabilities = Array.isArray(ep.capabilities) ? ep.capabilities : [];
+        const capabilities = rawCapabilities.filter(
+          (c): c is EndpointCapability =>
+            typeof c === 'string' && validCapabilities.includes(c as EndpointCapability)
+        );
+
+        if (capabilities.length === 0) {
+          return null;
+        }
+
+        const sanitized: RegisteredEndpoint = {
+          id,
+          name,
+          endpointUrl,
+          capabilities,
+        };
+
+        // Optional: headers
+        if (Array.isArray(ep.headers)) {
+          sanitized.headers = ep.headers
+            .filter((h): h is Record<string, unknown> => h !== null && typeof h === 'object')
+            .map(h => ({
+              name: typeof h.name === 'string' ? h.name : '',
+              value: typeof h.value === 'string' ? h.value : '',
+              isSecret: typeof h.isSecret === 'boolean' ? h.isSecret : false,
+            }))
+            .filter(h => h.name.trim() !== '');
+        }
+
+        // Optional: providerName
+        if (typeof ep.providerName === 'string') {
+          sanitized.providerName = ep.providerName;
+        }
+
+        // Optional: models cache
+        if (ep.models && typeof ep.models === 'object') {
+          const modelsRaw = ep.models as Record<string, unknown>;
+          sanitized.models = {};
+          for (const cap of ['chat', 'vision', 'tts', 'stt', 'embedding'] as const) {
+            if (Array.isArray(modelsRaw[cap])) {
+              sanitized.models[cap] = modelsRaw[cap]
+                .filter((m): m is Record<string, unknown> => m !== null && typeof m === 'object')
+                .map(m => ({
+                  id: typeof m.id === 'string' ? m.id : '',
+                  displayName: typeof m.displayName === 'string' ? m.displayName : undefined,
+                  voices: Array.isArray(m.voices) ? m.voices : undefined,
+                  languages: Array.isArray(m.languages) ? m.languages : undefined,
+                }))
+                .filter(m => m.id.trim() !== '');
+            }
+          }
+        }
+
+        // Optional: timestamps
+        if (typeof ep.createdAt === 'string') {
+          sanitized.createdAt = ep.createdAt;
+        }
+        if (typeof ep.lastVerifiedAt === 'string') {
+          sanitized.lastVerifiedAt = ep.lastVerifiedAt;
+        }
+        if (typeof ep.isHealthy === 'boolean') {
+          sanitized.isHealthy = ep.isHealthy;
+        }
+
+        return sanitized;
+      })
+      .filter((ep): ep is RegisteredEndpoint => ep !== null);
   }
 }

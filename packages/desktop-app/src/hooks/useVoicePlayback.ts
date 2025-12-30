@@ -174,6 +174,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     isProcessingRef.current = true;
 
     if (!isPlaying) {
+      console.log('🎯 [VoicePlayback] setIsPlaying(true) - audio playback starting');
       setIsPlaying(true);
       onPlaybackStart?.();
       // Start audio level updates for lip sync
@@ -193,6 +194,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     }
 
     isProcessingRef.current = false;
+    console.log('🎯 [VoicePlayback] setIsPlaying(false) - audio playback ended');
     setIsPlaying(false);
     setAudioLevel(0);
     if (animationFrameRef.current) {

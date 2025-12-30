@@ -1,9 +1,10 @@
+import { useEscapeToClose } from '@/hooks/useEscapeToClose';
+
 import React, { memo } from 'react';
 import ReactDOM from 'react-dom';
+import { useTranslation } from 'react-i18next';
 
 import { Sparkles, X } from 'lucide-react';
-
-import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 type DialogVariant = 'default' | 'chromeless';
 
@@ -42,6 +43,7 @@ export const Dialog = memo(function Dialog({
   overlayPaddingClassName,
   zIndex = 100002,
 }: DialogProps) {
+  const { t } = useTranslation();
   useEscapeToClose(isOpen, onClose);
 
   // Prevent body scroll while dialog is open
@@ -117,7 +119,7 @@ export const Dialog = memo(function Dialog({
           type="button"
           onClick={onClose}
           className="fixed top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))] z-[100003] p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50"
-          aria-label="Close dialog"
+          aria-label={t('dialogs.closeDialog')}
         >
           <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
         </button>
@@ -162,10 +164,14 @@ export const ConfirmDialog = memo(function ConfirmDialog({
   onConfirm,
   title,
   message,
-  confirmText = 'Confirm',
-  cancelText = 'Cancel',
+  confirmText,
+  cancelText,
   variant = 'primary',
 }: ConfirmDialogProps) {
+  const { t } = useTranslation();
+  const resolvedConfirmText = confirmText ?? t('common.action.confirm');
+  const resolvedCancelText = cancelText ?? t('common.action.cancel');
+
   const handleConfirm = () => {
     onConfirm();
     onClose();
@@ -185,13 +191,13 @@ export const ConfirmDialog = memo(function ConfirmDialog({
           onClick={onClose}
           className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
         >
-          {cancelText}
+          {resolvedCancelText}
         </button>
         <button type="button" onClick={handleConfirm} className={confirmButtonClass}>
           {variant === 'danger' && (
             <Sparkles className="h-4 w-4 group-hover:rotate-[360deg] transition-all duration-500" />
           )}
-          <span>{confirmText}</span>
+          <span>{resolvedConfirmText}</span>
         </button>
       </div>
     </Dialog>

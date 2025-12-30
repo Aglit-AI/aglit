@@ -313,8 +313,10 @@ export const en = {
       avatarModel: 'Avatar Model',
       avatarModelDescription: 'Select a VRM avatar model for voice interactions with lip-sync.',
       findingAvatars: 'Finding VRM Avatars',
-      findingAvatarsDescription: 'VRM is a standard 3D avatar format. Find free avatars or create your own:',
-      avatarInstallPath: 'Place VRM files in ~/.aglit-ai/models/ and see documentation for registration steps.',
+      findingAvatarsDescription:
+        'VRM is a standard 3D avatar format. Find free avatars or create your own:',
+      avatarInstallPath:
+        'Place VRM files in ~/.aglit-ai/models/ and see documentation for registration steps.',
       // Documentation
       modelSpiDocs: 'Custom Endpoint Docs',
       avatarDocs: 'Avatar Documentation',
@@ -449,7 +451,8 @@ export const en = {
         verifyAndConnect: 'Verify & Connect',
         verifying: 'Verifying…',
         waitingForCode: 'Waiting for a code from your desktop app…',
-        needCode: 'Need the code? Open the Aglit desktop app and look for the Anywhere Access approval dialog.',
+        needCode:
+          'Need the code? Open the Aglit desktop app and look for the Anywhere Access approval dialog.',
         invalidCode: 'Invalid code. Please try again.',
         codeExpired: 'Code expired. Request a new one.',
         verificationFailed: 'Unable to verify the code. Please try again.',
@@ -572,6 +575,8 @@ export const en = {
       results: 'Results',
     },
     dialogs: {
+      closeDialog: 'Close dialog',
+      noContentAvailable: 'No content available for this tab',
       browserAutomation: {
         title: 'Browser Automation Setup',
         instructions:
@@ -579,6 +584,19 @@ export const en = {
         pressSetup: 'Press "Setup" below to open Chrome and find this menu.',
         imageAlt: 'Chrome Developer menu showing Allow JavaScript from Apple Events option',
         waiting: 'Waiting for setting to be enabled...',
+      },
+      apiKeyLogin: {
+        title: 'API Key Required',
+        description: 'This chat requires an API key to access. Please enter your API key below.',
+        label: 'API Key',
+        placeholder: 'Enter your API key',
+        validating: 'Validating...',
+        accessChat: 'Access Chat',
+        emptyKey: 'Please enter an API key',
+        invalidKey: 'Invalid API key. Please check and try again.',
+        invalidFormat: 'Please provide a valid API key.',
+        sessionError: 'Unable to create a session. Please try again.',
+        connectionError: 'Connection error. Please try again.',
       },
       remoteDevice: {
         title: 'Approve remote device',
@@ -595,6 +613,36 @@ export const en = {
         leavePage: 'Leave Page',
         stayHere: 'Stay Here',
       },
+      customEndpoint: {
+        placeholder: 'https://api.example.com',
+        connectAndFetch: 'Connect and fetch available models',
+        headerName: 'Header name',
+        headerValue: 'Header value',
+        showValue: 'Show value',
+        hideValue: 'Hide value',
+        removeHeader: 'Remove header',
+      },
+      providerSetup: {
+        terminalTitle: 'Provider Login Terminal',
+        chatProvider: 'Chat AI Provider',
+        visionTerminalTitle: 'Vision Provider Login Terminal',
+        visionProvider: 'Vision AI Provider',
+        viewDocs: 'View provider SPI docs',
+        goToPage: 'Go to provider page {{index}}',
+      },
+      voiceSetup: {
+        title: 'Voice & Avatar Settings',
+        customEndpointDocs: 'Custom Endpoint Documentation (Model SPI)',
+        avatarDocs: 'VRM Avatars & Scenes Documentation',
+        voiceSection: 'Voice',
+        removeEndpoint: 'Remove endpoint',
+      },
+      geminiSetup: {
+        title: 'Quick start with Gemini',
+      },
+    },
+    setup: {
+      readyToInstall: 'Ready to install',
     },
     webApp: {
       yourChats: 'Your Chats',

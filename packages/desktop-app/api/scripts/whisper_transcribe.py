@@ -14,6 +14,18 @@ import json
 import sys
 import os
 from typing import Optional, Generator
+import numpy as np
+
+# Import audio preprocessing (gracefully degrades if dependencies missing)
+try:
+    from audio_preprocessing import preprocess_audio, get_preprocessing_status
+    PREPROCESSING_AVAILABLE = True
+except ImportError:
+    PREPROCESSING_AVAILABLE = False
+    def preprocess_audio(audio, sr=16000, **kwargs):
+        return audio
+    def get_preprocessing_status():
+        return {"available": False}
 
 # Check for faster-whisper
 try:
@@ -81,6 +93,75 @@ SUPPORTED_LANGUAGES = {
 _model_cache = {}
 _diarize_pipeline = None
 _voice_encoder = None
+
+# Import wave for fast loading
+import wave
+
+# Import librosa for non-WAV formats (may already be available from diarization)
+try:
+    import librosa
+    LIBROSA_AVAILABLE = True
+except ImportError:
+    LIBROSA_AVAILABLE = False
+
+
+def fast_load_audio(audio_path: str, target_sr: int = 16000):
+    """
+    Fast audio loading using stdlib wave module for WAV files.
+    Falls back to librosa for other formats.
+    """
+    if audio_path.lower().endswith('.wav'):
+        try:
+            with wave.open(audio_path, 'rb') as w:
+                sample_rate = w.getframerate()
+                n_channels = w.getnchannels()
+                sample_width = w.getsampwidth()
+                frames = w.readframes(w.getnframes())
+
+            if sample_width == 2:
+                audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+            elif sample_width == 4:
+                audio = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+            else:
+                raise ValueError(f"Unsupported sample width: {sample_width}")
+
+            if n_channels == 2:
+                audio = audio.reshape(-1, 2).mean(axis=1)
+            elif n_channels > 2:
+                audio = audio.reshape(-1, n_channels).mean(axis=1)
+
+            if sample_rate != target_sr and LIBROSA_AVAILABLE:
+                audio = librosa.resample(audio, orig_sr=sample_rate, target_sr=target_sr)
+
+            return audio.astype(np.float32)
+        except Exception:
+            pass  # Fall through to librosa
+
+    if LIBROSA_AVAILABLE:
+        audio, _ = librosa.load(audio_path, sr=target_sr)
+        return audio
+    return None  # Can't load
+
+
+def load_and_preprocess_audio(audio_path: str, sr: int = 16000) -> np.ndarray:
+    """
+    Load audio from file and apply preprocessing.
+
+    Returns preprocessed audio as numpy array, or the path if loading fails
+    (faster-whisper will load it internally without preprocessing).
+    """
+    # Try fast loading first
+    audio = fast_load_audio(audio_path, target_sr=sr)
+
+    if audio is None:
+        # Can't load - return path for faster-whisper to load internally
+        return audio_path
+
+    # Apply preprocessing if available
+    if PREPROCESSING_AVAILABLE:
+        audio = preprocess_audio(audio, sr=sr, verbose=False)
+
+    return audio
 
 
 def get_model(model_name: str = "base", device: str = "auto", compute_type: str = "auto") -> WhisperModel:
@@ -334,14 +415,17 @@ def transcribe_audio(
     model_name: str = "base",
     language: Optional[str] = None,
     task: str = "transcribe",
-    vad_filter: bool = True,
+    vad_filter: bool = True,  # Re-enabled - faster-whisper VAD improves accuracy
     word_timestamps: bool = False,
 ) -> dict:
     """Transcribe audio file using faster-whisper."""
     model = get_model(model_name)
 
+    # Load and preprocess audio (or use path directly if librosa unavailable)
+    audio_input = load_and_preprocess_audio(audio_path)
+
     segments, info = model.transcribe(
-        audio_path,
+        audio_input,
         language=language,
         task=task,
         vad_filter=vad_filter,
@@ -499,13 +583,16 @@ def transcribe_streaming(
     audio_path: str,
     model_name: str = "base",
     language: Optional[str] = None,
-    vad_filter: bool = True,
+    vad_filter: bool = True,  # Re-enabled - faster-whisper VAD improves accuracy
 ) -> Generator[dict, None, None]:
     """Stream transcription results as segments are processed."""
     model = get_model(model_name)
 
+    # Load and preprocess audio (or use path directly if librosa unavailable)
+    audio_input = load_and_preprocess_audio(audio_path)
+
     segments, info = model.transcribe(
-        audio_path,
+        audio_input,
         language=language,
         vad_filter=vad_filter,
         word_timestamps=True,

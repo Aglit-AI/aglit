@@ -1,3 +1,5 @@
+import { getAssetPath } from '@/utils/assets';
+
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import { VRM, VRMHumanBoneName, VRMLoaderPlugin } from '@pixiv/three-vrm';
@@ -250,18 +252,27 @@ const MIXAMO_VRM_RIG_MAP: Record<string, string> = {
   mixamorigRightToeBase: 'rightToes',
 };
 
-// Animation file paths (relative to public folder)
+// Animation file paths (relative to public folder, without leading slash for getAssetPath)
 const ANIMATION_FILES: Record<string, string> = {
-  idle: '/models/idle.fbx',
-  walk: '/models/walking.fbx',
-  walking: '/models/walking.fbx',
-  greeting: '/models/greeting.fbx',
-  wave: '/models/greeting.fbx',
-  running: '/models/running.fbx',
-  typing: '/models/typing.fbx',
-  sit_to_type: '/models/sit-to-type.fbx',
-  type_to_sit: '/models/type-to-sit.fbx',
+  idle: 'models/idle.fbx',
+  walk: 'models/walking.fbx',
+  walking: 'models/walking.fbx',
+  greeting: 'models/greeting.fbx',
+  wave: 'models/greeting.fbx',
+  running: 'models/running.fbx',
+  typing: 'models/typing.fbx',
+  sit_to_type: 'models/sit-to-type.fbx',
+  type_to_sit: 'models/type-to-sit.fbx',
 };
+
+/**
+ * Get the full animation URL, applying remote access prefix if needed.
+ */
+function getAnimationUrl(animation: string): string | null {
+  const relativePath = ANIMATION_FILES[animation];
+  if (!relativePath) return null;
+  return getAssetPath(relativePath);
+}
 
 /**
  * Convert Mixamo FBX animation to VRM-compatible animation clip
@@ -626,13 +637,13 @@ export const VRMAvatar = memo(function VRMAvatar({
             setIsVRMLoaded(true);
 
             // Preload greeting animation FBX before signaling ready
-            const greetingFile = ANIMATION_FILES['greeting'];
-            if (greetingFile && !loadedAnimationsRef.current.has('greeting')) {
+            const greetingUrl = getAnimationUrl('greeting');
+            if (greetingUrl && !loadedAnimationsRef.current.has('greeting')) {
               if (!fbxLoaderRef.current) {
                 fbxLoaderRef.current = new FBXLoader();
               }
               fbxLoaderRef.current.load(
-                greetingFile,
+                greetingUrl,
                 fbx => {
                   const clip = loadMixamoAnimation(fbx, vrm);
                   if (clip) {
@@ -966,8 +977,8 @@ export const VRMAvatar = memo(function VRMAvatar({
     const vrm = vrmRef.current;
     if (!vrm || !isSceneReady || !isVRMLoaded) return;
 
-    const animFile = ANIMATION_FILES[animation];
-    if (!animFile) {
+    const animUrl = getAnimationUrl(animation);
+    if (!animUrl) {
       // No FBX file for this animation, use procedural animation
       if (currentActionRef.current) {
         currentActionRef.current.fadeOut(0.5);
@@ -989,7 +1000,7 @@ export const VRMAvatar = memo(function VRMAvatar({
     }
 
     fbxLoaderRef.current.load(
-      animFile,
+      animUrl,
       fbx => {
         const clip = loadMixamoAnimation(fbx, vrm);
         if (clip) {

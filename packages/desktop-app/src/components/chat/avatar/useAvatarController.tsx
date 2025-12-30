@@ -225,6 +225,7 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
   const toolExecutionTimersRef = useRef<NodeJS.Timeout[]>([]);
 
   // Current tool reason (from tool_start event) - shown in dialog and spoken
+  // Persists until next content replaces it (game-style dialog)
   const [currentToolReason, setCurrentToolReason] = useState<string | null>(null);
 
   // Mimic state - use ref for high-frequency updates (30fps)
@@ -327,7 +328,6 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
 
   // End tool execution animation sequence: type_to_sit → idle
   const endToolExecutionAnimation = useCallback(() => {
-
     // Clear any existing timers
     clearToolExecutionTimers();
 
@@ -515,16 +515,54 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
         case 'tool_start': {
           // Check if this is a computer-related tool
           const toolName = detail.data?.toolName || detail.data?.name || '';
-          console.log('[useAvatarController] tool_start received:', { toolName, args: detail.data?.arguments });
+          console.log('[useAvatarController] tool_start received:', {
+            toolName,
+            args: detail.data?.arguments,
+          });
           const category = getComputerToolCategory(toolName);
           if (category && !toolExecutionState.isActive) {
             startToolExecutionAnimation(category);
           }
-          // Extract and set tool reason for display/speech
-          const reason = detail.data?.arguments?.reason || detail.data?.reason;
-          console.log('[useAvatarController] Extracted reason:', reason);
+          // Extract tool reason - prefer explicit reason, fall back to displayName or generated
+          const args = detail.data?.arguments || {};
+          let reason = args.reason || detail.data?.reason;
+
+          // Generate a natural-sounding default reason if none provided
+          if (!reason || typeof reason !== 'string') {
+            const displayName = detail.data?.displayName;
+            if (displayName && typeof displayName === 'string') {
+              reason = displayName;
+            } else if (toolName.includes('browser') || toolName.includes('navigate')) {
+              // Browser navigation - use URL if available
+              const url = args.url;
+              if (url && typeof url === 'string') {
+                try {
+                  const hostname = new URL(url).hostname.replace('www.', '');
+                  reason = `Let me open ${hostname}...`;
+                } catch {
+                  reason = 'Let me navigate there...';
+                }
+              } else {
+                reason = 'Opening the browser...';
+              }
+            } else if (toolName.includes('terminal') || toolName.includes('shell')) {
+              reason = 'Running a command...';
+            } else if (toolName.includes('file') || toolName.includes('write')) {
+              reason = 'Working on that file...';
+            } else if (toolName.includes('desktop') || toolName.includes('app')) {
+              reason = 'Working on the desktop...';
+            } else if (toolName) {
+              // Humanize tool name as fallback
+              const humanized = toolName
+                .replace(/^p1_/, '')
+                .replace(/_/g, ' ')
+                .replace(/\b\w/g, (c: string) => c.toUpperCase());
+              reason = `${humanized}...`;
+            }
+          }
+
+          console.log('[useAvatarController] Tool reason:', reason);
           if (reason && typeof reason === 'string') {
-            console.log('[useAvatarController] Setting currentToolReason:', reason);
             setCurrentToolReason(reason);
           }
           break;
@@ -536,8 +574,8 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
           if (toolExecutionState.isActive) {
             endToolExecutionAnimation();
           }
-          // Clear tool reason
-          setCurrentToolReason(null);
+          // Don't clear tool reason - let it persist until next content replaces it
+          // (game-style dialog that stays until overridden)
           break;
         }
       }

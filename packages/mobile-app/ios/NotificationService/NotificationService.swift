@@ -68,20 +68,23 @@ class NotificationService: UNNotificationServiceExtension {
         let imageUrl = (bestAttemptContent.userInfo["imageUrl"] as? String)
             ?? (request.content.userInfo["imageUrl"] as? String)
 
+        NSLog("[NotificationService] Checking for imageUrl...")
+        NSLog("[NotificationService] userInfo keys: %@", bestAttemptContent.userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))
+
         if let imageUrlString = imageUrl, let url = URL(string: imageUrlString) {
-            os_log("Found imageUrl: %{public}@", log: logger, type: .info, imageUrlString)
+            NSLog("[NotificationService] Found imageUrl: %@", imageUrlString)
             // Download and attach the image
-            downloadImage(from: url) { [weak self] attachment in
+            downloadImage(from: url) { attachment in
                 if let attachment = attachment {
-                    os_log("Successfully created attachment", log: logger, type: .info)
+                    NSLog("[NotificationService] Successfully created attachment")
                     bestAttemptContent.attachments = [attachment]
                 } else {
-                    os_log("Failed to create attachment", log: logger, type: .error)
+                    NSLog("[NotificationService] Failed to create attachment")
                 }
                 contentHandler(bestAttemptContent)
             }
         } else {
-            os_log("No imageUrl found in payload", log: logger, type: .info)
+            NSLog("[NotificationService] No imageUrl found in payload")
             // No image URL, deliver notification as-is
             contentHandler(bestAttemptContent)
         }
@@ -241,7 +244,7 @@ class NotificationService: UNNotificationServiceExtension {
 
     /// Downloads an image from a URL and creates a notification attachment
     private func downloadImage(from url: URL, completion: @escaping (UNNotificationAttachment?) -> Void) {
-        os_log("Starting download from: %{public}@", log: logger, type: .info, url.absoluteString)
+        NSLog("[NotificationService] Starting download from: %@", url.absoluteString)
 
         // Configure session for extension (short timeout)
         let config = URLSessionConfiguration.default
@@ -251,23 +254,23 @@ class NotificationService: UNNotificationServiceExtension {
 
         let task = session.downloadTask(with: url) { localUrl, response, error in
             if let error = error {
-                os_log("Download failed: %{public}@", log: logger, type: .error, error.localizedDescription)
+                NSLog("[NotificationService] Download failed: %@", error.localizedDescription)
                 completion(nil)
                 return
             }
 
             guard let localUrl = localUrl else {
-                os_log("Download succeeded but no local URL", log: logger, type: .error)
+                NSLog("[NotificationService] Download succeeded but no local URL")
                 completion(nil)
                 return
             }
 
             if let httpResponse = response as? HTTPURLResponse {
-                os_log("HTTP status: %d, content-type: %{public}@", log: logger, type: .info, httpResponse.statusCode, httpResponse.mimeType ?? "unknown")
+                NSLog("[NotificationService] HTTP status: %d, content-type: %@", httpResponse.statusCode, httpResponse.mimeType ?? "unknown")
 
                 // Check for successful response
                 guard (200...299).contains(httpResponse.statusCode) else {
-                    os_log("HTTP error status: %d", log: logger, type: .error, httpResponse.statusCode)
+                    NSLog("[NotificationService] HTTP error status: %d", httpResponse.statusCode)
                     completion(nil)
                     return
                 }
@@ -275,9 +278,11 @@ class NotificationService: UNNotificationServiceExtension {
 
             // Determine file extension from URL or response
             var fileExtension = url.pathExtension.lowercased()
+            NSLog("[NotificationService] URL path extension: %@", fileExtension)
             if fileExtension.isEmpty || !["jpg", "jpeg", "png", "gif", "webp"].contains(fileExtension) {
                 if let mimeType = (response as? HTTPURLResponse)?.mimeType {
                     fileExtension = self.fileExtension(for: mimeType)
+                    NSLog("[NotificationService] Using extension from mime type: %@", fileExtension)
                 }
             }
             if fileExtension.isEmpty {
@@ -288,11 +293,13 @@ class NotificationService: UNNotificationServiceExtension {
             let tempDir = FileManager.default.temporaryDirectory
             let uniqueId = UUID().uuidString
             let destinationUrl = tempDir.appendingPathComponent("\(uniqueId).\(fileExtension)")
+            NSLog("[NotificationService] Destination URL: %@", destinationUrl.path)
 
             do {
                 // Remove existing file if it exists
                 try? FileManager.default.removeItem(at: destinationUrl)
                 try FileManager.default.copyItem(at: localUrl, to: destinationUrl)
+                NSLog("[NotificationService] File copied successfully")
 
                 // Create the notification attachment
                 let attachment = try UNNotificationAttachment(
@@ -302,14 +309,15 @@ class NotificationService: UNNotificationServiceExtension {
                         UNNotificationAttachmentOptionsTypeHintKey: self.uniformTypeIdentifier(for: fileExtension)
                     ]
                 )
-                os_log("Attachment created successfully at: %{public}@", log: logger, type: .info, destinationUrl.path)
+                NSLog("[NotificationService] Attachment created successfully at: %@", destinationUrl.path)
                 completion(attachment)
             } catch {
-                os_log("Failed to create attachment: %{public}@", log: logger, type: .error, error.localizedDescription)
+                NSLog("[NotificationService] Failed to create attachment: %@", error.localizedDescription)
                 completion(nil)
             }
         }
         task.resume()
+        NSLog("[NotificationService] Download task started")
     }
 
     /// Returns file extension for a given MIME type

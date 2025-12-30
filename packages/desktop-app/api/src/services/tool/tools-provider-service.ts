@@ -17,6 +17,7 @@ import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provi
 import { AgentManagementService } from '../agent/agent-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
+import { PendingUserMessageService } from '../chat/pending-user-message-service';
 
 /** Default max tool response size in bytes (20KB) */
 export const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 20480;
@@ -373,7 +374,11 @@ export class ToolsProviderService {
    * Get preview metadata for a tool before execution.
    * Used to compute diffs/previews for approval UI before the tool runs.
    */
-  async getToolPreview(toolId: string, args: Record<string, any>, sessionId?: string): Promise<Record<string, any> | null> {
+  async getToolPreview(
+    toolId: string,
+    args: Record<string, any>,
+    sessionId?: string
+  ): Promise<Record<string, any> | null> {
     for (const { adapter } of this.adapters) {
       const getToolPreviewFn = adapter.getToolPreview;
       if (typeof getToolPreviewFn === 'function') {

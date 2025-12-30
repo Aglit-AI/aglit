@@ -4209,8 +4209,11 @@ export class AgentManagementService {
     imageUrl?: string
   ): Promise<void> {
     console.log(
-      `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}`
+      `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
     );
+    if (imageUrl) {
+      console.log(`🔔 [AgentManagementService] Image URL for notification: ${imageUrl}`);
+    }
 
     // Check if this was a user-cancelled session - don't send notifications for manual stops
     if (wasSessionUserCancelled(sessionId)) {
@@ -4239,7 +4242,12 @@ export class AgentManagementService {
       const results = await this.pushNotificationService.sendSessionCompletedNotification(
         accessToken,
         agentId,
-        sessionId
+        sessionId,
+        {
+          agentName,
+          finalMessage,
+          imageUrl,
+        }
       );
 
       console.log(`🔔 [AgentManagementService] Push notification results:`, results);

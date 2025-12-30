@@ -52,6 +52,8 @@ import { warmupKokoroEnvironment } from '../tool/first-party-providers/system/to
 import { prewarmWhisper } from '../stt-bridge';
 import { container } from 'tsyringe';
 import type { VoiceApprovalHandler } from './voice-approval-handler';
+import type { VoiceInterruptHandler } from './voice-interrupt-handler';
+import { filterGibberish } from './gibberish-filter';
 
 // Debug file logging for voice websocket
 const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-ws.log');
@@ -69,14 +71,14 @@ function voiceLog(...args: any[]) {
 
 // VAD Configuration (can be tuned via environment variables)
 // Energy thresholds: Higher = less sensitive to noise, lower = more sensitive
-const VAD_SILENCE_THRESHOLD = Number(process.env.AGLIT_VAD_SILENCE_THRESHOLD) || 0.015; // Energy below this = silence
-const VAD_SPEECH_THRESHOLD = Number(process.env.AGLIT_VAD_SPEECH_THRESHOLD) || 0.04; // Energy above this = speech (raised to reduce false triggers)
-const VAD_SILENCE_DURATION_MS = Number(process.env.AGLIT_VAD_SILENCE_MS) || 800; // Wait 800ms of silence before processing (faster response)
-const VAD_MIN_SPEECH_DURATION_MS = Number(process.env.AGLIT_VAD_MIN_SPEECH_MS) || 200; // Minimum speech duration to process (raised to filter out noise)
+const VAD_SILENCE_THRESHOLD = Number(process.env.AGLIT_VAD_SILENCE_THRESHOLD) || 0.012; // Energy below this = silence
+const VAD_SPEECH_THRESHOLD = Number(process.env.AGLIT_VAD_SPEECH_THRESHOLD) || 0.03; // Energy above this = speech
+const VAD_SILENCE_DURATION_MS = Number(process.env.AGLIT_VAD_SILENCE_MS) || 1500; // Wait 1.5s of silence before processing
+const VAD_MIN_SPEECH_DURATION_MS = Number(process.env.AGLIT_VAD_MIN_SPEECH_MS) || 500; // Minimum 0.5 seconds of speech to process
 const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 2; // 16-bit PCM
 // Max audio duration before forcing a flush (shorter = faster transcription, longer = better context)
-const MAX_AUDIO_DURATION_SECONDS = Number(process.env.AGLIT_VAD_MAX_DURATION_S) || 3; // Reduced for faster processing
+const MAX_AUDIO_DURATION_SECONDS = Number(process.env.AGLIT_VAD_MAX_DURATION_S) || 10; // Allow longer utterances
 const MAX_AUDIO_BUFFER_BYTES = MAX_AUDIO_DURATION_SECONDS * SAMPLE_RATE * BYTES_PER_SAMPLE; // e.g., 10s = 320,000 bytes
 const VOICE_WHISPER_MODEL = (() => {
   const allowed = ['tiny', 'base', 'small', 'medium', 'large', 'turbo'] as const;
@@ -95,7 +97,8 @@ const AES_GCM_NONCE_LENGTH = 12;
 const AES_GCM_TAG_LENGTH = 16;
 
 export interface VoiceWebSocketConfig {
-  sessionId?: string; // Chat session ID for context
+  /** Chat session ID - REQUIRED for voice approval and context */
+  sessionId: string;
   agentId?: string; // Optional - for context only, not used for LLM
   language?: string;
   sampleRate?: number;
@@ -137,6 +140,8 @@ interface VoiceSession {
   streamingSession?: StreamingSession;
   /** Last partial transcription (for deduplication) */
   lastPartialText?: string;
+  /** Whether the current audio buffer came from an interrupt */
+  isFromInterrupt?: boolean;
   /** Whether E2E encryption is enabled for this session */
   e2eEnabled: boolean;
   /** Derived AES key for E2E encryption/decryption */
@@ -177,6 +182,30 @@ class VoiceWebSocketService {
     } catch (error) {
       // Services not yet available - this is expected during early initialization
       voiceLog('⚠️ [VoiceWS] Voice approval handler not available yet:', error);
+      return null;
+    }
+  }
+
+  private _voiceInterruptHandler: VoiceInterruptHandler | null = null;
+
+  /**
+   * Lazily resolve the voice interrupt handler.
+   * Used to validate if an interrupt transcription is a real stop command.
+   */
+  private getVoiceInterruptHandler(): VoiceInterruptHandler | null {
+    if (this._voiceInterruptHandler) {
+      return this._voiceInterruptHandler;
+    }
+
+    try {
+      const { VoiceInterruptHandler: Handler } = require('./voice-interrupt-handler');
+      const AgentManagementService = container.resolve('AgentManagementService') as any;
+      const ToolsProviderService = container.resolve('ToolsProviderService') as any;
+
+      this._voiceInterruptHandler = new Handler(AgentManagementService, ToolsProviderService);
+      return this._voiceInterruptHandler;
+    } catch (error) {
+      voiceLog('⚠️ [VoiceWS] Voice interrupt handler not available yet:', error);
       return null;
     }
   }
@@ -389,26 +418,37 @@ class VoiceWebSocketService {
    */
   private handleJsonMessage(session: VoiceSession, msg: any): void {
     switch (msg.type) {
-      case 'config':
-        if (session.config.sessionId) {
+      case 'config': {
+        // Validate required sessionId
+        const newSessionId = msg.sessionId?.trim();
+        if (!newSessionId) {
+          console.warn(`⚠️ [VoiceWS] Rejecting config: sessionId is required`);
+          this.sendJson(session.ws, {
+            type: 'error',
+            message: 'sessionId is required for voice mode',
+          });
+          return;
+        }
+
+        // Clean up old session mapping if changing sessionId
+        if (session.config.sessionId && session.config.sessionId !== newSessionId) {
           const mapped = this.chatSessionIndex.get(session.config.sessionId);
           if (mapped === session.id) {
             this.chatSessionIndex.delete(session.config.sessionId);
           }
         }
         session.config = {
-          sessionId: msg.sessionId || session.config.sessionId,
+          sessionId: newSessionId,
           agentId: msg.agentId || session.config.agentId,
           language: msg.language || 'en',
           sampleRate: msg.sampleRate || SAMPLE_RATE,
           diarize: msg.diarize === true, // Default to false for faster response
         };
-        if (session.config.sessionId) {
-          this.chatSessionIndex.set(session.config.sessionId, session.id);
-        }
+        this.chatSessionIndex.set(session.config.sessionId, session.id);
         console.log(`🎤 [VoiceWS] Config updated:`, session.config);
         this.sendJson(session.ws, { type: 'config_ack', config: session.config });
         break;
+      }
 
       case 'stop':
         // Client requested stop - process any remaining audio
@@ -455,7 +495,13 @@ class VoiceWebSocketService {
     const isSpeech = energy > VAD_SPEECH_THRESHOLD;
     const isSilence = energy < VAD_SILENCE_THRESHOLD;
 
+    // Debug: Log energy levels periodically
     if (!session.lastEnergy) session.lastEnergy = 0;
+    if (session.frameCount && session.frameCount % 50 === 0) {
+      console.log(
+        `🎤 [VoiceWS] Energy: ${energy.toFixed(4)} | Speech threshold: ${VAD_SPEECH_THRESHOLD} | isSpeech: ${isSpeech} | frames: ${session.frameCount}`
+      );
+    }
     session.lastEnergy = energy;
 
     // Handle interruption: user speaking while STT is processing
@@ -470,6 +516,9 @@ class VoiceWebSocketService {
         // ~100ms of speech
         console.log(`🎤 [VoiceWS] Interrupt detected! User speaking during processing`);
         this.sendJson(session.ws, { type: 'interrupt', timestamp: Date.now() });
+
+        // Mark this audio as coming from an interrupt for later intent validation
+        session.isFromInterrupt = true;
 
         // Move interrupt buffer to main buffer for processing
         session.audioBuffer = [...session.interruptBuffer];
@@ -533,7 +582,10 @@ class VoiceWebSocketService {
         session.streamingSession.send(decryptedData);
       }
 
-      if (!isSilence) {
+      // Only count actual speech (above speech threshold) for silence detection
+      // This prevents fan noise (between silence and speech thresholds) from
+      // keeping the speech session alive forever
+      if (isSpeech) {
         session.lastSpeechTime = Date.now();
       }
 
@@ -752,10 +804,12 @@ class VoiceWebSocketService {
         `🎤 [VoiceWS] Audio energy: ${audioEnergy.toFixed(6)} (threshold: ${MIN_AUDIO_ENERGY})`
       );
 
-      // Trim leading silence - Moonshine is sensitive to this
-      // Find first chunk with energy above threshold
+      // Trim leading AND trailing silence for better transcription
       const chunkSize = SAMPLE_RATE * BYTES_PER_SAMPLE * 0.25; // 250ms chunks
-      const silenceThreshold = 0.01; // RMS threshold for silence detection
+      const silenceThreshold = 0.005; // Lower threshold to avoid cutting off soft speech
+      const minAudioDurationBytes = SAMPLE_RATE * BYTES_PER_SAMPLE * 0.5; // Keep at least 0.5s of audio
+
+      // Find first chunk with speech (trim leading silence)
       let trimStart = 0;
       for (let i = 0; i < combinedAudio.length - chunkSize; i += chunkSize) {
         const chunk = combinedAudio.subarray(i, i + chunkSize);
@@ -766,10 +820,39 @@ class VoiceWebSocketService {
           break;
         }
       }
-      const trimmedAudio = trimStart > 0 ? combinedAudio.subarray(trimStart) : combinedAudio;
-      if (trimStart > 0) {
-        const trimmedMs = (trimStart / (SAMPLE_RATE * BYTES_PER_SAMPLE)) * 1000;
-        voiceLog(`🎤 [VoiceWS] Trimmed ${trimmedMs.toFixed(0)}ms of leading silence`);
+
+      // Find last chunk with speech (trim trailing silence)
+      let trimEnd = combinedAudio.length;
+      for (let i = combinedAudio.length - chunkSize; i >= trimStart; i -= chunkSize) {
+        const chunk = combinedAudio.subarray(i, Math.min(i + chunkSize, combinedAudio.length));
+        const chunkEnergy = this.calculateEnergy(chunk);
+        if (chunkEnergy > silenceThreshold) {
+          // Found speech - add 250ms buffer after
+          trimEnd = Math.min(combinedAudio.length, i + chunkSize * 2);
+          break;
+        }
+      }
+
+      // Apply trimming
+      let trimmedAudio = combinedAudio.subarray(trimStart, trimEnd);
+
+      // Don't trim if it would leave less than minimum duration
+      if (
+        trimmedAudio.length < minAudioDurationBytes &&
+        combinedAudio.length >= minAudioDurationBytes
+      ) {
+        voiceLog(
+          `🎤 [VoiceWS] Skipping trim - would leave only ${(trimmedAudio.length / (SAMPLE_RATE * BYTES_PER_SAMPLE)).toFixed(2)}s`
+        );
+        trimmedAudio = combinedAudio;
+      } else if (trimStart > 0 || trimEnd < combinedAudio.length) {
+        const leadingMs = (trimStart / (SAMPLE_RATE * BYTES_PER_SAMPLE)) * 1000;
+        const trailingMs =
+          ((combinedAudio.length - trimEnd) / (SAMPLE_RATE * BYTES_PER_SAMPLE)) * 1000;
+        const finalDuration = (trimmedAudio.length / (SAMPLE_RATE * BYTES_PER_SAMPLE)).toFixed(2);
+        voiceLog(
+          `🎤 [VoiceWS] Trimmed ${leadingMs.toFixed(0)}ms leading + ${trailingMs.toFixed(0)}ms trailing silence → ${finalDuration}s`
+        );
       }
 
       // If we have a good streaming result, use it directly (faster!)
@@ -906,12 +989,17 @@ class VoiceWebSocketService {
         // Ignore
       }
 
-      // Filter out empty or very short transcriptions (likely noise/silence)
-      if (!transcription || transcription.length < 2) {
-        voiceLog(
-          '🎤 [VoiceWS] Empty/short transcription, skipping:',
-          JSON.stringify(transcription)
-        );
+      // Filter out empty transcriptions only - allow single characters like "no", letters, etc.
+      if (!transcription || transcription.trim().length === 0) {
+        voiceLog('🎤 [VoiceWS] Empty transcription, skipping:', JSON.stringify(transcription));
+        session.isProcessing = false;
+        return;
+      }
+
+      // Filter out gibberish transcriptions (filler words, repeated syllables, etc.)
+      const gibberishResult = filterGibberish(transcription);
+      if (gibberishResult.isGibberish && gibberishResult.confidence === 'high') {
+        voiceLog(`🎤 [VoiceWS] Gibberish filtered (${gibberishResult.reason}): "${transcription}"`);
         session.isProcessing = false;
         return;
       }
@@ -920,9 +1008,19 @@ class VoiceWebSocketService {
       const chatSessionId = session.config.sessionId;
       const agentId = session.config.agentId;
 
+      // Debug logging for voice approval flow
+      voiceLog(
+        `🔍 [VoiceWS] Voice approval check: sessionId=${chatSessionId || 'MISSING'}, agentId=${agentId || 'MISSING'}, transcription="${transcription.substring(0, 50)}"`
+      );
+
       if (chatSessionId && agentId) {
         const approvalHandler = this.getVoiceApprovalHandler();
-        if (approvalHandler && approvalHandler.hasPendingApprovals(chatSessionId)) {
+        const hasPending = approvalHandler?.hasPendingApprovals(chatSessionId);
+        voiceLog(
+          `🔍 [VoiceWS] Approval handler: available=${!!approvalHandler}, hasPendingApprovals=${hasPending}`
+        );
+
+        if (approvalHandler && hasPending) {
           voiceLog(
             `🎤 [VoiceWS] Pending approvals detected for session ${chatSessionId}, routing to approval handler`
           );
@@ -966,6 +1064,43 @@ class VoiceWebSocketService {
             voiceLog('⚠️ [VoiceWS] Error handling voice approval:', approvalError);
             // Fall through to send transcription normally
           }
+        }
+      }
+
+      // Check if this transcription came from an interrupt
+      // If so, validate in background if it's a real stop command
+      const wasFromInterrupt = session.isFromInterrupt;
+      session.isFromInterrupt = false; // Reset flag
+
+      if (wasFromInterrupt && chatSessionId) {
+        const interruptHandler = this.getVoiceInterruptHandler();
+        if (interruptHandler) {
+          // Run interrupt validation in background - don't block
+          interruptHandler
+            .validateInterrupt(transcription, chatSessionId)
+            .then(result => {
+              if (result.isInterrupt && result.confidence === 'high') {
+                voiceLog(
+                  `🎤 [VoiceWS] Interrupt validated as STOP command: "${transcription}" (intent: ${result.intent})`
+                );
+                // Send stop command event to client
+                this.sendJson(session.ws, {
+                  type: 'session_stop_command',
+                  transcription,
+                  intent: result.intent,
+                  timestamp: Date.now(),
+                });
+              } else {
+                voiceLog(
+                  `🎤 [VoiceWS] Interrupt NOT a stop command: "${transcription}" (intent: ${result.intent || 'other'})`
+                );
+                // Not a stop command - transcription already sent, will be processed as normal message
+              }
+            })
+            .catch(err => {
+              voiceLog('⚠️ [VoiceWS] Interrupt validation failed:', err);
+              // On error, don't stop - let the session continue
+            });
         }
       }
 
@@ -1029,16 +1164,16 @@ class VoiceWebSocketService {
     const blockAlign = (numChannels * bitsPerSample) / 8;
     const durationSeconds = pcmData.length / (sampleRate * numChannels * (bitsPerSample / 8));
 
-    // NOTE: Audio normalization disabled - it breaks Moonshine STT
-    // Moonshine expects audio in its natural dynamic range, not normalized
-    // const normalizedData = this.normalizeAudio(pcmData);
+    // Normalize audio to boost quiet microphone input for better transcription
+    // Testing showed Moonshine needs RMS ~0.1 for reliable transcription
+    const normalizedData = this.normalizeAudio(pcmData);
 
     // WAV header (44 bytes)
     const header = Buffer.alloc(44);
 
     // RIFF chunk
     header.write('RIFF', 0);
-    header.writeUInt32LE(36 + pcmData.length, 4);
+    header.writeUInt32LE(36 + normalizedData.length, 4);
     header.write('WAVE', 8);
 
     // fmt chunk
@@ -1053,9 +1188,9 @@ class VoiceWebSocketService {
 
     // data chunk
     header.write('data', 36);
-    header.writeUInt32LE(pcmData.length, 40);
+    header.writeUInt32LE(normalizedData.length, 40);
 
-    fs.writeFileSync(filePath, Buffer.concat([header, pcmData]));
+    fs.writeFileSync(filePath, Buffer.concat([header, normalizedData]));
   }
 
   /**
@@ -1065,8 +1200,8 @@ class VoiceWebSocketService {
   private normalizeAudio(pcmData: Buffer): Buffer {
     const samples = pcmData.length / 2; // 16-bit samples
     const TARGET_PEAK = 23000; // -3dB
-    const MIN_PEAK = 500; // Below this, audio is essentially silence
-    const MAX_GAIN = 20; // Maximum gain to avoid amplifying noise too much
+    const MIN_PEAK = 50; // Below this, audio is essentially silence (lowered from 500 to catch quiet mics)
+    const MAX_GAIN = 50; // Increased from 20 to handle very quiet microphones
 
     // Find current peak
     let maxAbsSample = 0;
@@ -1079,12 +1214,13 @@ class VoiceWebSocketService {
       `🔊 [VoiceWS] Audio peak: ${maxAbsSample} (${(20 * Math.log10(maxAbsSample / 32767)) | 0}dB)`
     );
 
-    // If audio is already loud enough or essentially silence, return as-is
+    // If audio is already loud enough, return as-is
     if (maxAbsSample >= TARGET_PEAK) {
       return pcmData;
     }
+    // Only skip if audio is essentially silence (peak < 50, about -56dB)
     if (maxAbsSample < MIN_PEAK) {
-      voiceLog(`🔊 [VoiceWS] Audio too quiet (peak=${maxAbsSample}), skipping normalization`);
+      voiceLog(`🔊 [VoiceWS] Audio is silence (peak=${maxAbsSample}), skipping normalization`);
       return pcmData;
     }
 

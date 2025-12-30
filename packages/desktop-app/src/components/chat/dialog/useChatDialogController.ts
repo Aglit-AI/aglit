@@ -135,6 +135,10 @@ const toAgentSummary = (input: Agent | ApiAgent | null | undefined): ChatAgentSu
         .map(entry => (typeof entry === 'string' ? entry.trim() : ''))
         .filter(Boolean)
     : [];
+  const rawFillerPhrases = (input as { fillerPhrases?: unknown }).fillerPhrases;
+  const fillerPhrases = Array.isArray(rawFillerPhrases)
+    ? rawFillerPhrases.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean)
+    : [];
   const rawToolIds = Array.isArray((input as ApiAgent).toolIds)
     ? (input as ApiAgent).toolIds
     : undefined;
@@ -150,6 +154,7 @@ const toAgentSummary = (input: Agent | ApiAgent | null | undefined): ChatAgentSu
     picture: resolvedPicture,
     examplePhrases: input.examplePhrases ?? [],
     introductionPhrases,
+    fillerPhrases,
     version: typeof inputVersion === 'number' ? inputVersion : null,
     toolIds,
     securityConfig,

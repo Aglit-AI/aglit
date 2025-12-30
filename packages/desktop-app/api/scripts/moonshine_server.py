@@ -18,10 +18,72 @@ import sys
 import os
 import time
 import wave
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Tuple
+import numpy as np
 
 # Suppress warnings
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+
+# Import audio preprocessing (gracefully degrades if dependencies missing)
+try:
+    from audio_preprocessing import preprocess_audio, get_preprocessing_status
+    PREPROCESSING_AVAILABLE = True
+except ImportError:
+    PREPROCESSING_AVAILABLE = False
+    def preprocess_audio(audio, sr=16000, **kwargs):
+        return audio
+    def get_preprocessing_status():
+        return {"available": False}
+
+
+def fast_load_audio(audio_path: str, target_sr: int = 16000) -> Tuple[np.ndarray, int]:
+    """
+    Fast audio loading optimized for voice-websocket WAV files.
+
+    Uses stdlib wave module for WAV files (0.005s) instead of librosa (14s+).
+    Falls back to librosa for other formats or if resampling is needed.
+    """
+    # Try fast path for WAV files
+    if audio_path.lower().endswith('.wav'):
+        try:
+            with wave.open(audio_path, 'rb') as w:
+                sample_rate = w.getframerate()
+                n_channels = w.getnchannels()
+                sample_width = w.getsampwidth()
+                frames = w.readframes(w.getnframes())
+
+            # Convert to numpy float32
+            if sample_width == 2:  # 16-bit
+                audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+            elif sample_width == 4:  # 32-bit
+                audio = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+            else:
+                raise ValueError(f"Unsupported sample width: {sample_width}")
+
+            # Handle stereo -> mono
+            if n_channels == 2:
+                audio = audio.reshape(-1, 2).mean(axis=1)
+            elif n_channels > 2:
+                audio = audio.reshape(-1, n_channels).mean(axis=1)
+
+            # Resample if needed (rare for voice-websocket which outputs 16kHz)
+            if sample_rate != target_sr:
+                try:
+                    import scipy.signal
+                    audio = scipy.signal.resample(audio, int(len(audio) * target_sr / sample_rate))
+                except ImportError:
+                    # Fall back to librosa for resampling
+                    import librosa
+                    audio = librosa.resample(audio, orig_sr=sample_rate, target_sr=target_sr)
+                sample_rate = target_sr
+
+            return audio.astype(np.float32), sample_rate
+        except Exception as e:
+            log(f"Fast WAV load failed, falling back to librosa: {e}")
+
+    # Fallback to librosa for non-WAV or if fast path fails
+    import librosa
+    return librosa.load(audio_path, sr=target_sr)
 
 # Check for moonshine backends
 # Prefer transformers over ONNX because ONNX models are currently broken
@@ -102,9 +164,13 @@ def transcribe_with_transformers(audio_path: str, model_size: str = "tiny", lang
     processor = _processor_cache[hf_model_name]
     model = _model_cache[hf_model_name]
 
-    # Load audio
-    audio_array, sr = librosa.load(audio_path, sr=16000)
+    # Load audio (fast path for WAV files from voice-websocket)
+    audio_array, sr = fast_load_audio(audio_path, target_sr=16000)
     duration = len(audio_array) / sr
+
+    # Apply audio preprocessing (high-pass filter, denoise, pre-emphasis)
+    if PREPROCESSING_AVAILABLE:
+        audio_array = preprocess_audio(audio_array, sr=sr, verbose=False)
 
     # Process - move inputs to same device as model
     inputs = processor(audio_array, sampling_rate=16000, return_tensors="pt")
@@ -185,6 +251,15 @@ def transcribe(audio_path: str, model_size: str = "tiny", language: Optional[str
 
 def main() -> int:
     log("Starting persistent Moonshine server...")
+
+    # Log preprocessing capabilities
+    if PREPROCESSING_AVAILABLE:
+        status = get_preprocessing_status()
+        log(f"Audio preprocessing: highpass={status.get('highpass_available', False)}, "
+            f"denoise={status.get('denoise_available', False)}, "
+            f"preemphasis={status.get('preemphasis_available', False)}")
+    else:
+        log("Audio preprocessing: not available (install scipy, noisereduce)")
 
     # Preload model with a dummy transcription
     log("Preloading model...")

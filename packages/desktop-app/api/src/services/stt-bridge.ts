@@ -4,89 +4,15 @@ import * as path from 'path';
 import { PathManager } from '../utils/path-manager';
 import { randomUUID } from 'crypto';
 import * as readline from 'readline';
-import FormData from 'form-data';
-
-// ============================================================================
-// Groq Whisper API (Free, Fast Cloud STT)
-// ============================================================================
-
-const GROQ_API_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
-
-/**
- * Transcribe audio using Groq's free Whisper API
- * Requires GROQ_API_KEY environment variable
- */
-async function transcribeWithGroq(
-  audioPath: string,
-  options: { language?: string } = {}
-): Promise<{ text: string; language?: string; error?: string }> {
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) {
-    return { text: '', error: 'GROQ_API_KEY not set. Get a free key at https://console.groq.com' };
-  }
-
-  try {
-    // Read the audio file
-    const audioBuffer = fs.readFileSync(audioPath);
-    const fileName = path.basename(audioPath);
-
-    // Create form data
-    const form = new FormData();
-    form.append('file', audioBuffer, {
-      filename: fileName,
-      contentType: 'audio/wav',
-    });
-    form.append('model', 'whisper-large-v3');
-    form.append('response_format', 'verbose_json');
-    if (options.language) {
-      form.append('language', options.language);
-    }
-
-    // Make the API request using node-fetch compatible approach
-    const formBuffer = form.getBuffer();
-    const formHeaders = form.getHeaders();
-
-    const response = await fetch(GROQ_API_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        ...formHeaders,
-      },
-      body: formBuffer as unknown as BodyInit,
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error(`❌ [Groq] API error: ${response.status} ${errorText}`);
-      return { text: '', error: `Groq API error: ${response.status}` };
-    }
-
-    const result = (await response.json()) as { text: string; language?: string };
-    console.log(`✅ [Groq] Transcription: "${result.text}" (lang: ${result.language || 'auto'})`);
-    return { text: result.text, language: result.language };
-  } catch (error: any) {
-    console.error(`❌ [Groq] Error: ${error.message}`);
-    return { text: '', error: error.message };
-  }
-}
 
 /**
  * STT Backend Selection
- * - 'qwen': NVIDIA Canary-Qwen-2.5B, #1 on Open ASR Leaderboard (5.63% WER)
- * - 'groq': Free cloud Whisper API via Groq (fast, reliable)
  * - 'moonshine': 5-15x faster local, lower memory, good for real-time
  * - 'whisper': Local Whisper, better accuracy, speaker diarization
  */
-const STT_BACKEND = (process.env.AGLIT_STT_BACKEND || 'qwen') as
-  | 'qwen'
-  | 'groq'
-  | 'moonshine'
-  | 'whisper';
+const STT_BACKEND = (process.env.AGLIT_STT_BACKEND || 'moonshine') as 'moonshine' | 'whisper';
 
 function getScriptPath(): string {
-  if (STT_BACKEND === 'qwen') {
-    return process.env.QWEN_SCRIPT || resolveQwenScriptPath();
-  }
   if (STT_BACKEND === 'moonshine') {
     return process.env.MOONSHINE_SCRIPT || resolveMoonshineScriptPath();
   }
@@ -95,10 +21,8 @@ function getScriptPath(): string {
 
 function getVenvDir(): string {
   const venvNames: Record<string, string> = {
-    qwen: 'qwen-stt',
     moonshine: 'moonshine',
     whisper: 'whisper',
-    groq: 'whisper', // Groq uses cloud, no local venv needed
   };
   return path.join(
     PathManager.getUserDataPath(),
@@ -181,82 +105,6 @@ function resolveMoonshineServerPath(): string {
     path.resolve(dir, '../../../scripts/moonshine_server.py'),
     path.resolve(dir, '../../../../scripts/moonshine_server.py'),
     path.resolve(dir, '../scripts/moonshine_server.py')
-  );
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  return candidates[0];
-}
-
-function resolveQwenScriptPath(): string {
-  const dir = __dirname;
-  const candidates: string[] = [];
-
-  // Development paths - check if cwd is workspace root or package root
-  const cwd = process.cwd();
-  if (cwd.endsWith('packages/desktop-app')) {
-    candidates.push(path.resolve(cwd, 'api/scripts/qwen_transcribe.py'));
-  } else {
-    candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/qwen_transcribe.py'));
-  }
-
-  // Try PathManager.getAppInstallationPath() for packaged app
-  try {
-    const appPath = PathManager.getAppInstallationPath();
-    candidates.push(path.join(appPath, 'api/scripts/qwen_transcribe.py'));
-    candidates.push(path.join(appPath, 'scripts/qwen_transcribe.py'));
-  } catch {
-    // PathManager may not be available yet
-  }
-
-  // Runtime/dist paths (for built/packaged application)
-  candidates.push(
-    path.resolve(dir, '../../scripts/qwen_transcribe.py'),
-    path.resolve(dir, '../../../scripts/qwen_transcribe.py'),
-    path.resolve(dir, '../../../../scripts/qwen_transcribe.py'),
-    path.resolve(dir, '../scripts/qwen_transcribe.py')
-  );
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  return candidates[0];
-}
-
-function resolveQwenServerPath(): string {
-  const dir = __dirname;
-  const candidates: string[] = [];
-
-  // Development paths - check if cwd is workspace root or package root
-  const cwd = process.cwd();
-  if (cwd.endsWith('packages/desktop-app')) {
-    candidates.push(path.resolve(cwd, 'api/scripts/qwen_server.py'));
-  } else {
-    candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/qwen_server.py'));
-  }
-
-  // Try PathManager.getAppInstallationPath() for packaged app
-  try {
-    const appPath = PathManager.getAppInstallationPath();
-    candidates.push(path.join(appPath, 'api/scripts/qwen_server.py'));
-    candidates.push(path.join(appPath, 'scripts/qwen_server.py'));
-  } catch {
-    // PathManager may not be available yet
-  }
-
-  // Runtime/dist paths (for built/packaged application)
-  candidates.push(
-    path.resolve(dir, '../../scripts/qwen_server.py'),
-    path.resolve(dir, '../../../scripts/qwen_server.py'),
-    path.resolve(dir, '../../../../scripts/qwen_server.py'),
-    path.resolve(dir, '../scripts/qwen_server.py')
   );
 
   for (const candidate of candidates) {
@@ -527,9 +375,7 @@ declare global {
   // eslint-disable-next-line no-var
   var __moonshineServerStartupErrorLogged: boolean | undefined;
   // eslint-disable-next-line no-var
-  var __qwenServer: QwenServer | undefined;
-  // eslint-disable-next-line no-var
-  var __qwenServerStartupErrorLogged: boolean | undefined;
+  var __moonshineExitHandlerRegistered: boolean | undefined;
 }
 
 function getMoonshineServer(): MoonshineServer {
@@ -539,274 +385,40 @@ function getMoonshineServer(): MoonshineServer {
   return global.__moonshineServer;
 }
 
+// Register exit handler to kill Python process on app exit (only once)
+if (!global.__moonshineExitHandlerRegistered) {
+  global.__moonshineExitHandlerRegistered = true;
+
+  const cleanup = () => {
+    if (global.__moonshineServer) {
+      console.log('🎤 [MoonshineServer] Shutting down on process exit...');
+      global.__moonshineServer.shutdown().catch(() => {});
+    }
+  };
+
+  process.on('exit', cleanup);
+  process.on('SIGINT', () => {
+    cleanup();
+    process.exit(0);
+  });
+  process.on('SIGTERM', () => {
+    cleanup();
+    process.exit(0);
+  });
+  process.on('beforeExit', cleanup);
+}
+
 // Track if we've already logged the server startup error to avoid spam
 function isServerStartupErrorLogged(): boolean {
-  if (STT_BACKEND === 'qwen') {
-    return global.__qwenServerStartupErrorLogged === true;
-  }
   return global.__moonshineServerStartupErrorLogged === true;
 }
 
 function setServerStartupErrorLogged(): void {
-  if (STT_BACKEND === 'qwen') {
-    global.__qwenServerStartupErrorLogged = true;
-  } else {
-    global.__moonshineServerStartupErrorLogged = true;
-  }
+  global.__moonshineServerStartupErrorLogged = true;
 }
 
-// ============================================================================
-// Persistent Qwen Server (NVIDIA Canary-Qwen-2.5B)
-// ============================================================================
-
-interface QwenRequest {
-  id: string;
-  audio_path?: string;
-  cmd?: 'ping' | 'shutdown';
-}
-
-interface QwenResponse {
-  id: string;
-  text?: string;
-  language?: string;
-  duration?: number;
-  elapsed?: number;
-  segments?: Array<{ start: number; end: number; text: string }>;
-  error?: string;
-  ready?: boolean;
-  pong?: boolean;
-  shutdown?: boolean;
-  fatal?: boolean;
-}
-
-class QwenServer {
-  private process: ChildProcess | null = null;
-  private rl: readline.Interface | null = null;
-  private pendingRequests: Map<
-    string,
-    {
-      resolve: (response: QwenResponse) => void;
-      reject: (error: Error) => void;
-      timeout: NodeJS.Timeout;
-    }
-  > = new Map();
-  private startPromise: Promise<void> | null = null;
-  private isReady = false;
-  private restartCount = 0;
-  private maxRestarts = 3;
-
-  async start(): Promise<void> {
-    if (this.startPromise) {
-      return this.startPromise;
-    }
-
-    this.startPromise = this._start();
-    return this.startPromise;
-  }
-
-  private async _start(): Promise<void> {
-    // Ensure Python environment is ready
-    await ensurePythonEnvironment();
-
-    const serverPath = resolveQwenServerPath();
-    if (!fs.existsSync(serverPath)) {
-      throw new Error(`Qwen server script not found at ${serverPath}`);
-    }
-
-    console.log('🎤 [QwenServer] Starting persistent NVIDIA Canary-Qwen-2.5B server...');
-
-    return new Promise((resolve, reject) => {
-      this.process = spawn(getVenvPython(), [serverPath], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env },
-      });
-
-      this.rl = readline.createInterface({
-        input: this.process.stdout!,
-        crlfDelay: Infinity,
-      });
-
-      this.rl.on('line', line => {
-        try {
-          const response: QwenResponse = JSON.parse(line);
-
-          if (response.ready) {
-            console.log(
-              `✅ [QwenServer] Ready (preload: ${(response as any).preload_time?.toFixed(1)}s)`
-            );
-            this.isReady = true;
-            this.restartCount = 0;
-            resolve();
-            return;
-          }
-
-          if (response.fatal) {
-            console.error(`❌ [QwenServer] Fatal error: ${response.error}`);
-            this.cleanup();
-            reject(new Error(response.error || 'Fatal server error'));
-            return;
-          }
-
-          const pending = this.pendingRequests.get(response.id);
-          if (pending) {
-            clearTimeout(pending.timeout);
-            this.pendingRequests.delete(response.id);
-            pending.resolve(response);
-          }
-        } catch (e) {
-          console.warn(`⚠️ [QwenServer] Invalid response: ${line}`);
-        }
-      });
-
-      this.process.stderr?.on('data', data => {
-        const msg = data.toString().trim();
-        if (msg) {
-          console.log(`🎤 [QwenServer] ${msg}`);
-        }
-      });
-
-      this.process.on('error', err => {
-        console.error(`❌ [QwenServer] Process error: ${err.message}`);
-        this.cleanup();
-        reject(err);
-      });
-
-      this.process.on('exit', (code, signal) => {
-        console.log(`🎤 [QwenServer] Process exited (code=${code}, signal=${signal})`);
-        this.cleanup();
-
-        // Reject any pending requests
-        for (const [id, pending] of this.pendingRequests) {
-          clearTimeout(pending.timeout);
-          pending.reject(new Error('Server process exited'));
-        }
-        this.pendingRequests.clear();
-
-        // Try to restart if not shutting down
-        if (this.restartCount < this.maxRestarts && !signal) {
-          this.restartCount++;
-          console.log(
-            `🎤 [QwenServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`
-          );
-          this.startPromise = null;
-          this.start().catch(console.error);
-        }
-      });
-
-      // Timeout for initial startup (longer for Qwen due to model size)
-      setTimeout(() => {
-        if (!this.isReady) {
-          console.error('❌ [QwenServer] Startup timeout');
-          this.cleanup();
-          reject(new Error('Server startup timeout'));
-        }
-      }, 300000); // 5 minutes for initial model load (Qwen is larger)
-    });
-  }
-
-  async transcribe(audioPath: string): Promise<QwenResponse> {
-    if (!this.isReady || !this.process) {
-      await this.start();
-    }
-
-    const id = randomUUID();
-    const request: QwenRequest = {
-      id,
-      audio_path: audioPath,
-    };
-
-    return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pendingRequests.delete(id);
-        reject(new Error('Transcription request timeout'));
-      }, 120000); // 2 minutes per request (Qwen may be slower)
-
-      this.pendingRequests.set(id, { resolve, reject, timeout });
-
-      try {
-        this.process!.stdin!.write(JSON.stringify(request) + '\n');
-      } catch (e: any) {
-        clearTimeout(timeout);
-        this.pendingRequests.delete(id);
-        reject(new Error(`Failed to send request: ${e.message}`));
-      }
-    });
-  }
-
-  async ping(): Promise<boolean> {
-    if (!this.isReady || !this.process) {
-      return false;
-    }
-
-    try {
-      const id = randomUUID();
-      const request: QwenRequest = { id, cmd: 'ping' };
-
-      return new Promise(resolve => {
-        const timeout = setTimeout(() => {
-          this.pendingRequests.delete(id);
-          resolve(false);
-        }, 5000);
-
-        this.pendingRequests.set(id, {
-          resolve: response => resolve(!!response.pong),
-          reject: () => resolve(false),
-          timeout,
-        });
-
-        this.process!.stdin!.write(JSON.stringify(request) + '\n');
-      });
-    } catch {
-      return false;
-    }
-  }
-
-  async shutdown(): Promise<void> {
-    if (!this.process) return;
-
-    try {
-      const id = randomUUID();
-      this.process.stdin!.write(JSON.stringify({ id, cmd: 'shutdown' }) + '\n');
-    } catch {
-      // Ignore
-    }
-
-    this.cleanup();
-  }
-
-  private cleanup(): void {
-    this.isReady = false;
-    this.startPromise = null;
-
-    if (this.rl) {
-      this.rl.close();
-      this.rl = null;
-    }
-
-    if (this.process) {
-      try {
-        this.process.kill();
-      } catch {
-        // Ignore
-      }
-      this.process = null;
-    }
-  }
-
-  get ready(): boolean {
-    return this.isReady;
-  }
-}
-
-function getQwenServer(): QwenServer {
-  if (!global.__qwenServer) {
-    global.__qwenServer = new QwenServer();
-  }
-  return global.__qwenServer;
-}
-
-// Use persistent server for Moonshine or Qwen transcription
-const USE_PERSISTENT_SERVER = STT_BACKEND === 'moonshine' || STT_BACKEND === 'qwen';
+// Use persistent server for Moonshine transcription
+const USE_PERSISTENT_SERVER = STT_BACKEND === 'moonshine';
 
 function resolveWhisperScriptPath(): string {
   const dir = __dirname;
@@ -846,10 +458,8 @@ function resolveWhisperScriptPath(): string {
 
 function resolveInstaller(): string | null {
   const installerNames: Record<string, string> = {
-    qwen: 'install-qwen-stt.js',
     moonshine: 'install-moonshine.js',
     whisper: 'install-whisper.js',
-    groq: 'install-whisper.js', // Groq uses cloud, no local install needed
   };
   const installerName = installerNames[STT_BACKEND] || 'install-whisper.js';
   const dir = __dirname;
@@ -895,11 +505,14 @@ async function isPythonEnvReady(): Promise<boolean> {
   }
 
   // Check for the appropriate backend module
+  // Moonshine supports both transformers (preferred) and moonshine_onnx (fallback)
   const checkCommands: Record<string, string> = {
-    qwen: 'from nemo.collections.speechlm2.models import SALM; print("ok")',
-    moonshine: 'from transformers import MoonshineForConditionalGeneration; print("ok")',
+    moonshine:
+      'try:\n' +
+      '  from transformers import MoonshineForConditionalGeneration; print("ok")\n' +
+      'except ImportError:\n' +
+      '  import moonshine_onnx; print("ok")',
     whisper: 'from faster_whisper import WhisperModel; print("ok")',
-    groq: 'print("ok")', // Groq uses cloud API, no local dependencies
   };
   const checkCommand = checkCommands[STT_BACKEND] || checkCommands.whisper;
 
@@ -924,6 +537,51 @@ async function isPythonEnvReady(): Promise<boolean> {
   });
 }
 
+// Track installation failures to prevent infinite retries
+function getInstallFailureMarker(): string {
+  return path.join(getVenvDir(), '.install-failed');
+}
+
+function hasInstallationFailed(): boolean {
+  const marker = getInstallFailureMarker();
+  if (!fs.existsSync(marker)) {
+    return false;
+  }
+  // Check if marker is less than 24 hours old (allow retry after a day)
+  try {
+    const stat = fs.statSync(marker);
+    const ageMs = Date.now() - stat.mtimeMs;
+    const oneDayMs = 24 * 60 * 60 * 1000;
+    return ageMs < oneDayMs;
+  } catch {
+    return false;
+  }
+}
+
+function markInstallationFailed(error: string): void {
+  try {
+    fs.mkdirSync(getVenvDir(), { recursive: true });
+    fs.writeFileSync(
+      getInstallFailureMarker(),
+      JSON.stringify({ error, timestamp: new Date().toISOString() }),
+      'utf8'
+    );
+  } catch {
+    // Ignore
+  }
+}
+
+function clearInstallationFailure(): void {
+  try {
+    const marker = getInstallFailureMarker();
+    if (fs.existsSync(marker)) {
+      fs.unlinkSync(marker);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 async function ensurePythonEnvironment(): Promise<void> {
   // Return existing setup promise if already in progress
   if (setupPromise) {
@@ -932,14 +590,22 @@ async function ensurePythonEnvironment(): Promise<void> {
 
   // Check if environment already exists and is ready (async, non-blocking)
   if (await isPythonEnvReady()) {
+    clearInstallationFailure(); // Clear any old failure markers
     return; // Environment is ready
   }
 
+  // Check if installation previously failed (don't retry for 24 hours)
+  if (hasInstallationFailed()) {
+    console.warn(
+      `⚠️ [STTBridge] ${STT_BACKEND} installation previously failed. ` +
+        `Delete ${getInstallFailureMarker()} to retry.`
+    );
+    throw new Error(`${STT_BACKEND} installation previously failed. See logs for details.`);
+  }
+
   const backendNames: Record<string, string> = {
-    qwen: 'Canary-Qwen-2.5B',
     moonshine: 'Moonshine',
     whisper: 'Whisper',
-    groq: 'Groq',
   };
   const backendName = backendNames[STT_BACKEND] || 'Whisper';
 
@@ -952,8 +618,7 @@ async function ensurePythonEnvironment(): Promise<void> {
       const installerPath = resolveInstaller();
       if (installerPath) {
         console.log(`📦 Using ${backendName} installer script...`);
-        // Qwen needs longer timeout due to larger model and NeMo installation
-        const timeoutMs = STT_BACKEND === 'qwen' ? 1800000 : 600000; // 30 min for Qwen, 10 min for others
+        const timeoutMs = 600000; // 10 minutes for installation
         const installResult = spawnSync('node', [installerPath], {
           encoding: 'utf8',
           timeout: timeoutMs,
@@ -972,8 +637,14 @@ async function ensurePythonEnvironment(): Promise<void> {
 
       // Fallback to manual installation
       await manualInstallation();
-    } catch (error) {
+    } catch (error: any) {
       setupPromise = null; // Reset so it can be retried
+      // Mark installation as failed to prevent infinite retries
+      markInstallationFailed(error?.message || String(error));
+      console.error(
+        `❌ [STTBridge] ${backendName} installation failed. ` +
+          `Will not retry for 24 hours. Set AGLIT_STT_BACKEND=moonshine as fallback.`
+      );
       throw error;
     }
   })();
@@ -983,10 +654,8 @@ async function ensurePythonEnvironment(): Promise<void> {
 
 async function manualInstallation(): Promise<void> {
   const backendNames: Record<string, string> = {
-    qwen: 'Canary-Qwen-2.5B',
     moonshine: 'Moonshine',
     whisper: 'Whisper',
-    groq: 'Groq',
   };
   const backendName = backendNames[STT_BACKEND] || 'Whisper';
   console.log(`🔧 Manual ${backendName} installation...`);
@@ -1014,57 +683,7 @@ async function manualInstallation(): Promise<void> {
     throw new Error(`Failed to create virtual environment: ${venvResult.stderr}`);
   }
 
-  if (STT_BACKEND === 'qwen') {
-    // Install NeMo toolkit for Canary-Qwen-2.5B
-    console.log('📥 Installing NeMo toolkit (this may take several minutes)...');
-
-    // Install PyTorch first
-    console.log('📥 Installing PyTorch...');
-    spawnSync(getVenvPython(), ['-m', 'pip', 'install', '--upgrade', 'torch', 'torchaudio'], {
-      encoding: 'utf8',
-      timeout: 600000,
-    });
-
-    // Install librosa for audio loading
-    spawnSync(getVenvPython(), ['-m', 'pip', 'install', 'librosa'], {
-      encoding: 'utf8',
-      timeout: 120000,
-    });
-
-    // Install NeMo toolkit from GitHub
-    console.log('📥 Installing NeMo toolkit from GitHub...');
-    const installResult = spawnSync(
-      getVenvPython(),
-      [
-        '-m',
-        'pip',
-        'install',
-        '--upgrade',
-        'nemo_toolkit[asr] @ git+https://github.com/NVIDIA/NeMo.git',
-      ],
-      {
-        encoding: 'utf8',
-        timeout: 900000, // 15 minutes for NeMo installation
-      }
-    );
-
-    if (installResult.status !== 0) {
-      throw new Error(`Failed to install NeMo toolkit: ${installResult.stderr}`);
-    }
-
-    // Verify installation
-    const verifyResult = spawnSync(
-      getVenvPython(),
-      ['-c', 'from nemo.collections.speechlm2.models import SALM; print("ok")'],
-      { encoding: 'utf8', timeout: 30000 }
-    );
-
-    if (verifyResult.status !== 0) {
-      throw new Error(`Failed to verify NeMo installation: ${verifyResult.stderr}`);
-    }
-
-    console.log('✅ Canary-Qwen-2.5B Python environment ready');
-  } else if (STT_BACKEND === 'moonshine') {
+  if (STT_BACKEND === 'moonshine') {
     // Install moonshine-onnx (5-15x faster than Whisper, lower memory)
     console.log('📥 Installing Moonshine ONNX (this may take a minute)...');
     const installResult = spawnSync(
@@ -1369,11 +988,9 @@ export interface WhisperTranscriptionResult {
 export interface TranscribeOptions {
   /**
    * Model size to use for transcription.
-   * - Qwen: N/A (uses nvidia/canary-qwen-2.5b, English only)
    * - Moonshine: 'tiny' (27M params) or 'base' (62M params)
    * - Whisper: 'tiny', 'base', 'small', 'medium', 'large', 'turbo'
    *
-   * Note: Model parameter is ignored for Qwen backend.
    * If using Moonshine backend with a Whisper-only model (small/medium/large/turbo),
    * it will fall back to 'base'.
    */
@@ -1402,7 +1019,7 @@ export interface WhisperDiarizedResult {
 }
 
 /**
- * Transcribe audio file to text using STT (Groq, Moonshine, or Whisper)
+ * Transcribe audio file to text using STT (Moonshine or Whisper)
  *
  * @param audioPath - Path to audio file (supports mp3, wav, webm, flac, etc.)
  * @param options - Transcription options
@@ -1414,70 +1031,32 @@ export async function transcribeAudio(
 ): Promise<WhisperInvocationResult<WhisperTranscriptionResult>> {
   console.log(`🎤 [STTBridge] transcribeAudio (${STT_BACKEND}) path: ${audioPath}`);
 
-  // Use Groq cloud API (free, fast, reliable)
-  if (STT_BACKEND === 'groq') {
-    const groqResult = await transcribeWithGroq(audioPath, { language: options.language });
-    if (groqResult.error) {
-      console.warn(`⚠️ [STTBridge] Groq error: ${groqResult.error}`);
-      return { error: groqResult.error };
-    }
-    return {
-      data: {
-        text: groqResult.text,
-        language: groqResult.language,
-        segments: [],
-      },
-    };
-  }
-
-  // Use persistent server for faster transcription (Qwen or Moonshine)
+  // Use persistent server for faster Moonshine transcription
   if (USE_PERSISTENT_SERVER) {
     try {
-      if (STT_BACKEND === 'qwen') {
-        // Use Qwen (NVIDIA Canary-Qwen-2.5B) persistent server
-        const server = getQwenServer();
-        const response = await server.transcribe(audioPath);
+      // Use Moonshine persistent server
+      const server = getMoonshineServer();
+      const response = await server.transcribe(
+        audioPath,
+        options.model || 'base',
+        options.language
+      );
 
-        if (response.error) {
-          console.warn(`⚠️ [STTBridge] Qwen error: ${response.error}`);
-          return { error: response.error };
-        }
-
-        const result: WhisperTranscriptionResult = {
-          text: response.text || '',
-          language: response.language || 'en', // Qwen is English-only
-          segments: response.segments || [],
-        };
-
-        console.log(
-          `🎤 [STTBridge] transcribeAudio result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`
-        );
-        return { data: result };
-      } else {
-        // Use Moonshine persistent server
-        const server = getMoonshineServer();
-        const response = await server.transcribe(
-          audioPath,
-          options.model || 'base',
-          options.language
-        );
-
-        if (response.error) {
-          console.warn(`⚠️ [STTBridge] Moonshine error: ${response.error}`);
-          return { error: response.error };
-        }
-
-        const result: WhisperTranscriptionResult = {
-          text: response.text || '',
-          language: response.language,
-          segments: response.segments || [],
-        };
-
-        console.log(
-          `🎤 [STTBridge] transcribeAudio result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`
-        );
-        return { data: result };
+      if (response.error) {
+        console.warn(`⚠️ [STTBridge] Moonshine error: ${response.error}`);
+        return { error: response.error };
       }
+
+      const result: WhisperTranscriptionResult = {
+        text: response.text || '',
+        language: response.language,
+        segments: response.segments || [],
+      };
+
+      console.log(
+        `🎤 [STTBridge] transcribeAudio result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`
+      );
+      return { data: result };
     } catch (error: any) {
       // Only log the error once to avoid spam
       if (!isServerStartupErrorLogged()) {
@@ -1602,8 +1181,6 @@ export async function isWhisperAvailable(): Promise<boolean> {
 /**
  * Prewarm STT environment at app startup.
  * Only prewarms the currently selected backend.
- * - For Groq: just validates API key is set.
- * - For Qwen: starts the persistent Canary-Qwen-2.5B server (which preloads the model).
  * - For Moonshine: starts the persistent Moonshine server (which preloads the model).
  * - For Whisper: sets up the Python venv and installs the backend.
  *
@@ -1611,16 +1188,7 @@ export async function isWhisperAvailable(): Promise<boolean> {
  * blocking delays when the user first uses voice chat.
  */
 export async function prewarmWhisper(): Promise<void> {
-  if (STT_BACKEND === 'groq') {
-    const hasKey = !!process.env.GROQ_API_KEY;
-    console.log(
-      `🎤 [STTBridge] Using Groq API (key ${hasKey ? 'set' : 'MISSING - get one at https://console.groq.com'})`
-    );
-    return;
-  }
-
   const backendNames: Record<string, string> = {
-    qwen: 'Canary-Qwen-2.5B',
     moonshine: 'Moonshine',
     whisper: 'Whisper',
   };
@@ -1631,31 +1199,122 @@ export async function prewarmWhisper(): Promise<void> {
 
   try {
     if (USE_PERSISTENT_SERVER) {
-      // Start the appropriate persistent server based on backend
-      if (STT_BACKEND === 'qwen') {
-        const server = getQwenServer();
-        await server.start();
-        console.log(`✅ [STTBridge] ${backendName} persistent server ready`);
-      } else {
-        // Moonshine persistent server
-        const server = getMoonshineServer();
-        await server.start();
-        console.log(`✅ [STTBridge] ${backendName} persistent server ready`);
-      }
+      // Moonshine persistent server
+      const server = getMoonshineServer();
+      await server.start();
+      console.log(`✅ [STTBridge] ${backendName} persistent server ready`);
     } else {
       // For Whisper, just ensure the environment is set up
       await ensurePythonEnvironment();
       console.log(`✅ [STTBridge] ${backendName} environment ready`);
     }
+
+    // Install audio preprocessing deps in background (for existing installations)
+    ensurePreprocessingDeps().catch(err => {
+      console.warn(`⚠️ [STTBridge] Audio preprocessing deps install failed:`, err.message);
+    });
   } catch (error: any) {
     console.warn(`⚠️ [STTBridge] Failed to prewarm ${backendName}:`, error.message);
     // Don't throw - prewarming is best-effort
   }
 }
 
+// Track preprocessing deps installation
+let preprocessingDepsPromise: Promise<void> | null = null;
+
+/**
+ * Check if audio preprocessing dependencies are available.
+ * Returns true if noisereduce can be imported.
+ */
+async function isPreprocessingAvailable(): Promise<boolean> {
+  if (!fs.existsSync(getVenvPython())) {
+    return false;
+  }
+
+  return new Promise(resolve => {
+    const proc = spawn(getVenvPython(), ['-c', 'import noisereduce; print("ok")'], {
+      timeout: 5000,
+    });
+
+    let resolved = false;
+    const cleanup = (result: boolean) => {
+      if (!resolved) {
+        resolved = true;
+        resolve(result);
+      }
+    };
+
+    proc.on('close', code => cleanup(code === 0));
+    proc.on('error', () => cleanup(false));
+    setTimeout(() => cleanup(false), 6000);
+  });
+}
+
+/**
+ * Install audio preprocessing dependencies (scipy, noisereduce) in background.
+ * These improve STT quality with high-pass filtering and spectral denoising.
+ * Safe to call multiple times - will only install once.
+ */
+export async function ensurePreprocessingDeps(): Promise<void> {
+  // Return existing promise if already in progress
+  if (preprocessingDepsPromise) {
+    return preprocessingDepsPromise;
+  }
+
+  // Check if already installed
+  if (await isPreprocessingAvailable()) {
+    console.log('✅ [STTBridge] Audio preprocessing deps already available');
+    return;
+  }
+
+  // Check if venv exists
+  if (!fs.existsSync(getVenvPython())) {
+    console.log('⚠️ [STTBridge] Skipping preprocessing deps - venv not ready yet');
+    return;
+  }
+
+  preprocessingDepsPromise = (async () => {
+    console.log('📥 [STTBridge] Installing audio preprocessing deps (scipy, noisereduce)...');
+
+    const packages =
+      STT_BACKEND === 'whisper' ? ['scipy', 'noisereduce', 'librosa'] : ['scipy', 'noisereduce'];
+
+    return new Promise<void>((resolve, reject) => {
+      const proc = spawn(
+        getVenvPython(),
+        ['-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', ...packages],
+        { timeout: 300000 } // 5 minutes
+      );
+
+      let stderr = '';
+      proc.stderr?.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+
+      proc.on('close', code => {
+        if (code === 0) {
+          console.log('✅ [STTBridge] Audio preprocessing deps installed');
+          resolve();
+        } else {
+          console.warn(`⚠️ [STTBridge] Failed to install preprocessing deps: ${stderr}`);
+          // Don't reject - this is optional functionality
+          resolve();
+        }
+      });
+
+      proc.on('error', err => {
+        console.warn(`⚠️ [STTBridge] Preprocessing deps install error:`, err.message);
+        resolve(); // Don't reject - optional
+      });
+    });
+  })();
+
+  return preprocessingDepsPromise;
+}
+
 /**
  * Get the current STT backend being used.
  */
-export function getSTTBackend(): 'qwen' | 'groq' | 'moonshine' | 'whisper' {
+export function getSTTBackend(): 'moonshine' | 'whisper' {
   return STT_BACKEND;
 }

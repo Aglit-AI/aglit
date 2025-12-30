@@ -62,6 +62,7 @@ export interface Agent {
   securityConfig?: AgentSecurityConfig;
   examplePhrases?: AgentExamplePhrase[];
   introductionPhrases?: string[];
+  fillerPhrases?: string[];
   assets?: AgentAsset[];
   importSource?: {
     agentId?: string;
@@ -333,6 +334,9 @@ const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
     introductionPhrases: normalizeIntroductionPhrases(
       (agent as { introductionPhrases?: unknown }).introductionPhrases
     ),
+    fillerPhrases: normalizeIntroductionPhrases(
+      (agent as { fillerPhrases?: unknown }).fillerPhrases
+    ),
     assets: normalizeAgentAssets(agent.assets as AgentAsset[] | undefined),
     importSource: agent.importSource,
   };
@@ -372,6 +376,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       toolIdToAgentSpecificToolContext: {},
       examplePhrases: [],
       introductionPhrases: [],
+      fillerPhrases: [],
       assets: [],
       scope,
     };
