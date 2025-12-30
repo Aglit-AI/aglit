@@ -442,14 +442,15 @@ export const VRMAvatar = memo(function VRMAvatar({
     scene.background = new THREE.Color(0x1e293b); // slate-800 for visibility
     sceneRef.current = scene;
 
-    // Camera - positioned to frame upper body/face for standard VRM models (~1.6m tall)
+    // Camera - positioned to show avatar face with desk/computer visible to the left
+    // Desk is angled at avatar's left, camera from front-right captures both
     const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 1000);
-    camera.position.set(0, 1.3, 2.0); // At face level for full-size VRM
+    camera.position.set(0.7, 1.1, 1.8); // Front-right, looking at face
     cameraRef.current = camera;
 
     // Controls
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 1.1, 0); // Look at upper body/face
+    controls.target.set(0, 1.0, 0); // Look at avatar's face/upper body
     controls.enablePan = false;
     controls.enableZoom = true;
     controls.enableRotate = true;
@@ -1303,6 +1304,99 @@ export const VRMAvatar = memo(function VRMAvatar({
       }
     };
   }, [isSceneReady, sceneState?.spawnedObjects, processObjectQueue]);
+
+  // Dynamically position desk objects based on avatar's hand positions after VRM loads
+  useEffect(() => {
+    if (!isVRMLoaded || !vrmRef.current) return;
+
+    // Small delay to ensure scene objects are spawned
+    const timeoutId = setTimeout(() => {
+      const vrm = vrmRef.current;
+      if (!vrm) return;
+
+      const leftHand = vrm.humanoid?.getNormalizedBoneNode('leftHand' as VRMHumanBoneName);
+      const rightHand = vrm.humanoid?.getNormalizedBoneNode('rightHand' as VRMHumanBoneName);
+
+      if (!leftHand || !rightHand || spawnedObjectsRef.current.size === 0) return;
+
+      const leftHandPos = new THREE.Vector3();
+      const rightHandPos = new THREE.Vector3();
+      leftHand.getWorldPosition(leftHandPos);
+      rightHand.getWorldPosition(rightHandPos);
+
+      // Desk height = slightly below hands for natural typing position
+      const avgHandY = (leftHandPos.y + rightHandPos.y) / 2;
+      const deskTopY = avgHandY - 0.03; // 3cm below hands
+
+      // Desk position - centered between hands, slightly in front
+      const handCenterX = (leftHandPos.x + rightHandPos.x) / 2;
+      const handCenterZ = (leftHandPos.z + rightHandPos.z) / 2;
+      const deskZ = handCenterZ - 0.1; // 10cm in front of hands
+
+      // Update desk objects with calculated positions
+      const objects = spawnedObjectsRef.current;
+      const deskAngle = Math.PI * 0.22; // ~40 degree rotation
+
+      // Desk top
+      const deskTop = objects.get('office-desk-top');
+      if (deskTop) {
+        deskTop.position.set(handCenterX - 0.1, deskTopY, deskZ);
+        deskTop.rotation.set(0, deskAngle, 0);
+      }
+
+      // Desk legs
+      const legLeft = objects.get('office-desk-leg-left');
+      const legRight = objects.get('office-desk-leg-right');
+      if (legLeft) {
+        legLeft.position.set(handCenterX - 0.45, deskTopY / 2, deskZ + 0.15);
+      }
+      if (legRight) {
+        legRight.position.set(handCenterX + 0.2, deskTopY / 2, deskZ - 0.2);
+      }
+
+      // Monitor - on desk, behind keyboard area
+      const monitor = objects.get('office-monitor');
+      const monitorScreen = objects.get('office-monitor-screen');
+      const monitorY = deskTopY + 0.16; // Monitor center above desk
+      if (monitor) {
+        monitor.position.set(handCenterX - 0.2, monitorY, deskZ - 0.15);
+        monitor.rotation.set(0, deskAngle, 0);
+      }
+      if (monitorScreen) {
+        monitorScreen.position.set(handCenterX - 0.19, monitorY, deskZ - 0.135);
+        monitorScreen.rotation.set(0, deskAngle, 0);
+      }
+
+      // Keyboard - at hand level
+      const keyboard = objects.get('office-keyboard');
+      if (keyboard) {
+        keyboard.position.set(handCenterX, deskTopY + 0.025, deskZ + 0.1);
+        keyboard.rotation.set(0, deskAngle, 0);
+      }
+
+      // Lamp - on desk edge
+      const lampStand = objects.get('office-lamp-stand');
+      const lampHead = objects.get('office-lamp-head');
+      if (lampStand) {
+        lampStand.position.set(handCenterX + 0.35, deskTopY + 0.22, deskZ - 0.2);
+      }
+      if (lampHead) {
+        lampHead.position.set(handCenterX + 0.35, deskTopY + 0.42, deskZ - 0.2);
+      }
+
+      // Plant - on desk corner
+      const plantPot = objects.get('office-plant-pot');
+      const plantLeaves = objects.get('office-plant-leaves');
+      if (plantPot) {
+        plantPot.position.set(handCenterX - 0.5, deskTopY + 0.08, deskZ);
+      }
+      if (plantLeaves) {
+        plantLeaves.position.set(handCenterX - 0.5, deskTopY + 0.23, deskZ);
+      }
+    }, 100); // Small delay for object creation to complete
+
+    return () => clearTimeout(timeoutId);
+  }, [isVRMLoaded]);
 
   // Apply material modifications to avatar
   useEffect(() => {

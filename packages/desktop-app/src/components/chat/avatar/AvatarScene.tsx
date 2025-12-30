@@ -35,7 +35,18 @@ interface AvatarSceneProps {
   onProgress?: (percent: number) => void;
 }
 
+// IDs of objects that cannot be removed by the agent
+export const PROTECTED_OBJECT_IDS = [
+  'office-desk-top',
+  'office-desk-leg-left',
+  'office-desk-leg-right',
+  'office-monitor',
+  'office-monitor-screen',
+  'office-keyboard',
+];
+
 const OFFICE_OBJECTS: SpawnedObject[] = [
+  // Floor and walls
   {
     id: 'office-floor',
     type: 'plane',
@@ -74,103 +85,91 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
     scale: { x: 1.3, y: 0.9, z: 0.05 },
     color: '#FFFFFF',
   },
+  // Desk at angle to avatar's left - rotated ~40 degrees so both face and screen visible
+  // Avatar faces -Z, desk angled so monitor faces toward camera (front-right)
   {
     id: 'office-desk-top',
     type: 'box',
-    position: { x: 0.6, y: 0.55, z: -0.6 },
-    scale: { x: 1.4, y: 0.08, z: 0.6 },
+    position: { x: -0.35, y: 0.65, z: -0.35 },
+    rotation: { x: 0, y: Math.PI * 0.22, z: 0 },
+    scale: { x: 1.0, y: 0.04, z: 0.45 },
     color: '#F3C6B1',
   },
   {
     id: 'office-desk-leg-left',
     type: 'box',
-    position: { x: 0.05, y: 0.25, z: -0.6 },
-    scale: { x: 0.08, y: 0.5, z: 0.08 },
+    position: { x: -0.7, y: 0.32, z: -0.2 },
+    scale: { x: 0.05, y: 0.64, z: 0.05 },
     color: '#E5B49B',
   },
   {
     id: 'office-desk-leg-right',
     type: 'box',
-    position: { x: 1.15, y: 0.25, z: -0.6 },
-    scale: { x: 0.08, y: 0.5, z: 0.08 },
+    position: { x: -0.05, y: 0.32, z: -0.55 },
+    scale: { x: 0.05, y: 0.64, z: 0.05 },
     color: '#E5B49B',
   },
-  {
-    id: 'office-chair-seat',
-    type: 'box',
-    position: { x: -0.4, y: 0.38, z: 0.4 },
-    scale: { x: 0.5, y: 0.08, z: 0.5 },
-    color: '#AFCBF7',
-  },
-  {
-    id: 'office-chair-back',
-    type: 'box',
-    position: { x: -0.4, y: 0.56, z: 0.6 },
-    scale: { x: 0.5, y: 0.38, z: 0.08 },
-    color: '#9DBDEF',
-  },
-  {
-    id: 'office-chair-leg',
-    type: 'cylinder',
-    position: { x: -0.4, y: 0.2, z: 0.4 },
-    scale: { x: 0.1, y: 0.4, z: 0.1 },
-    color: '#6B6F77',
-  },
+  // Monitor on desk, angled to face camera
   {
     id: 'office-monitor',
     type: 'box',
-    position: { x: 0.9, y: 0.8, z: -0.6 },
-    scale: { x: 0.5, y: 0.3, z: 0.05 },
+    position: { x: -0.45, y: 0.8, z: -0.5 },
+    rotation: { x: 0, y: Math.PI * 0.22, z: 0 },
+    scale: { x: 0.42, y: 0.28, z: 0.025 },
     color: '#2E2F38',
   },
   {
-    id: 'office-monitor-glow',
+    id: 'office-monitor-screen',
     type: 'box',
-    position: { x: 0.9, y: 0.8, z: -0.58 },
-    scale: { x: 0.45, y: 0.26, z: 0.01 },
+    position: { x: -0.44, y: 0.8, z: -0.485 },
+    rotation: { x: 0, y: Math.PI * 0.22, z: 0 },
+    scale: { x: 0.38, y: 0.24, z: 0.01 },
     color: '#B7F0FF',
   },
+  // Keyboard on desk, angled with desk
   {
     id: 'office-keyboard',
     type: 'box',
-    position: { x: 0.7, y: 0.62, z: -0.4 },
-    scale: { x: 0.5, y: 0.04, z: 0.2 },
+    position: { x: -0.28, y: 0.68, z: -0.28 },
+    rotation: { x: 0, y: Math.PI * 0.22, z: 0 },
+    scale: { x: 0.32, y: 0.015, z: 0.1 },
     color: '#F7F6F2',
   },
+  // Decorations - positioned on angled desk
   {
     id: 'office-lamp-stand',
     type: 'cylinder',
-    position: { x: 1.25, y: 0.8, z: -0.4 },
-    scale: { x: 0.05, y: 0.5, z: 0.05 },
+    position: { x: 0.05, y: 0.87, z: -0.6 },
+    scale: { x: 0.03, y: 0.4, z: 0.03 },
     color: '#FFB7B2',
   },
   {
     id: 'office-lamp-head',
     type: 'sphere',
-    position: { x: 1.25, y: 1.05, z: -0.4 },
-    scale: { x: 0.12, y: 0.12, z: 0.12 },
+    position: { x: 0.05, y: 1.07, z: -0.6 },
+    scale: { x: 0.08, y: 0.08, z: 0.08 },
     color: '#FFF0C7',
   },
   {
     id: 'office-plant-pot',
     type: 'cylinder',
-    position: { x: -1.1, y: 0.25, z: -0.8 },
-    scale: { x: 0.18, y: 0.25, z: 0.18 },
+    position: { x: -0.75, y: 0.73, z: -0.35 },
+    scale: { x: 0.1, y: 0.15, z: 0.1 },
     color: '#C98474',
   },
   {
     id: 'office-plant-leaves',
     type: 'sphere',
-    position: { x: -1.1, y: 0.55, z: -0.8 },
-    scale: { x: 0.3, y: 0.3, z: 0.3 },
+    position: { x: -0.75, y: 0.88, z: -0.35 },
+    scale: { x: 0.15, y: 0.15, z: 0.15 },
     color: '#8ED1A8',
   },
   {
     id: 'office-rug',
     type: 'plane',
-    position: { x: -0.2, y: 0.01, z: 0.6 },
+    position: { x: 0, y: 0.01, z: 0.3 },
     rotation: { x: -Math.PI / 2, y: 0, z: 0 },
-    scale: { x: 1.6, y: 1.2, z: 1 },
+    scale: { x: 1.4, y: 1.0, z: 1 },
     color: '#FDE2F3',
   },
 ];
