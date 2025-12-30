@@ -381,7 +381,7 @@ export const ROOT_AGENT_AVATAR_ID = 'aglit';
 /** TTS voice ID used by the root agent (blended voice for less breathy sound) */
 export const ROOT_AGENT_VOICE_ID = 'af_nicole:0.8+am_adam:0.2';
 /** Default avatar ID for new agents */
-export const DEFAULT_NEW_AGENT_AVATAR_ID = 'vroid-sample-a';
+export const DEFAULT_NEW_AGENT_AVATAR_ID = 'avatar-sample-a';
 /** Default TTS voice ID for new agents */
 export const DEFAULT_NEW_AGENT_VOICE_ID = 'af_bella';
 
@@ -391,7 +391,8 @@ export const AVATAR_MODELS: AvatarModelInfo[] = [
     name: 'Aglit',
     path: '/models/aglit.vrm',
     isDefault: false, // Root agent uses this, but not default for new agents
-    description: 'Primary Aglit assistant avatar with blue hair and white sweater. Professional and friendly appearance.',
+    description:
+      'Primary Aglit assistant avatar with blue hair and white sweater. Professional and friendly appearance.',
     defaultVoice: 'af_nicole:0.8+am_adam:0.2', // Blended voice - same as kokoro DEFAULT_VOICE
     category: 'system',
   },
@@ -405,20 +406,32 @@ export const AVATAR_MODELS: AvatarModelInfo[] = [
     id: 'mini',
     name: 'Mini',
     path: '/models/MINI.vrm',
-    description: 'Compact, stylized avatar with a cute chibi design. Great for casual and playful interactions.',
+    description:
+      'Compact, stylized avatar with a cute chibi design. Great for casual and playful interactions.',
     defaultVoice: 'af_bella',
     category: 'system',
   },
-  // VRoid Studio AvatarSample_A - CC0 licensed
-  // Source: https://vroid.pixiv.help/hc/en-us/articles/4402614652569
-  // Copyright waived, no restrictions on use
+  // VRoid AvatarSample_A - CC0 licensed
+  // Source: https://github.com/madjin/vrm-samples/tree/master/vroid/stable
   {
-    id: 'vroid-sample-a',
-    name: 'Default Avatar',
-    path: '/models/vroid-sample-a.vrm',
+    id: 'avatar-sample-a',
+    name: 'Assistant (Female)',
+    path: '/models/AvatarSample_A.vrm',
     isDefault: true, // Default for new agents
-    description: 'A friendly, neutral avatar suitable for any assistant. Clean modern design with versatile appearance.',
+    description:
+      'A friendly female avatar with casual clothing. Clean anime style suitable for any assistant.',
     defaultVoice: 'af_bella',
+    category: 'system',
+  },
+  // VRoid AvatarSample_C - CC0 licensed
+  // Source: https://github.com/madjin/vrm-samples/tree/master/vroid/stable
+  {
+    id: 'avatar-sample-c',
+    name: 'Assistant (Male)',
+    path: '/models/AvatarSample_C.vrm',
+    description:
+      'A friendly male avatar with casual clothing. Clean anime style suitable for any assistant.',
+    defaultVoice: 'am_adam',
     category: 'system',
   },
 ];
@@ -440,9 +453,11 @@ export function getDefaultAvatarModel(): AvatarModelInfo {
  * Get the avatar intended for new agents (not root agent)
  */
 export function getAvatarForNewAgent(): AvatarModelInfo {
-  return AVATAR_MODELS.find(m => m.id === DEFAULT_NEW_AGENT_AVATAR_ID)
-    ?? AVATAR_MODELS.find(m => m.isDefault)
-    ?? AVATAR_MODELS[0];
+  return (
+    AVATAR_MODELS.find(m => m.id === DEFAULT_NEW_AGENT_AVATAR_ID) ??
+    AVATAR_MODELS.find(m => m.isDefault) ??
+    AVATAR_MODELS[0]
+  );
 }
 
 /**

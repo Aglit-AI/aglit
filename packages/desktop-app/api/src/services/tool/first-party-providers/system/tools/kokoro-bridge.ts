@@ -20,11 +20,21 @@ function resolveKokoroServerPath(): string {
   const dir = __dirname;
   const candidates: string[] = [];
 
-  // Try PathManager.getAppInstallationPath() first (most reliable)
+  // Development paths - check first for dev mode
+  const cwd = process.cwd();
+  if (cwd.endsWith('packages/desktop-app')) {
+    // Running from packages/desktop-app (electron dev mode)
+    candidates.push(path.resolve(cwd, 'api/scripts/kokoro_server.py'));
+  } else {
+    // Running from workspace root
+    candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/kokoro_server.py'));
+  }
+
+  // Try PathManager.getAppInstallationPath() for packaged app
   try {
     const appPath = PathManager.getAppInstallationPath();
-    candidates.push(path.join(appPath, 'scripts/kokoro_server.py'));
     candidates.push(path.join(appPath, 'api/scripts/kokoro_server.py'));
+    candidates.push(path.join(appPath, 'scripts/kokoro_server.py'));
   } catch {
     // PathManager may not be available yet
   }
@@ -34,12 +44,6 @@ function resolveKokoroServerPath(): string {
     path.resolve(dir, '../../../../../../scripts/kokoro_server.py'),
     path.resolve(dir, '../../../../../../../scripts/kokoro_server.py'),
     path.resolve(dir, '../../../../../../../../scripts/kokoro_server.py')
-  );
-
-  // Development paths
-  candidates.push(
-    path.resolve(process.cwd(), 'packages/desktop-app/api/scripts/kokoro_server.py'),
-    path.resolve(process.cwd(), 'scripts/kokoro_server.py')
   );
 
   for (const candidate of candidates) {
@@ -80,11 +84,14 @@ interface KokoroResponse {
 class KokoroServer {
   private process: ChildProcess | null = null;
   private rl: readline.Interface | null = null;
-  private pendingRequests: Map<string, {
-    resolve: (response: KokoroResponse) => void;
-    reject: (error: Error) => void;
-    timeout: NodeJS.Timeout;
-  }> = new Map();
+  private pendingRequests: Map<
+    string,
+    {
+      resolve: (response: KokoroResponse) => void;
+      reject: (error: Error) => void;
+      timeout: NodeJS.Timeout;
+    }
+  > = new Map();
   private startPromise: Promise<void> | null = null;
   private isReady = false;
   private restartCount = 0;
@@ -126,7 +133,7 @@ class KokoroServer {
         crlfDelay: Infinity,
       });
 
-      this.rl.on('line', (line) => {
+      this.rl.on('line', line => {
         try {
           const response: KokoroResponse = JSON.parse(line);
 
@@ -156,14 +163,14 @@ class KokoroServer {
         }
       });
 
-      this.process.stderr?.on('data', (data) => {
+      this.process.stderr?.on('data', data => {
         const msg = data.toString().trim();
         if (msg) {
           console.log(`🔊 [KokoroServer] ${msg}`);
         }
       });
 
-      this.process.on('error', (err) => {
+      this.process.on('error', err => {
         console.error(`❌ [KokoroServer] Process error: ${err.message}`);
         this.cleanup();
         reject(err);
@@ -183,7 +190,9 @@ class KokoroServer {
         // Try to restart if not shutting down
         if (this.restartCount < this.maxRestarts && !signal) {
           this.restartCount++;
-          console.log(`🔊 [KokoroServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`);
+          console.log(
+            `🔊 [KokoroServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`
+          );
           this.startPromise = null;
           this.start().catch(console.error);
         }
@@ -276,16 +285,28 @@ class KokoroServer {
   }
 }
 
-// Singleton instance
-let kokoroServer: KokoroServer | null = null;
-// Track if we've already logged the server startup error to avoid spam
-let serverStartupErrorLogged = false;
+// Singleton instance - use global to survive hot-reloads in dev mode
+declare global {
+  // eslint-disable-next-line no-var
+  var __kokoroServer: KokoroServer | undefined;
+  // eslint-disable-next-line no-var
+  var __kokoroServerStartupErrorLogged: boolean | undefined;
+}
 
 function getKokoroServer(): KokoroServer {
-  if (!kokoroServer) {
-    kokoroServer = new KokoroServer();
+  if (!global.__kokoroServer) {
+    global.__kokoroServer = new KokoroServer();
   }
-  return kokoroServer;
+  return global.__kokoroServer;
+}
+
+// Track if we've already logged the server startup error to avoid spam
+function isKokoroServerStartupErrorLogged(): boolean {
+  return global.__kokoroServerStartupErrorLogged === true;
+}
+
+function setKokoroServerStartupErrorLogged(): void {
+  global.__kokoroServerStartupErrorLogged = true;
 }
 
 // Use persistent server for TTS
@@ -344,7 +365,17 @@ export function getVoiceForLanguage(langCode: string): { voice: string; lang: st
 function preprocessText(text: string): string {
   let processed = text;
 
-  // Expand only non-technical abbreviations to sound natural
+  // Remove markdown formatting that doesn't translate to speech
+  processed = processed.replace(/\*\*([^*]+)\*\*/g, '$1'); // **bold**
+  processed = processed.replace(/\*([^*]+)\*/g, '$1'); // *italic*
+  processed = processed.replace(/_([^_]+)_/g, '$1'); // _italic_
+  processed = processed.replace(/`([^`]+)`/g, '$1'); // `code`
+  processed = processed.replace(/```[\s\S]*?```/g, ''); // code blocks
+  processed = processed.replace(/^\s*[-*]\s+/gm, ''); // bullet points
+  processed = processed.replace(/^\s*\d+\.\s+/gm, ''); // numbered lists
+  processed = processed.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'); // [links](url)
+
+  // Expand abbreviations for natural speech
   const abbreviations: Record<string, string> = {
     'e.g.': 'for example',
     'i.e.': 'that is',
@@ -358,14 +389,64 @@ function preprocessText(text: string): string {
     'Sr.': 'Senior',
     OK: 'okay',
     ok: 'okay',
+    btw: 'by the way',
+    BTW: 'by the way',
+    fyi: 'for your information',
+    FYI: 'for your information',
+    asap: 'as soon as possible',
+    ASAP: 'as soon as possible',
   };
 
   for (const [abbr, expansion] of Object.entries(abbreviations)) {
     processed = processed.replace(new RegExp(`\\b${abbr.replace('.', '\\.')}\\b`, 'g'), expansion);
   }
 
+  // Make robotic phrases sound more conversational
+  const conversationalReplacements: Record<string, string> = {
+    'I will': "I'll",
+    'I am': "I'm",
+    'I have': "I've",
+    'I would': "I'd",
+    'It is': "It's",
+    'It will': "It'll",
+    'That is': "That's",
+    'There is': "There's",
+    'We will': "We'll",
+    'We are': "We're",
+    'We have': "We've",
+    'You will': "You'll",
+    'You are': "You're",
+    'You have': "You've",
+    cannot: "can't",
+    'do not': "don't",
+    'does not': "doesn't",
+    'did not': "didn't",
+    'will not': "won't",
+    'would not': "wouldn't",
+    'should not': "shouldn't",
+    'could not': "couldn't",
+    'is not': "isn't",
+    'are not': "aren't",
+    'was not': "wasn't",
+    'were not': "weren't",
+    'have not': "haven't",
+    'has not': "hasn't",
+    'had not': "hadn't",
+  };
+
+  for (const [formal, casual] of Object.entries(conversationalReplacements)) {
+    // Case-insensitive replacement while preserving surrounding context
+    processed = processed.replace(new RegExp(`\\b${formal}\\b`, 'gi'), casual);
+  }
+
   // Handle numbers with commas (e.g., 1,000 -> one thousand)
   processed = processed.replace(/(\d),(\d)/g, '$1$2');
+
+  // Add natural pauses - convert multiple periods to single with pause
+  processed = processed.replace(/\.{2,}/g, '...');
+
+  // Clean up excessive whitespace
+  processed = processed.replace(/\s+/g, ' ').trim();
 
   return processed;
 }
@@ -373,6 +454,7 @@ function preprocessText(text: string): string {
 let setupPromise: Promise<void> | null = null;
 let pythonEnsurePromise: Promise<boolean> | null = null;
 let backgroundWarmupScheduled = false;
+let environmentVerified = false; // Cache: environment already verified as ready
 
 interface PythonCommand {
   executable: string;
@@ -489,15 +571,21 @@ async function findPythonCommand(): Promise<PythonCommand | null> {
 }
 
 async function ensureKokoroEnvironment(): Promise<void> {
+  // Return immediately if already verified
+  if (environmentVerified) {
+    return;
+  }
+
   // Return existing setup promise if already in progress
   if (setupPromise) {
     return setupPromise;
   }
 
-  // Check if environment already exists and is ready
+  // Check if environment already exists and is ready (only once)
   if (fs.existsSync(getVenvPython())) {
     const checkResult = await runCommand(getVenvPython(), ['-c', 'import kokoro_onnx']);
     if (checkResult.success) {
+      environmentVerified = true; // Cache success to avoid repeat checks
       return; // Environment is ready
     }
   }
@@ -557,6 +645,7 @@ async function ensureKokoroEnvironment(): Promise<void> {
       // Install espeak-ng for multilingual support
       await ensureEspeakNg();
 
+      environmentVerified = true;
       console.log('✅ Kokoro TTS environment ready');
     } catch (error) {
       setupPromise = null; // Reset so it can be retried
@@ -809,8 +898,8 @@ export async function speak(
         }
       } catch (error: any) {
         // Only log the error once to avoid spam
-        if (!serverStartupErrorLogged) {
-          serverStartupErrorLogged = true;
+        if (!isKokoroServerStartupErrorLogged()) {
+          setKokoroServerStartupErrorLogged();
           console.error(`❌ [KokoroBridge] Persistent server error: ${error.message}`);
         }
         // Fall through to legacy method

@@ -3,13 +3,21 @@
 //  NotificationService
 //
 //  Notification Service Extension for Aglit AI
-//  Handles rich notifications with image attachments
+//  Handles rich notifications with:
+//  - E2E encrypted payload decryption
+//  - Image attachments
 //
 
 import UserNotifications
+import CryptoKit
+import Security
 import os.log
 
 private let logger = OSLog(subsystem: "ai.aglit.mobile.NotificationService", category: "RichNotification")
+
+// MARK: - Constants
+private let appGroupId = "group.ai.aglit.mobile"
+private let encryptionKeyKeychainKey = "ai.aglit.mobile.encryptionPrivateKey"
 
 class NotificationService: UNNotificationServiceExtension {
 
@@ -31,12 +39,39 @@ class NotificationService: UNNotificationServiceExtension {
         // Log the full userInfo for debugging
         os_log("userInfo keys: %{public}@", log: logger, type: .info, request.content.userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))
 
-        // Check for image URL in the notification payload
-        if let imageUrlString = request.content.userInfo["imageUrl"] as? String,
-           let imageUrl = URL(string: imageUrlString) {
+        // Try to decrypt E2E encrypted payload
+        if let decryptedData = decryptPayload(from: request.content.userInfo) {
+            os_log("Successfully decrypted E2E payload", log: logger, type: .info)
+
+            // Update notification content with decrypted data
+            if let title = decryptedData["title"] as? String {
+                bestAttemptContent.title = title
+            }
+            if let body = decryptedData["body"] as? String {
+                bestAttemptContent.body = body
+            }
+            if let subtitle = decryptedData["subtitle"] as? String {
+                bestAttemptContent.subtitle = subtitle
+            }
+
+            // Merge decrypted data into userInfo for app handling
+            var updatedUserInfo = bestAttemptContent.userInfo
+            for (key, value) in decryptedData {
+                updatedUserInfo[key] = value
+            }
+            bestAttemptContent.userInfo = updatedUserInfo
+        } else {
+            os_log("No encrypted payload or decryption failed", log: logger, type: .info)
+        }
+
+        // Check for image URL in the notification payload (from encrypted or plain data)
+        let imageUrl = (bestAttemptContent.userInfo["imageUrl"] as? String)
+            ?? (request.content.userInfo["imageUrl"] as? String)
+
+        if let imageUrlString = imageUrl, let url = URL(string: imageUrlString) {
             os_log("Found imageUrl: %{public}@", log: logger, type: .info, imageUrlString)
             // Download and attach the image
-            downloadImage(from: imageUrl) { [weak self] attachment in
+            downloadImage(from: url) { [weak self] attachment in
                 if let attachment = attachment {
                     os_log("Successfully created attachment", log: logger, type: .info)
                     bestAttemptContent.attachments = [attachment]
@@ -54,18 +89,167 @@ class NotificationService: UNNotificationServiceExtension {
 
     override func serviceExtensionTimeWillExpire() {
         // Called just before the extension will be terminated by the system.
-        // Use this as an opportunity to deliver your "best attempt" at modified content,
-        // otherwise the original push payload will be used.
         if let contentHandler = contentHandler, let bestAttemptContent = bestAttemptContent {
             contentHandler(bestAttemptContent)
         }
     }
 
+    // MARK: - E2E Decryption
+
+    /// Decrypt the encrypted payload from the notification
+    private func decryptPayload(from userInfo: [AnyHashable: Any]) -> [String: Any]? {
+        // Check for encrypted payload structure
+        guard let encryptedPayload = userInfo["encryptedPayload"] as? [String: Any],
+              let senderPublicKeyBase64 = encryptedPayload["senderPublicKey"] as? String,
+              let envelope = encryptedPayload["envelope"] as? [String: Any],
+              let _ = envelope["_aglitEncrypted"] as? Bool,
+              let algorithm = envelope["algorithm"] as? String,
+              algorithm == "AES-256-GCM",
+              let nonceBase64 = envelope["nonce"] as? String,
+              let ciphertextBase64 = envelope["ciphertext"] as? String else {
+            os_log("No valid encrypted payload structure found", log: logger, type: .debug)
+            return nil
+        }
+
+        os_log("Found encrypted payload, attempting decryption", log: logger, type: .info)
+
+        // Get the device's private key from shared keychain
+        guard let privateKeyBase64 = getPrivateKeyFromKeychain() else {
+            os_log("Failed to retrieve private key from keychain", log: logger, type: .error)
+            return nil
+        }
+
+        // Decode base64 values
+        guard let privateKeyData = Data(base64Encoded: privateKeyBase64),
+              let senderPublicKeyData = Data(base64Encoded: senderPublicKeyBase64),
+              let nonceData = Data(base64Encoded: nonceBase64),
+              let ciphertextData = Data(base64Encoded: ciphertextBase64) else {
+            os_log("Failed to decode base64 data", log: logger, type: .error)
+            return nil
+        }
+
+        do {
+            // Import keys
+            // Private key is in PKCS8 DER format, need to extract the raw key
+            let privateKey = try importPrivateKey(from: privateKeyData)
+
+            // Public key is in SPKI DER format
+            let senderPublicKey = try importPublicKey(from: senderPublicKeyData)
+
+            // Perform ECDH key agreement
+            let sharedSecret = try privateKey.sharedSecretFromKeyAgreement(with: senderPublicKey)
+
+            // Derive AES key using SHA-256 (matching the JS implementation)
+            // The JS implementation takes just the x-coordinate (first 32 bytes after 04 prefix)
+            // But CryptoKit's sharedSecret already handles this correctly
+            let aesKeyData = sharedSecret.withUnsafeBytes { ptr -> Data in
+                // SHA-256 hash of the shared secret
+                let hash = SHA256.hash(data: Data(ptr))
+                return Data(hash)
+            }
+
+            let aesKey = SymmetricKey(data: aesKeyData)
+
+            // Decrypt using AES-256-GCM
+            // The ciphertext includes the auth tag at the end (16 bytes)
+            let nonce = try AES.GCM.Nonce(data: nonceData)
+            let sealedBox = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertextData.dropLast(16), tag: ciphertextData.suffix(16))
+            let decryptedData = try AES.GCM.open(sealedBox, using: aesKey)
+
+            // Parse JSON
+            if let json = try JSONSerialization.jsonObject(with: decryptedData) as? [String: Any] {
+                os_log("Decryption successful", log: logger, type: .info)
+                return json
+            }
+        } catch {
+            os_log("Decryption failed: %{public}@", log: logger, type: .error, error.localizedDescription)
+        }
+
+        return nil
+    }
+
+    /// Import a P-256 private key from PKCS8 DER format
+    private func importPrivateKey(from data: Data) throws -> P256.KeyAgreement.PrivateKey {
+        // PKCS8 format for P-256:
+        // SEQUENCE { version, algorithm, privateKey }
+        // We need to extract the raw 32-byte private key
+        // The structure is: 30 81 87 02 01 00 30 13 06 07 2a 86 48 ce 3d 02 01 06 08 2a 86 48 ce 3d 03 01 07 04 6d 30 6b 02 01 01 04 20 [32 bytes] ...
+
+        // Look for the 04 20 marker followed by 32 bytes
+        var index = 0
+        while index < data.count - 34 {
+            if data[index] == 0x04 && data[index + 1] == 0x20 {
+                let keyStart = index + 2
+                let keyEnd = keyStart + 32
+                if keyEnd <= data.count {
+                    let rawKey = data[keyStart..<keyEnd]
+                    return try P256.KeyAgreement.PrivateKey(rawRepresentation: rawKey)
+                }
+            }
+            index += 1
+        }
+
+        // Try parsing as raw key if it's 32 bytes
+        if data.count == 32 {
+            return try P256.KeyAgreement.PrivateKey(rawRepresentation: data)
+        }
+
+        throw NSError(domain: "NotificationService", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to parse PKCS8 private key"])
+    }
+
+    /// Import a P-256 public key from SPKI DER format
+    private func importPublicKey(from data: Data) throws -> P256.KeyAgreement.PublicKey {
+        // SPKI format for P-256:
+        // SEQUENCE { algorithm, BIT STRING { 04 [32 bytes x] [32 bytes y] } }
+        // The uncompressed public key is 65 bytes: 04 || x || y
+
+        // Look for 04 marker followed by 64 bytes at the end
+        if data.count >= 65 {
+            let suffix = data.suffix(65)
+            if suffix.first == 0x04 {
+                return try P256.KeyAgreement.PublicKey(x963Representation: suffix)
+            }
+        }
+
+        // Try parsing directly as x963 representation
+        return try P256.KeyAgreement.PublicKey(x963Representation: data)
+    }
+
+    /// Get the device's encryption private key from the shared keychain
+    private func getPrivateKeyFromKeychain() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: encryptionKeyKeychainKey,
+            kSecAttrAccessGroup as String: appGroupId,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+
+        if status == errSecSuccess, let data = result as? Data, let string = String(data: data, encoding: .utf8) {
+            os_log("Successfully retrieved private key from keychain", log: logger, type: .info)
+            return string
+        } else {
+            os_log("Failed to retrieve private key: %d", log: logger, type: .error, status)
+            return nil
+        }
+    }
+
+    // MARK: - Image Download
+
     /// Downloads an image from a URL and creates a notification attachment
     private func downloadImage(from url: URL, completion: @escaping (UNNotificationAttachment?) -> Void) {
         os_log("Starting download from: %{public}@", log: logger, type: .info, url.absoluteString)
 
-        let task = URLSession.shared.downloadTask(with: url) { localUrl, response, error in
+        // Configure session for extension (short timeout)
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 25 // Extension has ~30 seconds total
+        config.timeoutIntervalForResource = 25
+        let session = URLSession(configuration: config)
+
+        let task = session.downloadTask(with: url) { localUrl, response, error in
             if let error = error {
                 os_log("Download failed: %{public}@", log: logger, type: .error, error.localizedDescription)
                 completion(nil)
@@ -80,11 +264,18 @@ class NotificationService: UNNotificationServiceExtension {
 
             if let httpResponse = response as? HTTPURLResponse {
                 os_log("HTTP status: %d, content-type: %{public}@", log: logger, type: .info, httpResponse.statusCode, httpResponse.mimeType ?? "unknown")
+
+                // Check for successful response
+                guard (200...299).contains(httpResponse.statusCode) else {
+                    os_log("HTTP error status: %d", log: logger, type: .error, httpResponse.statusCode)
+                    completion(nil)
+                    return
+                }
             }
 
             // Determine file extension from URL or response
             var fileExtension = url.pathExtension.lowercased()
-            if fileExtension.isEmpty {
+            if fileExtension.isEmpty || !["jpg", "jpeg", "png", "gif", "webp"].contains(fileExtension) {
                 if let mimeType = (response as? HTTPURLResponse)?.mimeType {
                     fileExtension = self.fileExtension(for: mimeType)
                 }
@@ -101,13 +292,15 @@ class NotificationService: UNNotificationServiceExtension {
             do {
                 // Remove existing file if it exists
                 try? FileManager.default.removeItem(at: destinationUrl)
-                try FileManager.default.moveItem(at: localUrl, to: destinationUrl)
+                try FileManager.default.copyItem(at: localUrl, to: destinationUrl)
 
                 // Create the notification attachment
                 let attachment = try UNNotificationAttachment(
                     identifier: uniqueId,
                     url: destinationUrl,
-                    options: nil
+                    options: [
+                        UNNotificationAttachmentOptionsTypeHintKey: self.uniformTypeIdentifier(for: fileExtension)
+                    ]
                 )
                 os_log("Attachment created successfully at: %{public}@", log: logger, type: .info, destinationUrl.path)
                 completion(attachment)
@@ -132,6 +325,22 @@ class NotificationService: UNNotificationServiceExtension {
             return "webp"
         default:
             return "jpg"
+        }
+    }
+
+    /// Returns UTI for a given file extension
+    private func uniformTypeIdentifier(for ext: String) -> String {
+        switch ext.lowercased() {
+        case "jpg", "jpeg":
+            return "public.jpeg"
+        case "png":
+            return "public.png"
+        case "gif":
+            return "com.compuserve.gif"
+        case "webp":
+            return "org.webmproject.webp"
+        default:
+            return "public.jpeg"
         }
     }
 }

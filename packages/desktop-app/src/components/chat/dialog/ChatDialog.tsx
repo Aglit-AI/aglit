@@ -1634,7 +1634,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [renameSubmitting, setRenameSubmitting] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
-  const [isAvatarMode, setIsAvatarMode] = useState(() => mode === 'speak');
+  const [isAvatarMode, setIsAvatarMode] = useState(
+    () => mode === 'speak' || initialSession?.sessionContext?.voiceMode === true
+  );
   const [autoApproveTools, setAutoApproveTools] = useState(false);
   const autoApproveOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   // Track voice mode override to avoid UI flicker when toggling
@@ -2223,6 +2225,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Last user message sent via chat (shown briefly in avatar mode like transcription)
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
   const lastUserMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Timer to auto-clear voice transcription (fade away user message after display)
+  const voiceTranscriptionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Hide chat input in avatar mode when user sends message/clicks phrase until response arrives
+  const [hideInputInAvatarMode, setHideInputInAvatarMode] = useState(false);
 
   // TTS audio playback for voice responses
   const {
@@ -2335,15 +2342,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         fillerActiveRef.current = false;
       }
       const result = await executeTool({
-        toolName: 'p1_system',
+        toolName: 'p1_avatar',
         args: {
           action: 'speak',
           text: next,
           language: voiceLanguage,
-          ...(ttsVoice ? { voice: ttsVoice } : {}),
+          voice: ttsVoice,
           use_cached: true,
           generate_audio_only: true,
-          stream_to_voice_ws: true,
         },
         reason: 'UI: Auto speak streaming response',
         agentId,
@@ -2416,6 +2422,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       bargeInUntilRef.current = 0;
       console.log('🎤 Voice transcription:', trimmed);
       setVoiceTranscription(trimmed);
+      // Start timer to fade out transcription after 5 seconds
+      if (voiceTranscriptionTimerRef.current) {
+        clearTimeout(voiceTranscriptionTimerRef.current);
+      }
+      voiceTranscriptionTimerRef.current = setTimeout(() => {
+        setVoiceTranscription(null);
+      }, 5000);
       // Clear previous assistant response when new transcription comes in
       setVoiceAssistantResponse(null);
       const normalizedFinal = normalizeSpokenText(trimmed);
@@ -2440,6 +2453,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       setVoiceTranscription(trimmed);
+      // Clear fade timer while user is still speaking (partials coming in)
+      if (voiceTranscriptionTimerRef.current) {
+        clearTimeout(voiceTranscriptionTimerRef.current);
+        voiceTranscriptionTimerRef.current = null;
+      }
       lastPartialRef.current = trimmed;
       if (partialCommitTimerRef.current !== null) {
         window.clearTimeout(partialCommitTimerRef.current);
@@ -2527,6 +2545,44 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       void playTTSAudioFromUrl(audioInfo.audioPath);
     }
   }, [currentSession?.toolExecutions, isAvatarMode, playTTSAudioFromUrl, stopTTSPlayback]);
+
+  // Show chat input in avatar mode when tool reason, speak tool, or finalize message is detected
+  useEffect(() => {
+    if (!isAvatarMode || !hideInputInAvatarMode) {
+      return;
+    }
+    const executions = currentSession?.toolExecutions ?? [];
+    for (const execution of executions) {
+      if (!execution) continue;
+      const rawResolvedId =
+        typeof execution.metadata?.resolvedToolId === 'string'
+          ? execution.metadata.resolvedToolId
+          : execution.toolName;
+      let normalizedId = normalizeToolIdentifier(rawResolvedId);
+      if (!normalizedId) {
+        normalizedId = normalizeToolIdentifier(execution.toolName);
+      }
+
+      // Check for finalize tool
+      if (normalizedId === FINALIZE_TOOL_ID) {
+        setHideInputInAvatarMode(false);
+        return;
+      }
+
+      // Check for speak tool (p1_avatar with action: speak)
+      if (normalizedId === 'p1_avatar' && execution.arguments?.action === 'speak') {
+        setHideInputInAvatarMode(false);
+        return;
+      }
+
+      // Check for tool with reason argument
+      const reason = execution.arguments?.reason;
+      if (typeof reason === 'string' && reason.trim()) {
+        setHideInputInAvatarMode(false);
+        return;
+      }
+    }
+  }, [currentSession?.toolExecutions, isAvatarMode, hideInputInAvatarMode]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevSessionIdRef = useRef<string | null>(null);
@@ -2691,15 +2747,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     fillerWarmupKeyRef.current = warmupKey;
     fillerPhrases.forEach(phrase => {
       void executeTool({
-        toolName: 'p1_system',
+        toolName: 'p1_avatar',
         args: {
           action: 'speak',
           text: phrase,
           language: fillerLanguage,
-          ...(ttsVoice ? { voice: ttsVoice } : {}),
+          voice: ttsVoice,
           use_cached: true,
           generate_audio_only: true,
-          stream_to_voice_ws: false,
         },
         reason: 'UI: Voice filler cache warmup',
         agentId,
@@ -2759,15 +2814,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       fillerCooldownRef.current = Date.now();
       fillerActiveRef.current = true;
       void executeTool({
-        toolName: 'p1_system',
+        toolName: 'p1_avatar',
         args: {
           action: 'speak',
           text: phrase,
           language: fillerLanguage,
-          ...(ttsVoice ? { voice: ttsVoice } : {}),
+          voice: ttsVoice,
           use_cached: true,
-          generate_audio_only: true,
-          stream_to_voice_ws: true,
         },
         reason: 'UI: Voice filler playback',
         agentId,
@@ -3275,6 +3328,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           clearTimeout(lastUserMessageTimerRef.current);
         }
         setLastUserMessage(suggestion.trim());
+        // Hide input box until response arrives
+        setHideInputInAvatarMode(true);
         // Clear after 5 seconds
         lastUserMessageTimerRef.current = setTimeout(() => {
           setLastUserMessage(null);
@@ -3878,6 +3933,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         clearTimeout(lastUserMessageTimerRef.current);
       }
       setLastUserMessage(trimmedMessage);
+      // Hide input box until response arrives
+      setHideInputInAvatarMode(true);
       // Clear after 5 seconds
       lastUserMessageTimerRef.current = setTimeout(() => {
         setLastUserMessage(null);
@@ -4075,6 +4132,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // The pipeline handles: Mic → VAD → STT → LLM → TTS → Speaker
         setIsAvatarMode(true);
         setVoiceTranscription(null);
+        if (voiceTranscriptionTimerRef.current) {
+          clearTimeout(voiceTranscriptionTimerRef.current);
+          voiceTranscriptionTimerRef.current = null;
+        }
         // Intro phrase will be played after avatar finishes walking in (via onIntroReady callback)
         await startRecording();
       } catch (error) {
@@ -4092,6 +4153,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         await stopRecording();
         stopTTSPlayback();
         setVoiceTranscription(null);
+        if (voiceTranscriptionTimerRef.current) {
+          clearTimeout(voiceTranscriptionTimerRef.current);
+          voiceTranscriptionTimerRef.current = null;
+        }
         setIsAvatarMode(false);
       } catch (error) {
         console.error('❌ Failed to stop live chat:', error);
@@ -4705,52 +4770,55 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             </div>
           </div>
         ) : null}
-        <ChatFollowUpPanel
-          providerOptions={[]}
-          currentProvider={undefined}
-          onProviderChange={undefined}
-          isSending={loading || hydratingSession}
-          isStreaming={loading || hydratingSession}
-          showUnsafeWarning={false}
-          followUpMessage={message}
-          placeholder={placeholder}
-          onMessageChange={setMessage}
-          fileInputRef={fileInputRef}
-          onFileSelect={handleFileSelect}
-          onAttachmentClick={handleAttachmentClick}
-          onSelectAppClick={handleSelectAppClick}
-          attachedInput={pendingAttachmentSummary}
-          onAttachmentRemove={clearPendingAttachment}
-          onAbort={stopAvailable ? abortStreaming : undefined}
-          onMicrophoneClick={handleMicrophoneClick}
-          recordingState={recordingState}
-          audioLevel={micAudioLevel}
-          onSendClick={() => void handleSend()}
-          followUpDisabled={sendDisabled}
-          layout={inlineMode ? 'inline' : 'default'}
-          suggestedFollowUps={followUpSuggestions}
-          onSuggestionClick={handleFollowUpSuggestionClick}
-          onQueueClick={handleQueue}
-          onEnqueueClick={handleQueue}
-          queueDisabled={queueDisabled}
-          queueing={queueing}
-          queuedMessages={queuedMessages}
-          queuedPendingCount={queuedPendingCount}
-          isSessionActive={
-            // Only queue if session is truly running - don't include `loading` which can stay
-            // true after session ends. isChatActive comes from the store and accurately reflects
-            // whether the session is actively processing.
-            isChatActive || Boolean(pendingToolApproval)
-          }
-          toolExecutions={currentSession?.toolExecutions}
-          liveStreams={liveStreams}
-          resolveStreamById={timelineStreamResolver ?? undefined}
-          sessionId={sessionIdForStreams}
-          queueDialogSignal={todoDialogSignal}
-          onViewProof={handleViewProof}
-          onViewToolExecution={handleViewToolExecution}
-          onCancelTodo={handleCancelTodo}
-        />
+        {/* Hide chat input in avatar mode when waiting for response */}
+        {!(isAvatarMode && hideInputInAvatarMode) && (
+          <ChatFollowUpPanel
+            providerOptions={[]}
+            currentProvider={undefined}
+            onProviderChange={undefined}
+            isSending={loading || hydratingSession}
+            isStreaming={loading || hydratingSession}
+            showUnsafeWarning={false}
+            followUpMessage={message}
+            placeholder={placeholder}
+            onMessageChange={setMessage}
+            fileInputRef={fileInputRef}
+            onFileSelect={handleFileSelect}
+            onAttachmentClick={handleAttachmentClick}
+            onSelectAppClick={handleSelectAppClick}
+            attachedInput={pendingAttachmentSummary}
+            onAttachmentRemove={clearPendingAttachment}
+            onAbort={stopAvailable ? abortStreaming : undefined}
+            onMicrophoneClick={handleMicrophoneClick}
+            recordingState={recordingState}
+            audioLevel={micAudioLevel}
+            onSendClick={() => void handleSend()}
+            followUpDisabled={sendDisabled}
+            layout={inlineMode ? 'inline' : 'default'}
+            suggestedFollowUps={followUpSuggestions}
+            onSuggestionClick={handleFollowUpSuggestionClick}
+            onQueueClick={handleQueue}
+            onEnqueueClick={handleQueue}
+            queueDisabled={queueDisabled}
+            queueing={queueing}
+            queuedMessages={queuedMessages}
+            queuedPendingCount={queuedPendingCount}
+            isSessionActive={
+              // Only queue if session is truly running - don't include `loading` which can stay
+              // true after session ends. isChatActive comes from the store and accurately reflects
+              // whether the session is actively processing.
+              isChatActive || Boolean(pendingToolApproval)
+            }
+            toolExecutions={currentSession?.toolExecutions}
+            liveStreams={liveStreams}
+            resolveStreamById={timelineStreamResolver ?? undefined}
+            sessionId={sessionIdForStreams}
+            queueDialogSignal={todoDialogSignal}
+            onViewProof={handleViewProof}
+            onViewToolExecution={handleViewToolExecution}
+            onCancelTodo={handleCancelTodo}
+          />
+        )}
       </footer>
     </div>
   );

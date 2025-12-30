@@ -23,14 +23,41 @@ from typing import Optional, Dict, Any
 # Suppress warnings
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
-# Check for moonshine
+# Check for moonshine backends
+# Prefer transformers over ONNX because ONNX models are currently broken
+TRANSFORMERS_AVAILABLE = False
+ONNX_AVAILABLE = False
+
+try:
+    from transformers import AutoProcessor, MoonshineForConditionalGeneration
+    import torch
+    import librosa
+    TRANSFORMERS_AVAILABLE = True
+except ModuleNotFoundError:
+    pass
+
 try:
     import moonshine_onnx
-    MOONSHINE_AVAILABLE = True
+    ONNX_AVAILABLE = True
 except ModuleNotFoundError:
-    MOONSHINE_AVAILABLE = False
-    print(json.dumps({"error": "Moonshine not installed", "fatal": True}), flush=True)
+    pass
+
+if not TRANSFORMERS_AVAILABLE and not ONNX_AVAILABLE:
+    print(json.dumps({"error": "Moonshine not installed (need transformers+torch or moonshine_onnx)", "fatal": True}), flush=True)
     sys.exit(1)
+
+# Model cache for transformers
+_processor_cache = {}
+_model_cache = {}
+
+# Determine best device for inference
+def get_device():
+    """Get the best available device for inference."""
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    elif torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
 
 
 def log(msg: str) -> None:
@@ -53,43 +80,106 @@ def get_model_name(model_size: str = "tiny", language: str = "en") -> str:
     return base
 
 
-def transcribe(audio_path: str, model_size: str = "tiny", language: Optional[str] = None) -> Dict[str, Any]:
-    """Transcribe audio file."""
+def transcribe_with_transformers(audio_path: str, model_size: str = "tiny", language: Optional[str] = None) -> Dict[str, Any]:
+    """Transcribe using HuggingFace Transformers."""
+    global _processor_cache, _model_cache
+
+    hf_model_name = f"UsefulSensors/moonshine-{model_size}"
+
+    # Get device for inference
+    device = get_device()
+
+    # Load model and processor (cached)
+    if hf_model_name not in _processor_cache:
+        log(f"Loading processor: {hf_model_name}")
+        _processor_cache[hf_model_name] = AutoProcessor.from_pretrained(hf_model_name)
+    if hf_model_name not in _model_cache:
+        log(f"Loading model: {hf_model_name} on {device}")
+        model = MoonshineForConditionalGeneration.from_pretrained(hf_model_name)
+        model = model.to(device)
+        _model_cache[hf_model_name] = model
+
+    processor = _processor_cache[hf_model_name]
+    model = _model_cache[hf_model_name]
+
+    # Load audio
+    audio_array, sr = librosa.load(audio_path, sr=16000)
+    duration = len(audio_array) / sr
+
+    # Process - move inputs to same device as model
+    inputs = processor(audio_array, sampling_rate=16000, return_tensors="pt")
+    inputs = {k: v.to(device) for k, v in inputs.items()}
+
+    with torch.no_grad():
+        generated_ids = model.generate(**inputs, max_new_tokens=256)
+
+    text = processor.batch_decode(generated_ids, skip_special_tokens=True)[0]
+
+    return {
+        "text": text.strip(),
+        "language": language or "en",
+        "duration": duration,
+        "segments": [{
+            "start": 0,
+            "end": duration,
+            "text": text.strip(),
+        }] if text.strip() else [],
+    }
+
+
+def transcribe_with_onnx(audio_path: str, model_size: str = "tiny", language: Optional[str] = None) -> Dict[str, Any]:
+    """Transcribe using ONNX (currently broken - returns empty)."""
+    # Get audio info
+    duration = 0.0
     try:
-        # Get audio info
-        duration = 0.0
-        try:
-            with wave.open(audio_path, 'rb') as wf:
-                frames = wf.getnframes()
-                rate = wf.getframerate()
-                duration = frames / rate
-        except Exception:
-            pass
+        with wave.open(audio_path, 'rb') as wf:
+            frames = wf.getnframes()
+            rate = wf.getframerate()
+            duration = frames / rate
+    except Exception:
+        pass
 
-        model_name = get_model_name(model_size, language or "en")
+    model_name = get_model_name(model_size, language or "en")
+    result = moonshine_onnx.transcribe(audio_path, model_name)
+    text = result[0] if result else ""
 
+    return {
+        "text": text.strip(),
+        "language": language or "en",
+        "language_probability": 1,
+        "duration": duration,
+        "segments": [{
+            "start": 0,
+            "end": duration,
+            "text": text.strip(),
+        }] if text.strip() else [],
+    }
+
+
+def transcribe(audio_path: str, model_size: str = "tiny", language: Optional[str] = None) -> Dict[str, Any]:
+    """Transcribe audio file (prefers transformers over ONNX)."""
+    try:
         start = time.time()
-        result = moonshine_onnx.transcribe(audio_path, model_name)
+
+        if TRANSFORMERS_AVAILABLE:
+            result = transcribe_with_transformers(audio_path, model_size, language)
+        elif ONNX_AVAILABLE:
+            result = transcribe_with_onnx(audio_path, model_size, language)
+        else:
+            return {"error": "No transcription backend available"}
+
         elapsed = time.time() - start
+        result["elapsed"] = elapsed
 
-        text = result[0] if result else ""
-
+        text = result.get("text", "")
+        duration = result.get("duration", 0)
         log(f"Transcribed {duration:.1f}s audio in {elapsed:.2f}s: '{text[:50]}...' " if len(text) > 50 else f"Transcribed {duration:.1f}s audio in {elapsed:.2f}s: '{text}'")
 
-        return {
-            "text": text.strip(),
-            "language": language or "en",
-            "language_probability": 1,
-            "duration": duration,
-            "elapsed": elapsed,
-            "segments": [{
-                "start": 0,
-                "end": duration,
-                "text": text.strip(),
-            }] if text.strip() else [],
-        }
+        return result
     except Exception as e:
         log(f"Transcription error: {e}")
+        import traceback
+        traceback.print_exc(file=sys.stderr)
         return {"error": str(e)}
 
 
@@ -115,11 +205,15 @@ def main() -> int:
         wf.writeframes(struct.pack('<' + 'h' * num_samples, *([0] * num_samples)))
 
     try:
-        moonshine_onnx.transcribe(preload_path, "moonshine/tiny")
+        backend = "transformers" if TRANSFORMERS_AVAILABLE else "onnx"
+        log(f"Using backend: {backend}")
+        transcribe(preload_path, "base")  # Use base for better accuracy
         preload_elapsed = time.time() - preload_start
         log(f"Model preloaded in {preload_elapsed:.2f}s")
     except Exception as e:
         log(f"Preload failed: {e}")
+        import traceback
+        traceback.print_exc(file=sys.stderr)
     finally:
         if os.path.exists(preload_path):
             os.remove(preload_path)

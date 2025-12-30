@@ -16,23 +16,24 @@ import sys
 import os
 from typing import Optional, Generator
 
-# Check for moonshine
+# Check for moonshine backends
+# Prefer transformers over ONNX because ONNX models are currently broken
+TRANSFORMERS_MOONSHINE_AVAILABLE = False
+try:
+    from transformers import AutoProcessor, MoonshineForConditionalGeneration
+    import torch
+    import librosa
+    TRANSFORMERS_MOONSHINE_AVAILABLE = True
+except ModuleNotFoundError:
+    pass
+
+# ONNX as fallback (currently broken - always returns empty)
+MOONSHINE_AVAILABLE = False
 try:
     import moonshine_onnx
     MOONSHINE_AVAILABLE = True
 except ModuleNotFoundError:
-    MOONSHINE_AVAILABLE = False
-
-# Fallback to transformers-based moonshine
-TRANSFORMERS_MOONSHINE_AVAILABLE = False
-if not MOONSHINE_AVAILABLE:
-    try:
-        from transformers import AutoProcessor, MoonshineForConditionalGeneration
-        import torch
-        import librosa
-        TRANSFORMERS_MOONSHINE_AVAILABLE = True
-    except ModuleNotFoundError:
-        pass
+    pass
 
 
 # Moonshine supported languages
@@ -173,16 +174,20 @@ def transcribe_audio(
     model_size: str = "tiny",
     language: Optional[str] = None,
 ) -> dict:
-    """Transcribe audio file using Moonshine (auto-selects best backend)."""
-    if MOONSHINE_AVAILABLE:
-        return transcribe_with_onnx(audio_path, model_size, language)
-    elif TRANSFORMERS_MOONSHINE_AVAILABLE:
+    """Transcribe audio file using Moonshine (auto-selects best backend).
+
+    NOTE: Prefer transformers over ONNX because the ONNX models are currently
+    broken (always return empty results). The transformers backend works correctly.
+    """
+    if TRANSFORMERS_MOONSHINE_AVAILABLE:
         return transcribe_with_transformers(audio_path, model_size, language)
+    elif MOONSHINE_AVAILABLE:
+        return transcribe_with_onnx(audio_path, model_size, language)
     else:
         return {
             "error": (
                 "Moonshine is not installed. Install with: "
-                "pip install useful-moonshine-onnx@git+https://github.com/usefulsensors/moonshine.git#subdirectory=moonshine-onnx"
+                "pip install transformers torch librosa"
             ),
             "error_code": "MOONSHINE_MISSING"
         }

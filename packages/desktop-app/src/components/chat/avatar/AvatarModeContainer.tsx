@@ -210,11 +210,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
   useEffect(() => {
     if (initialSceneState && hasRestoredSceneRef.current !== sessionId) {
-      console.log('[AvatarModeContainer] Restoring initial scene state for session:', sessionId, {
-        objectCount: initialSceneState.spawnedObjects?.length ?? 0,
-        hasBackground: !!initialSceneState.background,
-        hasLighting: !!initialSceneState.lighting,
-      });
       restoreSceneState({
         background: initialSceneState.background ?? null,
         lighting: initialSceneState.lighting ?? null,
@@ -410,14 +405,22 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           },
           reason: 'UI: Avatar intro phrase',
           agentId,
+          sessionId,
         });
 
         const audioPath = (result.data as { audioPath?: string } | undefined)?.audioPath;
         if (audioPath && onPlayTTS) {
           await onPlayTTS(audioPath);
+          // Clear intro text after playback completes so it doesn't block other dialog text
+          setIntroDialogText(null);
+        } else {
+          // No audio to play - clear after a brief delay
+          setTimeout(() => setIntroDialogText(null), 3000);
         }
       } catch (error) {
         console.error('[AvatarModeContainer] Intro phrase error:', error);
+        // Clear on error so we don't get stuck
+        setTimeout(() => setIntroDialogText(null), 3000);
       }
     },
     [agentId, onPlayTTS]
@@ -425,16 +428,13 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
   // Entrance animation when avatar loads
   useEffect(() => {
-    console.log('🎭 [AvatarModeContainer] Entrance check:', { isLoaded, phase });
     if (isLoaded && phase === 'entering') {
-      console.log('🎭 [AvatarModeContainer] Entrance triggered!');
       setAnimation('greeting');
 
       // Speak intro phrase
       if (!introSpokenRef.current) {
         introSpokenRef.current = true;
         const phrase = getRandomIntroPhrase();
-        console.log('🎭 [AvatarModeContainer] Intro phrase:', phrase);
         if (phrase) {
           void speakIntroPhrase(phrase);
         }
@@ -462,6 +462,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     }
     lastSpokenReasonRef.current = currentToolReason;
 
+    // Clear any lingering intro text so tool reason shows in dialog
+    setIntroDialogText(null);
+
     void (async () => {
       try {
         const result = await executeTool({
@@ -469,6 +472,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           args: { action: 'speak', text: currentToolReason, use_cached: false },
           reason: 'UI: Auto-speak tool reason',
           agentId,
+          sessionId,
         });
         if (result.success) {
           const audioPath = (result.data as { audioPath?: string } | undefined)?.audioPath;
@@ -517,7 +521,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         sceneState={sceneState}
         sceneId={avatarScene}
         onLoad={() => {
-          console.log('🎭 [AvatarModeContainer] onLoad callback fired!');
           setIsLoaded(true);
         }}
         onProgress={setLoadingProgress}
@@ -527,7 +530,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       {(phase === 'thinking' || thoughtBubbleText || currentToolReason) && (
         <ThoughtBubble
           text={thoughtBubbleText || currentToolReason || 'Thinking...'}
-          position="above-head-left"
+          position="top-left"
           isVisible={true}
         />
       )}
@@ -641,11 +644,11 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                         type="button"
                         onClick={() => onApproveAllTools()}
                         className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
-                        style={{ background: 'linear-gradient(135deg, #8b5cf6, #6d28d9)' }}
+                        style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                         title="Enable agent mode to automatically approve all tool executions"
                       >
-                        <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-purple-300">
-                          ⚡ Approve All
+                        <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-blue-200">
+                          Approve All
                         </div>
                       </button>
                     )}
@@ -654,10 +657,10 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                       onClick={() => onApprovePendingTool?.()}
                       disabled={approvalActionsDisabled}
                       className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                      style={{ background: 'linear-gradient(135deg, #22c55e, #10b981)' }}
+                      style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                     >
-                      <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-emerald-300">
-                        {isApproving ? '...' : '▶ Approve'}
+                      <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-blue-200">
+                        {isApproving ? '...' : 'Approve'}
                       </div>
                     </button>
                     <button
@@ -665,20 +668,20 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                       onClick={() => onRejectPendingTool?.()}
                       disabled={approvalActionsDisabled}
                       className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                      style={{ background: 'linear-gradient(135deg, #ef4444, #dc2626)' }}
+                      style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                     >
-                      <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-rose-300">
-                        {isRejecting ? '...' : '✕ Reject'}
+                      <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-blue-200">
+                        {isRejecting ? '...' : 'Reject'}
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => onViewApprovalDetails?.()}
                       className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
-                      style={{ background: 'linear-gradient(135deg, #64748b, #475569)' }}
+                      style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                     >
-                      <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-slate-300">
-                        ℹ Details
+                      <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-blue-200">
+                        Details
                       </div>
                     </button>
                   </>

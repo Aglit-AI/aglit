@@ -3978,6 +3978,7 @@ app.post('/me/push/devices', requireAuth, async c => {
     const existingMapping = await c.env.PUSH_DEVICES.get(tokenKey);
     let deviceId: string;
     let isUpdate = false;
+    let existingDevice: RegisteredPushDevice | null = null;
 
     if (existingMapping) {
       // Token already registered - update existing device
@@ -4001,6 +4002,17 @@ app.post('/me/push/devices', requireAuth, async c => {
 
     const now = new Date().toISOString();
     const service = body.service ?? (body.platform === 'ios' ? 'apns' : 'fcm');
+    if (isUpdate) {
+      const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
+      const deviceData = await c.env.PUSH_DEVICES.get(deviceKey);
+      if (deviceData) {
+        try {
+          existingDevice = JSON.parse(deviceData) as RegisteredPushDevice;
+        } catch (error) {
+          console.warn('⚠️ [Push] Failed to parse existing device record:', error);
+        }
+      }
+    }
 
     const device: RegisteredPushDevice = {
       deviceId,
@@ -4010,6 +4022,10 @@ app.post('/me/push/devices', requireAuth, async c => {
       service,
       deviceLabel: body.deviceLabel,
       deviceFingerprint: body.deviceFingerprint ?? null,
+      encryptionPublicKey:
+        typeof body.encryptionPublicKey === 'string'
+          ? body.encryptionPublicKey
+          : (existingDevice?.encryptionPublicKey ?? null),
       appVersion: body.appVersion ?? null,
       osVersion: body.osVersion ?? null,
       createdAt: isUpdate ? ((await getExistingCreatedAt(c, userId, deviceId)) ?? now) : now,
@@ -4194,14 +4210,15 @@ app.post('/me/push/send', requireAuth, async c => {
     }
 
     const body = await c.req.json<{
-      payload: PushNotificationPayload;
+      payload?: PushNotificationPayload;
+      perDevicePayloads?: Array<{ deviceId: string; payload: PushNotificationPayload }>;
     }>();
 
-    if (!body.payload) {
-      return c.json({ success: false, error: 'payload is required' }, 400);
+    if (!body.payload && (!body.perDevicePayloads || body.perDevicePayloads.length === 0)) {
+      return c.json({ success: false, error: 'payload or perDevicePayloads is required' }, 400);
     }
 
-    const { payload } = body;
+    const { payload, perDevicePayloads } = body;
 
     // Get user's devices
     const userDevicesKey = `${PUSH_USER_DEVICES_PREFIX}${userId}`;
@@ -4215,6 +4232,15 @@ app.post('/me/push/send', requireAuth, async c => {
     const deviceIds: string[] = JSON.parse(existingDevices);
     const results: Array<{ deviceId: string; success: boolean; error?: string }> = [];
     let successCount = 0;
+
+    const perDevicePayloadMap = new Map<string, PushNotificationPayload>();
+    if (perDevicePayloads) {
+      for (const entry of perDevicePayloads) {
+        if (entry && typeof entry.deviceId === 'string' && entry.payload) {
+          perDevicePayloadMap.set(entry.deviceId, entry.payload);
+        }
+      }
+    }
 
     for (const deviceId of deviceIds) {
       const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
@@ -4230,13 +4256,18 @@ app.post('/me/push/send', requireAuth, async c => {
         continue;
       }
 
+      const payloadForDevice = perDevicePayloadMap.get(deviceId) ?? payload;
+      if (!payloadForDevice) {
+        continue;
+      }
+
       // Only send to APNs for iOS devices
       if (device.platform === 'ios' && device.service === 'apns') {
         // Clean device token
         const cleanToken = device.pushToken.replace(/[<>\s]/g, '');
 
         // Build APNs payload using strongly-typed helper
-        const apnsPayload = buildAPNsPayload(payload);
+        const apnsPayload = buildAPNsPayload(payloadForDevice);
 
         console.log(`🔔 [Push] Sending to device ${deviceId.substring(0, 20)}...`);
         const result = await sendAPNsNotification(c.env, cleanToken, apnsPayload);

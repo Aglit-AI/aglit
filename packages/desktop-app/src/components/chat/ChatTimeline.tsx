@@ -2874,11 +2874,11 @@ export const ChatTimeline = memo(function ChatTimeline({
       // 2. But NEVER truncate finalized messages or when session is finished
       const isLatest = Boolean(
         isAssistant &&
-          latestAssistantMessage &&
-          isSameAssistantMessage(
-            messageData as AssistantChainMessage,
-            latestAssistantMessage as AssistantChainMessage
-          )
+        latestAssistantMessage &&
+        isSameAssistantMessage(
+          messageData as AssistantChainMessage,
+          latestAssistantMessage as AssistantChainMessage
+        )
       );
       // messageType === 'message' means this is the final answer from p1_system_finalize_message
       const isFinalAnswer = (messageData as any)?.messageType === 'message';
@@ -4017,7 +4017,7 @@ export const ChatTimeline = memo(function ChatTimeline({
         ref={attachScrollContainer}
         className="session-timeline-virtuoso h-full w-full overflow-y-auto"
       >
-        <div className="flex flex-col">
+        <div className="flex flex-col justify-end min-h-full">
           {renderedItems}
           {pendingApprovalBannerElement || thinkingBannerElement}
         </div>

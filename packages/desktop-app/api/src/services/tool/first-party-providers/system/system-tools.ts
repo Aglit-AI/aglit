@@ -308,10 +308,6 @@ export class SystemToolsProvider {
       // NOTE: p1_system_finalize_message removed - use p1_system_core with action: finalize
       // NOTE: p1_system_speak removed - use p1_avatar with action: speak
 
-      case 'p1_system_speak':
-        // Route to avatar speak action for backwards compatibility
-        return this.avatarTool.execute({ ...args, action: 'speak' }, context);
-
       case 'p1_system_wait':
         return this.waitTool.execute(args, context);
 
@@ -333,15 +329,13 @@ export class SystemToolsProvider {
 
       // ────────────────────────────────────────────
       // CONSOLIDATED CORE TOOL
-      // Routes based on action: speak, wait, finalize, approve, reject, stop_session, update
+      // Routes based on action: wait, finalize, approve, reject, stop_session, update
+      // Note: speak action removed - use p1_avatar with action: speak instead
       // ────────────────────────────────────────────
       case 'p1_system':
       case 'p1_system_core': {
         const action = args.action as string;
         switch (action) {
-          case 'speak':
-            // Route to avatar speak action
-            return this.avatarTool.execute({ ...args, action: 'speak' }, context);
           case 'wait':
             return this.waitTool.execute(args, context);
           case 'finalize':

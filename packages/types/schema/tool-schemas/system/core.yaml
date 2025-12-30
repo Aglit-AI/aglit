@@ -2,7 +2,7 @@
 # System Tools - Core (Consolidated)
 # =============================================================================
 # p1_system_finalize_message - REMOVED (use p1_system with action: finalize)
-# p1_system_speak - REMOVED (use p1_system with action: speak)
+# p1_system_speak - REMOVED (use p1_avatar with action: speak)
 # p1_system_wait - REMOVED (use p1_system with action: wait)
 # p1_system_view_live_streams - REMOVED (use p1_system_desktop_session with action: windows)
 # p1_system_copy_message - REMOVED (use p1_remote_mcp with action: copy_message)
@@ -13,7 +13,6 @@ p1_system:
   displayName: System
   description: |
     Core session and system utilities. Actions:
-    - speak: Text to speech
     - wait: Pause execution for a specified duration
     - finalize: Finalize the session with summary and feedback
     - approve: Approve a pending tool execution
@@ -25,52 +24,6 @@ p1_system:
   inputSchema:
     type: object
     oneOf:
-      - type: object
-        additionalProperties: false
-        required: [action, text]
-        properties:
-          action:
-            type: string
-            const: speak
-          text:
-            type: string
-            description: Text to convert to speech
-          language:
-            type: string
-            enum: [en, zh, ja, ko, hi, es, fr, de, it, pt, ru, pl, nl, yue]
-            description: Language code
-          gender:
-            type: string
-            enum: [male, female]
-            description: Voice gender
-          accent:
-            type: string
-            enum: [US, GB, ES, FR, DE]
-            description: Regional accent
-          voice:
-            type: string
-            description: Direct voice selection
-          speed:
-            type: number
-            description: Speech speed multiplier (0.25-4)
-          save_to_file:
-            type: boolean
-            description: Save audio to file instead of playing
-          output_path:
-            type: string
-            description: Path to save audio file
-          play_locally:
-            type: boolean
-            description: Play audio locally on the desktop app (ignored for remote chat)
-          generate_audio_only:
-            type: boolean
-            description: Generate and save audio without playing it
-          use_cached:
-            type: boolean
-            description: Check for pre-generated cached audio first (for intro phrases)
-          stream_to_voice_ws:
-            type: boolean
-            description: Stream audio to an active voice WebSocket session
       - type: object
         additionalProperties: false
         required: [action]
@@ -224,20 +177,6 @@ p1_system:
   outputSchema:
     type: object
     oneOf:
-      - type: object
-        properties:
-          action:
-            type: string
-            const: speak
-          success:
-            type: boolean
-          duration:
-            type: number
-          audioPath:
-            type: string
-          playedLocally:
-            type: boolean
-        required: [action, success]
       - type: object
         properties:
           action:

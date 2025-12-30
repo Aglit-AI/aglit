@@ -176,7 +176,7 @@ export async function ensureWorkerRunning(): Promise<void> {
     console.log('🚀 [StreamingSTT] Starting persistent worker...');
     workerState = 'starting';
 
-    const model = process.env.AGLIT_VOICE_WHISPER_MODEL || 'tiny';
+    const model = process.env.AGLIT_VOICE_WHISPER_MODEL || 'base';
     console.log(`🚀 [StreamingSTT] Spawning worker: ${pythonPath} ${scriptPath} --model ${model}`);
     worker = spawn(pythonPath, [scriptPath, '--model', model], {
       stdio: ['pipe', 'pipe', 'pipe'],

@@ -40,12 +40,30 @@ from collections import defaultdict
 import warnings
 warnings.filterwarnings("ignore")
 
-# Try to import moonshine
+# Check for moonshine backends
+# Prefer transformers over ONNX because ONNX models are currently broken
+TRANSFORMERS_AVAILABLE = False
+ONNX_AVAILABLE = False
+
+try:
+    from transformers import AutoProcessor, MoonshineForConditionalGeneration
+    import torch
+    import librosa
+    TRANSFORMERS_AVAILABLE = True
+except ImportError:
+    pass
+
 try:
     import moonshine_onnx
-    MOONSHINE_AVAILABLE = True
+    ONNX_AVAILABLE = True
 except ImportError:
-    MOONSHINE_AVAILABLE = False
+    pass
+
+MOONSHINE_AVAILABLE = TRANSFORMERS_AVAILABLE or ONNX_AVAILABLE
+
+# Model cache for transformers
+_processor_cache = {}
+_model_cache = {}
 
 # Audio settings
 SAMPLE_RATE = 16000
@@ -79,6 +97,35 @@ def pcm_to_float(pcm_data: bytes) -> np.ndarray:
     samples = np.frombuffer(pcm_data, dtype=np.int16)
     return samples.astype(np.float32) / 32768.0
 
+def transcribe_with_transformers(audio_float: np.ndarray, hf_model_name: str) -> str:
+    """Transcribe using HuggingFace Transformers (works correctly)."""
+    global _processor_cache, _model_cache
+
+    # Load model and processor (cached)
+    if hf_model_name not in _processor_cache:
+        _processor_cache[hf_model_name] = AutoProcessor.from_pretrained(hf_model_name)
+    if hf_model_name not in _model_cache:
+        _model_cache[hf_model_name] = MoonshineForConditionalGeneration.from_pretrained(hf_model_name)
+
+    processor = _processor_cache[hf_model_name]
+    model = _model_cache[hf_model_name]
+
+    # Process
+    inputs = processor(audio_float, sampling_rate=SAMPLE_RATE, return_tensors="pt")
+
+    with torch.no_grad():
+        generated_ids = model.generate(**inputs, max_new_tokens=256)
+
+    text = processor.batch_decode(generated_ids, skip_special_tokens=True)[0]
+    return text.strip()
+
+
+def transcribe_with_onnx(temp_path: str, model_name: str) -> str:
+    """Transcribe using ONNX (currently broken - returns empty)."""
+    result = moonshine_onnx.transcribe(temp_path, model_name)
+    return result[0].strip() if result else ""
+
+
 def transcribe_chunk(audio_float: np.ndarray, session: StreamingSession) -> Optional[str]:
     """Transcribe an audio chunk and return partial result"""
     if not MOONSHINE_AVAILABLE:
@@ -88,8 +135,16 @@ def transcribe_chunk(audio_float: np.ndarray, session: StreamingSession) -> Opti
         return None
 
     try:
-        # Write to temp WAV for moonshine
+        # Use transformers if available (ONNX is broken)
+        if TRANSFORMERS_AVAILABLE:
+            # Extract model size from model_name (e.g., "moonshine/base" -> "base")
+            model_size = model_name.split("/")[-1] if "/" in model_name else model_name
+            hf_model_name = f"UsefulSensors/moonshine-{model_size}"
+            return transcribe_with_transformers(audio_float, hf_model_name)
+
+        # Fall back to ONNX (will likely return empty)
         import tempfile
+        import os
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
             temp_path = f.name
             with wave.open(temp_path, 'wb') as wav:
@@ -99,15 +154,10 @@ def transcribe_chunk(audio_float: np.ndarray, session: StreamingSession) -> Opti
                 pcm = (audio_float * 32767).astype(np.int16).tobytes()
                 wav.writeframes(pcm)
 
-        # Transcribe
-        result = moonshine_onnx.transcribe(temp_path, model_name)
-        text = result[0] if result else ""
-
-        # Clean up
-        import os
+        text = transcribe_with_onnx(temp_path, model_name)
         os.unlink(temp_path)
+        return text
 
-        return text.strip()
     except Exception as e:
         emit({"type": "error", "id": session.id, "error": str(e)})
         return None
@@ -213,29 +263,37 @@ def main():
     if not MOONSHINE_AVAILABLE:
         emit({
             "type": "error",
-            "error": "Moonshine not available. Install with: pip install useful-moonshine-onnx@git+https://github.com/usefulsensors/moonshine.git#subdirectory=moonshine-onnx"
+            "error": "Moonshine not available. Install transformers+torch+librosa or moonshine-onnx"
         })
         sys.exit(1)
 
     # Warm up model
-    emit({"type": "loading", "model": model_name})
+    backend = "transformers" if TRANSFORMERS_AVAILABLE else "onnx"
+    emit({"type": "loading", "model": model_name, "backend": backend})
     try:
-        # Create a tiny test audio to warm up
-        import tempfile
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-            temp_path = f.name
-            with wave.open(temp_path, 'wb') as wav:
-                wav.setnchannels(1)
-                wav.setsampwidth(2)
-                wav.setframerate(SAMPLE_RATE)
-                # 0.5s of silence
-                wav.writeframes(np.zeros(8000, dtype=np.int16).tobytes())
+        # Extract model size for HuggingFace model name
+        model_size = model_name.split("/")[-1] if "/" in model_name else model_name
+        hf_model_name = f"UsefulSensors/moonshine-{model_size}"
 
-        moonshine_onnx.transcribe(temp_path, model_name)
-        import os
-        os.unlink(temp_path)
+        if TRANSFORMERS_AVAILABLE:
+            # Warm up with transformers - create tiny silent audio
+            warmup_audio = np.zeros(int(SAMPLE_RATE * 0.1), dtype=np.float32)
+            transcribe_with_transformers(warmup_audio, hf_model_name)
+        else:
+            # Fall back to ONNX warmup
+            import tempfile
+            import os
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
+                temp_path = f.name
+                with wave.open(temp_path, 'wb') as wav:
+                    wav.setnchannels(1)
+                    wav.setsampwidth(2)
+                    wav.setframerate(SAMPLE_RATE)
+                    wav.writeframes(np.zeros(8000, dtype=np.int16).tobytes())
+            moonshine_onnx.transcribe(temp_path, model_name)
+            os.unlink(temp_path)
 
-        emit({"type": "ready", "model": model_name})
+        emit({"type": "ready", "model": model_name, "backend": backend})
     except Exception as e:
         emit({"type": "error", "error": f"Model load failed: {e}"})
         sys.exit(1)

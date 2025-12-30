@@ -277,12 +277,6 @@ function loadMixamoAnimation(fbxAsset: THREE.Group, vrm: VRM): THREE.AnimationCl
   const _quatA = new THREE.Quaternion();
   const isVrm0 = vrm.meta?.metaVersion !== '1';
 
-  // Scale hip translation to VRM rest pose height
-  const mixamoHips = fbxAsset.getObjectByName('mixamorigHips');
-  const motionHipsHeight = mixamoHips ? mixamoHips.position.y : 1;
-  const vrmHipsY = vrm.humanoid?.getNormalizedBoneNode('hips' as VRMHumanBoneName)?.position?.y;
-  const hipsPositionScale = (vrmHipsY ?? 1) / motionHipsHeight;
-
   clip.tracks.forEach(track => {
     const trackSplitted = track.name.split('.');
     const mixamoRigName = trackSplitted[0];
@@ -319,12 +313,9 @@ function loadMixamoAnimation(fbxAsset: THREE.Group, vrm: VRM): THREE.AnimationCl
         )
       );
     } else if (track instanceof THREE.VectorKeyframeTrack) {
-      const values = track.values.map(
-        (v, i) => (isVrm0 && i % 3 !== 1 ? -v : v) * hipsPositionScale
-      );
-      tracks.push(
-        new THREE.VectorKeyframeTrack(`${vrmNodeName}.${propertyName}`, track.times, values)
-      );
+      // Skip position tracks entirely to prevent avatar from drifting
+      // Only rotation animations are applied - avatar stays in place
+      // This prevents the "sinking" issue where hips get pulled to wrong Y position
     }
   });
 
@@ -451,14 +442,14 @@ export const VRMAvatar = memo(function VRMAvatar({
     scene.background = new THREE.Color(0x1e293b); // slate-800 for visibility
     sceneRef.current = scene;
 
-    // Camera - positioned based on typical model height (~1m for this model)
+    // Camera - positioned to frame upper body/face for standard VRM models (~1.6m tall)
     const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 1000);
-    camera.position.set(0, 0.6, 1.2); // At face level, looking at face
+    camera.position.set(0, 1.3, 2.0); // At face level for full-size VRM
     cameraRef.current = camera;
 
     // Controls
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0.5, 0); // Look at upper body/face (model center ~0.5)
+    controls.target.set(0, 1.1, 0); // Look at upper body/face
     controls.enablePan = false;
     controls.enableZoom = true;
     controls.enableRotate = true;
@@ -546,7 +537,6 @@ export const VRMAvatar = memo(function VRMAvatar({
   // Handle successful VRM load (shared between desktop and mobile paths)
   const handleVRMLoaded = useCallback(
     (gltf: any) => {
-      console.log('[VRMAvatar] handleVRMLoaded called');
       // Get VRM from userData (set by VRMLoaderPlugin)
       const vrm = gltf.userData.vrm as VRM | undefined;
       if (!vrm) {
@@ -560,7 +550,6 @@ export const VRMAvatar = memo(function VRMAvatar({
       // Defer heavy operations to avoid blocking UI
       // Use setTimeout to yield to the main thread between operations
       setTimeout(() => {
-        console.log('[VRMAvatar] Deferred setup starting');
         // Remove old model if exists
         if (vrmRef.current) {
           sceneRef.current?.remove(vrmRef.current.scene);
@@ -584,6 +573,54 @@ export const VRMAvatar = memo(function VRMAvatar({
             applyIdlePose(vrm);
             hasAppliedIdlePoseRef.current = true;
 
+            // Adjust camera AFTER pose is applied using bone positions
+            if (cameraRef.current && controlsRef.current && containerRef.current) {
+              // Get head and spine positions from VRM humanoid bones
+              const headBone = vrm.humanoid?.getNormalizedBoneNode('head' as VRMHumanBoneName);
+              const spineBone = vrm.humanoid?.getNormalizedBoneNode('spine' as VRMHumanBoneName);
+              const hipsBone = vrm.humanoid?.getNormalizedBoneNode('hips' as VRMHumanBoneName);
+
+              // Get world positions
+              const headPos = new THREE.Vector3();
+              const spinePos = new THREE.Vector3();
+              const hipsPos = new THREE.Vector3();
+
+              headBone?.getWorldPosition(headPos);
+              spineBone?.getWorldPosition(spinePos);
+              hipsBone?.getWorldPosition(hipsPos);
+
+              // Estimate top of head (head bone + offset for hair/top of head)
+              const headTopY = headPos.y + 0.18; // Add ~18cm for top of head/hair
+              const waistY = hipsPos.y; // Hips are roughly at waist level
+
+              const upperHalfHeight = headTopY - waistY;
+
+              // Padding above head (12%)
+              const topPadding = upperHalfHeight * 0.12;
+
+              // Get container aspect ratio
+              const containerWidth = containerRef.current.clientWidth;
+              const containerHeight = containerRef.current.clientHeight;
+              const aspect = containerWidth / containerHeight;
+
+              // FOV is 35 degrees vertical
+              const vFov = 35;
+              const halfFovRad = ((vFov / 2) * Math.PI) / 180;
+
+              // Calculate distance so view spans from waist to top+padding
+              const viewHeight = upperHalfHeight + topPadding;
+              const cameraDistance = viewHeight / 2 / Math.tan(halfFovRad);
+
+              // Target at center of view range
+              const targetY = waistY + viewHeight / 2;
+
+              cameraRef.current.position.set(0, targetY, cameraDistance);
+              controlsRef.current.target.set(0, targetY, 0);
+              cameraRef.current.aspect = aspect;
+              cameraRef.current.updateProjectionMatrix();
+              controlsRef.current.update();
+            }
+
             isLoadingRef.current = false;
             setIsVRMLoaded(true);
 
@@ -599,7 +636,6 @@ export const VRMAvatar = memo(function VRMAvatar({
                   const clip = loadMixamoAnimation(fbx, vrm);
                   if (clip) {
                     loadedAnimationsRef.current.set('greeting', clip);
-                    console.log('[VRMAvatar] Preloaded greeting, calling onLoad');
                   }
                   onLoad?.();
                 },
@@ -629,7 +665,6 @@ export const VRMAvatar = memo(function VRMAvatar({
     }
     // If model is already loaded, still notify parent (they may have remounted)
     if (currentModelPathRef.current === modelPath && vrmRef.current) {
-      console.log('[VRMAvatar] Model already loaded, calling onLoad for parent');
       onLoad?.();
       return;
     }
@@ -643,13 +678,7 @@ export const VRMAvatar = memo(function VRMAvatar({
 
     // Check cache first - instant load if available
     const cached = getCachedVRM(modelPath);
-    console.log('[VRMAvatar] loadModel:', {
-      modelPath,
-      cached: !!cached,
-      isLoading: isLoadingRef.current,
-    });
     if (cached) {
-      console.log('[VRMAvatar] Using cached VRM');
       onProgress?.(100);
       // Clone the VRM scene so we don't share state between instances
       // But reuse the same VRM instance for now (cloning VRM is complex)

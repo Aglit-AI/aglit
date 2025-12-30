@@ -143,8 +143,10 @@ interface AvatarToolArgs {
   trackFace?: boolean;
   trackPose?: boolean;
   trackHands?: boolean;
-  // TTS parameters for action=speak (voice comes from agent settings)
+  // TTS parameters for action=speak
   language?: string;
+  /** Explicit voice ID override (if not provided, uses agent's configured voice) */
+  voice?: string;
   speed?: number;
   use_cached?: boolean;
   /** Optional custom output path for pre-caching audio (internal use) */
@@ -233,8 +235,9 @@ export class AvatarTool extends BaseTool {
         trackFace,
         trackPose,
         trackHands,
-        // TTS parameters (language, speed, and use_cached can be passed, voice comes from agent settings)
+        // TTS parameters
         language = 'en',
+        voice: explicitVoice,
         speed,
         use_cached,
         output_path,
@@ -273,7 +276,7 @@ export class AvatarTool extends BaseTool {
 
       // Handle list_avatars action early (no further validation needed)
       if (action === 'list_avatars') {
-        const avatars = AVATAR_MODELS.map((avatar) => ({
+        const avatars = AVATAR_MODELS.map(avatar => ({
           id: avatar.id,
           name: avatar.name,
           description: avatar.description,
@@ -415,10 +418,9 @@ export class AvatarTool extends BaseTool {
         }
 
         if ((mimicMode === 'playback' || mimicMode === 'delete_recording') && !recordingId) {
-          return this.createErrorResult(
-            `recordingId is required for mimicMode=${mimicMode}`,
-            { windowId: 'system' }
-          );
+          return this.createErrorResult(`recordingId is required for mimicMode=${mimicMode}`, {
+            windowId: 'system',
+          });
         }
 
         // Handle mimic actions
@@ -489,11 +491,11 @@ export class AvatarTool extends BaseTool {
           break;
         case 'speak': {
           // Get agent's TTS settings first (needed for cache lookup with voice ID)
-          let voice: string | undefined;
+          let voice: string | undefined = explicitVoice;
           let agentSpeed: number | undefined;
 
-          // If avatarId is provided, use that avatar's default voice
-          if (avatarId) {
+          // If explicit voice not provided and avatarId is provided, use that avatar's default voice
+          if (!voice && avatarId) {
             const avatarInfo = getAvatarModel(avatarId);
             if (avatarInfo?.defaultVoice) {
               voice = avatarInfo.defaultVoice;
@@ -501,7 +503,7 @@ export class AvatarTool extends BaseTool {
             }
           }
 
-          // Fall back to agent's configured voice if no avatarId or avatar has no voice
+          // Fall back to agent's configured voice if no explicit voice and no avatarId
           if (!voice && context?.agentId) {
             try {
               const agentService = container.resolve(AgentManagementService);
@@ -510,6 +512,9 @@ export class AvatarTool extends BaseTool {
               const configuredSpeed = agent?.providerSettings?.ttsSpeed;
               if (typeof configuredSpeed === 'number' && Number.isFinite(configuredSpeed)) {
                 agentSpeed = configuredSpeed;
+              }
+              if (voice) {
+                console.log(`[AvatarTool] Using agent "${context.agentId}" voice: ${voice}`);
               }
             } catch (err) {
               console.warn('[AvatarTool] Failed to get agent TTS settings:', err);
@@ -586,7 +591,12 @@ export class AvatarTool extends BaseTool {
           const ttsSpeed = typeof speed === 'number' && Number.isFinite(speed) ? speed : agentSpeed;
 
           // Generate TTS
-          console.log('[AvatarTool] 🎤 Generating TTS with:', { voice: ttsVoice, lang: ttsLang, speed: ttsSpeed, outputPath });
+          console.log('[AvatarTool] 🎤 Generating TTS with:', {
+            voice: ttsVoice,
+            lang: ttsLang,
+            speed: ttsSpeed,
+            outputPath,
+          });
           const result = await speak({
             text: text!,
             voice: ttsVoice,
@@ -865,7 +875,7 @@ export class AvatarTool extends BaseTool {
 
         case 'list_recordings': {
           const recordings = await recordingService.listRecordings(agentId);
-          const recordingsMeta: MotionRecordingMeta[] = recordings.map((r) => ({
+          const recordingsMeta: MotionRecordingMeta[] = recordings.map(r => ({
             id: r.id,
             name: r.name,
             fps: r.fps,
@@ -939,8 +949,7 @@ export class AvatarTool extends BaseTool {
       }
 
       const sessionId = context?.sessionId;
-      const sampleText =
-        testText || "Hello! I'm ready to assist you. How can I help today?";
+      const sampleText = testText || "Hello! I'm ready to assist you. How can I help today?";
 
       // Emit event to switch avatar display
       if (sessionId) {

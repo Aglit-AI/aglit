@@ -71,12 +71,12 @@ function voiceLog(...args: any[]) {
 // Energy thresholds: Higher = less sensitive to noise, lower = more sensitive
 const VAD_SILENCE_THRESHOLD = Number(process.env.AGLIT_VAD_SILENCE_THRESHOLD) || 0.015; // Energy below this = silence
 const VAD_SPEECH_THRESHOLD = Number(process.env.AGLIT_VAD_SPEECH_THRESHOLD) || 0.04; // Energy above this = speech (raised to reduce false triggers)
-const VAD_SILENCE_DURATION_MS = Number(process.env.AGLIT_VAD_SILENCE_MS) || 2000; // Wait 2 seconds of silence before processing
+const VAD_SILENCE_DURATION_MS = Number(process.env.AGLIT_VAD_SILENCE_MS) || 800; // Wait 800ms of silence before processing (faster response)
 const VAD_MIN_SPEECH_DURATION_MS = Number(process.env.AGLIT_VAD_MIN_SPEECH_MS) || 200; // Minimum speech duration to process (raised to filter out noise)
 const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 2; // 16-bit PCM
 // Max audio duration before forcing a flush (shorter = faster transcription, longer = better context)
-const MAX_AUDIO_DURATION_SECONDS = Number(process.env.AGLIT_VAD_MAX_DURATION_S) || 5;
+const MAX_AUDIO_DURATION_SECONDS = Number(process.env.AGLIT_VAD_MAX_DURATION_S) || 3; // Reduced for faster processing
 const MAX_AUDIO_BUFFER_BYTES = MAX_AUDIO_DURATION_SECONDS * SAMPLE_RATE * BYTES_PER_SAMPLE; // e.g., 10s = 320,000 bytes
 const VOICE_WHISPER_MODEL = (() => {
   const allowed = ['tiny', 'base', 'small', 'medium', 'large', 'turbo'] as const;
@@ -84,9 +84,11 @@ const VOICE_WHISPER_MODEL = (() => {
   if (raw && allowed.includes(raw as (typeof allowed)[number])) {
     return raw as (typeof allowed)[number];
   }
-  return 'tiny';
+  return 'base'; // Use base model for better accuracy
 })();
-const STREAMING_STT_ENABLED = process.env.AGLIT_VOICE_STREAMING_STT !== '0';
+// Disable streaming STT by default - it spawns new processes and is slow
+// Use the persistent MoonshineServer via transcribeAudio instead
+const STREAMING_STT_ENABLED = process.env.AGLIT_VOICE_STREAMING_STT === '1';
 
 // E2E encryption constants (must match client)
 const AES_GCM_NONCE_LENGTH = 12;
@@ -750,6 +752,26 @@ class VoiceWebSocketService {
         `🎤 [VoiceWS] Audio energy: ${audioEnergy.toFixed(6)} (threshold: ${MIN_AUDIO_ENERGY})`
       );
 
+      // Trim leading silence - Moonshine is sensitive to this
+      // Find first chunk with energy above threshold
+      const chunkSize = SAMPLE_RATE * BYTES_PER_SAMPLE * 0.25; // 250ms chunks
+      const silenceThreshold = 0.01; // RMS threshold for silence detection
+      let trimStart = 0;
+      for (let i = 0; i < combinedAudio.length - chunkSize; i += chunkSize) {
+        const chunk = combinedAudio.subarray(i, i + chunkSize);
+        const chunkEnergy = this.calculateEnergy(chunk);
+        if (chunkEnergy > silenceThreshold) {
+          // Found speech - back up 250ms to not cut off the start
+          trimStart = Math.max(0, i - chunkSize);
+          break;
+        }
+      }
+      const trimmedAudio = trimStart > 0 ? combinedAudio.subarray(trimStart) : combinedAudio;
+      if (trimStart > 0) {
+        const trimmedMs = (trimStart / (SAMPLE_RATE * BYTES_PER_SAMPLE)) * 1000;
+        voiceLog(`🎤 [VoiceWS] Trimmed ${trimmedMs.toFixed(0)}ms of leading silence`);
+      }
+
       // If we have a good streaming result, use it directly (faster!)
       if (streamingResult && streamingResult.length > 0 && session.streamingSession) {
         voiceLog(`🎤 [VoiceWS] Using streaming result: "${streamingResult}"`);
@@ -774,7 +796,7 @@ class VoiceWebSocketService {
       const tempDir = os.tmpdir();
       const timestamp = Date.now();
       const audioPath = path.join(tempDir, `voice-ws-${session.id}-${timestamp}.wav`);
-      await this.writeWavFile(audioPath, combinedAudio, session.config.sampleRate || SAMPLE_RATE);
+      await this.writeWavFile(audioPath, trimmedAudio, session.config.sampleRate || SAMPLE_RATE);
 
       // Debug: Save a copy for analysis (always enabled temporarily for debugging)
       try {

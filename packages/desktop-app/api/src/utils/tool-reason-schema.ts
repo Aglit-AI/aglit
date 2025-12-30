@@ -1,7 +1,7 @@
 import { ExtendedJSONSchema } from '@aglit-ai/types';
 
 const DEFAULT_REASON_DESCRIPTION =
-  'Brief explanation of why this tool is being used. Displayed alongside live stream annotations and session history.';
+  "Spoken aloud in voice mode. Use natural, conversational phrases like 'Alright, let me open the browser' or 'Now I'll check the terminal'. Avoid technical descriptions like 'Navigate to URL' or 'Execute command'.";
 
 /**
  * Returns a copy of the provided schema with `reason` defined and required.

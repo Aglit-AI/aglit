@@ -5,13 +5,13 @@
     "./api/src/**/*",
     "./cli/src/**/*",
     "../types/src/**/*",
-    "dist-dev/**/*",
     "public/models/**/*"
   ],
   "ext": "ts,tsx,js,jsx,json,css,html,vrm,gltf,glb,png,jpg,jpeg,svg",
   "ignore": [
     "node_modules/**/*",
     "dist-electron/**/*",
+    "dist-dev/**/*",
     "*.log",
     "test-results/**/*",
     "**/*.test.ts",

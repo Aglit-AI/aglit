@@ -1491,7 +1491,7 @@ export function sendDesktopSessionCompletedNotification(
     truncatedPrompt.length > 0
       ? `${safeAgentName} responded to "${truncatedPrompt}"`
       : `${safeAgentName} finished a task`;
-  const body = truncateForNotification(finalMessage, 200) || 'Task completed.';
+  const body = truncateForNotification(finalMessage, 200) || 'All done!';
   showSessionNotification(title, body, true, imageUrl);
 }
 

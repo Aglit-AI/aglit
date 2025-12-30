@@ -3141,7 +3141,7 @@ async function initializeServices() {
 
             console.log('✅ Voice WebSocket server initialized');
 
-            // Prewarm STT environment in background (don't block startup)
+            // Prewarm STT and TTS environments in background (don't block startup)
             try {
               const { prewarmWhisper } = require('../api/src/services/stt-bridge');
               prewarmWhisper().catch((err: any) => {
@@ -3153,8 +3153,14 @@ async function initializeServices() {
               prewarmStreamingSTT().catch((err: any) => {
                 console.warn('⚠️ Streaming STT prewarm failed:', err.message);
               });
+
+              // Prewarm Kokoro TTS (loads model in background)
+              const {
+                warmupKokoroEnvironment,
+              } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
+              warmupKokoroEnvironment();
             } catch (preWarmError) {
-              console.warn('⚠️ Failed to import STT bridges for prewarming:', preWarmError);
+              console.warn('⚠️ Failed to import STT/TTS bridges for prewarming:', preWarmError);
             }
           } catch (wsError) {
             console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);

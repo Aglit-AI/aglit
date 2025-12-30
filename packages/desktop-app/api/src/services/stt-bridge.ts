@@ -262,7 +262,7 @@ class MoonshineServer {
 
   async transcribe(
     audioPath: string,
-    model: string = 'tiny',
+    model: string = 'base', // Use base for better accuracy
     language?: string
   ): Promise<MoonshineResponse> {
     if (!this.isReady || !this.process) {
@@ -360,16 +360,29 @@ class MoonshineServer {
   }
 }
 
-// Singleton instance
-let moonshineServer: MoonshineServer | null = null;
-// Track if we've already logged the server startup error to avoid spam
-let serverStartupErrorLogged = false;
+// Singleton instance - use global to survive hot-reloads in dev mode
+// Without this, each hot-reload resets the module and loses the server reference
+declare global {
+  // eslint-disable-next-line no-var
+  var __moonshineServer: MoonshineServer | undefined;
+  // eslint-disable-next-line no-var
+  var __moonshineServerStartupErrorLogged: boolean | undefined;
+}
 
 function getMoonshineServer(): MoonshineServer {
-  if (!moonshineServer) {
-    moonshineServer = new MoonshineServer();
+  if (!global.__moonshineServer) {
+    global.__moonshineServer = new MoonshineServer();
   }
-  return moonshineServer;
+  return global.__moonshineServer;
+}
+
+// Track if we've already logged the server startup error to avoid spam
+function isServerStartupErrorLogged(): boolean {
+  return global.__moonshineServerStartupErrorLogged === true;
+}
+
+function setServerStartupErrorLogged(): void {
+  global.__moonshineServerStartupErrorLogged = true;
 }
 
 // Use persistent server for Moonshine transcription
@@ -455,9 +468,10 @@ async function isPythonEnvReady(): Promise<boolean> {
     return false;
   }
 
+  // Check for transformers (preferred) or moonshine_onnx (fallback)
   const checkCommand =
     STT_BACKEND === 'moonshine'
-      ? 'import moonshine_onnx'
+      ? 'from transformers import MoonshineForConditionalGeneration; print("ok")'
       : 'from faster_whisper import WhisperModel';
 
   return new Promise(resolve => {
@@ -902,7 +916,7 @@ export async function transcribeAudio(
       const server = getMoonshineServer();
       const response = await server.transcribe(
         audioPath,
-        options.model || 'tiny',
+        options.model || 'base',
         options.language
       );
 
@@ -923,8 +937,8 @@ export async function transcribeAudio(
       return { data: result };
     } catch (error: any) {
       // Only log the error once to avoid spam
-      if (!serverStartupErrorLogged) {
-        serverStartupErrorLogged = true;
+      if (!isServerStartupErrorLogged()) {
+        setServerStartupErrorLogged();
         console.error(`❌ [STTBridge] Persistent server error: ${error.message}`);
       }
       // Fall back to spawning a new process

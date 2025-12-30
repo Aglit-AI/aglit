@@ -16,6 +16,8 @@ import { getRemoteInfraConfig } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 const STORAGE_NAMESPACE = 'push-devices';
+const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM' as const;
+const AES_GCM_NONCE_LENGTH = 12;
 
 // Bundle ID for the mobile app (must match app.json)
 // Loaded from env (set in root .env.shared), falls back to production value
@@ -47,6 +49,59 @@ function isValidApnsToken(token: string): boolean {
   // Must be 64 hex characters
   return /^[a-fA-F0-9]{64}$/.test(cleanToken);
 }
+
+const encryptNotificationPayload = (
+  devicePublicKeyBase64: string,
+  payload: Record<string, unknown>
+): {
+  senderPublicKey: string;
+  envelope: { _aglitEncrypted: true; algorithm: 'AES-256-GCM'; nonce: string; ciphertext: string };
+} => {
+  const devicePublicKey = crypto.createPublicKey({
+    key: Buffer.from(devicePublicKeyBase64, 'base64'),
+    format: 'der',
+    type: 'spki',
+  });
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+  });
+  const publicKeyDer = publicKey.export({ type: 'spki', format: 'der' });
+  const privateKeyDer = privateKey.export({ type: 'pkcs8', format: 'der' });
+
+  const senderPrivateKey = crypto.createPrivateKey({
+    key: privateKeyDer,
+    format: 'der',
+    type: 'pkcs8',
+  });
+
+  const sharedSecret = crypto.diffieHellman({
+    privateKey: senderPrivateKey,
+    publicKey: devicePublicKey,
+  });
+
+  const aesKey = crypto.createHash('sha256').update(sharedSecret).digest();
+  const nonce = crypto.randomBytes(AES_GCM_NONCE_LENGTH);
+  const plaintext = Buffer.from(JSON.stringify(payload ?? {}), 'utf8');
+  const cipher = crypto.createCipheriv(
+    ENCRYPTED_PAYLOAD_ALGORITHM,
+    aesKey,
+    nonce
+  ) as crypto.CipherGCM;
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  const combined = Buffer.concat([ciphertext, authTag]);
+
+  return {
+    senderPublicKey: Buffer.from(publicKeyDer).toString('base64'),
+    envelope: {
+      _aglitEncrypted: true,
+      algorithm: ENCRYPTED_PAYLOAD_ALGORITHM,
+      nonce: nonce.toString('base64'),
+      ciphertext: combined.toString('base64'),
+    },
+  };
+};
 
 /**
  * Get all booted iOS simulator UDIDs
@@ -184,6 +239,8 @@ export class PushNotificationService {
           userEmail,
           deviceLabel: request.deviceLabel,
           deviceFingerprint: request.deviceFingerprint ?? existingDevice.deviceFingerprint,
+          encryptionPublicKey:
+            request.encryptionPublicKey ?? existingDevice.encryptionPublicKey ?? null,
           appVersion: request.appVersion ?? existingDevice.appVersion,
           osVersion: request.osVersion ?? existingDevice.osVersion,
           updatedAt: new Date().toISOString(),
@@ -213,6 +270,7 @@ export class PushNotificationService {
         service,
         deviceLabel: request.deviceLabel,
         deviceFingerprint: request.deviceFingerprint ?? null,
+        encryptionPublicKey: request.encryptionPublicKey ?? null,
         appVersion: request.appVersion ?? null,
         osVersion: request.osVersion ?? null,
         createdAt: now,
@@ -336,7 +394,8 @@ export class PushNotificationService {
    */
   async sendToUser(
     accessToken: string,
-    payload: PushNotificationPayload
+    payload: PushNotificationPayload,
+    sensitivePayload?: Record<string, unknown>
   ): Promise<PushNotificationDeliveryResult[]> {
     const results: PushNotificationDeliveryResult[] = [];
 
@@ -355,8 +414,19 @@ export class PushNotificationService {
         `🔔 [PushNotificationService] Dev mode: Sending notification to ${simulatorUdids.length} booted simulator(s)`
       );
 
+      // In dev mode, include sensitivePayload directly in data (no encryption needed for local dev)
+      const devPayload: PushNotificationPayload = sensitivePayload
+        ? {
+            ...payload,
+            data: {
+              ...payload.data,
+              ...sensitivePayload,
+            },
+          }
+        : payload;
+
       for (const udid of simulatorUdids) {
-        const result = sendSimulatorPush(udid, payload);
+        const result = sendSimulatorPush(udid, devPayload);
         results.push({
           deviceId: `simulator_${udid.slice(0, 8)}`,
           success: result.success,
@@ -368,9 +438,6 @@ export class PushNotificationService {
       return results;
     }
 
-    // Production mode: call cloud API to send to registered devices
-    // Device tokens are now stored in Cloudflare KV, not locally
-    // The cloud API authenticates the user via access token
     try {
       const config = getRemoteInfraConfig();
       const pushSendBaseUrl =
@@ -378,9 +445,80 @@ export class PushNotificationService {
         (config.managementApiUrl.includes('localhost')
           ? 'https://app.aglit.ai/api'
           : config.managementApiUrl);
+      const devicesUrl = `${pushSendBaseUrl}/users/me/push/devices`;
       const sendUrl = `${pushSendBaseUrl}/users/me/push/send`;
 
       console.log(`🔔 [PushNotificationService] Sending notification via ${sendUrl}`);
+
+      let perDevicePayloads:
+        | Array<{ deviceId: string; payload: PushNotificationPayload }>
+        | undefined;
+
+      if (sensitivePayload) {
+        const devicesResponse = await fetch(devicesUrl, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        });
+
+        if (!devicesResponse.ok) {
+          const errorBody = await devicesResponse.json().catch(() => ({}));
+          const errorMessage =
+            (errorBody as { error?: string }).error || `HTTP ${devicesResponse.status}`;
+          throw new Error(errorMessage);
+        }
+
+        const devicesData = (await devicesResponse.json()) as {
+          success: boolean;
+          devices?: RegisteredPushDevice[];
+        };
+        const devices = devicesData.devices ?? [];
+        const baseData = payload.data ?? {};
+
+        perDevicePayloads = devices
+          .filter(device => device.status === 'active')
+          .flatMap(device => {
+            if (!device.encryptionPublicKey) {
+              console.warn(
+                `🔔 [PushNotificationService] Device missing encryption key, skipping: ${device.deviceId}`
+              );
+              return [];
+            }
+
+            try {
+              const encryptedPayload = encryptNotificationPayload(
+                device.encryptionPublicKey,
+                sensitivePayload
+              );
+              return [
+                {
+                  deviceId: device.deviceId,
+                  payload: {
+                    ...payload,
+                    data: {
+                      ...baseData,
+                      encryptedPayload,
+                    },
+                  },
+                },
+              ];
+            } catch (error) {
+              console.warn(
+                `🔔 [PushNotificationService] Failed to encrypt payload for device ${device.deviceId}:`,
+                error
+              );
+              return [];
+            }
+          });
+
+        if (!perDevicePayloads || perDevicePayloads.length === 0) {
+          console.warn(
+            '🔔 [PushNotificationService] No encrypted payloads could be created for devices'
+          );
+          return results;
+        }
+      }
 
       const response = await fetch(sendUrl, {
         method: 'POST',
@@ -388,7 +526,9 @@ export class PushNotificationService {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${accessToken}`,
         },
-        body: JSON.stringify({ payload }),
+        body: JSON.stringify({
+          ...(perDevicePayloads ? { perDevicePayloads } : { payload }),
+        }),
       });
 
       if (!response.ok) {
@@ -436,24 +576,46 @@ export class PushNotificationService {
   async sendToolApprovalNotification(
     accessToken: string,
     agentId: string,
-    sessionId: string
+    sessionId: string,
+    toolExecutionId: string,
+    options?: {
+      agentName?: string;
+      toolName?: string;
+      toolReason?: string;
+    }
   ): Promise<PushNotificationDeliveryResult[]> {
-    const title = 'Aglit AI';
-    const body = 'An agent is asking for your approval';
+    // Generic title/body for unencrypted envelope (what Apple servers see)
+    const genericTitle = 'Aglit AI';
+    const genericBody = 'Needs your approval';
+
+    // Sensitive title/body for encrypted payload (what user sees after decryption)
+    const agentLabel = options?.agentName || 'Agent';
+    const toolLabel = options?.toolName || 'Tool';
+    const sensitiveTitle = `${agentLabel}`;
+    const sensitiveBody = options?.toolReason
+      ? `${toolLabel}: ${options.toolReason}`
+      : `${toolLabel} needs approval`;
+
+    const sensitivePayload = {
+      type: 'tool_approval_required',
+      title: sensitiveTitle,
+      body: sensitiveBody,
+      agentId,
+      sessionId,
+      id: toolExecutionId,
+      deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
+    };
 
     const payload: PushNotificationPayload = {
       type: 'tool_approval_required',
-      title,
-      body,
+      title: genericTitle,
+      body: genericBody,
       actionable: false,
-      data: {
-        agentId,
-        sessionId,
-        deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
-      },
+      category: 'tool_approval',
+      data: {},
     };
 
-    return this.sendToUser(accessToken, payload);
+    return this.sendToUser(accessToken, payload, sensitivePayload);
   }
 
   /**
@@ -465,21 +627,24 @@ export class PushNotificationService {
     sessionId: string
   ): Promise<PushNotificationDeliveryResult[]> {
     const title = 'Aglit AI';
-    const body = 'An agent has finished your request';
+    const body = 'Your task is complete';
+
+    const sensitivePayload = {
+      type: 'session_completed',
+      agentId,
+      sessionId,
+      deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
+    };
 
     const payload: PushNotificationPayload = {
       type: 'session_completed',
       title,
       body,
       actionable: false,
-      data: {
-        agentId,
-        sessionId,
-        deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
-      },
+      data: {},
     };
 
-    return this.sendToUser(accessToken, payload);
+    return this.sendToUser(accessToken, payload, sensitivePayload);
   }
 
   /**
@@ -490,18 +655,21 @@ export class PushNotificationService {
     agentId: string,
     sessionId: string
   ): Promise<PushNotificationDeliveryResult[]> {
+    const sensitivePayload = {
+      type: 'session_error',
+      agentId,
+      sessionId,
+      deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
+    };
+
     const payload: PushNotificationPayload = {
       type: 'session_error',
       title: 'Aglit AI',
-      body: 'An agent encountered an error.',
-      data: {
-        agentId,
-        sessionId,
-        deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
-      },
+      body: 'Something went wrong',
+      data: {},
     };
 
-    return this.sendToUser(accessToken, payload);
+    return this.sendToUser(accessToken, payload, sensitivePayload);
   }
 
   /**

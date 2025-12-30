@@ -158,6 +158,8 @@ export interface RegisteredPushDevice {
   service: PushNotificationService;
   deviceLabel: string;
   deviceFingerprint?: string | null;
+  /** Base64 SPKI DER public key for notification payload encryption */
+  encryptionPublicKey?: string | null;
   appVersion?: string | null;
   osVersion?: string | null;
   createdAt: string;
@@ -242,6 +244,16 @@ export interface PushNotificationPayload {
     followUp2?: string;
     /** Follow-up suggestion 3 (only sent when actionable is true) */
     followUp3?: string;
+    /** Encrypted payload for per-device notification data */
+    encryptedPayload?: {
+      senderPublicKey: string;
+      envelope: {
+        _aglitEncrypted: true;
+        algorithm: 'AES-256-GCM';
+        nonce: string;
+        ciphertext: string;
+      };
+    };
   };
 }
 
@@ -262,6 +274,8 @@ export interface DeviceRegistrationRequest {
   service?: PushNotificationService;
   deviceLabel: string;
   deviceFingerprint?: string;
+  /** Base64 SPKI DER public key for notification payload encryption */
+  encryptionPublicKey?: string | null;
   appVersion?: string;
   osVersion?: string;
 }

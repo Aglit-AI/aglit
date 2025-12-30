@@ -199,12 +199,66 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
 }
 
 /**
+ * Voice personality types for voice mode
+ */
+export type VoicePersonality = 'professional' | 'casual' | 'energetic' | 'calm' | 'empathetic';
+
+/**
  * Options for building system prompt
  */
 export interface BuildSystemPromptOptions {
   memories?: string | null;
   currentTodos?: SessionTodoItem[] | null;
   openApps?: OpenAppInfo[] | null;
+  voiceMode?: boolean;
+  voicePersonality?: VoicePersonality;
+}
+
+/**
+ * Build the voice mode prompt section
+ */
+function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string {
+  const personalityGuidance: Record<VoicePersonality, string> = {
+    professional:
+      'Speak in a clear, measured, and business-appropriate manner. Be direct and efficient.',
+    casual:
+      'Be friendly and relaxed. Use natural conversational language like talking to a friend.',
+    energetic: 'Be upbeat and enthusiastic! Show excitement and energy in your responses.',
+    calm: 'Speak in a soothing, patient manner. Take your time and be reassuring.',
+    empathetic:
+      "Be warm and understanding. Show that you care about the user's feelings and needs.",
+  };
+
+  return [
+    'VOICE MODE: The user is interacting through speech.',
+    'Use p1_avatar with action: "speak", text: "<your response>", and optionally suggestions: ["..."] to speak aloud.',
+    '',
+    `PERSONALITY: ${personality.toUpperCase()}`,
+    personalityGuidance[personality] || personalityGuidance.casual,
+    '',
+    'SOUND LIKE A REAL PERSON - AVOID ROBOTIC LANGUAGE:',
+    '  ❌ "Task completed successfully" → ✅ "All done!"',
+    '  ❌ "Message has been sent" → ✅ "Sent!"',
+    '  ❌ "I have created the file" → ✅ "Created it"',
+    '  ❌ "The operation was successful" → ✅ "Got it"',
+    '  ❌ "Terminal session created successfully" → ✅ "Terminal\'s ready"',
+    '  ❌ "I will now proceed to..." → ✅ Just do it, or say "Let me..."',
+    '',
+    'NEVER SAY: "successfully", "has been", "proceed to", "I will now", "operation", "executed"',
+    'INSTEAD: Use casual confirmations like "Done", "Got it", "Here you go", "All set"',
+    '',
+    'FOLLOW-UP SUGGESTIONS:',
+    'Include 1-3 short follow-up suggestions as tappable chips.',
+    'Example: { action: "speak", text: "The weather is sunny.", suggestions: ["Tomorrow?", "This week?"] }',
+    '',
+    'DO NOT SPEAK:',
+    '  - Technical details (IDs, paths, timestamps, execution times)',
+    '  - JSON, tool names, or metadata',
+    '  - Internal reasoning',
+    '',
+    'Be fast: speak 1-2 sentences, then continue working.',
+    'For slow tools, say a quick filler first: "One sec...", "Checking..."',
+  ].join('\n');
 }
 
 export function buildSystemPromptWithAssets(
@@ -215,6 +269,8 @@ export function buildSystemPromptWithAssets(
   let memories: string | null | undefined;
   let currentTodos: SessionTodoItem[] | null | undefined;
   let openApps: OpenAppInfo[] | null | undefined;
+  let voiceMode: boolean | undefined;
+  let voicePersonality: VoicePersonality | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
     memories = memoriesOrOptions;
@@ -222,6 +278,8 @@ export function buildSystemPromptWithAssets(
     memories = memoriesOrOptions.memories;
     currentTodos = memoriesOrOptions.currentTodos;
     openApps = memoriesOrOptions.openApps;
+    voiceMode = memoriesOrOptions.voiceMode;
+    voicePersonality = memoriesOrOptions.voicePersonality;
   }
 
   const basePrompt = agent.systemPrompt?.trim();
@@ -256,11 +314,7 @@ export function buildSystemPromptWithAssets(
     '- IMPORTANT: Finalization will FAIL if there are unresolved todos. Mark all todos as done first.',
   ].join('\n');
 
-  const toolReason = "IMPORTANT: When you specify reason in a tool, this will be spoken out loud in voice mode. Make sure reason is a natural sounding phrase"
-
   const parts: string[] = [];
-
-  parts.push(toolReason);
 
   // Always lead with the MCP-only directive so it takes precedence
   parts.push(mcpOnlyInstruction);
@@ -306,6 +360,11 @@ export function buildSystemPromptWithAssets(
     parts.push(`Memory Guidelines:\n${MEMORY_GUIDELINES}`);
     parts.push(ENTITY_MEMORY_GUIDELINES.trim());
     parts.push(generateFinalizeSchemaGuidance());
+  }
+
+  // Add voice mode prompt if enabled
+  if (voiceMode) {
+    parts.push(buildVoiceModePrompt(voicePersonality));
   }
 
   return parts.join('\n\n');

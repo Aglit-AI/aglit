@@ -4284,7 +4284,13 @@ export class AgentManagementService {
       const results = await this.pushNotificationService.sendToolApprovalNotification(
         accessToken,
         agentId,
-        sessionId
+        sessionId,
+        toolExecutionId,
+        {
+          agentName,
+          toolName,
+          toolReason,
+        }
       );
 
       const successCount = results.filter(r => r.success).length;

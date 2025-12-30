@@ -15,6 +15,7 @@ import {
   Image,
   InteractionManager,
   Modal,
+  NativeModules,
   PixelRatio,
   Platform,
   RefreshControl,
@@ -336,6 +337,18 @@ const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
+
+// Native module for storing encryption keys in shared keychain (iOS only)
+// This allows the NotificationService extension to access the private key for E2E decryption
+interface SharedKeychainModuleInterface {
+  storeEncryptionKey(privateKeyBase64: string): Promise<boolean>;
+  getEncryptionKey(): Promise<string | null>;
+  deleteEncryptionKey(): Promise<boolean>;
+  hasEncryptionKey(): Promise<boolean>;
+}
+const SharedKeychainModule: SharedKeychainModuleInterface | undefined =
+  Platform.OS === 'ios' ? NativeModules.SharedKeychainModule : undefined;
+
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
@@ -349,6 +362,7 @@ const PROVIDER_ICONS: Record<Provider, ReturnType<typeof require>> = {
   gemini: require('./assets/google.png'),
   qwen: require('./assets/qwen.png'),
   mock: require('./assets/icon.png'),
+  custom: require('./assets/icon.png'),
 };
 
 type PushRegistration = {
@@ -479,7 +493,8 @@ async function registerForPushNotificationsAsync(): Promise<PushRegistration | n
 async function registerDeviceWithBackend(
   registration: PushRegistration,
   accessToken: string,
-  userEmail: string
+  userEmail: string,
+  encryptionPublicKey?: string | null
 ): Promise<boolean> {
   try {
     const deviceLabel =
@@ -500,6 +515,7 @@ async function registerDeviceWithBackend(
         platform: registration.platform,
         service: registration.service,
         deviceLabel,
+        encryptionPublicKey: encryptionPublicKey ?? undefined,
         appVersion: APP_VERSION,
         osVersion: Platform.Version?.toString() ?? 'unknown',
       }),
@@ -1503,6 +1519,23 @@ export default function App(): React.JSX.Element {
           return;
         }
 
+        let encryptionPublicKey: string | null = encryptionKeysRef.current?.publicKeyBase64 ?? null;
+        if (!encryptionPublicKey) {
+          const storedEncryptionKeys = await SecureStore.getItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
+          if (storedEncryptionKeys) {
+            try {
+              const parsed = JSON.parse(storedEncryptionKeys) as {
+                publicKeyBase64?: string;
+              };
+              if (typeof parsed.publicKeyBase64 === 'string') {
+                encryptionPublicKey = parsed.publicKeyBase64;
+              }
+            } catch (error) {
+              console.warn('[PushNotifications] Failed to parse stored encryption keys:', error);
+            }
+          }
+        }
+
         // Always register with backend - it handles deduplication
         // This ensures we don't miss registration due to stale stored tokens
         console.log('[PushNotifications] Registering token with backend:', {
@@ -1512,7 +1545,12 @@ export default function App(): React.JSX.Element {
           storedTokenPreview: storedRegistration?.token?.substring(0, 20),
         });
 
-        const success = await registerDeviceWithBackend(registration, accessToken, userEmail);
+        const success = await registerDeviceWithBackend(
+          registration,
+          accessToken,
+          userEmail,
+          encryptionPublicKey
+        );
         if (success) {
           await SecureStore.setItemAsync(PUSH_TOKEN_STORAGE_KEY, JSON.stringify(registration));
           setNotificationsEnabled(true);
@@ -1559,6 +1597,62 @@ export default function App(): React.JSX.Element {
     },
     [hasSession]
   );
+
+  const decryptNotificationPayload = useCallback(async (payload: Record<string, unknown>) => {
+    const encryptedPayload = payload.encryptedPayload as
+      | {
+          senderPublicKey?: string;
+          envelope?: unknown;
+        }
+      | undefined;
+    if (!encryptedPayload || typeof encryptedPayload !== 'object') {
+      return null;
+    }
+
+    const senderPublicKey =
+      typeof encryptedPayload.senderPublicKey === 'string'
+        ? encryptedPayload.senderPublicKey
+        : null;
+    const envelope = encryptedPayload.envelope;
+
+    if (!senderPublicKey || !isEncryptedEnvelope(envelope)) {
+      return null;
+    }
+
+    let privateKeyBase64: string | null = encryptionKeysRef.current?.privateKeyBase64 ?? null;
+    if (!privateKeyBase64) {
+      const storedEncryptionKeys = await SecureStore.getItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
+      if (storedEncryptionKeys) {
+        try {
+          const parsed = JSON.parse(storedEncryptionKeys) as {
+            privateKeyBase64?: string;
+          };
+          if (typeof parsed.privateKeyBase64 === 'string') {
+            privateKeyBase64 = parsed.privateKeyBase64;
+          }
+        } catch (error) {
+          console.warn('[Notifications] Failed to parse stored encryption keys:', error);
+        }
+      }
+    }
+
+    if (!privateKeyBase64) {
+      console.warn('[Notifications] Missing device encryption key for notification decryption');
+      return null;
+    }
+
+    try {
+      const aesKey = deriveAESKey(privateKeyBase64, senderPublicKey);
+      const decrypted = decryptPayload(aesKey, envelope);
+      if (decrypted && typeof decrypted === 'object') {
+        return decrypted as Record<string, unknown>;
+      }
+    } catch (error) {
+      console.warn('[Notifications] Failed to decrypt notification payload:', error);
+    }
+
+    return null;
+  }, []);
 
   // Process pending deep link once session is ready
   useEffect(() => {
@@ -1612,15 +1706,28 @@ export default function App(): React.JSX.Element {
           | undefined;
 
         // Extract notification data
-        const notificationData = {
+        const rawNotificationData = {
           ...contentData,
           ...trigger?.payload,
         };
-        const deepLink = notificationData.deepLink;
-        const toolExecutionId = notificationData.id;
-        const agentId = notificationData.agentId;
-        const sessionId = notificationData.sessionId;
-        const notificationType = notificationData.type;
+        const decryptedData = await decryptNotificationPayload(rawNotificationData);
+        const notificationData = decryptedData
+          ? { ...rawNotificationData, ...decryptedData }
+          : rawNotificationData;
+        const agentId =
+          typeof notificationData.agentId === 'string' ? notificationData.agentId : undefined;
+        const sessionId =
+          typeof notificationData.sessionId === 'string' ? notificationData.sessionId : undefined;
+        const deepLink =
+          typeof notificationData.deepLink === 'string'
+            ? notificationData.deepLink
+            : agentId && sessionId
+              ? `aglit-ai://session/${agentId}/${sessionId}`
+              : undefined;
+        const toolExecutionId =
+          typeof notificationData.id === 'string' ? notificationData.id : undefined;
+        const notificationType =
+          typeof notificationData.type === 'string' ? notificationData.type : undefined;
 
         // Check if this was an action button press (vs just tapping notification)
         const actionIdentifier = response.actionIdentifier;
@@ -1784,7 +1891,7 @@ export default function App(): React.JSX.Element {
     });
 
     // Check for notification that opened the app (while killed)
-    void Notifications.getLastNotificationResponseAsync().then(response => {
+    void Notifications.getLastNotificationResponseAsync().then(async response => {
       if (response) {
         console.log(
           '[Notifications] Last response (app was killed):',
@@ -1792,12 +1899,29 @@ export default function App(): React.JSX.Element {
         );
         // On iOS, custom APNs data is in trigger.payload, not content.data
         const trigger = response.notification.request.trigger as
-          | { payload?: { deepLink?: string } }
+          | { payload?: Record<string, unknown> }
           | undefined;
         const contentData = response.notification.request.content.data as
-          | { deepLink?: string }
+          | Record<string, unknown>
           | undefined;
-        const deepLink = trigger?.payload?.deepLink || contentData?.deepLink;
+        const rawNotificationData = {
+          ...(contentData ?? {}),
+          ...(trigger?.payload ?? {}),
+        };
+        const decryptedData = await decryptNotificationPayload(rawNotificationData);
+        const notificationData = decryptedData
+          ? { ...rawNotificationData, ...decryptedData }
+          : rawNotificationData;
+        const agentId =
+          typeof notificationData.agentId === 'string' ? notificationData.agentId : undefined;
+        const sessionId =
+          typeof notificationData.sessionId === 'string' ? notificationData.sessionId : undefined;
+        const deepLink =
+          typeof notificationData.deepLink === 'string'
+            ? notificationData.deepLink
+            : agentId && sessionId
+              ? `aglit-ai://session/${agentId}/${sessionId}`
+              : undefined;
         console.log('[Notifications] Last response deepLink:', deepLink);
         if (deepLink) {
           console.log('[Notifications] Found deepLink in last response:', deepLink);
@@ -1818,7 +1942,7 @@ export default function App(): React.JSX.Element {
         linkingListenerRef.current = null;
       }
     };
-  }, [handleDeepLink]);
+  }, [decryptNotificationPayload, handleDeepLink]);
 
   // Chat provider handlers
   const handleProviderSelect = useCallback(
@@ -2132,14 +2256,14 @@ export default function App(): React.JSX.Element {
               </View>
 
               {/* Language Section */}
-              <View style={styles.providerSection}>
+              <View style={styles.providerSettingsSection}>
                 <Text style={styles.providerSectionLabel}>{t('settings.language')}</Text>
                 <Text style={[styles.providerFieldLabel, { marginBottom: 8, opacity: 0.7 }]}>
                   {t('settings.languageDescription')}
                 </Text>
-                <View style={styles.providerDropdownContainer}>
+                <View style={styles.providerFieldContainer}>
                   <TouchableOpacity
-                    style={styles.providerDropdown}
+                    style={styles.providerDropdownButton}
                     onPress={() => setShowLanguageDropdown(!showLanguageDropdown)}
                   >
                     <Text style={styles.providerDropdownText}>
@@ -3144,6 +3268,13 @@ true;
                   storedParsed.privateKeyBase64,
                   storedParsed.serverPublicKeyBase64
                 );
+                // Sync private key to shared keychain for NotificationService (iOS only)
+                if (SharedKeychainModule) {
+                  void SharedKeychainModule.storeEncryptionKey(storedParsed.privateKeyBase64).catch(
+                    err =>
+                      console.warn('[2FA] Failed to sync encryption key to shared keychain:', err)
+                  );
+                }
                 // Also try to restore signing keys
                 const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
                 if (storedSigningKeys) {
@@ -3444,6 +3575,10 @@ true;
       await SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
       await SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY);
       await SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
+      // Also delete from shared keychain (iOS NotificationService extension)
+      if (SharedKeychainModule) {
+        void SharedKeychainModule.deleteEncryptionKey().catch(() => {});
+      }
       oauthProviderRef.current = 'google';
       remoteSessionTokenRef.current = null;
       remoteSessionIdRef.current = null;
@@ -3704,6 +3839,12 @@ true;
                 parsed.serverPublicKeyBase64
               );
               console.log('[auth] Restored device encryption keys from storage');
+              // Sync private key to shared keychain for NotificationService extension (iOS only)
+              if (SharedKeychainModule) {
+                void SharedKeychainModule.storeEncryptionKey(parsed.privateKeyBase64).catch(err =>
+                  console.warn('[auth] Failed to sync encryption key to shared keychain:', err)
+                );
+              }
               // Force WebView reload to pick up the restored keys
               // This ensures the bridge script has the AES key when the WebView opens
               setWebViewReloadKey(prev => prev + 1);
@@ -4958,6 +5099,26 @@ true;
     return parts.length > 0 ? parts.join(' ') : 'Mobile Device';
   }, []);
 
+  const autoTwoFactorRequestedRef = useRef(false);
+
+  // Handle Anywhere Access setup completion
+  const handleAnywhereAccessComplete = useCallback(() => {
+    setShowAnywhereAccessDialog(false);
+    setAgentsError(null);
+    setChatsError(null);
+    openedAnywhereAccessDialogRef.current = false;
+    forceNewChallengeRef.current = false; // Reset force challenge flag on successful completion
+    autoTwoFactorRequestedRef.current = false;
+    setTwoFactorChallenge(null);
+    setTwoFactorCode('');
+    setTwoFactorError(null);
+    // Force WebView remount to pick up the new signing/encryption keys
+    // The injectedJavaScriptBeforeContentLoaded only runs on initial load
+    setWebViewReloadKey(prev => prev + 1);
+    void loadAgents();
+    void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+  }, [loadAgents, loadChats]);
+
   // Request 2FA challenge from desktop
   const requestTwoFactorChallenge = useCallback(async () => {
     setIsTwoFactorLoading(true);
@@ -5058,7 +5219,12 @@ true;
     } finally {
       setIsTwoFactorLoading(false);
     }
-  }, [getClientInstanceId, buildDefaultDeviceLabel, twoFactorDeviceLabel]);
+  }, [
+    getClientInstanceId,
+    buildDefaultDeviceLabel,
+    twoFactorDeviceLabel,
+    handleAnywhereAccessComplete,
+  ]);
 
   // Verify 2FA code and register mobile keys
   const verifyTwoFactorCode = useCallback(async () => {
@@ -5175,6 +5341,68 @@ true;
         ),
       ]).catch(err => console.warn('[2FA] Failed to persist keys:', err));
 
+      // Store private key in shared keychain for NotificationService extension (iOS only)
+      if (SharedKeychainModule) {
+        try {
+          await SharedKeychainModule.storeEncryptionKey(encryptionKeys.privateKeyBase64);
+          console.log('[2FA] Stored encryption key in shared keychain for NotificationService');
+        } catch (err) {
+          console.warn('[2FA] Failed to store encryption key in shared keychain:', err);
+        }
+      }
+
+      // Refresh push registration with the device encryption public key
+      try {
+        const storedToken = await SecureStore.getItemAsync(PUSH_TOKEN_STORAGE_KEY);
+        const accessToken = accessTokenRef.current;
+        const encryptionPublicKey = encryptionKeysRef.current?.publicKeyBase64 ?? null;
+        if (storedToken && accessToken && userEmail && encryptionPublicKey) {
+          let storedRegistration: PushRegistration | null = null;
+          try {
+            const parsed = JSON.parse(storedToken) as Partial<PushRegistration>;
+            if (
+              typeof parsed?.token === 'string' &&
+              (parsed.platform === 'ios' || parsed.platform === 'android')
+            ) {
+              storedRegistration = {
+                token: parsed.token,
+                platform: parsed.platform,
+                service: parsed.service === 'fcm' && parsed.platform === 'android' ? 'fcm' : 'apns',
+              };
+            } else {
+              storedRegistration = {
+                token: storedToken,
+                platform: 'ios',
+                service: 'apns',
+              };
+            }
+          } catch {
+            storedRegistration = {
+              token: storedToken,
+              platform: 'ios',
+              service: 'apns',
+            };
+          }
+
+          if (storedRegistration) {
+            const updated = await registerDeviceWithBackend(
+              storedRegistration,
+              accessToken,
+              userEmail,
+              encryptionPublicKey
+            );
+            if (updated) {
+              await SecureStore.setItemAsync(
+                PUSH_TOKEN_STORAGE_KEY,
+                JSON.stringify(storedRegistration)
+              );
+            }
+          }
+        }
+      } catch (error) {
+        console.warn('[2FA] Failed to update push registration with encryption key:', error);
+      }
+
       console.log('[2FA] Setup complete');
 
       // Reset 2FA state
@@ -5196,26 +5424,9 @@ true;
     twoFactorDeviceLabel,
     getClientInstanceId,
     buildDefaultDeviceLabel,
+    handleAnywhereAccessComplete,
+    userEmail,
   ]);
-
-  const autoTwoFactorRequestedRef = useRef(false);
-  // Handle Anywhere Access setup completion
-  const handleAnywhereAccessComplete = useCallback(() => {
-    setShowAnywhereAccessDialog(false);
-    setAgentsError(null);
-    setChatsError(null);
-    openedAnywhereAccessDialogRef.current = false;
-    forceNewChallengeRef.current = false; // Reset force challenge flag on successful completion
-    autoTwoFactorRequestedRef.current = false;
-    setTwoFactorChallenge(null);
-    setTwoFactorCode('');
-    setTwoFactorError(null);
-    // Force WebView remount to pick up the new signing/encryption keys
-    // The injectedJavaScriptBeforeContentLoaded only runs on initial load
-    setWebViewReloadKey(prev => prev + 1);
-    void loadAgents();
-    void loadChats(CHAT_FETCH_LIMIT, { reset: true });
-  }, [loadAgents, loadChats]);
 
   // Request challenge once when dialog opens (but not for "Desktop Unreachable" case)
   // When desktop is unreachable, we don't auto-request a challenge since it will just fail
