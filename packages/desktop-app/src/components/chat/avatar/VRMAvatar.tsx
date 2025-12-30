@@ -1305,95 +1305,158 @@ export const VRMAvatar = memo(function VRMAvatar({
     };
   }, [isSceneReady, sceneState?.spawnedObjects, processObjectQueue]);
 
-  // Dynamically position desk objects based on avatar's hand positions after VRM loads
+  // Dynamically position desk objects based on avatar's arm proportions after VRM loads
   useEffect(() => {
     if (!isVRMLoaded || !vrmRef.current) return;
 
-    // Small delay to ensure scene objects are spawned
-    const timeoutId = setTimeout(() => {
+    let attempts = 0;
+    const maxAttempts = 10;
+    let timeoutId: ReturnType<typeof setTimeout>;
+
+    const positionDeskObjects = () => {
+      attempts++;
       const vrm = vrmRef.current;
       if (!vrm) return;
 
-      const leftHand = vrm.humanoid?.getNormalizedBoneNode('leftHand' as VRMHumanBoneName);
-      const rightHand = vrm.humanoid?.getNormalizedBoneNode('rightHand' as VRMHumanBoneName);
-
-      if (!leftHand || !rightHand || spawnedObjectsRef.current.size === 0) return;
-
-      const leftHandPos = new THREE.Vector3();
-      const rightHandPos = new THREE.Vector3();
-      leftHand.getWorldPosition(leftHandPos);
-      rightHand.getWorldPosition(rightHandPos);
-
-      // Desk height = slightly below hands for natural typing position
-      const avgHandY = (leftHandPos.y + rightHandPos.y) / 2;
-      const deskTopY = avgHandY - 0.03; // 3cm below hands
-
-      // Desk position - centered between hands, slightly in front
-      const handCenterX = (leftHandPos.x + rightHandPos.x) / 2;
-      const handCenterZ = (leftHandPos.z + rightHandPos.z) / 2;
-      const deskZ = handCenterZ - 0.1; // 10cm in front of hands
-
-      // Update desk objects with calculated positions
       const objects = spawnedObjectsRef.current;
-      const deskAngle = Math.PI * 0.22; // ~40 degree rotation
+      if (objects.size === 0) {
+        if (attempts < maxAttempts) {
+          timeoutId = setTimeout(positionDeskObjects, 100);
+        }
+        return;
+      }
+
+      // Force matrix update to get accurate world positions
+      vrm.scene.updateMatrixWorld(true);
+
+      // Get arm bones to calculate desk position based on proportions
+      const spine = vrm.humanoid?.getNormalizedBoneNode('spine' as VRMHumanBoneName);
+      const leftUpperArm = vrm.humanoid?.getNormalizedBoneNode('leftUpperArm' as VRMHumanBoneName);
+      const leftLowerArm = vrm.humanoid?.getNormalizedBoneNode('leftLowerArm' as VRMHumanBoneName);
+      const hips = vrm.humanoid?.getNormalizedBoneNode('hips' as VRMHumanBoneName);
+
+      if (!spine || !leftUpperArm || !hips) {
+        if (attempts < maxAttempts) {
+          timeoutId = setTimeout(positionDeskObjects, 100);
+        }
+        return;
+      }
+
+      const spinePos = new THREE.Vector3();
+      const upperArmPos = new THREE.Vector3();
+      const lowerArmPos = new THREE.Vector3();
+      const hipsPos = new THREE.Vector3();
+
+      spine.getWorldPosition(spinePos);
+      leftUpperArm.getWorldPosition(upperArmPos);
+      hips.getWorldPosition(hipsPos);
+      if (leftLowerArm) {
+        leftLowerArm.getWorldPosition(lowerArmPos);
+      }
+
+      // Validate positions are reasonable
+      if (spinePos.y < 0.3 || upperArmPos.y < 0.3) {
+        if (attempts < maxAttempts) {
+          timeoutId = setTimeout(positionDeskObjects, 100);
+        }
+        return;
+      }
+
+      // Calculate desk height based on arm proportions
+      // Desk should be at elbow height when arms are bent for typing
+      // Elbow height ≈ shoulder height - upper arm length
+      const upperArmLength = leftLowerArm
+        ? upperArmPos.distanceTo(lowerArmPos)
+        : (upperArmPos.y - hipsPos.y) * 0.4; // Estimate if no lower arm bone
+      const elbowHeight = upperArmPos.y - upperArmLength * 0.9;
+      const deskTopY = elbowHeight - 0.02; // Desk slightly below elbow
+
+      // Desk positioned to avatar's left-front at angle
+      const deskAngle = Math.PI * 0.22; // ~40 degrees
+      const deskCenterX = -0.35; // To avatar's left
+      const deskCenterZ = spinePos.z - 0.4; // In front of spine
 
       // Desk top
       const deskTop = objects.get('office-desk-top');
       if (deskTop) {
-        deskTop.position.set(handCenterX - 0.1, deskTopY, deskZ);
+        deskTop.position.set(deskCenterX, deskTopY, deskCenterZ);
         deskTop.rotation.set(0, deskAngle, 0);
       }
 
-      // Desk legs
+      // Desk legs - from ground to desk
       const legLeft = objects.get('office-desk-leg-left');
       const legRight = objects.get('office-desk-leg-right');
       if (legLeft) {
-        legLeft.position.set(handCenterX - 0.45, deskTopY / 2, deskZ + 0.15);
+        legLeft.position.set(deskCenterX - 0.35, deskTopY / 2, deskCenterZ + 0.15);
+        legLeft.scale.set(0.05, deskTopY, 0.05);
       }
       if (legRight) {
-        legRight.position.set(handCenterX + 0.2, deskTopY / 2, deskZ - 0.2);
+        legRight.position.set(deskCenterX + 0.3, deskTopY / 2, deskCenterZ - 0.15);
+        legRight.scale.set(0.05, deskTopY, 0.05);
       }
 
-      // Monitor - on desk, behind keyboard area
+      // Monitor with stand - on desk
+      const monitorZ = deskCenterZ - 0.12;
+      const monitorX = deskCenterX - 0.08;
+
+      // Stand base on desk
+      const standBase = objects.get('office-monitor-stand-base');
+      if (standBase) {
+        standBase.position.set(monitorX, deskTopY + 0.03, monitorZ);
+        standBase.rotation.set(0, deskAngle, 0);
+      }
+
+      // Stand neck
+      const standNeck = objects.get('office-monitor-stand-neck');
+      if (standNeck) {
+        standNeck.position.set(monitorX, deskTopY + 0.09, monitorZ);
+        standNeck.rotation.set(0, deskAngle, 0);
+      }
+
+      // Monitor panel
       const monitor = objects.get('office-monitor');
       const monitorScreen = objects.get('office-monitor-screen');
-      const monitorY = deskTopY + 0.16; // Monitor center above desk
+      const monitorY = deskTopY + 0.25;
       if (monitor) {
-        monitor.position.set(handCenterX - 0.2, monitorY, deskZ - 0.15);
+        monitor.position.set(monitorX, monitorY, monitorZ);
         monitor.rotation.set(0, deskAngle, 0);
       }
       if (monitorScreen) {
-        monitorScreen.position.set(handCenterX - 0.19, monitorY, deskZ - 0.135);
+        monitorScreen.position.set(monitorX + 0.01, monitorY, monitorZ + 0.015);
         monitorScreen.rotation.set(0, deskAngle, 0);
       }
 
-      // Keyboard - at hand level
+      // Keyboard - on desk surface
       const keyboard = objects.get('office-keyboard');
+      const keyboardY = deskTopY + 0.03; // Just above desk surface
       if (keyboard) {
-        keyboard.position.set(handCenterX, deskTopY + 0.025, deskZ + 0.1);
+        keyboard.position.set(deskCenterX + 0.05, keyboardY, deskCenterZ + 0.08);
         keyboard.rotation.set(0, deskAngle, 0);
       }
 
-      // Lamp - on desk edge
+      // Lamp - on desk
       const lampStand = objects.get('office-lamp-stand');
       const lampHead = objects.get('office-lamp-head');
       if (lampStand) {
-        lampStand.position.set(handCenterX + 0.35, deskTopY + 0.22, deskZ - 0.2);
+        lampStand.position.set(deskCenterX + 0.4, deskTopY + 0.22, deskCenterZ - 0.05);
       }
       if (lampHead) {
-        lampHead.position.set(handCenterX + 0.35, deskTopY + 0.42, deskZ - 0.2);
+        lampHead.position.set(deskCenterX + 0.4, deskTopY + 0.42, deskCenterZ - 0.05);
       }
 
       // Plant - on desk corner
       const plantPot = objects.get('office-plant-pot');
       const plantLeaves = objects.get('office-plant-leaves');
       if (plantPot) {
-        plantPot.position.set(handCenterX - 0.5, deskTopY + 0.08, deskZ);
+        plantPot.position.set(deskCenterX - 0.4, deskTopY + 0.08, deskCenterZ + 0.1);
       }
       if (plantLeaves) {
-        plantLeaves.position.set(handCenterX - 0.5, deskTopY + 0.23, deskZ);
+        plantLeaves.position.set(deskCenterX - 0.4, deskTopY + 0.23, deskCenterZ + 0.1);
       }
-    }, 100); // Small delay for object creation to complete
+    };
+
+    // Start with initial delay for object creation
+    timeoutId = setTimeout(positionDeskObjects, 200);
 
     return () => clearTimeout(timeoutId);
   }, [isVRMLoaded]);

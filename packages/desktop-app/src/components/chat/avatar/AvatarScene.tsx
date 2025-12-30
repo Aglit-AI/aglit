@@ -45,8 +45,11 @@ export const PROTECTED_OBJECT_IDS = [
   'office-keyboard',
 ];
 
+// Desk angle used for aligning walls
+const DESK_ANGLE = Math.PI * 0.22; // ~40 degrees
+
 const OFFICE_OBJECTS: SpawnedObject[] = [
-  // Floor and walls
+  // Floor
   {
     id: 'office-floor',
     type: 'plane',
@@ -55,35 +58,40 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
     scale: { x: 6, y: 6, z: 6 },
     color: '#E6D3C2',
   },
+  // Back wall - angled to align with desk, behind the monitor
   {
     id: 'office-back-wall',
     type: 'plane',
-    position: { x: 0, y: 1.2, z: -2.2 },
-    rotation: { x: 0, y: 0, z: 0 },
-    scale: { x: 6, y: 2.6, z: 1 },
-    color: '#F8E7F0',
+    position: { x: -0.8, y: 1.2, z: -1.2 },
+    rotation: { x: 0, y: DESK_ANGLE, z: 0 },
+    scale: { x: 3, y: 2.6, z: 1 },
+    color: '#F5F0ED',
   },
+  // Side wall - perpendicular to back wall
   {
     id: 'office-side-wall',
     type: 'plane',
-    position: { x: -2.4, y: 1.2, z: 0 },
-    rotation: { x: 0, y: Math.PI / 2, z: 0 },
-    scale: { x: 4.4, y: 2.6, z: 1 },
-    color: '#F1F7FF',
+    position: { x: -1.8, y: 1.2, z: 0.2 },
+    rotation: { x: 0, y: DESK_ANGLE + Math.PI / 2, z: 0 },
+    scale: { x: 3, y: 2.6, z: 1 },
+    color: '#F5F0ED',
+  },
+  // Window behind monitor - showing park view
+  {
+    id: 'office-window-frame',
+    type: 'box',
+    position: { x: -0.7, y: 1.1, z: -1.15 },
+    rotation: { x: 0, y: DESK_ANGLE, z: 0 },
+    scale: { x: 1.1, y: 0.9, z: 0.06 },
+    color: '#FFFFFF',
   },
   {
     id: 'office-window',
     type: 'box',
-    position: { x: -1.4, y: 1.5, z: -2.1 },
-    scale: { x: 1.2, y: 0.8, z: 0.05 },
-    color: '#BDE3FF',
-  },
-  {
-    id: 'office-window-frame',
-    type: 'box',
-    position: { x: -1.4, y: 1.5, z: -2.12 },
-    scale: { x: 1.3, y: 0.9, z: 0.05 },
-    color: '#FFFFFF',
+    position: { x: -0.7, y: 1.1, z: -1.12 },
+    rotation: { x: 0, y: DESK_ANGLE, z: 0 },
+    scale: { x: 1.0, y: 0.8, z: 0.04 },
+    color: '#87CEEB', // Sky blue
   },
   // Desk at angle to avatar's left - rotated ~40 degrees so both face and screen visible
   // Avatar faces -Z, desk angled so monitor faces toward camera (front-right)
@@ -91,7 +99,7 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
     id: 'office-desk-top',
     type: 'box',
     position: { x: -0.35, y: 0.65, z: -0.35 },
-    rotation: { x: 0, y: Math.PI * 0.22, z: 0 },
+    rotation: { x: 0, y: DESK_ANGLE, z: 0 },
     scale: { x: 1.0, y: 0.04, z: 0.45 },
     color: '#F3C6B1',
   },
@@ -109,29 +117,45 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
     scale: { x: 0.05, y: 0.64, z: 0.05 },
     color: '#E5B49B',
   },
-  // Monitor on desk, angled to face camera
+  // Monitor on desk with stand - angled to face camera
+  {
+    id: 'office-monitor-stand-base',
+    type: 'box',
+    position: { x: -0.45, y: 0.68, z: -0.5 },
+    rotation: { x: 0, y: DESK_ANGLE, z: 0 },
+    scale: { x: 0.15, y: 0.02, z: 0.1 },
+    color: '#2E2F38',
+  },
+  {
+    id: 'office-monitor-stand-neck',
+    type: 'box',
+    position: { x: -0.45, y: 0.74, z: -0.5 },
+    rotation: { x: 0, y: DESK_ANGLE, z: 0 },
+    scale: { x: 0.03, y: 0.1, z: 0.03 },
+    color: '#2E2F38',
+  },
   {
     id: 'office-monitor',
     type: 'box',
-    position: { x: -0.45, y: 0.8, z: -0.5 },
-    rotation: { x: 0, y: Math.PI * 0.22, z: 0 },
-    scale: { x: 0.42, y: 0.28, z: 0.025 },
+    position: { x: -0.45, y: 0.9, z: -0.5 },
+    rotation: { x: 0, y: DESK_ANGLE, z: 0 },
+    scale: { x: 0.45, y: 0.28, z: 0.025 },
     color: '#2E2F38',
   },
   {
     id: 'office-monitor-screen',
     type: 'box',
-    position: { x: -0.44, y: 0.8, z: -0.485 },
-    rotation: { x: 0, y: Math.PI * 0.22, z: 0 },
-    scale: { x: 0.38, y: 0.24, z: 0.01 },
-    color: '#B7F0FF',
+    position: { x: -0.44, y: 0.9, z: -0.485 },
+    rotation: { x: 0, y: DESK_ANGLE, z: 0 },
+    scale: { x: 0.42, y: 0.25, z: 0.01 },
+    color: '#1a1a2e', // Dark screen (off/standby)
   },
   // Keyboard on desk, angled with desk
   {
     id: 'office-keyboard',
     type: 'box',
     position: { x: -0.28, y: 0.68, z: -0.28 },
-    rotation: { x: 0, y: Math.PI * 0.22, z: 0 },
+    rotation: { x: 0, y: DESK_ANGLE, z: 0 },
     scale: { x: 0.32, y: 0.015, z: 0.1 },
     color: '#F7F6F2',
   },
@@ -175,7 +199,7 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
 ];
 
 const DEFAULT_SCENE: SceneState = {
-  background: { type: 'color', color: '#CFE7FF' },
+  background: { type: 'color', color: '#F5F0ED' }, // Match wall color
   lighting: {
     ambient: { color: '#FFFFFF', intensity: 0.8 },
     directional: {
