@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
   BrowserSecurityCard,
@@ -170,16 +171,17 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   onNavigateToTerminalProfile: _onNavigateToTerminalProfile,
   onToolClick,
 }: ChatSessionSettingsDialogProps) {
+  const { t } = useTranslation();
   // Suppress unused variable warnings - these may be used in future iterations
   void _onNavigateToBrowserProfile;
   void _onNavigateToTerminalProfile;
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
-    { id: 'details', label: 'Details' },
-    { id: 'tools', label: 'Tools' },
-    { id: 'profiles', label: 'Security' },
+    { id: 'details', label: t('common.sessionSettings.tabs.details') },
+    { id: 'tools', label: t('common.sessionSettings.tabs.tools') },
+    { id: 'profiles', label: t('common.sessionSettings.tabs.security') },
   ];
 
-  const displaySessionId = sessionId ?? 'Unavailable';
+  const displaySessionId = sessionId ?? t('common.sessionSettings.unavailable');
 
   // Local state for chat title editing
   const [localTitle, setLocalTitle] = useState(stripPastedTags(chatTitle ?? ''));
@@ -213,7 +215,9 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
       {onSaveChatTitle ? (
         <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
           <div className="px-3 py-2 border-b border-slate-800/50">
-            <p className="text-sm font-semibold text-slate-100">Chat name</p>
+            <p className="text-sm font-semibold text-slate-100">
+              {t('common.sessionSettings.chatName')}
+            </p>
           </div>
           <div className="px-3 py-2 flex items-center gap-2">
             <input
@@ -221,7 +225,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
               value={localTitle}
               onChange={e => handleTitleChange(e.target.value)}
               disabled={renameSaving}
-              placeholder="Name this chat"
+              placeholder={t('common.sessionSettings.namePlaceholder')}
               className="flex-1 rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
             />
             {titleDirty && localTitle.trim() ? (
@@ -231,7 +235,9 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                 disabled={renameSaving}
                 className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
               >
-                {renameSaving ? 'Saving…' : 'Save'}
+                {renameSaving
+                  ? t('common.sessionSettings.saving')
+                  : t('common.sessionSettings.save')}
               </button>
             ) : null}
           </div>
@@ -311,11 +317,11 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
       <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
         {/* Agent + Version row */}
         <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50">
-          <span className="text-slate-400">Agent</span>
+          <span className="text-slate-400">{t('common.sessionSettings.agent')}</span>
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 text-cyan-400" />
             <span className="font-semibold text-slate-100">
-              {sessionConfigSummary.agentName ?? 'Agent'}
+              {sessionConfigSummary.agentName ?? t('common.sessionSettings.agent')}
             </span>
             {sessionConfigSummary.agentVersion && (
               <span className="text-xs text-slate-500 font-mono">
@@ -327,51 +333,56 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         {/* Provider + Model row */}
         <div className="flex flex-col border-b border-slate-800/50">
           <div className="flex items-center justify-between px-3 py-2">
-            <span className="text-slate-400">Chat AI Provider</span>
+            <span className="text-slate-400">{t('common.sessionSettings.chatAiProvider')}</span>
             <div className="flex items-center gap-2">
               {sessionConfigSummary.providerRaw && (
                 <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
                   <img
                     src={getAssetPath(getProviderLogoFile(sessionConfigSummary.providerRaw))}
-                    alt={sessionConfigSummary.provider ?? 'Provider'}
+                    alt={sessionConfigSummary.provider ?? t('common.sessionSettings.provider')}
                     className="h-full w-full object-contain"
                   />
                 </div>
               )}
               <span className="font-semibold text-slate-100">
-                {sessionConfigSummary.provider ?? 'Unknown'}
+                {sessionConfigSummary.provider ?? t('common.sessionSettings.unknown')}
               </span>
               <span className="text-slate-500">·</span>
               <span className="text-sm text-slate-300 truncate max-w-[200px]">
-                {sessionConfigSummary.model ?? 'Not recorded'}
+                {sessionConfigSummary.model ?? t('common.sessionSettings.notRecorded')}
               </span>
             </div>
           </div>
           <div className="flex items-center justify-between px-3 py-2">
-            <span className="text-slate-400">Vision AI Provider</span>
+            <span className="text-slate-400">{t('common.sessionSettings.visionAiProvider')}</span>
             <div className="flex items-center gap-2">
               {sessionConfigSummary.visionProviderRaw && (
                 <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
                   <img
                     src={getAssetPath(getProviderLogoFile(sessionConfigSummary.visionProviderRaw))}
-                    alt={sessionConfigSummary.visionProvider ?? 'Vision provider'}
+                    alt={
+                      sessionConfigSummary.visionProvider ??
+                      t('common.sessionSettings.visionProvider')
+                    }
                     className="h-full w-full object-contain"
                   />
                 </div>
               )}
               <span className="font-semibold text-slate-100">
-                {sessionConfigSummary.visionProvider ?? 'Unknown'}
+                {sessionConfigSummary.visionProvider ?? t('common.sessionSettings.unknown')}
               </span>
               <span className="text-slate-500">·</span>
               <span className="text-sm text-slate-300 truncate max-w-[200px]">
-                {sessionConfigSummary.visionModel ?? 'Not recorded'}
+                {sessionConfigSummary.visionModel ?? t('common.sessionSettings.notRecorded')}
               </span>
             </div>
           </div>
         </div>
         {/* Approval Mode row */}
         <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/50">
-          <span className="text-slate-400 shrink-0">Approval Mode</span>
+          <span className="text-slate-400 shrink-0">
+            {t('common.sessionSettings.approvalMode')}
+          </span>
           <select
             value={autoApproveTools ? 'approve-all' : 'per-tool'}
             onChange={e => handleAutoApproveChange(e.target.value === 'approve-all')}
@@ -382,16 +393,16 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             }`}
           >
             <option value="approve-all" className="text-slate-900">
-              Approve All (Agent Mode)
+              {t('common.sessionSettings.approveAll')}
             </option>
             <option value="per-tool" className="text-slate-900">
-              Per Tool Agent Config
+              {t('common.sessionSettings.perToolConfig')}
             </option>
           </select>
         </div>
         {/* Session ID row */}
         <div className="flex items-center justify-between gap-2 px-3 py-2">
-          <span className="text-slate-400 shrink-0">Session ID</span>
+          <span className="text-slate-400 shrink-0">{t('common.sessionSettings.sessionId')}</span>
           <div className="flex items-center gap-1 min-w-0">
             <code className="font-mono text-xs text-slate-100 truncate sm:truncate-none sm:whitespace-nowrap">
               {displaySessionId}
@@ -402,7 +413,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                 navigator.clipboard.writeText(displaySessionId);
               }}
               className="shrink-0 text-slate-400 hover:text-sky-400 transition-colors p-1"
-              title="Copy session ID"
+              title={t('common.sessionSettings.copySessionId')}
             >
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path
@@ -425,7 +436,9 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             disabled={closeResourcesLoading}
             className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
           >
-            {closeResourcesLoading ? 'Closing…' : 'Close Resources'}
+            {closeResourcesLoading
+              ? t('common.sessionSettings.closing')
+              : t('common.sessionSettings.closeResources')}
           </button>
         ) : null}
         {exportJson ? (
@@ -435,10 +448,12 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white"
           >
             <Download size={16} />
-            Download
+            {t('common.sessionSettings.download')}
           </button>
         ) : (
-          <p className="text-sm text-slate-400 flex-1">Session data is not available to export.</p>
+          <p className="text-sm text-slate-400 flex-1">
+            {t('common.sessionSettings.noExportData')}
+          </p>
         )}
         {onDeleteChat ? (
           <button
@@ -447,7 +462,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             disabled={deleteDisabled}
             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-60"
           >
-            Delete
+            {t('common.sessionSettings.delete')}
           </button>
         ) : null}
       </div>
@@ -497,7 +512,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         {/* Header */}
         <div className="flex items-center gap-2 text-slate-400">
           <Shield className="h-4 w-4" />
-          <span>Security configuration for this session</span>
+          <span>{t('common.sessionSettings.securityDescription')}</span>
         </div>
 
         <div className="space-y-3">
@@ -534,7 +549,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   const customHeader = (
     <div className="flex items-center px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
       <h2 className="text-lg sm:text-xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
-        Settings
+        {t('common.sessionSettings.title')}
       </h2>
     </div>
   );

@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { AlertCircle, CheckCircle, Clock, Download, RotateCw, Sparkles } from 'lucide-react';
 
@@ -30,6 +31,7 @@ export const UpdateDialog = memo(function UpdateDialog({
   isDownloaded,
   error,
 }: UpdateDialogProps) {
+  const { t } = useTranslation();
   const [isProcessing, setIsProcessing] = useState(false);
 
   // Reset processing state when dialog opens/closes or phases change
@@ -79,14 +81,14 @@ export const UpdateDialog = memo(function UpdateDialog({
           <div className="mx-auto h-16 w-16 rounded-full bg-red-500/20 flex items-center justify-center mb-4">
             <AlertCircle className="h-8 w-8 text-red-500" />
           </div>
-          <h3 className="text-xl font-bold text-white">Update Failed</h3>
+          <h3 className="text-xl font-bold text-white">{t('common.update.updateFailed')}</h3>
           <p className="text-red-200/80">{error}</p>
           <div className="pt-4">
             <button
               onClick={onClose}
               className="px-6 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-medium transition-colors"
             >
-              Close
+              {t('common.action.close')}
             </button>
           </div>
         </div>
@@ -100,11 +102,9 @@ export const UpdateDialog = memo(function UpdateDialog({
             <div className="h-16 w-16 rounded-full bg-green-500/20 flex items-center justify-center mb-4 animate-bounce-subtle">
               <CheckCircle className="h-8 w-8 text-green-500" />
             </div>
-            <h3 className="text-xl font-bold text-white">Update Ready!</h3>
+            <h3 className="text-xl font-bold text-white">{t('common.update.updateReady')}!</h3>
             <p className="text-blue-200/80 mt-2">
-              Version <span className="font-bold text-white">{updateInfo?.version}</span> has been
-              downloaded and is ready to install. The application will restart to complete the
-              update.
+              {t('common.update.versionReadyToInstall', { version: updateInfo?.version })}
             </p>
           </div>
           <div className="flex justify-center gap-3 pt-4 border-t border-blue-400/20">
@@ -113,7 +113,7 @@ export const UpdateDialog = memo(function UpdateDialog({
               disabled={isProcessing}
               className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
             >
-              Not Now
+              {t('common.update.notNow')}
             </button>
             <button
               onClick={handleInstall}
@@ -125,7 +125,7 @@ export const UpdateDialog = memo(function UpdateDialog({
               ) : (
                 <Sparkles className="h-5 w-5" />
               )}
-              <span>Restart & Install</span>
+              <span>{t('common.update.restartAndInstall')}</span>
             </button>
           </div>
         </div>
@@ -136,15 +136,17 @@ export const UpdateDialog = memo(function UpdateDialog({
       return (
         <div className="space-y-6 py-4">
           <div className="text-center space-y-2">
-            <h3 className="text-lg font-semibold text-white">Downloading Update...</h3>
-            <p className="text-sm text-blue-200/70">
-              Please wait while we download the latest version.
-            </p>
+            <h3 className="text-lg font-semibold text-white">
+              {t('common.update.downloadingUpdate')}...
+            </h3>
+            <p className="text-sm text-blue-200/70">{t('common.update.downloadingPleaseWait')}</p>
           </div>
 
           <div className="space-y-2">
             <div className="flex justify-between text-xs text-blue-200/80 font-medium">
-              <span>{progress ? `${Math.round(progress.percent)}%` : 'Starting...'}</span>
+              <span>
+                {progress ? `${Math.round(progress.percent)}%` : t('common.update.starting')}
+              </span>
               <span>
                 {progress
                   ? `${formatBytes(progress.transferred)} / ${formatBytes(progress.total)}`
@@ -160,7 +162,7 @@ export const UpdateDialog = memo(function UpdateDialog({
             <div className="text-center text-xs text-blue-200/50">
               {progress
                 ? `${(progress.bytesPerSecond / 1024 / 1024).toFixed(1)} MB/s`
-                : 'Calculating...'}
+                : t('common.update.calculating')}
             </div>
           </div>
 
@@ -169,7 +171,7 @@ export const UpdateDialog = memo(function UpdateDialog({
               onClick={onClose} // Allow hiding the dialog while downloading
               className="px-4 py-2 text-sm text-slate-400 hover:text-slate-200 transition-colors"
             >
-              Hide
+              {t('common.update.hide')}
             </button>
           </div>
         </div>
@@ -197,9 +199,7 @@ export const UpdateDialog = memo(function UpdateDialog({
                 className="text-blue-100/80 leading-relaxed"
               />
             ) : (
-              <p className="text-blue-100/80 italic">
-                New features and improvements are available.
-              </p>
+              <p className="text-blue-100/80 italic">{t('common.update.newFeaturesAvailable')}</p>
             )}
           </div>
         </div>
@@ -211,7 +211,7 @@ export const UpdateDialog = memo(function UpdateDialog({
             className="px-5 py-2.5 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300 flex items-center gap-2"
           >
             <Clock className="h-4 w-4" />
-            <span>Remind me tomorrow</span>
+            <span>{t('common.update.remindTomorrow')}</span>
           </button>
           <button
             onClick={handleDownload}
@@ -223,7 +223,7 @@ export const UpdateDialog = memo(function UpdateDialog({
             ) : (
               <Download className="h-5 w-5" />
             )}
-            <span>Update Now</span>
+            <span>{t('common.update.updateNow')}</span>
           </button>
         </div>
       </div>
@@ -234,7 +234,13 @@ export const UpdateDialog = memo(function UpdateDialog({
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title={isDownloaded ? 'Update Ready' : isDownloading ? 'Updating...' : 'Update Available'}
+      title={
+        isDownloaded
+          ? t('common.update.updateReady')
+          : isDownloading
+            ? t('common.update.updating')
+            : t('common.update.updateAvailableTitle')
+      }
       maxWidth="md"
       showCloseButton={!isDownloading} // Prevent accidental closing during critical phases if desired, or handle it
     >

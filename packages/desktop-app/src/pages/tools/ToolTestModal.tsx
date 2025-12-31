@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
+import { useTranslation } from 'react-i18next';
 
 import type { ToolId } from '@aglit-ai/types';
 import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
 import { Code, Eye, Earth as Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
 
+import { resolveUrl } from '../../api/desktop-api';
 import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/MarkdownRenderer';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '../../components/chat/dialog/types';
-import { systemTools } from '../../generated/tool-client';
 import { TabContent } from '../../components/layouts/TabContent';
-import { resolveUrl } from '../../api/desktop-api';
+import { systemTools } from '../../generated/tool-client';
 import type { ApiAgent } from '../../types/api';
 import { MCPTool } from '../../types/toolTypes';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
@@ -114,6 +115,7 @@ const ManualTab = ({
   screenshotDataUrl,
   screenshotLoadError,
   screenshotMedia,
+  t,
 }: any) => {
   return (
     <TabContent className="flex-1 overflow-hidden min-h-0">
@@ -124,7 +126,7 @@ const ManualTab = ({
             <div className="p-6 space-y-6">
               {/* Parameters */}
               <div>
-                <h3 className="font-semibold mb-3">Parameters</h3>
+                <h3 className="font-semibold mb-3">{t('toolManagement.parameters')}</h3>
                 <div className="space-y-3">
                   {visibleParams.length > 0 ? (
                     visibleParams.map((param: any) => {
@@ -176,7 +178,7 @@ const ManualTab = ({
                     })
                   ) : (
                     <p className="text-sm text-gray-600 dark:text-gray-400">
-                      No parameters required
+                      {t('toolManagement.test.noParametersRequired')}
                     </p>
                   )}
                 </div>
@@ -185,14 +187,14 @@ const ManualTab = ({
               {/* Security */}
               {shouldShowSecuritySection && (
                 <div>
-                  <h3 className="font-semibold mb-3">Security</h3>
+                  <h3 className="font-semibold mb-3">{t('toolManagement.security')}</h3>
                   <div className="space-y-4">
                     {/* Browser profiles only for browser-capable tools */}
                     {tool && isToolBrowserRelated(tool) && (
                       <div>
                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                           <Globe size={16} className="inline mr-1" />
-                          Browser Profile
+                          {t('toolManagement.test.browserProfile')}
                         </label>
                         <select
                           value={selectedBrowserProfile}
@@ -202,7 +204,8 @@ const ManualTab = ({
                         >
                           {browserProfiles.map((profile: any) => (
                             <option key={profile.id} value={profile.id}>
-                              {profile.name} {profile.isActive ? '(Active)' : ''}
+                              {profile.name}{' '}
+                              {profile.isActive ? t('toolManagement.test.activeLabel') : ''}
                             </option>
                           ))}
                         </select>
@@ -221,7 +224,7 @@ const ManualTab = ({
                       <div>
                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                           <Terminal size={16} className="inline mr-1" />
-                          Container Profile
+                          {t('toolManagement.test.containerProfile')}
                         </label>
                         <select
                           value={selectedContainerProfile}
@@ -229,10 +232,11 @@ const ManualTab = ({
                           className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                           disabled={loadingProfiles}
                         >
-                          <option value="">No container profile</option>
+                          <option value="">{t('toolManagement.test.noContainerProfile')}</option>
                           {containerProfiles.map((profile: any) => (
                             <option key={profile.id} value={profile.id}>
-                              {profile.name} {profile.isActive ? '(Active)' : ''}
+                              {profile.name}{' '}
+                              {profile.isActive ? t('toolManagement.test.activeLabel') : ''}
                             </option>
                           ))}
                         </select>
@@ -250,7 +254,7 @@ const ManualTab = ({
                     {loadingProfiles && (
                       <div className="text-sm text-gray-600 dark:text-gray-400 flex items-center">
                         <div className="animate-spin h-4 w-4 border-2 border-gray-300 dark:border-gray-600 border-t-gray-600 dark:border-t-gray-300 rounded-full mr-2"></div>
-                        Loading profiles...
+                        {t('toolManagement.test.loadingProfiles')}
                       </div>
                     )}
                   </div>
@@ -259,21 +263,21 @@ const ManualTab = ({
 
               {/* Session */}
               <div>
-                <h3 className="font-semibold mb-3">Session</h3>
+                <h3 className="font-semibold mb-3">{t('toolManagement.session')}</h3>
                 <div className="space-y-2">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                      Session ID
+                      {t('toolManagement.test.sessionId')}
                     </label>
                     <input
                       type="text"
                       value={sessionId}
                       onChange={e => setSessionId(e.target.value)}
-                      placeholder="Defaults to MCP session context"
+                      placeholder={t('toolManagement.test.sessionIdPlaceholder')}
                       className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                     />
                     <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      Leave blank to let the MCP server manage the session automatically.
+                      {t('toolManagement.test.sessionIdHint')}
                     </p>
                   </div>
                 </div>
@@ -287,7 +291,7 @@ const ManualTab = ({
           <div className="overflow-y-auto flex-1 min-h-0">
             <div className="p-6 space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="font-semibold">Results</h3>
+                <h3 className="font-semibold">{t('toolManagement.results')}</h3>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setRenderAsMarkdown(false)}
@@ -298,7 +302,7 @@ const ManualTab = ({
                     }`}
                   >
                     <Code size={12} />
-                    Raw
+                    {t('toolManagement.test.raw')}
                   </button>
                   <button
                     onClick={() => setRenderAsMarkdown(true)}
@@ -309,7 +313,7 @@ const ManualTab = ({
                     }`}
                   >
                     <Eye size={12} />
-                    Markdown
+                    {t('toolManagement.test.markdown')}
                   </button>
                 </div>
               </div>
@@ -334,10 +338,10 @@ const ManualTab = ({
                     </svg>
                   </div>
                   <p className="text-blue-700 dark:text-blue-300 font-medium mb-2">
-                    Executing Tool...
+                    {t('toolManagement.test.executing')}
                   </p>
                   <p className="text-sm text-blue-600 dark:text-blue-400">
-                    Please wait while the tool processes your request
+                    {t('toolManagement.test.executingHint')}
                   </p>
                 </div>
               )}
@@ -346,7 +350,7 @@ const ManualTab = ({
                 <div className="border border-red-200 dark:border-red-800 rounded-lg p-4 bg-red-50 dark:bg-red-900/50">
                   <div className="flex items-center gap-2 text-red-800 dark:text-red-300 font-medium mb-2">
                     <Code size={16} />
-                    Error
+                    {t('toolManagement.test.error')}
                   </div>
                   <pre className="text-sm text-red-700 dark:text-red-300 whitespace-pre-wrap">
                     {error}
@@ -359,7 +363,9 @@ const ManualTab = ({
                   {displayScreenshotSrc ? (
                     <div className="space-y-3 mb-4">
                       <div className="flex items-center justify-between text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                        <span>{screenshotMedia?.label || 'Captured Screenshot'}</span>
+                        <span>
+                          {screenshotMedia?.label || t('toolManagement.test.capturedScreenshot')}
+                        </span>
                         <span className="text-[10px] text-gray-400 dark:text-gray-500">
                           {screenshotMedia?.mimeType}
                         </span>
@@ -368,7 +374,7 @@ const ManualTab = ({
                         <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10">
                           <img
                             src={screenshotDataUrl}
-                            alt={screenshotMedia?.label || 'Tool execution screenshot'}
+                            alt={screenshotMedia?.label || t('toolManagement.test.screenshotAlt')}
                             className="w-full max-h-[320px] object-contain bg-black"
                           />
                         </div>
@@ -378,7 +384,7 @@ const ManualTab = ({
                         </div>
                       ) : (
                         <div className="flex h-40 items-center justify-center rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10 text-xs text-gray-500 dark:text-gray-400">
-                          Loading screenshot…
+                          {t('toolManagement.test.loadingScreenshot')}
                         </div>
                       )}
                     </div>
@@ -420,7 +426,7 @@ const ManualTab = ({
                           {!renderAsMarkdown && isMarkdownResult && (
                             <details className="text-xs text-gray-500 dark:text-gray-400">
                               <summary className="cursor-pointer select-none">
-                                View raw content
+                                {t('toolManagement.test.viewRawContent')}
                               </summary>
                               <pre className="mt-2 text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap overflow-auto max-h-64 border border-gray-200 dark:border-gray-700 rounded-md p-3 bg-white dark:bg-gray-900">
                                 {resultText}
@@ -444,7 +450,7 @@ const ManualTab = ({
                 <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-8 bg-gray-50 dark:bg-gray-800 text-center">
                   <Code size={24} className="mx-auto text-gray-400 dark:text-gray-500 mb-2" />
                   <p className="text-gray-600 dark:text-gray-400">
-                    Execute the tool to see results here
+                    {t('toolManagement.test.executeToSeeResults')}
                   </p>
                 </div>
               )}
@@ -456,7 +462,15 @@ const ManualTab = ({
   );
 };
 
-const AssistedTab = ({ tool, onClose }: { tool: MCPTool; onClose: () => void }) => {
+const AssistedTab = ({
+  tool,
+  onClose,
+  t,
+}: {
+  tool: MCPTool;
+  onClose: () => void;
+  t: (key: string) => string;
+}) => {
   const [_provider, _setProvider] = useState<SessionProvider>('claude');
   const [_model, _setModel] = useState<string | null>(null);
   const initialSession: SessionConversation | null = null;
@@ -548,7 +562,7 @@ ${JSON.stringify(tool, null, 2)}`;
         containerClassName="flex flex-1 min-h-0 max-h-full bg-transparent"
         hideHeader
         agentConfigOverride={agentConfigOverride}
-        messagePlaceholder={combinedExamplePhrases[0] ?? 'Describe how to test this tool'}
+        messagePlaceholder={combinedExamplePhrases[0] ?? t('toolManagement.test.testPlaceholder')}
       />
     </div>
   );
@@ -781,15 +795,25 @@ async function requestBrowserProfiles(): Promise<BrowserProfile[]> {
     browserProfilesPromise = systemTools
       .browserProfile({ action: 'list' as const }, 'UI: List browser profiles for tool test modal')
       .then(result => {
-        const data = result.data as { profiles?: Array<{ id: string; name: string; description?: string; isActive?: boolean }> } | undefined;
-        const profiles: BrowserProfile[] = result.success && data?.profiles
-          ? data.profiles.map(p => ({
-              id: p.id,
-              name: p.name,
-              description: p.description ?? '',
-              isActive: p.isActive ?? false,
-            }))
-          : [];
+        const data = result.data as
+          | {
+              profiles?: Array<{
+                id: string;
+                name: string;
+                description?: string;
+                isActive?: boolean;
+              }>;
+            }
+          | undefined;
+        const profiles: BrowserProfile[] =
+          result.success && data?.profiles
+            ? data.profiles.map(p => ({
+                id: p.id,
+                name: p.name,
+                description: p.description ?? '',
+                isActive: p.isActive ?? false,
+              }))
+            : [];
         cachedBrowserProfiles = profiles;
         return profiles;
       })
@@ -808,17 +832,30 @@ async function requestContainerProfiles(): Promise<ContainerProfile[]> {
 
   if (!containerProfilesPromise) {
     containerProfilesPromise = systemTools
-      .terminalProfile({ action: 'list' as const }, 'UI: List terminal profiles for tool test modal')
+      .terminalProfile(
+        { action: 'list' as const },
+        'UI: List terminal profiles for tool test modal'
+      )
       .then(result => {
-        const data = result.data as { profiles?: Array<{ id: string; name: string; description?: string; isActive?: boolean }> } | undefined;
-        const profiles: ContainerProfile[] = result.success && data?.profiles
-          ? data.profiles.map(p => ({
-              id: p.id,
-              name: p.name,
-              description: p.description ?? '',
-              isActive: p.isActive ?? false,
-            }))
-          : [];
+        const data = result.data as
+          | {
+              profiles?: Array<{
+                id: string;
+                name: string;
+                description?: string;
+                isActive?: boolean;
+              }>;
+            }
+          | undefined;
+        const profiles: ContainerProfile[] =
+          result.success && data?.profiles
+            ? data.profiles.map(p => ({
+                id: p.id,
+                name: p.name,
+                description: p.description ?? '',
+                isActive: p.isActive ?? false,
+              }))
+            : [];
         cachedContainerProfiles = profiles;
         return profiles;
       })
@@ -837,6 +874,7 @@ export function ToolTestModal({
   onExecuteTool,
   hideBrowserAndContainerProfiles = false,
 }: ToolTestModalProps) {
+  const { t } = useTranslation();
   const [parameters, setParameters] = useState<Record<string, any>>({});
   const [result, setResult] = useState<any>(null);
   const [isExecuting, setIsExecuting] = useState(false);
@@ -914,7 +952,7 @@ export function ToolTestModal({
         if (!cancelled) {
           setScreenshotDataUrl(null);
           setScreenshotLoadError(
-            error instanceof Error ? error.message : 'Unable to load screenshot'
+            error instanceof Error ? error.message : t('toolManagement.test.screenshotLoadFailed')
           );
         }
       }
@@ -1183,7 +1221,7 @@ export function ToolTestModal({
       );
       setResult(result);
     } catch (err: any) {
-      setError(err.message || 'Failed to execute tool');
+      setError(err.message || t('toolManagement.test.executeFailed'));
     } finally {
       setIsExecuting(false);
     }
@@ -1291,7 +1329,7 @@ export function ToolTestModal({
                   : 'text-slate-400 hover:bg-slate-800'
               }`}
             >
-              Assisted
+              {t('toolManagement.test.assisted')}
             </button>
             <button
               onClick={() => setActiveTab('manual')}
@@ -1301,7 +1339,7 @@ export function ToolTestModal({
                   : 'text-slate-400 hover:bg-slate-800'
               }`}
             >
-              Manual
+              {t('toolManagement.test.manual')}
             </button>
           </div>
           <button
@@ -1343,9 +1381,10 @@ export function ToolTestModal({
             screenshotDataUrl={screenshotDataUrl}
             screenshotLoadError={screenshotLoadError}
             screenshotMedia={screenshotMedia}
+            t={t}
           />
         ) : (
-          <AssistedTab tool={tool} onClose={onClose} />
+          <AssistedTab tool={tool} onClose={onClose} t={t} />
         )}
 
         {/* Footer with Test button */}
@@ -1361,7 +1400,7 @@ export function ToolTestModal({
                 {isExecuting ? (
                   <>
                     <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    Executing...
+                    {t('toolManagement.test.executingButton')}
                   </>
                 ) : (
                   <>
@@ -1369,7 +1408,7 @@ export function ToolTestModal({
                       size={16}
                       className="group-hover:rotate-[360deg] transition-all duration-500"
                     />
-                    Execute Tool
+                    {t('toolManagement.test.executeButton')}
                   </>
                 )}
               </button>

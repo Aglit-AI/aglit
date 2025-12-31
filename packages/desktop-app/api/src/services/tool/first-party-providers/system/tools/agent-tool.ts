@@ -13,7 +13,13 @@
  * - test: Test an agent configuration
  */
 
-import { AgentConfig, AgentExamplePhrase, CallToolResult, Provider } from '@aglit-ai/types';
+import {
+  AgentConfig,
+  AgentExamplePhrase,
+  CallToolResult,
+  Provider,
+  TOOL_IDS,
+} from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs/promises';
 import * as os from 'os';
@@ -84,6 +90,10 @@ interface AgentToolInput {
   sessionId?: string;
   maxPrompts?: number;
   waitSeconds?: number;
+  /** Filter example phrases by tags (e.g., ['osworld', 'benchmark'] for OSWorld benchmark) */
+  filterTags?: string[];
+  /** Provider to use for test (e.g., 'codex', 'claude', 'gemini') */
+  provider?: string;
   // For unpublish action
   publicAgentId?: string;
   // For version actions
@@ -627,7 +637,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       }
 
       const createChatResult = await this.toolsProviderService!.executeTool(
-        'p1_system_chat',
+        TOOL_IDS.CHAT,
         sendMessageArgs,
         { id: 'test-agent:create', agentId: hiddenAgent.id }
       );
@@ -640,7 +650,7 @@ export class AgentTool extends BaseAgentBuilderTool {
 
       if (!sessionId) {
         return this.createErrorResult(
-          'p1_system_chat did not return a session ID for the test run.',
+          `${TOOL_IDS.CHAT} did not return a session ID for the test run.`,
           createChatResult._meta as any
         );
       }
@@ -654,14 +664,14 @@ export class AgentTool extends BaseAgentBuilderTool {
 
       if (createChatResult.isError) {
         return this.createErrorResult(
-          'Failed to start test chat via p1_system_chat.',
+          `Failed to start test chat via ${TOOL_IDS.CHAT}.`,
           createChatResult._meta as any
         );
       }
 
       for (const prompt of promptsToRun.slice(1)) {
         const followUpResult = await this.toolsProviderService!.executeTool(
-          'p1_system_chat',
+          TOOL_IDS.CHAT,
           {
             action: 'send_message',
             message: prompt,
@@ -694,7 +704,7 @@ export class AgentTool extends BaseAgentBuilderTool {
         `Session ID: ${sessionId}`,
         sourceAgentId ? `Source agent: ${sourceAgentId}` : undefined,
         `Prompts queued: ${promptsToRun.join('; ')}`,
-        `Sleep for ~${waitHint} seconds, then call p1_system_chat with action: "view" and this session ID to inspect the transcript and tool logs.`,
+        `Sleep for ~${waitHint} seconds, then call ${TOOL_IDS.CHAT} with action: "view" and this session ID to inspect the transcript and tool logs.`,
       ];
 
       const success = events.every(event => event.success !== false);
@@ -761,7 +771,16 @@ export class AgentTool extends BaseAgentBuilderTool {
   }
 
   private async resolveAgentPayload(args: AgentToolInput) {
-    const { agentId, agentConfig, updates, prompts = [], maxPrompts = 1, waitSeconds } = args;
+    const {
+      agentId,
+      agentConfig,
+      updates,
+      prompts = [],
+      maxPrompts = 1,
+      waitSeconds,
+      filterTags,
+      provider: explicitProvider,
+    } = args;
 
     let resolvedConfig: AgentConfig | null = null;
 
@@ -800,9 +819,15 @@ export class AgentTool extends BaseAgentBuilderTool {
 
     resolvedConfig = this.normalizeAgentConfig(resolvedConfig, memoryText);
 
-    const collectedPrompts = this.collectPrompts(prompts, resolvedConfig);
+    const collectedPrompts = this.collectPrompts(prompts, resolvedConfig, filterTags);
     if (collectedPrompts.length === 0) {
-      return { isError: true as const, error: 'No prompts available to run the agent test.' };
+      const tagInfo = filterTags?.length ? ` with tags [${filterTags.join(', ')}]` : '';
+      return {
+        isError: true as const,
+        error:
+          `No prompts available to run the agent test${tagInfo}. ` +
+          'Provide prompts explicitly, add example phrases to the agent, or adjust filter tags.',
+      };
     }
 
     return {
@@ -810,7 +835,8 @@ export class AgentTool extends BaseAgentBuilderTool {
       sourceAgentId: resolvedConfig.id,
       prompts: collectedPrompts,
       provider: this.resolveProvider(
-        resolvedConfig.providerSettings?.chatProvider ||
+        explicitProvider ||
+          resolvedConfig.providerSettings?.chatProvider ||
           (resolvedConfig as any)?.provider ||
           undefined
       ),
@@ -864,9 +890,14 @@ export class AgentTool extends BaseAgentBuilderTool {
     } as AgentConfig;
   }
 
-  private collectPrompts(explicit: string[], agent: AgentConfig): string[] {
+  /**
+   * Collect prompts from explicit list and agent example phrases.
+   * If filterTags is provided, only include phrases that have ALL the specified tags.
+   */
+  private collectPrompts(explicit: string[], agent: AgentConfig, filterTags?: string[]): string[] {
     const promptSet = new Set<string>();
 
+    // Explicit prompts are always included (they bypass tag filtering)
     explicit
       .filter(value => typeof value === 'string' && value.trim().length > 0)
       .forEach(prompt => promptSet.add(prompt.trim()));
@@ -877,12 +908,28 @@ export class AgentTool extends BaseAgentBuilderTool {
 
     for (const phrase of examplePhrases) {
       if (!phrase) continue;
+
       if (typeof phrase === 'string') {
-        const trimmed = phrase.trim();
-        if (trimmed) promptSet.add(trimmed);
-      } else if (typeof (phrase as AgentExamplePhrase).phrase === 'string') {
-        const trimmed = (phrase as AgentExamplePhrase).phrase.trim();
-        if (trimmed) promptSet.add(trimmed);
+        // String phrases have no tags, skip if filtering by tags
+        if (!filterTags?.length) {
+          const trimmed = phrase.trim();
+          if (trimmed) promptSet.add(trimmed);
+        }
+      } else {
+        const typedPhrase = phrase as AgentExamplePhrase;
+        const phraseText = typedPhrase.phrase?.trim();
+        if (!phraseText) continue;
+
+        // Check if phrase matches all required tags
+        if (filterTags?.length) {
+          const phraseTags = typedPhrase.tags || [];
+          const hasAllTags = filterTags.every(tag => phraseTags.includes(tag));
+          if (hasAllTags) {
+            promptSet.add(phraseText);
+          }
+        } else {
+          promptSet.add(phraseText);
+        }
       }
     }
 
@@ -1237,7 +1284,10 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('agentId is required for create_api_key action');
     }
 
-    const keyName = args.apiKeyName || args.name || `API Key ${new Date().toISOString().replace('T', ' ').replace('Z', '')}`;
+    const keyName =
+      args.apiKeyName ||
+      args.name ||
+      `API Key ${new Date().toISOString().replace('T', ' ').replace('Z', '')}`;
 
     try {
       const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
@@ -1451,7 +1501,8 @@ export class AgentTool extends BaseAgentBuilderTool {
         remoteMcpEnabled: !!(hasRemoteAccess && (agent?.remoteMcpEnabled ?? false)),
         remotePublicChatEnabled: !!(hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false)),
         remotePublicChatDomain: remoteAccessMapping?.domain || undefined,
-        remotePublicChatUrl: remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || undefined,
+        remotePublicChatUrl:
+          remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || undefined,
         tunnelStatus: remoteAccessMapping?.tunnelStatus || undefined,
         isActive: remoteAccessMapping?.isActive || false,
         tunnelUrl: remoteAccessMapping?.tunnelUrl || undefined,
@@ -1522,7 +1573,8 @@ export class AgentTool extends BaseAgentBuilderTool {
           remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
           remotePublicChatEnabled: hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false),
           remotePublicChatDomain: remoteMapping?.domain || undefined,
-          remotePublicChatUrl: remoteMapping?.publicChatUrl || agent?.remotePublicChatUrl || undefined,
+          remotePublicChatUrl:
+            remoteMapping?.publicChatUrl || agent?.remotePublicChatUrl || undefined,
           tunnelStatus: remoteMapping?.tunnelStatus || undefined,
           isActive: remoteMapping?.isActive || false,
           tunnelUrl: remoteMapping?.tunnelUrl || undefined,

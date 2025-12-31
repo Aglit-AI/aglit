@@ -26,8 +26,6 @@ type AvatarAnimation =
   | 'celebrate'
   | 'listening'
   | 'typing'
-  | 'sit_to_type'
-  | 'type_to_sit'
   | 'running';
 
 export interface BackgroundConfig {
@@ -181,6 +179,8 @@ interface UseAvatarControllerResult {
   // Mimic controls
   updateMimicFrame: (frame: MotionFrame) => void;
   stopMimic: () => void;
+  // Animation callbacks
+  onAnimationComplete: (animation: AvatarAnimation) => void;
 }
 
 const DEFAULT_SCENE_STATE: SceneState = {
@@ -207,11 +207,29 @@ function getComputerToolCategory(toolName: string): ComputerToolCategory | null 
   return null;
 }
 
+// Animation priorities - higher priority animations can interrupt lower ones
+const ANIMATION_PRIORITY: Record<AvatarAnimation, number> = {
+  greeting: 100, // Highest - entrance animation
+  wave: 90,
+  celebrate: 80,
+  typing: 70, // Tool execution
+  walking: 60,
+  walk: 60,
+  running: 60,
+  thinking: 40,
+  listening: 30,
+  nod: 20,
+  shake_head: 20,
+  idle: 10, // Lowest - default fallback
+};
+
+// Minimum duration before allowing animation change (ms)
+const MIN_ANIMATION_DURATION = 800;
+
 export function useAvatarController(sessionId: string): UseAvatarControllerResult {
   const [currentEmotion, setCurrentEmotion] = useState<AvatarEmotion>('neutral');
-  // Start with 'idle' - the greeting animation will be triggered by AvatarModeContainer after VRM loads
-  // This ensures the animation effect actually fires when we change to 'greeting'
-  const [currentAnimation, setCurrentAnimation] = useState<AvatarAnimation>('idle');
+  // Start with 'greeting' - will transition to 'idle' when animation completes
+  const [currentAnimation, setCurrentAnimationInternal] = useState<AvatarAnimation>('greeting');
   const [speakingText, setSpeakingText] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [lookTarget, setLookTarget] = useState<{ x: number; y: number; z: number } | null>(null);
@@ -233,6 +251,71 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
   const [isMimicking, setIsMimicking] = useState(false);
   const [playbackRecording, setPlaybackRecording] = useState<MotionRecording | null>(null);
   const mimicFrameRef = useRef<MotionFrame | null>(null);
+
+  // Animation queue system - prevents rapid animation switching
+  const animationStartTimeRef = useRef<number>(Date.now());
+  const pendingAnimationRef = useRef<AvatarAnimation | null>(null);
+  const animationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const currentAnimationRef = useRef<AvatarAnimation>(currentAnimation);
+
+  // Keep ref in sync with state
+  currentAnimationRef.current = currentAnimation;
+
+  // Queued animation setter that respects priorities and minimum duration
+  const setCurrentAnimation = useCallback((newAnimation: AvatarAnimation) => {
+    const now = Date.now();
+    const elapsed = now - animationStartTimeRef.current;
+    const current = currentAnimationRef.current;
+    const currentPriority = ANIMATION_PRIORITY[current] ?? 0;
+    const newPriority = ANIMATION_PRIORITY[newAnimation] ?? 0;
+
+    // Same animation - no change needed
+    if (newAnimation === current) {
+      pendingAnimationRef.current = null;
+      return;
+    }
+
+    // High priority animations can interrupt immediately
+    if (newPriority > currentPriority) {
+      if (animationTimeoutRef.current) {
+        clearTimeout(animationTimeoutRef.current);
+        animationTimeoutRef.current = null;
+      }
+      pendingAnimationRef.current = null;
+      animationStartTimeRef.current = now;
+      setCurrentAnimationInternal(newAnimation);
+      return;
+    }
+
+    // If minimum duration hasn't passed, queue the animation
+    if (elapsed < MIN_ANIMATION_DURATION) {
+      pendingAnimationRef.current = newAnimation;
+
+      // Set timeout to apply pending animation after minimum duration
+      if (!animationTimeoutRef.current) {
+        const remaining = MIN_ANIMATION_DURATION - elapsed;
+        animationTimeoutRef.current = setTimeout(() => {
+          animationTimeoutRef.current = null;
+          const pending = pendingAnimationRef.current;
+          if (pending && pending !== currentAnimationRef.current) {
+            pendingAnimationRef.current = null;
+            animationStartTimeRef.current = Date.now();
+            setCurrentAnimationInternal(pending);
+          }
+        }, remaining);
+      }
+      return;
+    }
+
+    // Minimum duration passed, apply immediately
+    if (animationTimeoutRef.current) {
+      clearTimeout(animationTimeoutRef.current);
+      animationTimeoutRef.current = null;
+    }
+    pendingAnimationRef.current = null;
+    animationStartTimeRef.current = now;
+    setCurrentAnimationInternal(newAnimation);
+  }, []); // No dependencies - uses refs for current values
 
   // Scene modification functions
   const setBackground = useCallback((config: BackgroundConfig) => {
@@ -263,11 +346,6 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
   // Restore scene state from persisted data (called when session is loaded)
   const restoreSceneState = useCallback((persistedState: SceneState | null | undefined) => {
     if (!persistedState) return;
-    console.log('[AvatarController] Restoring persisted scene state:', {
-      hasBackground: !!persistedState.background,
-      hasLighting: !!persistedState.lighting,
-      objectCount: persistedState.spawnedObjects?.length ?? 0,
-    });
     setSceneState(prev => ({
       background: persistedState.background ?? prev.background,
       lighting: persistedState.lighting ?? prev.lighting,
@@ -326,28 +404,15 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
     [clearToolExecutionTimers]
   );
 
-  // End tool execution animation sequence: type_to_sit → idle
+  // End tool execution animation - return to idle
   const endToolExecutionAnimation = useCallback(() => {
     // Clear any existing timers
     clearToolExecutionTimers();
 
-    // If we were typing, stand up
-    if (toolExecutionState.phase === 'typing') {
-      setToolExecutionState(prev => ({ ...prev, phase: 'standing' }));
-      setCurrentAnimation('type_to_sit'); // This is actually "stand up from typing"
-
-      // Return to idle after standing animation
-      const idleTimer = setTimeout(() => {
-        setToolExecutionState(DEFAULT_TOOL_EXECUTION_STATE);
-        setCurrentAnimation('idle');
-      }, 1000);
-      toolExecutionTimersRef.current.push(idleTimer);
-    } else {
-      // If not yet typing, just reset immediately
-      setToolExecutionState(DEFAULT_TOOL_EXECUTION_STATE);
-      setCurrentAnimation('idle');
-    }
-  }, [toolExecutionState.phase, clearToolExecutionTimers]);
+    // Reset state and return to idle (animation will crossfade)
+    setToolExecutionState(DEFAULT_TOOL_EXECUTION_STATE);
+    setCurrentAnimation('idle');
+  }, [clearToolExecutionTimers]);
 
   // Handle incoming avatar action events from the tool
   const handleAvatarEvent = useCallback(
@@ -517,7 +582,10 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
           const toolName = detail.data?.toolName || detail.data?.name || '';
           console.log('[useAvatarController] tool_start received:', {
             toolName,
-            args: detail.data?.arguments,
+            arguments: detail.data?.arguments,
+            displayName: detail.data?.displayName,
+            x_aglit_tool_reason:
+              detail.data?.arguments?.x_aglit_tool_reason || detail.data?.x_aglit_tool_reason,
           });
           const category = getComputerToolCategory(toolName);
           if (category && !toolExecutionState.isActive) {
@@ -561,8 +629,8 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
             }
           }
 
-          console.log('[useAvatarController] Tool reason:', reason);
           if (reason && typeof reason === 'string') {
+            console.log('[useAvatarController] Setting currentToolReason:', reason);
             setCurrentToolReason(reason);
           }
           break;
@@ -604,6 +672,27 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
     clearToolExecutionTimers,
   ]);
 
+  // Animation callbacks - called by VRMAvatar
+  const onAnimationComplete = useCallback(
+    (animation: AvatarAnimation) => {
+      // One-time animations (greeting, wave, etc.) should return to idle
+      const oneTimeAnimations = ['greeting', 'wave', 'nod', 'shake_head', 'celebrate'];
+      if (oneTimeAnimations.includes(animation)) {
+        setCurrentAnimation('idle');
+      }
+    },
+    [setCurrentAnimation]
+  );
+
+  // Cleanup animation timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (animationTimeoutRef.current) {
+        clearTimeout(animationTimeoutRef.current);
+      }
+    };
+  }, []);
+
   return {
     currentEmotion,
     currentAnimation,
@@ -636,6 +725,8 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
     // Mimic controls
     updateMimicFrame,
     stopMimic,
+    // Animation callbacks
+    onAnimationComplete,
   };
 }
 

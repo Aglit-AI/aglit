@@ -67,16 +67,42 @@ const extractToolIdsFromSchemas = () => {
   return Array.from(toolIds).sort();
 };
 
+/**
+ * Convert tool ID to a constant name
+ * e.g., p1_app_calendar -> APP_CALENDAR
+ * e.g., p1_system_transcribe_speech -> SYSTEM_TRANSCRIBE_SPEECH
+ */
+const toolIdToConstName = (id) => {
+  // Remove p1_ prefix and convert to SCREAMING_SNAKE_CASE
+  return id.replace(/^p1_/, '').toUpperCase();
+};
+
 const generateToolIdTypes = (toolIds) => {
   const header = '// Auto-generated from packages/types/schema/tool-schemas/*.yaml. Do not edit manually.\n';
   const firstPartyTypeLines = toolIds.map(id => `  | '${id}'`).join('\n');
   const firstPartyListEntries = toolIds.map(id => `    '${id}',`).join('\n');
+  const toolIdConstEntries = toolIds.map(id => `  ${toolIdToConstName(id)}: '${id}',`).join('\n');
   const typeDefinition = `${header}
 /**
  * Strongly-typed tool identifiers from YAML schemas.
  * This is the source of truth - only tools defined in schemas are valid.
  * Implementations must match these IDs or they will fail validation.
  */
+
+/**
+ * Constant object for tool IDs to use instead of string literals.
+ * This provides compile-time safety - typos like TOOL_IDS.SYSTEM_CHAT will fail.
+ *
+ * @example
+ * \`\`\`typescript
+ * // Instead of: executeTool('p1_system_chat', args)  // Could be typo!
+ * // Use:       executeTool(TOOL_IDS.CHAT, args)      // Compile-time checked
+ * \`\`\`
+ */
+export const TOOL_IDS = {
+${toolIdConstEntries}
+} as const;
+
 export type FirstPartyToolId =
 ${firstPartyTypeLines};
 export type CustomToolId = \`custom_\${string}\`;

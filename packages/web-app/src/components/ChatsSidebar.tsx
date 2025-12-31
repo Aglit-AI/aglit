@@ -4,13 +4,16 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useTranslation } from '../i18n';
-import { useAuth } from '../hooks/useAuth';
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
+import { useAuth } from '../hooks/useAuth';
+import { useTranslation } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
+import {
+  fetchRemoteSessionJson,
+  isRemoteSessionSetupRequiredError,
+} from '../utils/remoteSessionApi';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
-import { fetchRemoteSessionJson, isRemoteSessionSetupRequiredError } from '../utils/remoteSessionApi';
 import { AnywhereAccessHint } from './AnywhereAccessHint';
 import { AnywhereAccessSetupDialog } from './AnywhereAccessSetupDialog';
 import {
@@ -63,9 +66,7 @@ const DEVICE_SETUP_REQUIRED = 'device_setup_required';
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
 const stripPastedTags = (text: string): string => {
   if (!text) return text;
-  return text
-    .replace(/<x_aglit_ai_pasted>/g, '')
-    .replace(/<\/x_aglit_ai_pasted>/g, '');
+  return text.replace(/<x_aglit_ai_pasted>/g, '').replace(/<\/x_aglit_ai_pasted>/g, '');
 };
 
 /**
@@ -167,12 +168,11 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         const status = (error as any)?.status;
         const requiresSetup = isRemoteSessionSetupRequiredError(error);
         const message = error instanceof Error ? error.message : 'Failed to load conversations';
-        const resolvedMessage =
-          requiresSetup
-            ? DEVICE_SETUP_REQUIRED
-            : status === 404
-              ? ''
-              : message;
+        const resolvedMessage = requiresSetup
+          ? DEVICE_SETUP_REQUIRED
+          : status === 404
+            ? ''
+            : message;
         if (!incremental) {
           setError(resolvedMessage || null);
           setConversations([]);
@@ -392,10 +392,10 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
     const diffHours = Math.floor(diffMins / 60);
     const diffDays = Math.floor(diffHours / 24);
 
-    if (diffDays > 0) return `${diffDays}d ago`;
-    if (diffHours > 0) return `${diffHours}h ago`;
-    if (diffMins > 0) return `${diffMins}m ago`;
-    return 'Just now';
+    if (diffDays > 0) return t('common.time.daysAgo', { count: diffDays });
+    if (diffHours > 0) return t('common.time.hoursAgo', { count: diffHours });
+    if (diffMins > 0) return t('common.time.minutesAgo', { count: diffMins });
+    return t('common.time.justNow');
   };
 
   if (!isOpen) return null;
@@ -453,8 +453,10 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
             searchResults.length > 0 ? (
               <div className="space-y-3">
                 <p className="text-sm text-gray-400 mb-3">
-                  {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} for "
-                  {searchQuery}"
+                  {t('webApp.sidebar.searchResultsCount', {
+                    count: searchResults.length,
+                    query: searchQuery,
+                  })}
                 </p>
                 {searchResults.map(result => (
                   <button
@@ -482,8 +484,12 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
             ) : !isSearching ? (
               <div className="text-center py-16">
                 <Search className="w-12 h-12 text-gray-600 mx-auto mb-4" />
-                <h3 className="text-lg font-semibold text-gray-400 mb-2">{t('webApp.noResults')}</h3>
-                <p className="text-gray-500">{t('webApp.noConversationsMatch', { query: searchQuery })}</p>
+                <h3 className="text-lg font-semibold text-gray-400 mb-2">
+                  {t('webApp.noResults')}
+                </h3>
+                <p className="text-gray-500">
+                  {t('webApp.noConversationsMatch', { query: searchQuery })}
+                </p>
               </div>
             ) : null
           ) : isLoading ? (
@@ -496,7 +502,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
               <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
               {error === DEVICE_SETUP_REQUIRED ? (
                 <AnywhereAccessHint onOpenDialog={() => setShowAnywhereAccessDialog(true)}>
-                  Finish verification to enable Anywhere Access on this device.
+                  {t('webApp.sidebar.finishVerification')}
                 </AnywhereAccessHint>
               ) : (
                 <p className="text-red-400">{error}</p>
@@ -505,13 +511,15 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                 onClick={() => void loadConversations(requestedLimit)}
                 className="mt-4 px-4 py-2 bg-red-600 hover:bg-red-700 rounded-lg text-sm transition-colors"
               >
-                Retry
+                {t('common.action.retry')}
               </button>
             </div>
           ) : displayConversations.length === 0 ? (
             <div className="text-center py-16">
               <MessageSquare className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-              <h3 className="text-xl font-semibold text-gray-400 mb-2">{t('webApp.noConversationsFound')}</h3>
+              <h3 className="text-xl font-semibold text-gray-400 mb-2">
+                {t('webApp.noConversationsFound')}
+              </h3>
               <p className="text-gray-500">{t('webApp.startChatting')}</p>
             </div>
           ) : (
@@ -536,7 +544,8 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                       </div>
                       <div className="flex-1 min-w-0">
                         <h3 className="font-semibold text-white truncate">
-                          {stripPastedTags(conversation.title || '') || 'Untitled'}
+                          {stripPastedTags(conversation.title || '') ||
+                            t('webApp.sidebar.untitled')}
                         </h3>
                         <p className="text-sm text-gray-400 mt-1">{conversation.agentName}</p>
                       </div>
@@ -556,18 +565,24 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                   <div className="flex items-center space-x-4 text-xs text-gray-500 ml-6">
                     <div className="flex items-center space-x-1">
                       <MessageSquare className="w-3 h-3" />
-                      <span>{conversation.messageCount} messages</span>
+                      <span>
+                        {t('webApp.sidebar.messageCount', { count: conversation.messageCount })}
+                      </span>
                     </div>
                     <div className="flex items-center space-x-1">
                       <Hash className="w-3 h-3" />
-                      <span>{conversation.toolExecutionCount} tools</span>
+                      <span>
+                        {t('webApp.sidebar.toolCount', { count: conversation.toolExecutionCount })}
+                      </span>
                     </div>
-                    {conversation.hasErrors && <span className="text-red-400">Errors</span>}
+                    {conversation.hasErrors && (
+                      <span className="text-red-400">{t('webApp.sidebar.errors')}</span>
+                    )}
                     {conversation.hasPendingApproval && (
-                      <span className="text-amber-400">Pending approval</span>
+                      <span className="text-amber-400">{t('webApp.sidebar.pendingApproval')}</span>
                     )}
                     {conversation.isActive && !conversation.hasPendingApproval && (
-                      <span className="text-emerald-400">Running</span>
+                      <span className="text-emerald-400">{t('webApp.sidebar.running')}</span>
                     )}
                   </div>
                 </button>
@@ -575,7 +590,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
               {isLoadingMore ? (
                 <div className="flex items-center justify-center gap-2 rounded-lg border border-blue-400/10 bg-gray-800/40 px-3 py-2 text-xs text-gray-400">
                   <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
-                  <span>Loading more conversations…</span>
+                  <span>{t('chat.loadingMore')}</span>
                 </div>
               ) : null}
             </div>

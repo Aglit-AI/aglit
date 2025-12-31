@@ -293,7 +293,9 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
               : null;
 
         const forwardedPort =
-          localPort ?? parsePortFromHost(forwardedHostHeader) ?? parsePortFromHost(originalHostHeader);
+          localPort ??
+          parsePortFromHost(forwardedHostHeader) ??
+          parsePortFromHost(originalHostHeader);
         if (localPort == null && forwardedPort != null) {
           console.log(
             `🔍 [Subdomain] Derived local tunnel port from forwarded host: ${forwardedPort}`
@@ -474,7 +476,7 @@ export function createPublicChatRouteRestriction() {
     '/grok.png',
     '/logo.png',
     '/xai.png',
-    '/favicon.ico',
+    '/favicon.png',
     '/vite.svg',
   ];
 

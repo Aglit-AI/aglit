@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 interface AnywhereAccessHintProps {
   onOpenDialog: () => void;
@@ -7,16 +8,17 @@ interface AnywhereAccessHintProps {
 }
 
 export function AnywhereAccessHint({ onOpenDialog, className, children }: AnywhereAccessHintProps) {
+  const { t } = useTranslation();
   return (
     <div className={className}>
       <p className="text-sm text-red-200">
-        {children ?? "Anywhere Access isn't set up for this device."}{' '}
+        {children ?? t('webApp.anywhereAccess.notSetUp')}{' '}
         <button
           type="button"
           onClick={onOpenDialog}
           className="font-semibold text-sky-200 underline underline-offset-2 transition hover:text-sky-100"
         >
-          Enable Anywhere Access
+          {t('webApp.anywhereAccess.enable')}
         </button>
       </p>
     </div>

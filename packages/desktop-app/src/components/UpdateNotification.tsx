@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { AlertCircle, CheckCircle, Download, RotateCw, X } from 'lucide-react';
 
@@ -39,6 +40,7 @@ const UpdateNotification = memo(function UpdateNotification({
   autoClose = false,
   duration = 10000,
 }: UpdateNotificationProps) {
+  const { t } = useTranslation();
   const [isVisible, setIsVisible] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
 
@@ -108,17 +110,17 @@ const UpdateNotification = memo(function UpdateNotification({
   const getTitle = () => {
     switch (type) {
       case 'checking':
-        return 'Checking for Updates';
+        return t('common.update.checkingForUpdates');
       case 'available':
-        return `Update Available - v${updateInfo?.version}`;
+        return t('common.update.updateAvailable', { version: updateInfo?.version });
       case 'downloading':
-        return 'Downloading Update';
+        return t('common.update.downloadingUpdate');
       case 'downloaded':
-        return 'Update Ready';
+        return t('common.update.updateReady');
       case 'error':
-        return 'Update Error';
+        return t('common.update.updateError');
       default:
-        return 'Update';
+        return t('common.update.update');
     }
   };
 
@@ -132,21 +134,24 @@ const UpdateNotification = memo(function UpdateNotification({
   const getMessage = () => {
     switch (type) {
       case 'checking':
-        return 'Looking for the latest version...';
+        return t('common.update.lookingForLatest');
       case 'available':
         if (updateInfo?.releaseNotes) {
           const cleanNotes = stripHtmlTags(updateInfo.releaseNotes);
           return `${cleanNotes.substring(0, 100)}${cleanNotes.length > 100 ? '...' : ''}`;
         }
-        return 'A new version is available for download.';
+        return t('common.update.newVersionAvailable');
       case 'downloading':
         return progress
-          ? `${Math.round(progress.percent)}% complete (${(progress.bytesPerSecond / 1024 / 1024).toFixed(1)} MB/s)`
-          : 'Downloading the latest update...';
+          ? t('common.update.downloadProgress', {
+              percent: Math.round(progress.percent),
+              speed: (progress.bytesPerSecond / 1024 / 1024).toFixed(1),
+            })
+          : t('common.update.downloadingLatest');
       case 'downloaded':
-        return 'Update downloaded successfully. Restart to install.';
+        return t('common.update.downloadedSuccessfully');
       case 'error':
-        return error || 'An error occurred while checking for updates.';
+        return error || t('common.update.errorOccurred');
       default:
         return '';
     }
@@ -203,7 +208,7 @@ const UpdateNotification = memo(function UpdateNotification({
                   className={`px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors flex items-center gap-2 ${isUpdating ? 'opacity-75 cursor-not-allowed' : ''}`}
                 >
                   {isUpdating && <RotateCw className="h-3 w-3 animate-spin" />}
-                  {isUpdating ? 'Starting...' : 'Download'}
+                  {isUpdating ? t('common.update.starting') : t('common.update.download')}
                 </button>
               )}
               {type === 'downloaded' && onInstall && (
@@ -220,7 +225,9 @@ const UpdateNotification = memo(function UpdateNotification({
                   className={`px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors flex items-center gap-2 ${isUpdating ? 'opacity-75 cursor-not-allowed' : ''}`}
                 >
                   {isUpdating && <RotateCw className="h-3 w-3 animate-spin" />}
-                  {isUpdating ? 'Restarting...' : 'Restart & Install'}
+                  {isUpdating
+                    ? t('common.update.restarting')
+                    : t('common.update.restartAndInstall')}
                 </button>
               )}
               <button
@@ -228,7 +235,7 @@ const UpdateNotification = memo(function UpdateNotification({
                 disabled={isUpdating}
                 className="px-3 py-1 bg-gray-200 dark:bg-gray-600 text-gray-700 dark:text-gray-200 text-sm rounded hover:bg-gray-300 dark:hover:bg-gray-500 transition-colors"
               >
-                Later
+                {t('common.update.later')}
               </button>
             </div>
           )}

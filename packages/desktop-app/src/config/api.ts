@@ -594,6 +594,28 @@ export const getRemoteSessionToken = (): string | null => {
     console.warn('⚠️ Failed to read remote session token from storage:', error);
   }
 
+  // Fallback: check the aglit_remote_session cookie (set by server after 2FA)
+  // This handles cases where localStorage wasn't populated but cookie exists
+  if (typeof document !== 'undefined') {
+    try {
+      const cookies = document.cookie.split(';');
+      for (const cookie of cookies) {
+        const [name, ...valueParts] = cookie.trim().split('=');
+        if (name === 'aglit_remote_session') {
+          const value = decodeURIComponent(valueParts.join('='));
+          if (value && value.trim()) {
+            const trimmed = value.trim();
+            // Cache it for future calls
+            (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
+            return trimmed;
+          }
+        }
+      }
+    } catch (error) {
+      console.warn('⚠️ Failed to read remote session token from cookie:', error);
+    }
+  }
+
   return null;
 };
 

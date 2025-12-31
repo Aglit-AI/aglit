@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Database, Loader2, RefreshCcw, RotateCcw, ShieldOff } from 'lucide-react';
 
@@ -20,18 +21,19 @@ interface McpConfigManagerProps {
   showRestoreUpload?: boolean;
 }
 
-const PROVIDER_LABELS: Record<McpProvider, { name: string; description: string }> = {
+// Translation keys for each provider
+const PROVIDER_KEYS: Record<McpProvider, { nameKey: string; descKey: string }> = {
   'claude-desktop': {
-    name: 'Claude Desktop MCP Config',
-    description: 'Manage backups of claude_desktop_config.json and remove Aglit-managed entries.',
+    nameKey: 'common.mcp.claudeDesktopName',
+    descKey: 'common.mcp.claudeDesktopDesc',
   },
   'claude-cli': {
-    name: 'Claude CLI MCP Config',
-    description: 'Manage ~/.claude.json entries created by the desktop app.',
+    nameKey: 'common.mcp.claudeCliName',
+    descKey: 'common.mcp.claudeCliDesc',
   },
   'codex-cli': {
-    name: 'OpenAI Code MCP Config',
-    description: 'Manage ~/.config/codex/config.json entries created by the desktop app.',
+    nameKey: 'common.mcp.codexCliName',
+    descKey: 'common.mcp.codexCliDesc',
   },
 };
 
@@ -40,6 +42,7 @@ export function McpConfigManager({
   className = '',
   showRestoreUpload = true,
 }: McpConfigManagerProps) {
+  const { t } = useTranslation();
   const { info } = useToast();
   const [backups, setBackups] = useState<McpBackupEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -47,7 +50,7 @@ export function McpConfigManager({
   const [restoring, setRestoring] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const providerMeta = PROVIDER_LABELS[provider];
+  const providerKeys = PROVIDER_KEYS[provider];
 
   const fetchBackups = useCallback(async () => {
     setLoading(true);
@@ -60,15 +63,15 @@ export function McpConfigManager({
       if (response.success) {
         setBackups((response.backups || []) as unknown as McpBackupEntry[]);
       } else {
-        setError('Failed to load backup history.');
+        setError(t('common.mcp.failedToLoadBackups'));
       }
     } catch (err) {
       console.error('❌ Failed to load MCP backups:', err);
-      setError('Unable to load backup history.');
+      setError(t('common.mcp.unableToLoadBackups'));
     } finally {
       setLoading(false);
     }
-  }, [provider]);
+  }, [provider, t]);
 
   useEffect(() => {
     fetchBackups();
@@ -76,11 +79,7 @@ export function McpConfigManager({
 
   const handleRestore = useCallback(
     async (filename: string) => {
-      if (
-        !window.confirm(
-          `Restore backup "${filename}"? This will overwrite the current MCP configuration.`
-        )
-      ) {
+      if (!window.confirm(t('common.mcp.confirmRestore', { filename }))) {
         return;
       }
 
@@ -93,27 +92,23 @@ export function McpConfigManager({
         );
 
         if (response.success) {
-          info(response.message || 'Backup restored successfully.', 4000);
+          info(response.message || t('common.mcp.backupRestored'), 4000);
           await fetchBackups();
         } else {
-          alert('Failed to restore backup.');
+          alert(t('common.mcp.failedToRestore'));
         }
       } catch (err) {
         console.error('❌ Failed to restore MCP backup:', err);
-        alert('Failed to restore backup.');
+        alert(t('common.mcp.failedToRestore'));
       } finally {
         setRestoring(null);
       }
     },
-    [fetchBackups, info, provider]
+    [fetchBackups, info, provider, t]
   );
 
   const handleRemoveAglitServers = useCallback(async () => {
-    if (
-      !window.confirm(
-        'Remove all MCP servers previously created by the desktop app? This will back up your current config first.'
-      )
-    ) {
+    if (!window.confirm(t('common.mcp.confirmRemoveServers'))) {
       return;
     }
 
@@ -128,21 +123,21 @@ export function McpConfigManager({
           response.removed ?? Math.max(response.removedByCli ?? 0, response.removedByFileEdit ?? 0);
         info(
           removedCount > 0
-            ? `Removed ${removedCount} Aglit-managed MCP server${removedCount === 1 ? '' : 's'}.`
-            : 'No Aglit-managed MCP servers were found.',
+            ? t('common.mcp.removedServers', { count: removedCount })
+            : t('common.mcp.noServersFound'),
           4000
         );
         await fetchBackups();
       } else {
-        alert(response.error || 'Failed to remove Aglit-managed servers.');
+        alert(response.error || t('common.mcp.failedToRemove'));
       }
     } catch (err) {
       console.error('❌ Failed to remove Aglit-managed servers:', err);
-      alert('Failed to remove Aglit-managed servers.');
+      alert(t('common.mcp.failedToRemove'));
     } finally {
       setRemoving(false);
     }
-  }, [fetchBackups, info, provider]);
+  }, [fetchBackups, info, provider, t]);
 
   const formattedBackups = useMemo(() => {
     return backups.map(entry => ({
@@ -160,30 +155,30 @@ export function McpConfigManager({
         <div>
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-sky-400" />
-            <h4 className="text-sm font-semibold text-blue-100">{providerMeta.name}</h4>
+            <h4 className="text-sm font-semibold text-blue-100">{t(providerKeys.nameKey)}</h4>
           </div>
-          <p className="mt-1 text-xs text-blue-200/70">{providerMeta.description}</p>
+          <p className="mt-1 text-xs text-blue-200/70">{t(providerKeys.descKey)}</p>
         </div>
         <button
           onClick={fetchBackups}
           disabled={loading}
           className="flex items-center gap-1 px-2 py-1 text-xs text-blue-200 border border-blue-400/40 rounded hover:bg-blue-500/10 disabled:opacity-50"
-          title="Refresh backup history"
+          title={t('common.mcp.refreshBackups')}
         >
           {loading ? (
             <Loader2 className="w-3 h-3 animate-spin" />
           ) : (
             <RefreshCcw className="w-3 h-3" />
           )}
-          Refresh
+          {t('common.action.refresh')}
         </button>
       </div>
 
       {showRestoreUpload && <BackupRestoreButton provider={provider} />}
       <div className="space-y-3">
         <div className="flex items-center justify-between text-xs text-blue-200/70">
-          <span>Stored versions</span>
-          <span>{formattedBackups.length} total</span>
+          <span>{t('common.mcp.storedVersions')}</span>
+          <span>{t('common.mcp.totalCount', { count: formattedBackups.length })}</span>
         </div>
 
         {error && (
@@ -194,7 +189,7 @@ export function McpConfigManager({
 
         {formattedBackups.length === 0 && !loading && !error && (
           <div className="text-xs text-blue-200/60 bg-slate-800/40 border border-blue-400/20 rounded px-3 py-2">
-            No backups recorded yet.
+            {t('common.mcp.noBackups')}
           </div>
         )}
 
@@ -223,7 +218,7 @@ export function McpConfigManager({
                   ) : (
                     <RotateCcw className="w-3 h-3" />
                   )}
-                  Restore
+                  {t('common.mcp.restore')}
                 </button>
               </div>
             ))}
@@ -232,9 +227,7 @@ export function McpConfigManager({
       </div>
 
       <div className="flex items-center justify-between gap-3 pt-2 border-t border-blue-400/20">
-        <p className="text-[11px] text-blue-200/60">
-          This will remove any MCP entries the desktop app previously created.
-        </p>
+        <p className="text-[11px] text-blue-200/60">{t('common.mcp.removeEntriesHint')}</p>
         <button
           onClick={handleRemoveAglitServers}
           disabled={removing}
@@ -245,7 +238,7 @@ export function McpConfigManager({
           ) : (
             <ShieldOff className="w-3 h-3" />
           )}
-          Remove Aglit MCP
+          {t('common.mcp.removeAglitMcp')}
         </button>
       </div>
     </div>

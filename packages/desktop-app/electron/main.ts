@@ -3113,6 +3113,18 @@ async function initializeServices() {
           console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
           console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
 
+          // Prewarm TTS immediately on server start (before WebSocket setup)
+          // This is the earliest point where we can safely import the module
+          try {
+            const {
+              warmupKokoroEnvironment,
+            } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
+            console.log('🔊 [Main] Starting Kokoro TTS warmup early...');
+            warmupKokoroEnvironment();
+          } catch (kokoroErr) {
+            console.warn('⚠️ [Main] Early Kokoro warmup failed:', kokoroErr);
+          }
+
           // Set up WebSocket server for voice streaming
           try {
             const { WebSocketServer } = require('ws');
@@ -3141,7 +3153,8 @@ async function initializeServices() {
 
             console.log('✅ Voice WebSocket server initialized');
 
-            // Prewarm STT and TTS environments in background (don't block startup)
+            // Prewarm STT environments in background (don't block startup)
+            // Note: Kokoro TTS warmup is called earlier, right after server starts
             try {
               const { prewarmWhisper } = require('../api/src/services/stt-bridge');
               prewarmWhisper().catch((err: any) => {
@@ -3153,14 +3166,8 @@ async function initializeServices() {
               prewarmStreamingSTT().catch((err: any) => {
                 console.warn('⚠️ Streaming STT prewarm failed:', err.message);
               });
-
-              // Prewarm Kokoro TTS (loads model in background)
-              const {
-                warmupKokoroEnvironment,
-              } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
-              warmupKokoroEnvironment();
             } catch (preWarmError) {
-              console.warn('⚠️ Failed to import STT/TTS bridges for prewarming:', preWarmError);
+              console.warn('⚠️ Failed to import STT bridges for prewarming:', preWarmError);
             }
           } catch (wsError) {
             console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);

@@ -18,8 +18,6 @@ type AvatarAnimation =
   | 'celebrate'
   | 'listening'
   | 'typing'
-  | 'sit_to_type'
-  | 'type_to_sit'
   | 'running';
 
 interface AvatarSceneProps {
@@ -33,6 +31,8 @@ interface AvatarSceneProps {
   onLoad?: () => void;
   onError?: (error: Error) => void;
   onProgress?: (percent: number) => void;
+  /** Called when a one-time animation (greeting, wave, etc.) finishes */
+  onAnimationComplete?: (animation: AvatarAnimation) => void;
 }
 
 // IDs of objects that cannot be removed by the agent
@@ -234,6 +234,7 @@ export const AvatarScene = memo(function AvatarScene({
   onLoad,
   onError,
   onProgress,
+  onAnimationComplete,
 }: AvatarSceneProps) {
   const resolvedSceneState = useMemo<SceneState>(() => {
     const incoming = sceneState ?? EMPTY_SCENE;
@@ -266,6 +267,7 @@ export const AvatarScene = memo(function AvatarScene({
       onLoad={onLoad}
       onError={onError}
       onProgress={onProgress}
+      onAnimationComplete={onAnimationComplete}
     />
   );
 });

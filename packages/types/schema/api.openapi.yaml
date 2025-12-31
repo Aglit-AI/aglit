@@ -3769,6 +3769,8 @@ components:
           type: string
         avatarModel:
           type: string
+        customAvatarPath:
+          type: string
         avatarScene:
           type: string
         customEndpoints:

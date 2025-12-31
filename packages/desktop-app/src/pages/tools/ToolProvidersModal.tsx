@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
+import { useTranslation } from 'react-i18next';
 
 import { GradientButton } from '../../components/GradientButton';
 import { executeTool } from '../../hooks/useToolsAPI';
@@ -11,6 +12,7 @@ interface ToolProvidersModalProps {
 }
 
 export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps) {
+  const { t } = useTranslation();
   const [providers, setProviders] = useState<ApiToolProvider[]>([]);
   const [status, setStatus] = useState<ApiToolProviderStatusSummary | null>(null);
   const [loading, setLoading] = useState(false);
@@ -169,17 +171,17 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     const trimmedCommand = newProvider.command.trim();
 
     if (!baseName) {
-      alert('Please provide a name for the MCP server.');
+      alert(t('toolManagement.mcp.validation.nameRequired'));
       return;
     }
 
     if (connectionType === 'http' && !trimmedUrl) {
-      alert('Please provide the server URL.');
+      alert(t('toolManagement.mcp.validation.urlRequired'));
       return;
     }
 
     if (connectionType === 'stdio' && !trimmedCommand) {
-      alert('Please provide the CLI command used to launch the MCP server.');
+      alert(t('toolManagement.mcp.validation.commandRequired'));
       return;
     }
 
@@ -220,11 +222,11 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
         await loadProviders();
         await loadStatus();
       } else {
-        alert(response.error || 'Failed to add provider.');
+        alert(response.error || t('toolManagement.mcp.addFailed'));
       }
     } catch (error) {
       console.error('Failed to add provider:', error);
-      alert('Failed to add provider. Please try again.');
+      alert(t('toolManagement.mcp.addFailedRetry'));
     } finally {
       setIsAdding(false);
     }
@@ -239,11 +241,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     (isStdioConnection && !newProvider.command.trim());
 
   const handleRemoveProvider = async (providerId: string) => {
-    if (
-      !confirm(
-        'Are you sure you want to remove this MCP server? This will disconnect all tools from this provider.'
-      )
-    ) {
+    if (!confirm(t('toolManagement.mcp.removeConfirm'))) {
       return;
     }
 
@@ -317,7 +315,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       await loadStatus();
     } catch (error) {
       console.error('Failed to reconnect:', error);
-      alert('Failed to reconnect. Please try again.');
+      alert(t('toolManagement.mcp.reconnectFailed'));
     } finally {
       setLoading(false);
     }
@@ -351,16 +349,24 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       >
         {/* Modal Header */}
         <div className="relative p-6 border-b border-slate-800 flex-shrink-0">
-          <h2 className="text-lg font-semibold text-slate-100">MCP Tool Providers</h2>
-          <p className="text-sm text-slate-400 mt-1">Manage external MCP servers and their tools</p>
+          <h2 className="text-lg font-semibold text-slate-100">{t('toolManagement.mcp.title')}</h2>
+          <p className="text-sm text-slate-400 mt-1">{t('toolManagement.mcp.description')}</p>
 
           {status && (
             <div className="flex items-center gap-4 mt-3 text-xs">
-              <span className="text-slate-400">Total: {status.total}</span>
-              <span className="text-emerald-400">Connected: {status.connected}</span>
-              <span className="text-slate-400">Disconnected: {status.disconnected}</span>
+              <span className="text-slate-400">
+                {t('toolManagement.mcp.total')}: {status.total}
+              </span>
+              <span className="text-emerald-400">
+                {t('toolManagement.mcp.connected')}: {status.connected}
+              </span>
+              <span className="text-slate-400">
+                {t('toolManagement.mcp.disconnected')}: {status.disconnected}
+              </span>
               {(status.errors ?? 0) > 0 && (
-                <span className="text-red-400">Errors: {status.errors}</span>
+                <span className="text-red-400">
+                  {t('toolManagement.mcp.errorsCount')}: {status.errors}
+                </span>
               )}
             </div>
           )}
@@ -393,7 +399,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
           {loading && (
             <div className="p-6 text-center">
               <div className="inline-block animate-spin rounded-full h-6 w-6 border-b-2 border-sky-500"></div>
-              <p className="mt-2 text-sm text-slate-400">Loading...</p>
+              <p className="mt-2 text-sm text-slate-400">{t('common.status.loading')}</p>
             </div>
           )}
 
@@ -402,12 +408,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
               {/* Add Provider Section */}
               {showAddForm && (
                 <div className="p-6 border-b border-slate-800">
-                  <h3 className="text-md font-medium text-slate-100 mb-4">Add MCP Server</h3>
+                  <h3 className="text-md font-medium text-slate-100 mb-4">
+                    {t('toolManagement.mcp.addServer')}
+                  </h3>
 
                   <div className="space-y-4">
                     <div>
                       <label className="block text-sm font-medium text-slate-300 mb-2">
-                        Connection Type
+                        {t('toolManagement.mcp.connectionType')}
                       </label>
                       <div className="flex gap-3">
                         <label
@@ -426,7 +434,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                               setNewProvider(prev => ({ ...prev, connectionType: 'http' }))
                             }
                           />
-                          <span className="text-sm">HTTP(S) Endpoint</span>
+                          <span className="text-sm">{t('toolManagement.mcp.httpEndpoint')}</span>
                         </label>
                         <label
                           className={`flex items-center gap-2 px-3 py-2 rounded-lg border transition-colors ${
@@ -444,7 +452,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                               setNewProvider(prev => ({ ...prev, connectionType: 'stdio' }))
                             }
                           />
-                          <span className="text-sm">CLI (STDIO)</span>
+                          <span className="text-sm">{t('toolManagement.mcp.cliStdio')}</span>
                         </label>
                       </div>
                     </div>
@@ -452,7 +460,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <label className="block text-sm font-medium text-slate-100 mb-1">
-                          Name
+                          {t('toolManagement.mcp.name')}
                         </label>
                         <input
                           type="text"
@@ -593,7 +601,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         onClick={closeAddForm}
                         className="px-4 py-2 text-sm font-medium text-slate-400 hover:text-slate-200 transition-colors"
                       >
-                        Cancel
+                        {t('common.action.cancel')}
                       </button>
                       <GradientButton
                         onClick={handleAddProvider}
@@ -601,7 +609,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         variant="primary-light"
                         className="px-4 py-2"
                       >
-                        {isAdding ? 'Connecting...' : 'Add Server'}
+                        {isAdding
+                          ? t('toolManagement.mcp.connecting')
+                          : t('toolManagement.mcp.addServerButton')}
                       </GradientButton>
                     </div>
                   </div>
@@ -646,9 +656,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                         />
                       </svg>
                     </div>
-                    <p className="text-slate-400 text-sm">No MCP servers configured</p>
+                    <p className="text-slate-400 text-sm">{t('toolManagement.mcp.noServers')}</p>
                     <p className="text-slate-400 text-xs mt-1">
-                      Add external tool providers to extend functionality
+                      {t('toolManagement.mcp.noServersHint')}
                     </p>
                   </div>
                 ) : (
@@ -768,7 +778,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                       onClick={() => handleInitiateOAuth(provider.id)}
                                       className="px-3 py-1 text-xs font-medium text-sky-600 dark:text-sky-400 hover:text-sky-800 dark:hover:text-sky-300 bg-sky-100 dark:bg-sky-900/20 hover:bg-sky-200 dark:hover:bg-sky-900/40 rounded-md transition-colors"
                                     >
-                                      Authenticate
+                                      {t('toolManagement.mcp.authenticate')}
                                     </button>
                                   )}
 
@@ -777,7 +787,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                       onClick={() => handleReconnect(provider.id)}
                                       className="px-3 py-1 text-xs font-medium text-green-600 dark:text-green-400 hover:text-green-800 dark:hover:text-green-300 bg-green-100 dark:bg-green-900/20 hover:bg-green-200 dark:hover:bg-green-900/40 rounded-md transition-colors"
                                     >
-                                      Reconnect
+                                      {t('toolManagement.mcp.reconnect')}
                                     </button>
                                   )}
 
@@ -785,14 +795,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                     onClick={() => handleTestConnection(provider.id)}
                                     className="px-3 py-1 text-xs font-medium text-slate-400 hover:text-slate-100 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors"
                                   >
-                                    Test
+                                    {t('toolManagement.mcp.test')}
                                   </button>
 
                                   <button
                                     onClick={() => handleRemoveProvider(provider.id)}
                                     className="px-3 py-1 text-xs font-medium text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 bg-red-100 dark:bg-red-900/20 hover:bg-red-200 dark:hover:bg-red-900/40 rounded-md transition-colors"
                                   >
-                                    Remove
+                                    {t('common.action.remove')}
                                   </button>
                                 </div>
                               </div>
@@ -810,11 +820,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                           disabled={currentPage === 1}
                           className="px-3 py-1 text-sm font-medium text-slate-400 hover:text-slate-100 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Previous
+                          {t('toolManagement.mcp.previous')}
                         </button>
 
                         <span className="px-3 py-1 text-sm text-slate-400">
-                          Page {currentPage} of {Math.ceil(providers.length / providersPerPage)}
+                          {t('toolManagement.mcp.pageOf', {
+                            current: currentPage,
+                            total: Math.ceil(providers.length / providersPerPage),
+                          })}
                         </span>
 
                         <button
@@ -826,7 +839,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                           disabled={currentPage === Math.ceil(providers.length / providersPerPage)}
                           className="px-3 py-1 text-sm font-medium text-slate-400 hover:text-slate-100 bg-slate-800 hover:bg-slate-700 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Next
+                          {t('toolManagement.mcp.next')}
                         </button>
                       </div>
                     )}
@@ -840,20 +853,18 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
         {/* Footer */}
         <div className="border-t border-slate-800 px-6 py-4 flex-shrink-0">
           <div className="flex items-center justify-between">
-            <p className="text-xs text-slate-400">
-              MCP servers provide external tools and capabilities
-            </p>
+            <p className="text-xs text-slate-400">{t('toolManagement.mcp.footerHint')}</p>
             <div className="flex items-center gap-3">
               {!showAddForm && (
                 <GradientButton onClick={openAddForm} variant="primary-light" className="px-4 py-2">
-                  + Add MCP Server
+                  + {t('toolManagement.mcp.addServer')}
                 </GradientButton>
               )}
               <button
                 onClick={onClose}
                 className="px-4 py-2 text-sm font-medium text-slate-400 hover:text-slate-100 transition-colors"
               >
-                Close
+                {t('common.action.close')}
               </button>
             </div>
           </div>

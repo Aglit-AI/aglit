@@ -32,8 +32,6 @@ type AvatarAnimation =
   | 'celebrate'
   | 'listening'
   | 'typing'
-  | 'sit_to_type'
-  | 'type_to_sit'
   | 'running';
 
 interface VRMAvatarProps {
@@ -49,6 +47,8 @@ interface VRMAvatarProps {
   onError?: (error: Error) => void;
   /** Progress callback for loading (0-100) */
   onProgress?: (percent: number) => void;
+  /** Called when a one-time animation (greeting, wave, etc.) finishes */
+  onAnimationComplete?: (animation: AvatarAnimation) => void;
 }
 
 // Use refs for frequently changing values to avoid re-renders
@@ -95,16 +95,14 @@ const vrmLoadPromises = new Map<string, Promise<CachedVRM | null>>();
 
 /**
  * Preload a VRM model into cache. Call this early (e.g., on app start) to
- * make avatar mode instant. Also preloads the greeting animation in parallel.
+ * make avatar mode instant.
+ *
+ * Note: Animations are NOT preloaded here because they require the VRM
+ * instance to properly convert Mixamo bone names to VRM bone names.
+ * Animation caching happens in VRMAvatar after the VRM is loaded.
  */
 export async function preloadVRM(modelPath: string): Promise<boolean> {
-  // Start loading animations in parallel (don't await)
-  const greetingPromise = preloadAnimation('greeting');
-  const idlePromise = preloadAnimation('idle');
-
   if (vrmCache.has(modelPath)) {
-    // VRM already cached, just wait for animations
-    await Promise.all([greetingPromise, idlePromise]);
     return true;
   }
 
@@ -112,7 +110,6 @@ export async function preloadVRM(modelPath: string): Promise<boolean> {
   const existingPromise = vrmLoadPromises.get(modelPath);
   if (existingPromise) {
     const result = await existingPromise;
-    await Promise.all([greetingPromise, idlePromise]);
     return result !== null;
   }
 
@@ -146,9 +143,6 @@ export async function preloadVRM(modelPath: string): Promise<boolean> {
   vrmLoadPromises.set(modelPath, loadPromise);
   const result = await loadPromise;
   vrmLoadPromises.delete(modelPath);
-
-  // Wait for animations too
-  await Promise.all([greetingPromise, idlePromise]);
 
   return result !== null;
 }
@@ -273,16 +267,14 @@ const MIXAMO_VRM_RIG_MAP: Record<string, string> = {
 };
 
 // Animation file paths (relative to public folder, without leading slash for getAssetPath)
+// Note: 'idle' is NOT included here - we use procedural idle pose instead for consistency
 const ANIMATION_FILES: Record<string, string> = {
-  idle: 'models/idle.fbx',
   walk: 'models/walking.fbx',
   walking: 'models/walking.fbx',
   greeting: 'models/greeting.fbx',
   wave: 'models/greeting.fbx',
   running: 'models/running.fbx',
   typing: 'models/typing.fbx',
-  sit_to_type: 'models/sit-to-type.fbx',
-  type_to_sit: 'models/type-to-sit.fbx',
 };
 
 /**
@@ -385,6 +377,7 @@ export const VRMAvatar = memo(function VRMAvatar({
   onLoad,
   onError,
   onProgress,
+  onAnimationComplete,
 }: VRMAvatarProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -412,6 +405,7 @@ export const VRMAvatar = memo(function VRMAvatar({
   // Mixamo animation refs
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
   const currentActionRef = useRef<THREE.AnimationAction | null>(null);
+  const fadingActionRef = useRef<THREE.AnimationAction | null>(null);
   const fbxLoaderRef = useRef<FBXLoader | null>(null);
   const loadedAnimationsRef = useRef<Map<string, THREE.AnimationClip>>(new Map());
 
@@ -436,15 +430,13 @@ export const VRMAvatar = memo(function VRMAvatar({
     animationValuesRef.current.currentAnimation = animation;
   }, [isSpeaking, audioLevel, animation]);
 
-  // Apply idle pose to bones (gets model out of T-pose)
+  // Apply idle pose to bones (gets model out of T-pose when no FBX animation is playing)
   const applyIdlePose = useCallback((vrm: VRM) => {
     if (!vrm.humanoid) return;
 
     Object.entries(IDLE_POSE).forEach(([boneName, rotation]) => {
-      // Get the bone node using VRM humanoid API
       const boneNode = vrm.humanoid.getNormalizedBoneNode(boneName as VRMHumanBoneName);
       if (boneNode) {
-        // Apply rotation (additive to current rotation)
         if (rotation.x !== undefined) boneNode.rotation.x = rotation.x;
         if (rotation.y !== undefined) boneNode.rotation.y = rotation.y;
         if (rotation.z !== undefined) boneNode.rotation.z = rotation.z;
@@ -569,7 +561,6 @@ export const VRMAvatar = memo(function VRMAvatar({
   // Handle successful VRM load (shared between desktop and mobile paths)
   const handleVRMLoaded = useCallback(
     (gltf: any) => {
-      console.log('[VRMAvatar] handleVRMLoaded called');
       // Get VRM from userData (set by VRMLoaderPlugin)
       const vrm = gltf.userData.vrm as VRM | undefined;
       if (!vrm) {
@@ -579,16 +570,23 @@ export const VRMAvatar = memo(function VRMAvatar({
         onError?.(new Error('VRM not found in gltf'));
         return;
       }
-      console.log('[VRMAvatar] VRM found, starting deferred setup');
 
       // Defer heavy operations to avoid blocking UI
       // Use setTimeout to yield to the main thread between operations
       setTimeout(() => {
-        console.log('[VRMAvatar] Step 1: Adding to scene');
         // Remove old model if exists
         if (vrmRef.current) {
           sceneRef.current?.remove(vrmRef.current.scene);
         }
+
+        // Reset mixer when VRM changes - the old mixer's root is the old VRM scene
+        // which will cause binding errors if we try to play animations on it
+        if (mixerRef.current) {
+          mixerRef.current.stopAllAction();
+          mixerRef.current = null;
+        }
+        currentActionRef.current = null;
+        loadedAnimationsRef.current.clear();
 
         // Rotate to face camera (VRM models face +Z by default)
         vrm.scene.rotation.y = Math.PI;
@@ -600,17 +598,15 @@ export const VRMAvatar = memo(function VRMAvatar({
         vrmRef.current = vrm;
 
         setTimeout(() => {
-          console.log('[VRMAvatar] Step 2: Hiding accessories');
           // Hide bunny ears and accessories (deferred)
           hideBunnyEars(vrm.scene);
 
           setTimeout(() => {
-            console.log('[VRMAvatar] Step 3: Applying pose and camera');
-            // Apply idle pose to get out of T-pose (deferred)
+            // Apply idle pose to get out of T-pose (FBX animations will override when playing)
             applyIdlePose(vrm);
             hasAppliedIdlePoseRef.current = true;
 
-            // Adjust camera AFTER pose is applied using bone positions
+            // Adjust camera using bone positions
             if (cameraRef.current && controlsRef.current && containerRef.current) {
               // Get head and spine positions from VRM humanoid bones
               const headBone = vrm.humanoid?.getNormalizedBoneNode('head' as VRMHumanBoneName);
@@ -658,44 +654,12 @@ export const VRMAvatar = memo(function VRMAvatar({
               controlsRef.current.update();
             }
 
-            console.log('[VRMAvatar] Step 4: Camera setup complete');
             isLoadingRef.current = false;
             setIsVRMLoaded(true);
 
-            // Check if greeting animation is already in global cache
-            const cachedGreeting = getCachedAnimation('greeting');
-            if (cachedGreeting) {
-              // Use cached animation directly
-              loadedAnimationsRef.current.set('greeting', cachedGreeting);
-            } else {
-              // Start loading greeting animation in background (don't block onLoad)
-              const greetingUrl = getAnimationUrl('greeting');
-              if (greetingUrl) {
-                if (!fbxLoaderRef.current) {
-                  fbxLoaderRef.current = new FBXLoader();
-                }
-                // Load asynchronously - don't block avatar display
-                fbxLoaderRef.current.load(
-                  greetingUrl,
-                  fbx => {
-                    const clip = loadMixamoAnimation(fbx, vrm);
-                    if (clip) {
-                      loadedAnimationsRef.current.set('greeting', clip);
-                      // Also add to global cache for next time
-                      setCachedAnimation('greeting', clip);
-                    }
-                  },
-                  undefined,
-                  () => {
-                    // Animation load failed - will use procedural animation
-                  }
-                );
-              }
-            }
-
-            // Call onLoad immediately - don't wait for animation
-            console.timeEnd('[VRMAvatar] Total load time');
-            console.log('[VRMAvatar] Calling onLoad - avatar ready');
+            // Animation loading is handled by the animation effect when isVRMLoaded changes.
+            // Don't pre-load greeting here - let the animation effect handle it to avoid
+            // race conditions and ensure proper conversion for this VRM instance.
             onLoad?.();
           }, 0);
         }, 0);
@@ -714,7 +678,6 @@ export const VRMAvatar = memo(function VRMAvatar({
     }
     // If model is already loaded, still notify parent (they may have remounted)
     if (currentModelPathRef.current === modelPath && vrmRef.current) {
-      console.log('[VRMAvatar] Model already loaded, calling onLoad');
       onLoad?.();
       return;
     }
@@ -723,21 +686,18 @@ export const VRMAvatar = memo(function VRMAvatar({
       return;
     }
 
-    console.time('[VRMAvatar] Total load time');
     isLoadingRef.current = true;
     currentModelPathRef.current = modelPath;
 
     // Check cache first - instant load if available
     const cached = getCachedVRM(modelPath);
     if (cached) {
-      console.log('[VRMAvatar] Using cached VRM');
       onProgress?.(100);
       // Clone the VRM scene so we don't share state between instances
       // But reuse the same VRM instance for now (cloning VRM is complex)
       handleVRMLoaded(cached.gltf);
       return;
     }
-    console.log('[VRMAvatar] Loading VRM from network:', modelPath);
 
     // Apply mobile blob URL patches (once, globally)
     applyMobilePatchesOnce();
@@ -823,69 +783,42 @@ export const VRMAvatar = memo(function VRMAvatar({
       smoothedAudioLevelRef.current +=
         smoothingFactor * (targetAudioLevel - smoothedAudioLevelRef.current);
 
-      // Audio-reactive movement when speaking - use smoothed level with reduced intensity
-      // Only apply subtle head/shoulder movement instead of whole-body bounce
-      const smoothedLevel = smoothedAudioLevelRef.current;
-
-      // Keep scene position stable - no vertical bounce
+      // Keep scene position stable
       vrm.scene.position.y = breathingOffset;
 
-      // Bone-level procedural animation for idle
-      if (vrm.humanoid && hasAppliedIdlePoseRef.current) {
-        const headBone = vrm.humanoid.getNormalizedBoneNode('head' as VRMHumanBoneName);
-        const neckBone = vrm.humanoid.getNormalizedBoneNode('neck' as VRMHumanBoneName);
-        const spineBone = vrm.humanoid.getNormalizedBoneNode('spine' as VRMHumanBoneName);
-        const leftShoulderBone = vrm.humanoid.getNormalizedBoneNode(
-          'leftShoulder' as VRMHumanBoneName
-        );
-        const rightShoulderBone = vrm.humanoid.getNormalizedBoneNode(
-          'rightShoulder' as VRMHumanBoneName
-        );
+      // Apply procedural idle pose when no FBX animation is playing
+      // Check both current and fading actions to prevent fighting during transitions
+      const currentAction = currentActionRef.current;
+      const fadingAction = fadingActionRef.current;
+      const currentIsActive = currentAction && currentAction.getEffectiveWeight() > 0.01;
+      const fadingWeight = fadingAction ? fadingAction.getEffectiveWeight() : 0;
+      const fadingIsActive = fadingWeight > 0.01;
 
-        // Periodic listening pose - every 8 seconds, hold for 3 seconds
-        const listenCycle = time % 8;
-        const isListening = listenCycle > 5; // Listen during last 3 seconds of cycle
-        const listenIntensity = isListening
-          ? Math.sin(((listenCycle - 5) / 3) * Math.PI) // Smooth in and out
-          : 0;
+      // Clear fading action ref once it's fully faded
+      if (fadingAction && !fadingIsActive) {
+        fadingActionRef.current = null;
+      }
 
-        // Head movement - combines idle look-around with listening pose and speaking animation
-        if (headBone) {
-          // Base idle movement
-          const idleY = Math.sin(time * 0.5) * 0.05;
-          const idleX = Math.sin(time * 0.3) * 0.02;
+      // Smoothly blend to procedural idle pose
+      // Use inverse of fading weight as blend factor (0 = full FBX, 1 = full procedural)
+      const blendFactor = fadingIsActive ? 1 - fadingWeight : 1;
 
-          // Listening pose: tilt head to one side, slight forward lean
-          const listenTilt = listenIntensity * 0.15; // Tilt to the side
-          const listenForward = listenIntensity * 0.08; // Lean forward slightly
-
-          // Speaking animation: subtle nod using smoothed audio level
-          const speakingNod = speaking ? smoothedLevel * 0.03 : 0; // Subtle forward nod
-          const speakingTilt = speaking ? Math.sin(time * 3) * smoothedLevel * 0.02 : 0; // Gentle side-to-side
-
-          headBone.rotation.y = idleY * (1 - listenIntensity) + speakingTilt;
-          headBone.rotation.x = idleX + listenForward + speakingNod;
-          headBone.rotation.z = listenTilt; // Side tilt for listening
-        }
-
-        // Neck follows head slightly during listening
-        if (neckBone) {
-          neckBone.rotation.z = listenIntensity * 0.05;
-          neckBone.rotation.x = listenIntensity * 0.03;
-        }
-
-        // Breathing affects spine/chest
-        if (spineBone) {
-          spineBone.rotation.x = 0.02 + Math.sin(time * 1.5) * 0.01;
-        }
-
-        // Subtle shoulder movement - one shoulder raises slightly when listening
-        if (leftShoulderBone) {
-          leftShoulderBone.rotation.z = Math.sin(time * 1.5) * 0.01 + listenIntensity * 0.03;
-        }
-        if (rightShoulderBone) {
-          rightShoulderBone.rotation.z = -Math.sin(time * 1.5) * 0.01;
-        }
+      if (!currentIsActive && vrm.humanoid && blendFactor > 0) {
+        Object.entries(IDLE_POSE).forEach(([boneName, rotation]) => {
+          const boneNode = vrm.humanoid?.getNormalizedBoneNode(boneName as VRMHumanBoneName);
+          if (boneNode) {
+            // Interpolate towards target rotation
+            if (rotation.x !== undefined) {
+              boneNode.rotation.x += (rotation.x - boneNode.rotation.x) * blendFactor * 0.15;
+            }
+            if (rotation.y !== undefined) {
+              boneNode.rotation.y += (rotation.y - boneNode.rotation.y) * blendFactor * 0.15;
+            }
+            if (rotation.z !== undefined) {
+              boneNode.rotation.z += (rotation.z - boneNode.rotation.z) * blendFactor * 0.15;
+            }
+          }
+        });
       }
 
       // Apply lip sync when speaking using expressions (v3 API uses expressionManager)
@@ -1020,9 +953,11 @@ export const VRMAvatar = memo(function VRMAvatar({
 
     const animUrl = getAnimationUrl(animation);
     if (!animUrl) {
-      // No FBX file for this animation, use procedural animation
+      // No FBX file for this animation (e.g., 'idle'), use procedural animation
       if (currentActionRef.current) {
-        currentActionRef.current.fadeOut(0.5);
+        // Track the fading action so we don't apply procedural pose until it's done
+        fadingActionRef.current = currentActionRef.current;
+        currentActionRef.current.fadeOut(0.8);
         currentActionRef.current = null;
       }
       return;
@@ -1071,7 +1006,7 @@ export const VRMAvatar = memo(function VRMAvatar({
       }
 
       if (currentActionRef.current) {
-        currentActionRef.current.fadeOut(0.5);
+        currentActionRef.current.fadeOut(0.8);
       }
 
       const action = mixerRef.current.clipAction(clip);
@@ -1079,16 +1014,37 @@ export const VRMAvatar = memo(function VRMAvatar({
 
       // Some animations should play once (not loop)
       const oneTimeAnimations = ['greeting', 'wave', 'nod', 'shake_head', 'celebrate'];
-      if (oneTimeAnimations.includes(animation)) {
+      const isOneTime = oneTimeAnimations.includes(animation);
+      if (isOneTime) {
         action.setLoop(THREE.LoopOnce, 1);
+        // Clamp to last frame so we can smoothly fade out to idle
+        // Without clamping, bones snap to T-pose when animation ends
         action.clampWhenFinished = true;
       }
 
-      action.fadeIn(0.5);
+      action.fadeIn(0.8);
       action.play();
       currentActionRef.current = action;
+
+      // Listen for animation finish on one-time animations
+      if (isOneTime && mixerRef.current) {
+        const mixer = mixerRef.current;
+        const finishedAnimation = animation; // Capture current animation name
+        const onFinished = (event: THREE.Event & { action: THREE.AnimationAction }) => {
+          if (event.action === action) {
+            mixer.removeEventListener('finished', onFinished as any);
+            // Fade out the finished animation smoothly instead of abruptly stopping
+            // This allows procedural idle to blend in gradually
+            fadingActionRef.current = action;
+            action.fadeOut(1.2); // Slow fade for smooth transition to idle
+            currentActionRef.current = null;
+            onAnimationComplete?.(finishedAnimation);
+          }
+        };
+        mixer.addEventListener('finished', onFinished as any);
+      }
     }
-  }, [animation, isSceneReady, isVRMLoaded]);
+  }, [animation, isSceneReady, isVRMLoaded, onAnimationComplete]);
 
   // Apply background changes
   useEffect(() => {

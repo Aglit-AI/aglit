@@ -134,3 +134,8 @@ export {
   type LanguagePreference,
   type PrimaryLanguageCode,
 } from '@aglit-ai/types';
+
+// Re-export TranslationKey type for type-safe translations
+// Usage: t('common.action.save' satisfies TranslationKey)
+// This provides compile-time checking for translation keys
+export type { TranslationKey } from '@aglit-ai/types';

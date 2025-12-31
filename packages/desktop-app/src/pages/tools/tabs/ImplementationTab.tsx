@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { FolderOpen, RefreshCw } from 'lucide-react';
 
@@ -25,18 +26,17 @@ export function ImplementationTab({
   isLoading = false,
   loadError = null,
 }: ImplementationTabProps) {
+  const { t } = useTranslation();
   const isCustomTool = Boolean(tool.isCustom && formState && onFormChange);
 
   if (!isCustomTool || !formState || !onFormChange) {
     return (
       <DetailSectionCard
-        title="Implementation"
-        description="Built-in tools do not expose their implementation details."
+        title={t('toolManagement.implementation.title')}
+        description={t('toolManagement.implementation.builtInDescription')}
         className="mt-8"
       >
-        <p className="text-sm text-slate-400">
-          This is a built-in tool and its implementation is not accessible.
-        </p>
+        <p className="text-sm text-slate-400">{t('toolManagement.implementation.notAccessible')}</p>
       </DetailSectionCard>
     );
   }
@@ -61,33 +61,35 @@ export function ImplementationTab({
       }
     } catch (error) {
       console.error('Failed to open tool directory:', error);
-      alert('Failed to open tool directory. The tool may not have filesystem code.');
+      alert(t('toolManagement.implementation.openDirectoryFailed'));
     }
   };
 
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Implementation Details"
-        description="Provide a shell script that implements this tool. Scripts run inside the agent workspace sandbox."
+        title={t('toolManagement.implementation.detailsTitle')}
+        description={t('toolManagement.implementation.detailsDescription')}
       >
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm font-medium text-slate-300">Shell Script (main.sh)</div>
+            <div className="text-sm font-medium text-slate-300">
+              {t('toolManagement.implementation.shellScript')}
+            </div>
 
             {isLoading && (
               <span className="inline-flex items-center gap-2 px-2 py-1 text-xs text-slate-400 bg-slate-800 rounded-full">
-                <RefreshCw size={12} className="animate-spin" /> Loading…
+                <RefreshCw size={12} className="animate-spin" /> {t('common.status.loading')}
               </span>
             )}
           </div>
 
           <div className="space-y-2">
             <label className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Implementation File Path <span className="text-red-500">*</span>
+              {t('toolManagement.implementation.filePath')} <span className="text-red-500">*</span>
             </label>
             <p className="text-xs text-slate-400">
-              Files are stored inside{' '}
+              {t('toolManagement.implementation.filesStoredIn')}{' '}
               <code className="px-1 py-0.5 bg-slate-800 rounded text-slate-300">
                 {toolDirectoryDisplay}
               </code>
@@ -109,7 +111,7 @@ export function ImplementationTab({
                   className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />
-                  Reload
+                  {t('toolManagement.implementation.reload')}
                 </button>
                 <button
                   type="button"
@@ -117,7 +119,7 @@ export function ImplementationTab({
                   className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm bg-sky-500 hover:bg-sky-600 text-white rounded-lg transition-colors"
                 >
                   <FolderOpen size={16} />
-                  Open Folder
+                  {t('toolManagement.implementation.openFolder')}
                 </button>
               </div>
             </div>
@@ -127,14 +129,14 @@ export function ImplementationTab({
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Shell Implementation"
-        description="Author the shell script that powers this tool."
+        title={t('toolManagement.implementation.shellTitle')}
+        description={t('toolManagement.implementation.shellDescription')}
       >
         <textarea
           className="w-full min-h-[420px] px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-slate-100 placeholder-slate-500 bg-slate-900 font-mono"
           value={formState.implementationContent ?? ''}
           onChange={e => handleImplementationChange(e.target.value)}
-          placeholder={`${SHELL_TEMPLATE}# Add your implementation inside ${implementationPath || 'main.sh'}`}
+          placeholder={`${SHELL_TEMPLATE}# ${t('toolManagement.implementation.addImplementation', { file: implementationPath || 'main.sh' })}`}
           spellCheck={false}
         />
       </DetailSectionCard>

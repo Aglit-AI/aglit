@@ -29,7 +29,12 @@ export {
 } from './language-metadata';
 
 // Translations
-export { translations, type TranslationKeys } from './translations';
+export {
+  translations,
+  type TranslationKeys,
+  type TranslationKey,
+  type TranslationValue,
+} from './translations';
 
 // Localization utilities for dynamic content
 export {

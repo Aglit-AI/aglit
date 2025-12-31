@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { AlertCircle, Clock, RotateCcw, Trash2 } from 'lucide-react';
 
@@ -20,6 +21,7 @@ interface VersionsTabProps {
 }
 
 export function VersionsTab({ tool }: VersionsTabProps) {
+  const { t } = useTranslation();
   const [versions, setVersions] = useState<Version[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +34,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
     if (Array.isArray(tool.categories) && tool.categories.length > 0) {
       return tool.categories[0];
     }
-    return 'Custom';
+    return t('toolManagement.versions.customType');
   };
 
   useEffect(() => {
@@ -70,7 +72,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
   };
 
   const handleRollback = async (version: number) => {
-    if (!confirm(`Rollback to version ${version}? This will make it the current version.`)) {
+    if (!confirm(t('toolManagement.versions.rollbackConfirm', { version }))) {
       return;
     }
 
@@ -91,14 +93,14 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       await loadVersions();
     } catch (err: any) {
       console.error('Failed to rollback:', err);
-      alert(`Failed to rollback: ${err.message}`);
+      alert(t('toolManagement.versions.rollbackFailed', { error: err.message }));
     } finally {
       setActionLoading(prev => ({ ...prev, [actionKey]: false }));
     }
   };
 
   const handleDeleteVersion = async (version: number) => {
-    if (!confirm(`Delete version ${version}? This action cannot be undone.`)) {
+    if (!confirm(t('toolManagement.versions.deleteConfirm', { version }))) {
       return;
     }
 
@@ -119,7 +121,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       await loadVersions();
     } catch (err: any) {
       console.error('Failed to delete version:', err);
-      alert(`Failed to delete version: ${err.message}`);
+      alert(t('toolManagement.versions.deleteFailed', { error: err.message }));
     } finally {
       setActionLoading(prev => ({ ...prev, [actionKey]: false }));
     }
@@ -134,10 +136,11 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       <div className="min-h-full bg-slate-950/50">
         <div className="max-w-2xl mx-auto py-16 px-8 text-center">
           <AlertCircle className="w-12 h-12 text-slate-500 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-slate-100 mb-2">No Version History</h3>
+          <h3 className="text-lg font-medium text-slate-100 mb-2">
+            {t('toolManagement.versions.noHistory')}
+          </h3>
           <p className="text-sm text-slate-400">
-            Version history is only available for custom tools. Built-in tools don't have version
-            tracking.
+            {t('toolManagement.versions.noHistoryDescription')}
           </p>
         </div>
       </div>
@@ -149,7 +152,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       <div className="min-h-full bg-slate-950/50">
         <div className="max-w-2xl mx-auto py-16 px-8 text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-sky-500 mx-auto mb-4"></div>
-          <p className="text-sm text-slate-400">Loading versions...</p>
+          <p className="text-sm text-slate-400">{t('toolManagement.versions.loading')}</p>
         </div>
       </div>
     );
@@ -160,13 +163,15 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       <div className="min-h-full bg-slate-950/50">
         <div className="max-w-2xl mx-auto py-16 px-8 text-center">
           <AlertCircle className="w-12 h-12 text-red-400 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-slate-100 mb-2">Failed to Load Versions</h3>
+          <h3 className="text-lg font-medium text-slate-100 mb-2">
+            {t('toolManagement.versions.loadFailed')}
+          </h3>
           <p className="text-sm text-slate-400 mb-4">{error}</p>
           <button
             onClick={loadVersions}
             className="px-4 py-2 rounded-lg bg-slate-800 text-slate-100 hover:bg-slate-700 transition-colors"
           >
-            Retry
+            {t('common.action.retry')}
           </button>
         </div>
       </div>
@@ -178,9 +183,11 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       <div className="min-h-full bg-slate-950/50">
         <div className="max-w-2xl mx-auto py-16 px-8 text-center">
           <Clock className="w-12 h-12 text-slate-500 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-slate-100 mb-2">No Versions Found</h3>
+          <h3 className="text-lg font-medium text-slate-100 mb-2">
+            {t('toolManagement.versions.noVersions')}
+          </h3>
           <p className="text-sm text-slate-400">
-            This custom tool hasn't been saved yet, so there are no versions to display.
+            {t('toolManagement.versions.noVersionsDescription')}
           </p>
         </div>
       </div>
@@ -191,11 +198,10 @@ export function VersionsTab({ tool }: VersionsTabProps) {
     <div className="min-h-full bg-slate-950/50">
       <div className="max-w-4xl mx-auto py-8 px-8">
         <div className="mb-6">
-          <h3 className="text-lg font-semibold text-slate-100 mb-2">Version History</h3>
-          <p className="text-sm text-slate-400">
-            Track changes and manage versions of your custom tool. You can rollback to any previous
-            version.
-          </p>
+          <h3 className="text-lg font-semibold text-slate-100 mb-2">
+            {t('toolManagement.versions.title')}
+          </h3>
+          <p className="text-sm text-slate-400">{t('toolManagement.versions.description')}</p>
         </div>
 
         <div className="space-y-4">
@@ -212,28 +218,32 @@ export function VersionsTab({ tool }: VersionsTabProps) {
                 <div className="flex-1">
                   <div className="flex items-center gap-3 mb-2">
                     <h4 className="text-lg font-semibold text-slate-100">
-                      Version {version.version}
+                      {t('toolManagement.versions.version', { version: version.version })}
                     </h4>
                     {version.isLatest && (
                       <span className="px-2 py-1 text-xs font-medium bg-sky-800/50 text-sky-200 rounded-full">
-                        Current
+                        {t('toolManagement.versions.current')}
                       </span>
                     )}
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-slate-300 mb-3">
                     <div>
-                      <span className="font-medium">Tool Name:</span>{' '}
+                      <span className="font-medium">{t('toolManagement.versions.toolName')}:</span>{' '}
                       {version.tool.displayName || version.tool.name}
                     </div>
                     <div>
-                      <span className="font-medium">Type:</span> {resolveToolType(version.tool)}
+                      <span className="font-medium">{t('toolManagement.versions.type')}:</span>{' '}
+                      {resolveToolType(version.tool)}
                     </div>
                     <div>
-                      <span className="font-medium">Created:</span> {formatDate(version.createdAt)}
+                      <span className="font-medium">{t('toolManagement.versions.created')}:</span>{' '}
+                      {formatDate(version.createdAt)}
                     </div>
                     <div>
-                      <span className="font-medium">Last Updated:</span>{' '}
+                      <span className="font-medium">
+                        {t('toolManagement.versions.lastUpdated')}:
+                      </span>{' '}
                       {formatDate(version.updatedAt)}
                     </div>
                   </div>
@@ -249,7 +259,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
                       onClick={() => handleRollback(version.version)}
                       disabled={actionLoading[`rollback-${version.version}`]}
                       className="p-2 text-slate-400 hover:text-sky-200 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                      title="Rollback to this version"
+                      title={t('toolManagement.versions.rollbackTooltip')}
                     >
                       {actionLoading[`rollback-${version.version}`] ? (
                         <div className="w-4 h-4 border-2 border-sky-500 border-t-transparent rounded-full animate-spin" />
@@ -264,7 +274,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
                       onClick={() => handleDeleteVersion(version.version)}
                       disabled={actionLoading[`delete-${version.version}`]}
                       className="p-2 text-slate-400 hover:text-red-300 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                      title="Delete this version"
+                      title={t('toolManagement.versions.deleteTooltip')}
                     >
                       {actionLoading[`delete-${version.version}`] ? (
                         <div className="w-4 h-4 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />

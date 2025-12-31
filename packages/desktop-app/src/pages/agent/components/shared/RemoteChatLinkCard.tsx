@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { ExternalLink, Share2 } from 'lucide-react';
 
@@ -26,14 +27,17 @@ export function RemoteChatLinkCard({
   busy = false,
   onCopy,
   onOpen,
-  label = 'Remote chat link',
-  placeholder = 'Publish to generate a shareable link.',
+  label,
+  placeholder,
   className = '',
   extraActions,
   showOpenButton = true,
 }: RemoteChatLinkCardProps) {
+  const { t } = useTranslation();
   const trimmedUrl = (url ?? '').trim();
   const shareReady = isReady && trimmedUrl.length > 0;
+  const effectiveLabel = label ?? t('common.publish.remoteChatLink');
+  const effectivePlaceholder = placeholder ?? t('common.publish.publishToGenerate');
 
   return (
     <div
@@ -42,12 +46,12 @@ export function RemoteChatLinkCard({
       {shareReady ? (
         <div className="space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
-            {label}
+            {effectiveLabel}
           </p>
           <div
             className="break-all font-mono text-xs text-white bg-slate-900/60 border border-slate-700/60 rounded px-2 py-1.5 cursor-pointer hover:bg-slate-800/60 transition-colors"
             onClick={onCopy}
-            title={`Click to copy: ${trimmedUrl}`}
+            title={t('common.publish.clickToCopy', { url: trimmedUrl })}
           >
             {trimmedUrl}
           </div>
@@ -59,7 +63,7 @@ export function RemoteChatLinkCard({
               className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-slate-300 bg-slate-800/60 hover:bg-slate-700/70 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Share2 className="h-2.5 w-2.5" />
-              {copied ? 'Copied!' : 'Copy URL'}
+              {copied ? t('common.publish.copied') : t('common.publish.copyUrl')}
             </button>
             {showOpenButton ? (
               <button
@@ -69,7 +73,7 @@ export function RemoteChatLinkCard({
                 className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-slate-300 bg-slate-800/60 hover:bg-slate-700/70 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <ExternalLink className="h-2.5 w-2.5" />
-                Open
+                {t('common.publish.open')}
               </button>
             ) : null}
             {extraActions ? <div className="flex-shrink-0">{extraActions}</div> : null}
@@ -78,7 +82,7 @@ export function RemoteChatLinkCard({
       ) : (
         <div className="flex items-center gap-3 text-xs text-slate-300/80">
           <Share2 className="h-3.5 w-3.5 text-slate-400" />
-          <span>{placeholder}</span>
+          <span>{effectivePlaceholder}</span>
         </div>
       )}
     </div>

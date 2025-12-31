@@ -1,11 +1,15 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { Clock, FileText, Terminal, Timer, Tv } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import { SecureImage } from '../shared/SecureMedia';
-import { FormattedToolRequestAndResponse, hasFormattedView } from './FormattedToolRequestAndResponse';
+import {
+  FormattedToolRequestAndResponse,
+  hasFormattedView,
+} from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 
 interface ToolDetailDialogProps {
@@ -93,10 +97,14 @@ function ToolDetailDialogComponent({
   liveStreams = EMPTY_STREAMS,
   resolveStreamById,
 }: ToolDetailDialogProps): React.ReactElement | null {
+  const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<TabType>('request');
   const [viewMode, setViewMode] = useState<'formatted' | 'curl' | 'stream'>('formatted');
   const [showSettings, setShowSettings] = useState(false);
-  const [formattedTabsReady, setFormattedTabsReady] = useState<{ request: boolean; response: boolean }>({
+  const [formattedTabsReady, setFormattedTabsReady] = useState<{
+    request: boolean;
+    response: boolean;
+  }>({
     request: false,
     response: false,
   });
@@ -155,7 +163,9 @@ function ToolDetailDialogComponent({
     // Check result._meta first (where tool execution interceptor stores frames)
     const resultMeta = execution?.result?._meta as Record<string, any> | undefined;
     // Also check execution-level _meta
-    const execMeta = (execution as Record<string, any> | undefined)?._meta as Record<string, any> | undefined;
+    const execMeta = (execution as Record<string, any> | undefined)?._meta as
+      | Record<string, any>
+      | undefined;
     // Check execution.metadata as well
     const execMetadata = execution?.metadata as Record<string, any> | undefined;
     // Check pendingApproval tool metadata
@@ -163,14 +173,26 @@ function ToolDetailDialogComponent({
     const approvalMeta = approvalTool?._meta as Record<string, any> | undefined;
     const approvalMetadata = approvalTool?.metadata as Record<string, any> | undefined;
     // Check pendingApproval-level metadata
-    const pendingMeta = (pendingApproval as Record<string, any> | undefined)?._meta as Record<string, any> | undefined;
-    const pendingMetadata = (pendingApproval as Record<string, any> | undefined)?.metadata as Record<string, any> | undefined;
+    const pendingMeta = (pendingApproval as Record<string, any> | undefined)?._meta as
+      | Record<string, any>
+      | undefined;
+    const pendingMetadata = (pendingApproval as Record<string, any> | undefined)?.metadata as
+      | Record<string, any>
+      | undefined;
 
     let before: { path: string; timestamp?: number } | null = null;
     let after: { path: string; timestamp?: number } | null = null;
 
     // Check all metadata sources for before/after frames
-    for (const meta of [resultMeta, execMeta, execMetadata, approvalMeta, approvalMetadata, pendingMeta, pendingMetadata]) {
+    for (const meta of [
+      resultMeta,
+      execMeta,
+      execMetadata,
+      approvalMeta,
+      approvalMetadata,
+      pendingMeta,
+      pendingMetadata,
+    ]) {
       if (!meta) continue;
 
       // Look for explicit beforeFrame
@@ -193,7 +215,14 @@ function ToolDetailDialogComponent({
 
       // Check path keys as fallback for after frame
       if (!after) {
-        const pathKeys = ['latestFramePath', 'framePath', 'screenshotPath', 'thumbnailPath', 'sessionAssetUri', 'snapshotPath'] as const;
+        const pathKeys = [
+          'latestFramePath',
+          'framePath',
+          'screenshotPath',
+          'thumbnailPath',
+          'sessionAssetUri',
+          'snapshotPath',
+        ] as const;
         for (const key of pathKeys) {
           const path = meta[key];
           if (typeof path === 'string' && path.trim()) {
@@ -212,10 +241,7 @@ function ToolDetailDialogComponent({
   const hasStreamPreview =
     allowStreamPreview &&
     Boolean(
-      streamPreview?.frameSrc ||
-        streamPreview?.streamId ||
-        beforeFrame?.path ||
-        afterFrame?.path
+      streamPreview?.frameSrc || streamPreview?.streamId || beforeFrame?.path || afterFrame?.path
     );
 
   // Get frame source for Request tab (before frame) - fallback to stream preview
@@ -340,39 +366,43 @@ function ToolDetailDialogComponent({
                 {toolDisplayName}
               </span>
               {toolReason && <span className="text-slate-300 font-normal">{toolReason}</span>}
-              {!toolReason && isApprovalMode && <span className="text-slate-300 font-normal">Approval Required</span>}
+              {!toolReason && isApprovalMode && (
+                <span className="text-slate-300 font-normal">
+                  {t('common.toolDetail.approvalRequired')}
+                </span>
+              )}
             </h2>
           </button>
-        {/* Settings Popover - shown when title is clicked */}
-        {showSettings && (
-          <div
-            ref={settingsPopoverRef}
-            className="absolute top-full left-0 mt-2 z-50 min-w-[240px] rounded-lg border border-slate-700/60 bg-slate-900/95 backdrop-blur-xl shadow-xl"
-          >
-            <div className="p-3 space-y-2">
-              {/* Timestamp */}
-              {execution?.timestamp && (
-                <div className="flex items-center gap-2 text-xs">
-                  <Clock size={12} className="text-slate-500 shrink-0" />
-                  <span className="text-slate-400">Timestamp:</span>
-                  <span className="text-slate-200 font-mono">
-                    {formatTimestampLocal(execution.timestamp)}
-                  </span>
-                </div>
-              )}
-              {/* Duration */}
-              {execution?.duration !== undefined && execution.duration > 0 && (
-                <div className="flex items-center gap-2 text-xs">
-                  <Timer size={12} className="text-slate-500 shrink-0" />
-                  <span className="text-slate-400">Duration:</span>
-                  <span className="text-slate-200 font-mono">
-                    {formatDuration(execution.duration)}
-                  </span>
-                </div>
-              )}
+          {/* Settings Popover - shown when title is clicked */}
+          {showSettings && (
+            <div
+              ref={settingsPopoverRef}
+              className="absolute top-full left-0 mt-2 z-50 min-w-[240px] rounded-lg border border-slate-700/60 bg-slate-900/95 backdrop-blur-xl shadow-xl"
+            >
+              <div className="p-3 space-y-2">
+                {/* Timestamp */}
+                {execution?.timestamp && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <Clock size={12} className="text-slate-500 shrink-0" />
+                    <span className="text-slate-400">{t('common.toolDetail.timestamp')}</span>
+                    <span className="text-slate-200 font-mono">
+                      {formatTimestampLocal(execution.timestamp)}
+                    </span>
+                  </div>
+                )}
+                {/* Duration */}
+                {execution?.duration !== undefined && execution.duration > 0 && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <Timer size={12} className="text-slate-500 shrink-0" />
+                    <span className="text-slate-400">{t('common.toolDetail.duration')}</span>
+                    <span className="text-slate-200 font-mono">
+                      {formatDuration(execution.duration)}
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
         </div>
       </div>
     </div>
@@ -381,8 +411,8 @@ function ToolDetailDialogComponent({
   // Tabs row (Request | Response)
   const tabsRow = (
     <div className="flex gap-1 mb-2 pb-2 border-b border-slate-700/40">
-      <TabButton tab="request" label="Request" />
-      {hasResult && <TabButton tab="response" label="Response" />}
+      <TabButton tab="request" label={t('common.toolDetail.tabs.request')} />
+      {hasResult && <TabButton tab="response" label={t('common.toolDetail.tabs.response')} />}
     </div>
   );
 
@@ -399,19 +429,17 @@ function ToolDetailDialogComponent({
         }`}
       >
         <FileText size={12} />
-        Formatted
+        {t('common.toolDetail.viewModes.formatted')}
       </button>
       <button
         type="button"
         onClick={() => setViewMode('curl')}
         className={`flex items-center gap-1.5 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
-          viewMode === 'curl'
-            ? 'bg-sky-500/20 text-sky-300'
-            : 'text-slate-400 hover:text-slate-200'
+          viewMode === 'curl' ? 'bg-sky-500/20 text-sky-300' : 'text-slate-400 hover:text-slate-200'
         }`}
       >
         <Terminal size={12} />
-        cURL
+        {t('common.toolDetail.viewModes.curl')}
       </button>
       {hasStreamPreview && (
         <button
@@ -424,20 +452,14 @@ function ToolDetailDialogComponent({
           }`}
         >
           <Tv size={12} />
-          Live Stream
+          {t('common.toolDetail.viewModes.liveStream')}
         </button>
       )}
     </div>
   );
 
   return (
-    <Dialog
-      isOpen
-      onClose={onClose}
-      maxWidth="lg"
-      showCloseButton
-      headerContent={dialogHeader}
-    >
+    <Dialog isOpen onClose={onClose} maxWidth="lg" showCloseButton headerContent={dialogHeader}>
       <div className="flex flex-col max-h-[70vh]">
         {/* Tabs row */}
         {tabsRow}
@@ -452,19 +474,23 @@ function ToolDetailDialogComponent({
                 <ToolLiveStreamPreview
                   frameSrc={beforeFrameSrc}
                   overlay={streamPreview?.overlay ?? null}
-                  streamLabel={streamPreview?.streamLabel ? `${streamPreview.streamLabel} (Before)` : 'Before'}
+                  streamLabel={
+                    streamPreview?.streamLabel
+                      ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.before')})`
+                      : t('common.toolDetail.stream.before')
+                  }
                   streamIcon={streamPreview?.streamIcon ?? undefined}
                   streamId={streamPreview?.streamId}
                   resolveStreamById={resolveStreamById}
                   resolveAssetUrl={resolveAssetUrl}
-                  emptyLabel="Before frame will appear after tool executes"
+                  emptyLabel={t('common.toolDetail.stream.beforeFrameEmpty')}
                   hideHeader
                 />
               ) : viewMode === 'stream' && beforeFrameSrc ? (
                 <div className="relative w-full">
                   <SecureImage
                     src={beforeFrameSrc}
-                    alt="Before"
+                    alt={t('common.toolDetail.stream.before')}
                     className="w-full max-h-[50vh] rounded-lg object-contain bg-slate-950"
                     loading="lazy"
                   />
@@ -483,42 +509,50 @@ function ToolDetailDialogComponent({
                 />
               ) : showFormattedRequest && execution ? (
                 <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 text-sm text-slate-400">
-                  Preparing preview…
+                  {t('common.toolDetail.preparingPreview')}
                 </div>
               ) : hasArguments ? (
                 <pre className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-3 max-h-80 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">
                   {memoizedCurlCommand}
                 </pre>
               ) : (
-                <p className="text-sm text-slate-500 italic">No arguments</p>
+                <p className="text-sm text-slate-500 italic">
+                  {t('common.toolDetail.noArguments')}
+                </p>
               )}
             </div>
           )}
 
           {/* Response Tab */}
           {activeTab === 'response' && hasResult && (
-            <div className={`rounded-lg border ${
-              execution?.isError
-                ? 'border-red-500/40 bg-red-500/15'
-                : 'border-slate-700/60 bg-slate-900/60'
-            } p-3`}>
+            <div
+              className={`rounded-lg border ${
+                execution?.isError
+                  ? 'border-red-500/40 bg-red-500/15'
+                  : 'border-slate-700/60 bg-slate-900/60'
+              } p-3`}
+            >
               {viewMode === 'stream' && hasStreamPreview ? (
                 <ToolLiveStreamPreview
                   frameSrc={afterFrameSrc}
                   overlay={streamPreview?.overlay ?? null}
-                  streamLabel={streamPreview?.streamLabel ? `${streamPreview.streamLabel} (After)` : 'After'}
+                  streamLabel={
+                    streamPreview?.streamLabel
+                      ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.after')})`
+                      : t('common.toolDetail.stream.after')
+                  }
                   streamIcon={streamPreview?.streamIcon ?? undefined}
                   streamId={streamPreview?.streamId}
                   resolveStreamById={resolveStreamById}
                   resolveAssetUrl={resolveAssetUrl}
-                  emptyLabel="After frame not available"
+                  emptyLabel={t('common.toolDetail.stream.afterFrameEmpty')}
                   hideHeader
                 />
               ) : viewMode === 'stream' && afterFrameSrc ? (
                 <div className="relative w-full">
                   <SecureImage
                     src={afterFrameSrc}
-                    alt="After"
+                    alt={t('common.toolDetail.stream.after')}
                     className="w-full max-h-[50vh] rounded-lg object-contain bg-slate-950"
                     loading="lazy"
                   />
@@ -536,16 +570,14 @@ function ToolDetailDialogComponent({
                   hideStreamPreview
                 />
               ) : showFormattedRequest && execution ? (
-                <div className="text-sm text-slate-400">Preparing preview…</div>
+                <div className="text-sm text-slate-400">
+                  {t('common.toolDetail.preparingPreview')}
+                </div>
               ) : (
-                <ResultContent
-                  execution={execution}
-                  result={toolResult}
-                />
+                <ResultContent execution={execution} result={toolResult} />
               )}
             </div>
           )}
-
         </div>
 
         {/* Approval buttons - only shown in approval mode */}
@@ -569,10 +601,14 @@ function ToolDetailDialogComponent({
                 }`}
               >
                 <span className="text-sm font-semibold leading-tight">
-                  {isAgentModeEnabled ? 'Agent Mode On' : 'Approve All'}
+                  {isAgentModeEnabled
+                    ? t('common.toolDetail.approval.agentModeOn')
+                    : t('common.toolDetail.approval.approveAll')}
                 </span>
                 <span className="text-[10px] opacity-70 leading-tight">
-                  {isAgentModeEnabled ? 'Click to disable' : '(Agent Mode)'}
+                  {isAgentModeEnabled
+                    ? t('common.toolDetail.approval.clickToDisable')
+                    : t('common.toolDetail.approval.agentMode')}
                 </span>
               </button>
               <button
@@ -581,7 +617,9 @@ function ToolDetailDialogComponent({
                 onClick={handleApproveClick}
                 disabled={isApproving || isRejecting}
               >
-                {isApproving ? 'Approving…' : 'Approve'}
+                {isApproving
+                  ? t('common.toolDetail.approval.approving')
+                  : t('common.toolDetail.approval.approve')}
               </button>
               <button
                 type="button"
@@ -589,7 +627,9 @@ function ToolDetailDialogComponent({
                 onClick={handleRejectClick}
                 disabled={isApproving || isRejecting}
               >
-                {isRejecting ? 'Rejecting…' : 'Reject'}
+                {isRejecting
+                  ? t('common.toolDetail.approval.rejecting')
+                  : t('common.toolDetail.approval.reject')}
               </button>
             </div>
           </div>
@@ -610,6 +650,8 @@ const ResultContent = memo(function ResultContent({
   execution: ToolExecutionRecord | null;
   result: any;
 }): React.ReactElement {
+  const { t } = useTranslation();
+
   // Try to extract text content from MCP-style result
   if (result && typeof result === 'object') {
     // Check for content array (MCP format)
@@ -621,10 +663,7 @@ const ResultContent = memo(function ResultContent({
         return (
           <div className="space-y-2 max-h-80 overflow-auto">
             {textItems.map((item: any, idx: number) => (
-              <pre
-                key={idx}
-                className="whitespace-pre-wrap text-[11px] font-mono text-slate-200"
-              >
+              <pre key={idx} className="whitespace-pre-wrap text-[11px] font-mono text-slate-200">
                 {item.text}
               </pre>
             ))}
@@ -640,7 +679,7 @@ const ResultContent = memo(function ResultContent({
         (Array.isArray(result.content)
           ? result.content.find((c: any) => c?.type === 'text')?.text
           : null) ||
-        'An error occurred';
+        t('common.toolDetail.errorOccurred');
       return (
         <pre className="whitespace-pre-wrap text-[11px] font-mono text-rose-300 max-h-80 overflow-auto">
           {typeof errorText === 'string' ? errorText : JSON.stringify(errorText, null, 2)}
@@ -650,10 +689,7 @@ const ResultContent = memo(function ResultContent({
   }
 
   // Fallback to stringified result
-  const displayText =
-    typeof result === 'string'
-      ? result
-      : JSON.stringify(result, null, 2);
+  const displayText = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
 
   return (
     <pre className="max-h-80 overflow-auto whitespace-pre-wrap text-[11px] font-mono text-slate-200">

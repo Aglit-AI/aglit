@@ -3,12 +3,15 @@
  */
 import { useEffect, useRef, useState } from 'react';
 
-import { useTranslation } from '../i18n';
-import { useAuth } from '../hooks/useAuth';
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
+import { useAuth } from '../hooks/useAuth';
+import { useTranslation } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
+import {
+  fetchRemoteSessionJson,
+  isRemoteSessionSetupRequiredError,
+} from '../utils/remoteSessionApi';
 import { getBuilderContextForAgentId, resolveRootAgentContext } from '../utils/rootAgentContext';
-import { fetchRemoteSessionJson, isRemoteSessionSetupRequiredError } from '../utils/remoteSessionApi';
 import { AnywhereAccessHint } from './AnywhereAccessHint';
 import { AnywhereAccessSetupDialog } from './AnywhereAccessSetupDialog';
 import { AlertCircle, Bot as BotIcon, Loader2, X } from './icons';
@@ -33,10 +36,11 @@ interface AgentsSidebarProps {
 
 const ROOT_AGENT_ID = 'root-agent';
 const DEVICE_SETUP_REQUIRED = 'device_setup_required';
+// Note: These are fallback values; actual display uses t() in component
 const ROOT_AGENT_FALLBACK: Agent = {
   id: ROOT_AGENT_ID,
   name: 'Root Agent',
-  shortDescription: 'Finish device verification and encryption setup.',
+  shortDescription: '',
   description: '',
 };
 
@@ -74,7 +78,9 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
         const agentList = Array.isArray(data.agents) ? data.agents : [];
         // With user-level anywhere access, all agents are available
         const hasRoot = agentList.some(agent => agent.id === ROOT_AGENT_ID);
-        setAgents(hasRoot || agentList.length === 0 ? agentList : [ROOT_AGENT_FALLBACK, ...agentList]);
+        setAgents(
+          hasRoot || agentList.length === 0 ? agentList : [ROOT_AGENT_FALLBACK, ...agentList]
+        );
         return;
       }
       setError(DEVICE_SETUP_REQUIRED);
@@ -154,7 +160,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
               <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
               {error === DEVICE_SETUP_REQUIRED ? (
                 <AnywhereAccessHint onOpenDialog={() => setShowAnywhereAccessDialog(true)}>
-                  Finish verification to enable Anywhere Access on this device.
+                  {t('webApp.sidebar.finishVerification')}
                 </AnywhereAccessHint>
               ) : (
                 <p className="text-red-400">{error}</p>
@@ -163,14 +169,16 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
                 onClick={loadAgents}
                 className="mt-4 px-4 py-2 bg-red-600 hover:bg-red-700 rounded-lg text-sm transition-colors"
               >
-                Retry
+                {t('common.action.retry')}
               </button>
             </div>
           ) : agents.length === 0 ? (
             <div className="text-center py-16">
-              <h3 className="text-lg font-semibold text-gray-300 mb-3">{t('webApp.noRemoteAgentsFound')}</h3>
+              <h3 className="text-lg font-semibold text-gray-300 mb-3">
+                {t('webApp.noRemoteAgentsFound')}
+              </h3>
               <p className="text-sm text-gray-500">
-                Enable Anywhere Access for an agent in the desktop app to see it here.
+                {t('webApp.sidebar.enableAnywhereAccessHint')}
               </p>
               <p className="text-sm text-gray-500 mt-2">
                 <a
@@ -179,9 +187,9 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
                   rel="noopener noreferrer"
                   className="text-blue-400 hover:text-blue-300 underline"
                 >
-                  Download our iOS app
-                </a>
-                {' '}for the best mobile experience.
+                  {t('home.anywhereAccess.downloadApp')}
+                </a>{' '}
+                {t('home.anywhereAccess.bestExperience')}
               </p>
             </div>
           ) : (

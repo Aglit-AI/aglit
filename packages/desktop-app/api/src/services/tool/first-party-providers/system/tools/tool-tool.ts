@@ -356,7 +356,10 @@ export class ToolTool extends BaseAgentBuilderTool {
     let commitId: string | undefined;
     if (this.userToolsService?.getCustomToolMetadata) {
       try {
-        const toolMetadata = await this.userToolsService.getCustomToolMetadata('default-user', toolId);
+        const toolMetadata = await this.userToolsService.getCustomToolMetadata(
+          'default-user',
+          toolId
+        );
         version = toolMetadata?.latestVersion ?? 0;
       } catch {}
     }
@@ -993,7 +996,13 @@ exit 1
     // Copy TypeScript template files if using typescript template
     if (useTypescript) {
       await this.copyTypescriptTemplate(toolPath, params.name, params.description);
-      createdFiles.push('package.json', 'tsconfig.json', 'src/index.ts', 'src/aglit.ts', 'README.md');
+      createdFiles.push(
+        'package.json',
+        'tsconfig.json',
+        'src/index.ts',
+        'src/aglit.ts',
+        'README.md'
+      );
       notes.push(
         'TypeScript template created.',
         'Run: npm install && npm run build',
@@ -1023,7 +1032,11 @@ exit 1
 
     let commitId: string | undefined;
     try {
-      const commitResult = await commitToolVersion(toolPath, 0, `Initial version of ${params.name}`);
+      const commitResult = await commitToolVersion(
+        toolPath,
+        0,
+        `Initial version of ${params.name}`
+      );
       commitId = commitResult.oid;
     } catch {}
 
@@ -1100,7 +1113,11 @@ exit 1
       include: ['src/**/*'],
       exclude: ['node_modules', 'dist'],
     };
-    fs.writeFileSync(path.join(toolPath, 'tsconfig.json'), JSON.stringify(tsconfig, null, 2), 'utf-8');
+    fs.writeFileSync(
+      path.join(toolPath, 'tsconfig.json'),
+      JSON.stringify(tsconfig, null, 2),
+      'utf-8'
+    );
 
     // Create src/index.ts (TypeScript source for editing)
     const indexTsContent = this.getIndexTsTemplate(toolName, toolDescription);
@@ -1181,7 +1198,7 @@ async function invokeTool<T = unknown>(
         id: \`tool-\${Date.now()}\`,
         params: {
           name: toolName,
-          arguments: { ...args, reason: reason },
+          arguments: { ...args, x_aglit_tool_reason: reason },
         },
         context: { sessionId: config.sessionId, agentId: config.agentId },
         Meta: { sessionId: config.sessionId, stream: false },
@@ -1334,7 +1351,7 @@ async function invokeTool(toolName, args, reason) {
   const request = {
     jsonrpc: '2.0',
     id: \`tool-\${Date.now()}\`,
-    params: { name: toolName, arguments: { ...args, reason: reason } },
+    params: { name: toolName, arguments: { ...args, x_aglit_tool_reason: reason } },
     context: { sessionId, agentId },
     _meta: { sessionId, stream: false },
   };

@@ -8,6 +8,11 @@ import {
   getAllToolIds,
 } from '@aglit-ai/types';
 import { SESSION_ASSET_SCHEME } from '../../../config/app-scheme';
+import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from './osworld-benchmark-prompts';
+
+// Re-export for external access
+export { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from './osworld-benchmark-prompts';
+export * from './osworld-benchmark-prompts';
 
 const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
@@ -548,16 +553,26 @@ export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter(
   (id): id is ToolId => id.startsWith('p1_') && id !== 'p1_remote'
 );
 
+/**
+ * Combined example phrases including OSWorld benchmark prompts.
+ * OSWorld prompts are tagged with 'osworld' and 'benchmark' for filtering.
+ * Prompts with 'risky' tag navigate to external URLs that could contain prompt injections.
+ */
+export const ALL_ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
+  ...ROOT_AGENT_EXAMPLE_PHRASES,
+  ...OSWORLD_BENCHMARK_PROMPTS,
+];
+
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 37, // Bump: force blended voice for root agent
+  version: 38, // Bump: add OSWorld benchmark prompts
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
   categories: ['System'],
   toolIds: ROOT_AGENT_TOOLS,
-  examplePhrases: ROOT_AGENT_EXAMPLE_PHRASES,
+  examplePhrases: ALL_ROOT_AGENT_EXAMPLE_PHRASES,
   introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
   fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
   securityConfig: {

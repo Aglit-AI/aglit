@@ -28,8 +28,57 @@ import { enforceReasonRequirementOnSchema } from '../utils/tool-reason-schema';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
-const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const DEFAULT_AGENT_ID = 'executive-assistant';
+
+// Port discovery: try common ports if SERVER_PORT not explicitly set
+const CANDIDATE_PORTS = ['49117', '49217', '49218'];
+let SERVER_PORT = process.env.SERVER_PORT || '49117';
+const portDiscoveryCompleted = false;
+
+/**
+ * Discover the actual server port by probing candidate ports.
+ * This is needed because Claude CLI invokes the MCP server directly
+ * without inheriting the SERVER_PORT from the desktop app.
+ */
+async function discoverServerPort(): Promise<string> {
+  if (process.env.SERVER_PORT) {
+    // Explicit port set, use it
+    return process.env.SERVER_PORT;
+  }
+
+  process.stderr.write(`🔍 [MCP Stdio] Discovering server port (no SERVER_PORT env var set)...\n`);
+
+  for (const port of CANDIDATE_PORTS) {
+    try {
+      const testUrl = `http://${SERVER_HOST}:${port}/health`;
+      const result = await new Promise<boolean>(resolve => {
+        const transport = http;
+        const req = transport.request(testUrl, { method: 'GET', timeout: 1000 }, res => {
+          resolve(res.statusCode === 200);
+        });
+        req.on('error', () => resolve(false));
+        req.on('timeout', () => {
+          req.destroy();
+          resolve(false);
+        });
+        req.end();
+      });
+
+      if (result) {
+        process.stderr.write(`✅ [MCP Stdio] Found server on port ${port}\n`);
+        SERVER_PORT = port;
+        return port;
+      }
+    } catch {
+      // Continue to next port
+    }
+  }
+
+  process.stderr.write(
+    `⚠️  [MCP Stdio] No server found on candidate ports, using default ${SERVER_PORT}\n`
+  );
+  return SERVER_PORT;
+}
 
 // Providers now run on the host, so disable container prewarming for the standalone MCP server.
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
@@ -218,9 +267,19 @@ const resolveApiBase = (): URL => {
   return new URL(`http://${SERVER_HOST}:${SERVER_PORT}/`);
 };
 
-const API_BASE_URL = resolveApiBase();
-const API_BASE_DISPLAY = API_BASE_URL.toString().replace(/\/+$/, '');
-process.stderr.write(`🌐 [MCP Stdio] API base resolved to ${API_BASE_DISPLAY}\n`);
+// These are mutable so they can be updated after port discovery
+let API_BASE_URL = resolveApiBase();
+let API_BASE_DISPLAY = API_BASE_URL.toString().replace(/\/+$/, '');
+
+/**
+ * Update the API base URL after port discovery.
+ * Must be called after discoverServerPort() completes.
+ */
+function updateApiBaseAfterDiscovery(): void {
+  API_BASE_URL = resolveApiBase();
+  API_BASE_DISPLAY = API_BASE_URL.toString().replace(/\/+$/, '');
+  process.stderr.write(`🌐 [MCP Stdio] API base resolved to ${API_BASE_DISPLAY}\n`);
+}
 
 function resolveTargetUrl(pathOrUrl: string): URL {
   if (/^https?:\/\//i.test(pathOrUrl)) {
@@ -689,11 +748,15 @@ async function main() {
     process.stderr.write(
       `🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}${agentVersion ? ` (version: ${agentVersion})` : ' (latest)'}\n`
     );
-    process.stderr.write(`🔗 [MCP Stdio] Backend URL: ${API_BASE_DISPLAY}\n`);
     process.stderr.write(`🆔 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
     process.stderr.write(`📂 [MCP Stdio] Session path: ${sessionPath || 'NONE'}\n`);
     process.stderr.write(`🔧 [MCP Stdio] Node version: ${process.version}\n`);
     process.stderr.write(`💻 [MCP Stdio] Platform: ${process.platform}\n`);
+
+    // Discover the actual server port if not explicitly set
+    await discoverServerPort();
+    updateApiBaseAfterDiscovery();
+    process.stderr.write(`🔗 [MCP Stdio] Backend URL: ${API_BASE_DISPLAY}\n`);
 
     // Test connection to backend (with retries)
     try {

@@ -479,8 +479,20 @@ export class ToolsProviderService {
   async refreshToolCache(): Promise<void> {
     const newCache = new Map<string, ProviderTool>();
 
-    for (const { adapter } of this.adapters) {
-      const tools = await adapter.listTools();
+    // Fetch tools from all adapters in parallel for faster refresh
+    const results = await Promise.all(
+      this.adapters.map(async ({ adapter }) => {
+        try {
+          return await adapter.listTools();
+        } catch (error) {
+          console.warn(`[ToolsProviderService] Failed to list tools from adapter:`, error);
+          return [];
+        }
+      })
+    );
+
+    // Merge results into cache (first adapter wins on conflicts)
+    for (const tools of results) {
       for (const tool of tools) {
         if (!newCache.has(tool.name)) {
           newCache.set(tool.name, tool);

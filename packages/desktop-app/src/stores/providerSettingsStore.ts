@@ -27,6 +27,7 @@ interface ProviderSettingsState {
 
   // Avatar settings
   avatarModel: string | null;
+  customAvatarPath: string | null;
   avatarScene: string | null;
 
   // Custom endpoints registry
@@ -46,7 +47,9 @@ interface ProviderSettingsState {
   getEndpoint: (id: string) => RegisteredEndpoint | undefined;
 
   /** Get endpoints that support a specific capability */
-  getEndpointsForCapability: (capability: 'chat' | 'vision' | 'tts' | 'stt' | 'embedding') => RegisteredEndpoint[];
+  getEndpointsForCapability: (
+    capability: 'chat' | 'vision' | 'tts' | 'stt' | 'embedding'
+  ) => RegisteredEndpoint[];
 
   /** Update agent mode setting */
   setAgentModeEnabled: (enabled: boolean) => Promise<void>;
@@ -76,6 +79,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>((set, get)
 
   // Avatar settings - defaults
   avatarModel: 'aglit',
+  customAvatarPath: null,
   avatarScene: getDefaultAvatarScene().id,
 
   // Custom endpoints registry
@@ -115,6 +119,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>((set, get)
         sttEndpointId: (settings as any).sttEndpointId ?? null,
         // Avatar settings
         avatarModel: (settings as any).avatarModel ?? 'aglit',
+        customAvatarPath: (settings as any).customAvatarPath ?? null,
         avatarScene: (settings as any).avatarScene ?? getDefaultAvatarScene().id,
         // Custom endpoints
         customEndpoints: (settings as any).customEndpoints ?? [],
@@ -137,7 +142,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>((set, get)
     return get().customEndpoints.find(ep => ep.id === id);
   },
 
-  getEndpointsForCapability: (capability) => {
+  getEndpointsForCapability: capability => {
     return get().customEndpoints.filter(ep => ep.capabilities.includes(capability));
   },
 

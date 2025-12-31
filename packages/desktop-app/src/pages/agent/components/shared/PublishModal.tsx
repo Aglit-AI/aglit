@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Loader2, Power, Sparkles } from 'lucide-react';
 
@@ -45,10 +46,11 @@ export function PublishModal({
   footerSlot,
   onUnpublish,
 }: PublishModalProps) {
+  const { t } = useTranslation();
   const busy = confirming || status === 'running';
   const effectiveStatus = statusMessage && statusMessage.trim().length > 0 ? statusMessage : null;
   const effectiveError = errorMessage && errorMessage.trim().length > 0 ? errorMessage : null;
-  const dialogTitle = agentName?.trim().length ? agentName.trim() : 'Publish';
+  const dialogTitle = agentName?.trim().length ? agentName.trim() : t('common.publish.publish');
 
   const handleClose = () => {
     if (busy) {
@@ -72,22 +74,22 @@ export function PublishModal({
 
   const statusTitle =
     status === 'running'
-      ? 'Working…'
+      ? t('common.publish.working')
       : status === 'error'
-        ? 'Publish failed'
+        ? t('common.publish.publishFailed')
         : isPublished
-          ? 'Remote chat is live'
-          : 'Remote chat is offline';
+          ? t('common.publish.remoteChatLive')
+          : t('common.publish.remoteChatOffline');
 
   const statusDescription =
     status === 'running'
-      ? (effectiveStatus ?? 'Provisioning secure access…')
+      ? (effectiveStatus ?? t('common.publish.provisioningAccess'))
       : status === 'error'
-        ? 'Fix the issue below and try again.'
+        ? t('common.publish.fixIssueAndRetry')
         : (effectiveStatus ??
           (isPublished
-            ? 'Share the link below while your desktop app stays online.'
-            : 'Publish to generate a shareable link.'));
+            ? t('common.publish.shareWhileOnline')
+            : t('common.publish.publishToGenerate')));
 
   return (
     <Dialog
@@ -117,7 +119,7 @@ export function PublishModal({
                   disabled={busy}
                   className="rounded-md border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {isPublished ? 'Close' : 'Cancel'}
+                  {isPublished ? t('common.action.close') : t('common.action.cancel')}
                 </button>
                 {isPublished ? (
                   onUnpublish ? (
@@ -132,7 +134,9 @@ export function PublishModal({
                       ) : (
                         <Power className="h-4 w-4" />
                       )}
-                      <span>{busy ? 'Working…' : 'Unpublish'}</span>
+                      <span>
+                        {busy ? t('common.publish.working') : t('common.publish.unpublish')}
+                      </span>
                     </button>
                   ) : null
                 ) : (
@@ -145,12 +149,12 @@ export function PublishModal({
                     {busy ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Publishing…</span>
+                        <span>{t('common.publish.publishing')}</span>
                       </>
                     ) : (
                       <>
                         <Sparkles className="h-4 w-4" />
-                        <span>Publish</span>
+                        <span>{t('common.publish.publish')}</span>
                       </>
                     )}
                   </GradientButton>

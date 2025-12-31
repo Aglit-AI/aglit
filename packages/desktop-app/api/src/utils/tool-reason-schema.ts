@@ -33,9 +33,9 @@ export function enforceReasonRequirementOnSchema(
       ? customDescription.trim()
       : DEFAULT_REASON_DESCRIPTION;
 
-  const existingReason = normalizedSchema.properties.reason;
+  const existingReason = normalizedSchema.properties.x_aglit_tool_reason;
   if (!existingReason || typeof existingReason !== 'object') {
-    normalizedSchema.properties.reason = {
+    normalizedSchema.properties.x_aglit_tool_reason = {
       type: 'string',
       description: reasonDescription,
     };
@@ -43,7 +43,7 @@ export function enforceReasonRequirementOnSchema(
     !existingReason.description ||
     (typeof existingReason.description === 'string' && !existingReason.description.trim())
   ) {
-    normalizedSchema.properties.reason = {
+    normalizedSchema.properties.x_aglit_tool_reason = {
       ...existingReason,
       description: reasonDescription,
     };
@@ -53,8 +53,8 @@ export function enforceReasonRequirementOnSchema(
     ? normalizedSchema.required.filter(field => typeof field === 'string')
     : [];
 
-  if (!requiredFields.includes('reason')) {
-    requiredFields.push('reason');
+  if (!requiredFields.includes('x_aglit_tool_reason')) {
+    requiredFields.push('x_aglit_tool_reason');
   }
 
   normalizedSchema.required = requiredFields;

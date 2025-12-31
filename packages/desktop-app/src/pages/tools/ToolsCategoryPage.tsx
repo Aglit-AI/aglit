@@ -30,6 +30,7 @@ import {
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
+import { ListCard } from '../../components/ListCard';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import {
   ActionConfig,
@@ -964,6 +965,34 @@ const getToolTypeTag = (tool: ToolListItem): ToolTypeTag => {
   }
 
   return 'App';
+};
+
+/**
+ * Extract available operations from a tool's inputSchema.
+ * Returns the action enum values if available, otherwise an empty array.
+ */
+const getToolOperations = (tool: ToolListItem): string[] => {
+  const inputSchema = tool.inputSchema;
+  if (!inputSchema || typeof inputSchema !== 'object') {
+    return [];
+  }
+
+  const actionProperty = inputSchema.properties?.action;
+  if (!actionProperty || !Array.isArray(actionProperty.enum)) {
+    return [];
+  }
+
+  return actionProperty.enum.filter((op: unknown): op is string => typeof op === 'string');
+};
+
+/**
+ * Format an operation name for display (e.g., "execute_javascript" -> "Execute JavaScript")
+ */
+const formatOperationName = (op: string): string => {
+  return op
+    .split('_')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
 };
 
 // All custom tools are shell scripts
@@ -1964,7 +1993,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       setIsTesting(false);
     } catch (err) {
       console.error('Failed to create tool:', err);
-      alert('Failed to create tool. Please try again.');
+      alert(t('toolManagement.createFailed'));
     }
   }, [category]);
 
@@ -2100,10 +2129,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       setTestResult(null);
       setIsTesting(false);
 
-      toast.success('Tool cloned successfully');
+      toast.success(t('toolManagement.cloneSuccess'));
     } catch (err) {
       console.error('Failed to clone tool:', err);
-      toast.error('Failed to clone tool. Please try again.');
+      toast.error(t('toolManagement.cloneFailed'));
     }
   };
 
@@ -2231,11 +2260,11 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       setValidationErrors({});
       setSaveStatus('saved');
       setSaveError(null);
-      toast.success('Tool saved successfully');
+      toast.success(t('toolManagement.saveSuccess'));
     } catch (saveErr) {
       console.error('Failed to save tool:', saveErr);
       setSaveStatus('error');
-      setSaveError('Failed to save tool. Please try again.');
+      setSaveError(t('toolManagement.saveFailed'));
     }
   };
 
@@ -2245,7 +2274,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
 
     if (!selectedTool.isCustom) {
-      toast.error('Built-in tools cannot be deleted from this view.');
+      toast.error(t('toolManagement.builtInCannotDelete'));
       return;
     }
 
@@ -2253,15 +2282,19 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const toolLabel = normalizeDisplayName(selectedTool.displayName || selectedTool.name);
       const agentNames = agentsUsingSelectedTool.map(agent => agent.name || agent.id);
       const preview = agentNames.slice(0, 5).join(', ');
-      const suffix = agentNames.length > 5 ? ` and ${agentNames.length - 5} more` : '';
+      const suffix =
+        agentNames.length > 5 ? t('toolManagement.andMore', { count: agentNames.length - 5 }) : '';
       alert(
-        `"${toolLabel}" is still enabled on ${agentNames.length} agent(s): ${preview}${suffix}. ` +
-          'Remove it from those agents before deleting.'
+        t('toolManagement.toolEnabledOnAgents', {
+          toolName: toolLabel,
+          count: agentNames.length,
+          agents: preview + suffix,
+        })
       );
       return;
     }
 
-    const confirmed = window.confirm('Delete this custom tool? This action cannot be undone.');
+    const confirmed = window.confirm(t('toolManagement.deleteConfirm'));
     if (!confirmed) return;
 
     try {
@@ -2288,7 +2321,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       setIsTesting(false);
     } catch (deleteErr) {
       console.error('Failed to delete tool:', deleteErr);
-      alert('Failed to delete custom tool');
+      alert(t('toolManagement.deleteFailed'));
     }
   };
 
@@ -2519,21 +2552,21 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         setEnhanceSessionInitialSession(null);
         setEnhanceSessionAutoLaunch(shouldAutoLaunch);
         setShowEnhanceChatDialog(true);
-        toast.error('Unable to start builder session. Please try again.');
+        toast.error(t('toolManagement.builderSessionFailed'));
       }
     },
-    [fetchPreferredProvider, preferredModelRef, preferredProviderRef, toast, toolSessionContext]
+    [fetchPreferredProvider, preferredModelRef, preferredProviderRef, toast, toolSessionContext, t]
   );
 
   const handleEnhanceTool = useCallback(
     async (examplePhrase?: AgentExamplePhrase | string) => {
       if (!selectedTool) {
-        toast.error('Select a tool to enhance first.');
+        toast.error(t('toolManagement.selectToolToEnhance'));
         return;
       }
 
       if (selectedTool.isDefault) {
-        toast.info('Default tools cannot be enhanced.');
+        toast.info(t('toolManagement.defaultToolsCannotEnhance'));
         return;
       }
 
@@ -2550,7 +2583,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         void launchBuilderSession(contextId, starterMessage, autoLaunch);
       } catch (error) {
         console.error('Failed to prepare tool enhancement session:', error);
-        toast.error('Unable to start builder session. Please try again.');
+        toast.error(t('toolManagement.builderSessionFailed'));
       }
     },
     [
@@ -2734,9 +2767,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       type="button"
       onClick={() => setIsMetricsDialogOpen(true)}
       className="inline-flex items-center gap-1 rounded-md border border-slate-600/50 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:text-slate-100 hover:bg-slate-900 hover:border-slate-500/60"
-      title={t('toolManagement.viewMetrics')}
+      title={t('toolManagement.viewToolMetrics')}
     >
-      <BarChart3 size={14} /> {t('toolManagement.metrics')}
+      <BarChart3 size={14} /> {t('toolManagement.metrics.title')}
     </button>
   );
   const docsButtonNode = <DocsButton onClick={handleOpenDocumentation} />;
@@ -2807,6 +2840,25 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       emptyStateDescription={t('toolManagement.adjustSearchFilters')}
       noResultsTitle={t('toolManagement.noToolsMatchFilters')}
       noResultsDescription={t('toolManagement.adjustSearchFilters')}
+      renderItem={(item, _isSelected, onClick) => {
+        // Extract operations from built-in tools for badge display
+        const operations = category === 'builtin' ? getToolOperations(item) : [];
+        const badges = operations.slice(0, 6).map(formatOperationName);
+
+        return (
+          <ListCard
+            key={item.id}
+            id={item.id}
+            title={item.displayName || item.name}
+            description={item.description}
+            icon={item.icon}
+            onClick={onClick}
+            actionLabel="Configure"
+            isActive={item.isActive}
+            badges={badges}
+          />
+        );
+      }}
     />
   );
 

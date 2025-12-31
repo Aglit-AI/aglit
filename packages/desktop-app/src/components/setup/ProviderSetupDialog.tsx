@@ -228,6 +228,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     if (providerSelection === 'codex') return 'OpenAI';
     if (providerSelection === 'gemini') return 'Google';
     if (providerSelection === 'qwen') return 'Qwen';
+    if (providerSelection === 'ollama') return 'Ollama';
     return providerSelection ?? 'the selected provider';
   }, [providerSelection]);
 
@@ -770,6 +771,14 @@ function ProviderStep({
           costTier: 'free' as const,
           supportsVision: true,
         },
+        {
+          id: 'ollama' as Provider,
+          name: 'Ollama (Local)',
+          description: 'Run models locally. Free.',
+          image: getAssetPath('ollama.png'),
+          costTier: 'free' as const,
+          supportsVision: true,
+        },
       ] satisfies Array<{
         id: Provider;
         name: string;
@@ -811,6 +820,9 @@ function ProviderStep({
     const models = getAvailableModels(activeProvider);
     if (isVisionStep && activeProvider === 'qwen') {
       return ['', 'vision-model'];
+    }
+    if (isVisionStep && activeProvider === 'ollama') {
+      return ['', 'llama3.2-vision:11b'];
     }
     return models;
   })();

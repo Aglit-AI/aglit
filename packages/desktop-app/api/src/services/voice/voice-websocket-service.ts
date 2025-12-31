@@ -53,7 +53,9 @@ import { prewarmWhisper } from '../stt-bridge';
 import { container } from 'tsyringe';
 import type { VoiceApprovalHandler } from './voice-approval-handler';
 import type { VoiceInterruptHandler } from './voice-interrupt-handler';
+import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { filterGibberish } from './gibberish-filter';
+import { loadConversationHistory } from '../tool/first-party-providers/system/tools/chat-history-service';
 
 // Debug file logging for voice websocket
 const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-ws.log');
@@ -104,6 +106,10 @@ export interface VoiceWebSocketConfig {
   sampleRate?: number;
   /** Enable speaker diarization (default: false for faster response) */
   diarize?: boolean;
+  /** Enable continuous listening mode with intent classification */
+  continuousListening?: boolean;
+  /** Agent name for intent classification (helps detect direct address) */
+  agentName?: string;
 }
 
 /** Speaker segment from transcription */
@@ -206,6 +212,30 @@ class VoiceWebSocketService {
       return this._voiceInterruptHandler;
     } catch (error) {
       voiceLog('⚠️ [VoiceWS] Voice interrupt handler not available yet:', error);
+      return null;
+    }
+  }
+
+  private _voiceIntentClassifier: VoiceIntentClassifier | null = null;
+
+  /**
+   * Lazily resolve the voice intent classifier.
+   * Used for continuous listening mode to filter noise/background speech.
+   */
+  private getVoiceIntentClassifier(): VoiceIntentClassifier | null {
+    if (this._voiceIntentClassifier) {
+      return this._voiceIntentClassifier;
+    }
+
+    try {
+      const { VoiceIntentClassifier: Classifier } = require('./voice-intent-classifier');
+      const AgentManagementService = container.resolve('AgentManagementService') as any;
+      const ToolsProviderService = container.resolve('ToolsProviderService') as any;
+
+      this._voiceIntentClassifier = new Classifier(AgentManagementService, ToolsProviderService);
+      return this._voiceIntentClassifier;
+    } catch (error) {
+      voiceLog('⚠️ [VoiceWS] Voice intent classifier not available yet:', error);
       return null;
     }
   }
@@ -440,9 +470,11 @@ class VoiceWebSocketService {
         session.config = {
           sessionId: newSessionId,
           agentId: msg.agentId || session.config.agentId,
+          agentName: msg.agentName || session.config.agentName,
           language: msg.language || 'en',
           sampleRate: msg.sampleRate || SAMPLE_RATE,
           diarize: msg.diarize === true, // Default to false for faster response
+          continuousListening: msg.continuousListening === true, // Enable intent classification
         };
         this.chatSessionIndex.set(session.config.sessionId, session.id);
         console.log(`🎤 [VoiceWS] Config updated:`, session.config);
@@ -1012,9 +1044,74 @@ class VoiceWebSocketService {
         return;
       }
 
-      // Check for pending tool approvals - route to voice approval handler if present
+      // Get session IDs for later use
       const chatSessionId = session.config.sessionId;
       const agentId = session.config.agentId;
+
+      // Continuous listening mode: Classify intent to filter noise/background speech
+      let effectiveTranscription = transcription;
+      if (session.config.continuousListening && chatSessionId && agentId) {
+        const intentClassifier = this.getVoiceIntentClassifier();
+        if (intentClassifier) {
+          try {
+            // Load conversation history for context
+            const conversationHistory = loadConversationHistory({
+              agentId,
+              sessionId: chatSessionId,
+              limit: 20, // Last 20 messages for classification context
+            });
+
+            const classificationResult = await intentClassifier.classifyIntent({
+              transcription,
+              conversationHistory,
+              sessionId: chatSessionId,
+              agentId,
+              agentName: session.config.agentName,
+            });
+
+            if (!classificationResult.shouldProcess) {
+              // Speech should be filtered (noise, background, talking to someone else)
+              voiceLog(
+                `🎤 [VoiceWS] Intent filtered (${classificationResult.intent}, ${classificationResult.latencyMs}ms): "${transcription}" - ${classificationResult.reason}`
+              );
+
+              // Send filtered event to client for logging/UI feedback
+              this.sendJson(session.ws, {
+                type: 'transcription_filtered',
+                text: transcription,
+                intent: classificationResult.intent,
+                confidence: classificationResult.confidence,
+                reason: classificationResult.reason,
+                latencyMs: classificationResult.latencyMs,
+                timestamp: Date.now(),
+              });
+
+              session.isProcessing = false;
+              return;
+            }
+
+            // Use corrected text if ASR error was detected
+            if (classificationResult.correctedText) {
+              voiceLog(
+                `🎤 [VoiceWS] ASR corrected: "${transcription}" → "${classificationResult.correctedText}"`
+              );
+              effectiveTranscription = classificationResult.correctedText;
+            }
+
+            voiceLog(
+              `🎤 [VoiceWS] Intent classified (${classificationResult.intent}, ${classificationResult.latencyMs}ms): "${transcription}" - PROCESS`
+            );
+          } catch (classifyError) {
+            // On classification error, default to processing (fail open)
+            voiceLog(
+              '⚠️ [VoiceWS] Intent classification failed, processing anyway:',
+              classifyError
+            );
+          }
+        }
+      }
+
+      // Check for pending tool approvals - route to voice approval handler if present
 
       // Debug logging for voice approval flow
       voiceLog(
@@ -1114,16 +1211,21 @@ class VoiceWebSocketService {
 
       // Send transcription with speaker segments if available
       // Client will handle sending this to the chat API
+      // Use effectiveTranscription if ASR correction was applied
       this.sendJson(session.ws, {
         type: 'transcription',
-        text: transcription,
+        text: effectiveTranscription,
+        originalText: effectiveTranscription !== transcription ? transcription : undefined,
         speakers: speakerSegments.length > 0 ? speakerSegments : undefined,
         speakerCount:
           speakerSegments.length > 0 ? new Set(speakerSegments.map(s => s.speaker)).size : 1,
         timestamp: Date.now(),
       });
 
-      voiceLog(`🎤 [VoiceWS] Transcription sent to client: "${transcription}"`);
+      voiceLog(
+        `🎤 [VoiceWS] Transcription sent to client: "${effectiveTranscription}"` +
+          (effectiveTranscription !== transcription ? ` (original: "${transcription}")` : '')
+      );
       // Client will now call the chat API with this transcription
       // LLM response streaming and TTS via p1_system speak tool are handled client-side
     } catch (error: any) {

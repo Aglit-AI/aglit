@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { getConsentStatus, setConsentStatus, type ConsentStatus } from '../utils/analytics';
+
+import { type ConsentStatus, getConsentStatus, setConsentStatus } from '../utils/analytics';
 
 export function CookieConsentBanner() {
+  const { t } = useTranslation();
   const [status, setStatus] = useState<ConsentStatus>('pending');
   const [visible, setVisible] = useState(false);
 
@@ -36,18 +39,16 @@ export function CookieConsentBanner() {
       <div className="mx-4 w-full max-w-lg rounded-2xl border border-blue-400/20 bg-slate-900 p-6 shadow-2xl sm:mx-0 sm:p-8">
         <div className="text-center">
           <h3 className="text-xl font-semibold text-white sm:text-2xl">
-            Cookie Consent
+            {t('webApp.cookieConsent.title')}
           </h3>
           <p className="mt-4 text-sm text-blue-200/80 sm:text-base">
-            We use Google Analytics and Cloudflare Web Analytics to understand how visitors
-            interact with our website, helping us improve your experience. No personal data
-            is shared with third parties for advertising purposes.
+            {t('webApp.cookieConsent.description')}
           </p>
           <Link
             to="/privacy"
             className="mt-2 inline-block text-sm font-medium text-cyan-300 hover:text-cyan-200 hover:underline"
           >
-            Learn more in our Privacy Policy
+            {t('webApp.cookieConsent.learnMore')}
           </Link>
         </div>
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
@@ -55,13 +56,13 @@ export function CookieConsentBanner() {
             onClick={handleDecline}
             className="rounded-lg border border-blue-400/30 bg-transparent px-6 py-2.5 text-sm font-medium text-blue-200 transition-colors hover:border-blue-400/50 hover:bg-blue-900/30 sm:px-8"
           >
-            Decline
+            {t('webApp.cookieConsent.decline')}
           </button>
           <button
             onClick={handleAccept}
             className="rounded-lg bg-cyan-500 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-cyan-400 sm:px-8"
           >
-            Accept
+            {t('webApp.cookieConsent.accept')}
           </button>
         </div>
       </div>

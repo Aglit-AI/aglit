@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
+import { useTranslation } from 'react-i18next';
 
 import { ChevronDown, ChevronUp, RefreshCw, X } from 'lucide-react';
 
@@ -39,6 +40,7 @@ const formatTimestamp = (timestamp: number | null): string => {
 };
 
 export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
+  const { t } = useTranslation();
   const [metrics, setMetrics] = useState<ToolMetricRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,10 +127,8 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
       >
         <div className="flex items-start justify-between border-b border-slate-800 px-6 py-4">
           <div>
-            <h2 className="text-lg font-semibold">Tool Metrics</h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Volume, error rate, and latency insights across all providers.
-            </p>
+            <h2 className="text-lg font-semibold">{t('toolManagement.metrics.title')}</h2>
+            <p className="mt-1 text-sm text-slate-400">{t('toolManagement.metrics.description')}</p>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -138,12 +138,12 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
               disabled={loading}
             >
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-              Refresh
+              {t('common.action.refresh')}
             </button>
             <button
               onClick={onClose}
               className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-900 hover:text-slate-200"
-              aria-label="Close"
+              aria-label={t('common.action.close')}
             >
               <X size={16} />
             </button>
@@ -156,23 +156,27 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
               <thead className="bg-slate-950/70 text-left">
                 <tr>
                   <th className="px-6 py-3 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    Tool
+                    {t('toolManagement.metrics.tool')}
                   </th>
                   <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    Provider
-                  </th>
-                  <th className="px-4 py-3 text-right">{renderSortButton('volume', 'Volume')}</th>
-                  <th className="px-4 py-3 text-right">
-                    {renderSortButton('errorCount', 'Errors')}
+                    {t('toolManagement.metrics.provider')}
                   </th>
                   <th className="px-4 py-3 text-right">
-                    {renderSortButton('p99LatencyMs', 'p99 Latency')}
+                    {renderSortButton('volume', t('toolManagement.metrics.volume'))}
                   </th>
                   <th className="px-4 py-3 text-right">
-                    <span className="text-xs uppercase tracking-wide text-slate-500">Avg</span>
+                    {renderSortButton('errorCount', t('toolManagement.metrics.errors'))}
+                  </th>
+                  <th className="px-4 py-3 text-right">
+                    {renderSortButton('p99LatencyMs', t('toolManagement.metrics.p99Latency'))}
+                  </th>
+                  <th className="px-4 py-3 text-right">
+                    <span className="text-xs uppercase tracking-wide text-slate-500">
+                      {t('toolManagement.metrics.avg')}
+                    </span>
                   </th>
                   <th className="px-4 py-3 text-xs uppercase tracking-wide text-slate-500">
-                    Last Used
+                    {t('toolManagement.metrics.lastUsed')}
                   </th>
                 </tr>
               </thead>
@@ -182,14 +186,14 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
                     <td colSpan={7} className="px-6 py-10 text-center text-slate-400">
                       <div className="inline-flex items-center gap-2">
                         <div className="h-4 w-4 animate-spin rounded-full border-2 border-slate-700 border-t-sky-400" />
-                        Loading metrics...
+                        {t('toolManagement.metrics.loading')}
                       </div>
                     </td>
                   </tr>
                 ) : sortedMetrics.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-6 py-10 text-center text-slate-500">
-                      {error || 'No tool executions recorded yet.'}
+                      {error || t('toolManagement.metrics.noExecutions')}
                     </td>
                   </tr>
                 ) : (
@@ -212,7 +216,7 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
                         <td className="px-4 py-3">
                           <div className="text-slate-200">{providerLabel || '—'}</div>
                           <div className="text-xs text-slate-500 capitalize">
-                            {metric.providerType || 'unknown'}
+                            {metric.providerType || t('common.status.unknown')}
                           </div>
                         </td>
                         <td className="px-4 py-3 text-right font-semibold text-slate-100">

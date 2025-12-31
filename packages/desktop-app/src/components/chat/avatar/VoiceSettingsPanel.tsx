@@ -4,18 +4,21 @@
  * Quick voice settings panel for avatar mode.
  * Provides controls for voice speed and personality during conversation.
  */
-import { memo, useState, useCallback, useEffect } from 'react';
-import { Settings, Volume2, Sparkles, X } from 'lucide-react';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
+
+import { memo, useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { Settings, Sparkles, Volume2, X } from 'lucide-react';
 
 type VoicePersonality = 'professional' | 'casual' | 'energetic' | 'calm' | 'empathetic';
 
-const PERSONALITY_OPTIONS: { value: VoicePersonality; label: string; description: string }[] = [
-  { value: 'professional', label: 'Professional', description: 'Clear and business-like' },
-  { value: 'casual', label: 'Casual', description: 'Friendly and relaxed' },
-  { value: 'energetic', label: 'Energetic', description: 'Upbeat and enthusiastic' },
-  { value: 'calm', label: 'Calm', description: 'Soothing and patient' },
-  { value: 'empathetic', label: 'Empathetic', description: 'Warm and understanding' },
+const PERSONALITY_KEYS: VoicePersonality[] = [
+  'professional',
+  'casual',
+  'energetic',
+  'calm',
+  'empathetic',
 ];
 
 interface VoiceSettingsPanelProps {
@@ -25,6 +28,7 @@ interface VoiceSettingsPanelProps {
 export const VoiceSettingsPanel = memo(function VoiceSettingsPanel({
   agentId: _agentId,
 }: VoiceSettingsPanelProps) {
+  const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -88,7 +92,7 @@ export const VoiceSettingsPanel = memo(function VoiceSettingsPanel({
       <button
         onClick={() => setIsOpen(true)}
         className="p-2 rounded-full bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 hover:text-white transition-colors backdrop-blur-sm border border-slate-700/50"
-        title="Voice Settings"
+        title={t('common.voiceSettings.title')}
       >
         <Settings size={18} />
       </button>
@@ -101,7 +105,7 @@ export const VoiceSettingsPanel = memo(function VoiceSettingsPanel({
       <div className="flex items-center justify-between px-4 py-3 bg-slate-800/50 border-b border-slate-700/50">
         <div className="flex items-center gap-2">
           <Settings size={16} className="text-blue-400" />
-          <span className="text-sm font-medium text-white">Voice Settings</span>
+          <span className="text-sm font-medium text-white">{t('common.voiceSettings.title')}</span>
         </div>
         <button
           onClick={() => setIsOpen(false)}
@@ -118,7 +122,9 @@ export const VoiceSettingsPanel = memo(function VoiceSettingsPanel({
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <Volume2 size={14} className="text-slate-400" />
-              <span className="text-xs font-medium text-slate-300">Voice Speed</span>
+              <span className="text-xs font-medium text-slate-300">
+                {t('common.voiceSettings.voiceSpeed')}
+              </span>
             </div>
             <span className="text-xs text-slate-500">{localSpeed.toFixed(1)}x</span>
           </div>
@@ -135,9 +141,9 @@ export const VoiceSettingsPanel = memo(function VoiceSettingsPanel({
               [&::-webkit-slider-thumb]:hover:bg-blue-400 [&::-webkit-slider-thumb]:transition-colors"
           />
           <div className="flex justify-between text-[10px] text-slate-500 mt-1">
-            <span>Slow</span>
-            <span>Normal</span>
-            <span>Fast</span>
+            <span>{t('common.voiceSettings.slow')}</span>
+            <span>{t('common.voiceSettings.normal')}</span>
+            <span>{t('common.voiceSettings.fast')}</span>
           </div>
         </div>
 
@@ -145,28 +151,32 @@ export const VoiceSettingsPanel = memo(function VoiceSettingsPanel({
         <div>
           <div className="flex items-center gap-2 mb-2">
             <Sparkles size={14} className="text-slate-400" />
-            <span className="text-xs font-medium text-slate-300">Personality</span>
+            <span className="text-xs font-medium text-slate-300">
+              {t('common.voiceSettings.personality')}
+            </span>
           </div>
           <div className="grid grid-cols-1 gap-1.5">
-            {PERSONALITY_OPTIONS.map(option => (
+            {PERSONALITY_KEYS.map(value => (
               <button
-                key={option.value}
-                onClick={() => handlePersonalityChange(option.value)}
+                key={value}
+                onClick={() => handlePersonalityChange(value)}
                 className={`flex items-center justify-between px-3 py-2 rounded-lg text-left transition-all
                   ${
-                    localPersonality === option.value
+                    localPersonality === value
                       ? 'bg-blue-500/20 border border-blue-500/50 text-white'
                       : 'bg-slate-800/50 border border-slate-700/50 text-slate-300 hover:border-slate-600/50'
                   }
                 `}
               >
                 <div>
-                  <div className="text-xs font-medium">{option.label}</div>
-                  <div className="text-[10px] text-slate-500">{option.description}</div>
+                  <div className="text-xs font-medium">
+                    {t(`common.voiceSettings.personalities.${value}`)}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {t(`common.voiceSettings.personalities.${value}Desc`)}
+                  </div>
                 </div>
-                {localPersonality === option.value && (
-                  <div className="w-2 h-2 rounded-full bg-blue-500" />
-                )}
+                {localPersonality === value && <div className="w-2 h-2 rounded-full bg-blue-500" />}
               </button>
             ))}
           </div>
@@ -183,7 +193,7 @@ export const VoiceSettingsPanel = memo(function VoiceSettingsPanel({
             hover:from-blue-500 hover:to-purple-500 disabled:opacity-50
             transition-all"
         >
-          {isSaving ? 'Saving...' : 'Save Settings'}
+          {isSaving ? t('common.voiceSettings.saving') : t('common.voiceSettings.saveSettings')}
         </button>
       </div>
     </div>

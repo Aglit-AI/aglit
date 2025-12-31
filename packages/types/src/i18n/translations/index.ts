@@ -63,3 +63,34 @@ export { yue } from './yue';
 
 // Type for translation keys (based on English as the source)
 export type TranslationKeys = typeof en;
+
+// Type utility to flatten nested object keys into dot-notation paths
+type FlattenKeys<T, Prefix extends string = ''> = T extends object
+  ? {
+      [K in keyof T]: K extends string
+        ? T[K] extends object
+          ? T[K] extends Array<any>
+            ? `${Prefix}${K}`
+            : FlattenKeys<T[K], `${Prefix}${K}.`>
+          : `${Prefix}${K}`
+        : never;
+    }[keyof T]
+  : never;
+
+// Type for all valid translation key paths (e.g., "common.action.save")
+export type TranslationKey = FlattenKeys<TranslationKeys['translation']>;
+
+// Helper type to get the value type at a nested path
+type GetNestedValue<T, K extends string> = K extends `${infer First}.${infer Rest}`
+  ? First extends keyof T
+    ? GetNestedValue<T[First], Rest>
+    : never
+  : K extends keyof T
+    ? T[K]
+    : never;
+
+// Type for getting the translation value at a specific key path
+export type TranslationValue<K extends TranslationKey> = GetNestedValue<
+  TranslationKeys['translation'],
+  K
+>;

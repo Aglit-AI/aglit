@@ -1,5 +1,6 @@
 /* eslint-disable max-lines */
 import { AGENT_INTERFACE_REFERENCE } from '@/generated/agent-interface-reference';
+import { useTranslation } from '@/i18n';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
@@ -541,6 +542,7 @@ type ExecutableTool = Pick<MCPTool, 'name'> & Partial<MCPTool>;
 // Memoized Agent Card Component for performance
 
 export function AgentsPage() {
+  const { t } = useTranslation();
   const toast = useToast();
   usePerformanceMonitor('AgentsPage');
   const queryClient = useQueryClient();
@@ -960,16 +962,16 @@ export function AgentsPage() {
     try {
       const response = await updateAgentMemoriesApi(current.id, memoryDialogText);
       applyMemoriesResponse(response);
-      toast.success('Memories updated.');
+      toast.success(t('agents.memories.updated'));
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Failed to update memories. Please try again.';
       setMemoryDialogError(message);
-      toast.error('Unable to update memories.');
+      toast.error(t('agents.memories.updateFailed'));
     } finally {
       setMemoryDialogSaving(false);
     }
-  }, [applyMemoriesResponse, current?.id, memoryDialogText, toast]);
+  }, [applyMemoriesResponse, current?.id, memoryDialogText, toast, t]);
   const handleDeleteMemories = useCallback(async () => {
     if (!current?.id) {
       return;
@@ -979,16 +981,16 @@ export function AgentsPage() {
     try {
       const response = await deleteAgentMemoriesApi(current.id);
       applyMemoriesResponse(response);
-      toast.success('Memories cleared.');
+      toast.success(t('agents.memories.cleared'));
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Failed to delete memories. Please try again.';
       setMemoryDialogError(message);
-      toast.error('Unable to delete memories.');
+      toast.error(t('agents.memories.clearFailed'));
     } finally {
       setMemoryDialogDeleting(false);
     }
-  }, [applyMemoriesResponse, current?.id, toast]);
+  }, [applyMemoriesResponse, current?.id, toast, t]);
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
   const prevAgentIdForRefsRef = useRef<string | null>(null);
@@ -1498,11 +1500,11 @@ export function AgentsPage() {
       await refetchAgents();
       toast.success(
         importedAgents.length > 0
-          ? `Imported ${importedAgents.length} agent${importedAgents.length === 1 ? '' : 's'}.`
-          : 'Import complete.'
+          ? t('agents.import.success', { count: importedAgents.length })
+          : t('agents.import.complete')
       );
     },
-    [queryClient, refetchAgents, setCurrentAgent, toast, upsertAgentFromConfig]
+    [queryClient, refetchAgents, setCurrentAgent, toast, upsertAgentFromConfig, t]
   );
 
   const handleOpenAgentDocs = useCallback(() => {
@@ -1557,11 +1559,11 @@ export function AgentsPage() {
 
   const handleLocalAgentPublish = useCallback(async () => {
     if (!current) {
-      toast.error('Select an agent to publish first.');
+      toast.error(t('agents.publish.selectFirst'));
       return;
     }
     if (isSystemAgent) {
-      toast.info('System agents cannot be published.');
+      toast.info(t('agents.publish.systemCannotPublish'));
       return;
     }
     const agentId = current.id;
@@ -1581,7 +1583,7 @@ export function AgentsPage() {
 
       const data = result.data as { shareUrl?: string; pageUrl?: string; publicAgentId?: string };
       const { shareUrl, pageUrl, publicAgentId } = data;
-      toast.success('Agent published successfully.');
+      toast.success(t('agents.publish.success'));
       if (agentId) {
         setLocalPublishStates(prev => ({
           ...prev,
@@ -1598,15 +1600,15 @@ export function AgentsPage() {
     } finally {
       setIsLocalPublishLoading(false);
     }
-  }, [current, isSystemAgent, toast, setLocalPublishStates]);
+  }, [current, isSystemAgent, toast, setLocalPublishStates, t]);
 
   const handleLocalAgentUnpublish = useCallback(async () => {
     if (!current) {
-      toast.error('Select an agent to unpublish first.');
+      toast.error(t('agents.publish.unpublishSelectFirst'));
       return;
     }
     if (isSystemAgent) {
-      toast.info('System agents cannot be unpublished.');
+      toast.info(t('agents.publish.systemCannotUnpublish'));
       return;
     }
     const agentId = current.id;
@@ -1614,7 +1616,7 @@ export function AgentsPage() {
     const publicAgentId = publishState?.publicAgentId;
 
     if (!publicAgentId) {
-      toast.error('No published agent found to unpublish.');
+      toast.error(t('agents.publish.noPublishedAgent'));
       return;
     }
 
@@ -1631,7 +1633,7 @@ export function AgentsPage() {
         throw new Error(result.error || 'Failed to unpublish agent');
       }
 
-      toast.success('Agent unpublished.');
+      toast.success(t('agents.publish.unpublishSuccess'));
       if (agentId) {
         setLocalPublishStates(prev => ({
           ...prev,
@@ -1645,7 +1647,7 @@ export function AgentsPage() {
     } finally {
       setIsLocalUnpublishLoading(false);
     }
-  }, [current, isSystemAgent, toast, setLocalPublishStates, localPublishStates]);
+  }, [current, isSystemAgent, toast, setLocalPublishStates, localPublishStates, t]);
 
   const canPublishLocalAgent = Boolean(current && !isSystemAgent);
   const hasLocalAgentPublish = current?.id ? Boolean(localPublishStates[current.id]) : false;
@@ -2449,7 +2451,7 @@ export function AgentsPage() {
       upsertAgentFromConfig(updatedAgent);
       await refetchApiAgent();
       setSaveStatus('saved');
-      toast.success('Agent saved successfully');
+      toast.success(t('agents.save.success'));
       setTimeout(() => setSaveStatus('idle'), 1500);
     } catch (e) {
       void e;
@@ -2891,12 +2893,12 @@ export function AgentsPage() {
   const handleEnhanceAgent = useCallback(
     async (_userPrompt?: string) => {
       if (!current) {
-        toast.error('Select an agent to enhance first.');
+        toast.error(t('agents.enhance.selectFirst'));
         return;
       }
 
       if (isSystemAgent) {
-        toast.info('System agents cannot be enhanced.');
+        toast.info(t('agents.enhance.systemCannotEnhance'));
         return;
       }
 
@@ -2915,10 +2917,10 @@ export function AgentsPage() {
         setEnhanceProvider(preferredProviderRef.current);
         setEnhanceSessionModel(preferredModelRef.current);
         applyAgentBuilderSessionContext();
-        toast.error('Unable to start enhancement session. Please try again.');
+        toast.error(t('agents.enhance.sessionFailed'));
       }
     },
-    [applyAgentBuilderSessionContext, current, fetchPreferredProvider, isSystemAgent, toast]
+    [applyAgentBuilderSessionContext, current, fetchPreferredProvider, isSystemAgent, toast, t]
   );
 
   const handleTestTool = useCallback((tool: MCPTool) => {
@@ -3398,7 +3400,7 @@ export function AgentsPage() {
                     );
 
                     if (!result.success) {
-                      toast.error(result.error || 'Failed to clone agent');
+                      toast.error(result.error || t('agents.clone.failed'));
                       return;
                     }
 
@@ -3426,10 +3428,10 @@ export function AgentsPage() {
                       setCurrentAgent(toolResult.agentId);
                       // Refetch to ensure sync with backend
                       void refetchAgents();
-                      toast.success(`Cloned "${current.name}" successfully`);
+                      toast.success(t('agents.clone.success', { name: current.name }));
                     } else {
                       console.warn('Clone response missing config or agentId:', toolResult);
-                      toast.error('Agent cloned but response could not be parsed.');
+                      toast.error(t('agents.clone.parseFailed'));
                     }
                     setShowCloneModal(false);
                   } catch (error) {

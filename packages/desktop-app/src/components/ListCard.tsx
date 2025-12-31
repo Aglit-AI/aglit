@@ -10,6 +10,8 @@ interface ListCardProps {
   onClick?: () => void;
   actionLabel?: string;
   isActive?: boolean;
+  /** Badges to display above the description (e.g., tool operations) */
+  badges?: string[];
 }
 
 /**
@@ -24,6 +26,7 @@ export const ListCard = memo(function ListCard({
   onClick,
   actionLabel = 'Configure',
   isActive = false,
+  badges,
 }: ListCardProps) {
   const displayDescription = description
     ? `${description.slice(0, 120)}${description.length > 120 ? '…' : ''}`
@@ -45,6 +48,18 @@ export const ListCard = memo(function ListCard({
           </span>
         )}
       </div>
+      {badges && badges.length > 0 && (
+        <div className="flex flex-wrap gap-1 mb-2">
+          {badges.map((badge, idx) => (
+            <span
+              key={idx}
+              className="inline-flex items-center rounded-md bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-300 ring-1 ring-inset ring-slate-700/50"
+            >
+              {badge}
+            </span>
+          ))}
+        </div>
+      )}
       {displayDescription && (
         <p className="text-xs text-slate-400 mb-3 line-clamp-2 leading-relaxed">
           {displayDescription}

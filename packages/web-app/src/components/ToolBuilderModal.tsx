@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Globe, Plug, Smartphone, Terminal, X } from './icons';
 
@@ -22,6 +23,8 @@ type ToolOption = {
 };
 
 export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModalProps) {
+  const { t } = useTranslation();
+
   if (!isOpen) {
     return null;
   }
@@ -29,47 +32,63 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
   const toolOptions: ToolOption[] = [
     {
       id: 'browser',
-      title: 'Browser Tool',
-      description: 'Record or author browser flows to automate any web application.',
+      title: t('webApp.toolBuilder.browser.title'),
+      description: t('webApp.toolBuilder.browser.description'),
       icon: Globe,
       gradient: 'from-blue-600 via-blue-500 to-sky-500',
       shadow:
         'shadow-[0_0_45px_rgba(59,130,246,0.45)] hover:shadow-[0_0_70px_rgba(59,130,246,0.75)]',
       accent: 'text-sky-300',
-      examples: ['Web flows', 'Dashboards', 'Data capture'],
+      examples: [
+        t('webApp.toolBuilder.browser.examples.webFlows'),
+        t('webApp.toolBuilder.browser.examples.dashboards'),
+        t('webApp.toolBuilder.browser.examples.dataCapture'),
+      ],
     },
     {
       id: 'shell',
-      title: 'Shell Tool',
-      description: 'Wrap CLI programs, scripts, or APIs into reusable automations.',
+      title: t('webApp.toolBuilder.shell.title'),
+      description: t('webApp.toolBuilder.shell.description'),
       icon: Terminal,
       gradient: 'from-green-600 via-emerald-500 to-teal-500',
       shadow:
         'shadow-[0_0_45px_rgba(16,185,129,0.45)] hover:shadow-[0_0_70px_rgba(16,185,129,0.75)]',
       accent: 'text-emerald-300',
-      examples: ['APIs', 'Scripts', 'Automation'],
+      examples: [
+        t('webApp.toolBuilder.shell.examples.apis'),
+        t('webApp.toolBuilder.shell.examples.scripts'),
+        t('webApp.toolBuilder.shell.examples.automation'),
+      ],
     },
     {
       id: 'app',
-      title: 'App Tool',
-      description: 'Automate native desktop applications across macOS.',
+      title: t('webApp.toolBuilder.app.title'),
+      description: t('webApp.toolBuilder.app.description'),
       icon: Smartphone,
       gradient: 'from-violet-600 via-purple-500 to-indigo-500',
       shadow:
         'shadow-[0_0_45px_rgba(139,92,246,0.45)] hover:shadow-[0_0_70px_rgba(139,92,246,0.75)]',
       accent: 'text-violet-300',
-      examples: ['Mail', 'Calendar', 'Messaging'],
+      examples: [
+        t('webApp.toolBuilder.app.examples.mail'),
+        t('webApp.toolBuilder.app.examples.calendar'),
+        t('webApp.toolBuilder.app.examples.messaging'),
+      ],
     },
     {
       id: 'mcp',
-      title: 'Integrate with MCP',
-      description: 'Discover and connect Model Context Protocol servers for every agent.',
+      title: t('webApp.toolBuilder.mcp.title'),
+      description: t('webApp.toolBuilder.mcp.description'),
       icon: Plug,
       gradient: 'from-amber-500 via-orange-500 to-rose-500',
       shadow:
         'shadow-[0_0_45px_rgba(249,115,22,0.45)] hover:shadow-[0_0_70px_rgba(249,115,22,0.75)]',
       accent: 'text-amber-200',
-      examples: ['Slack', 'Notion', 'Internal APIs'],
+      examples: [
+        t('webApp.toolBuilder.mcp.examples.slack'),
+        t('webApp.toolBuilder.mcp.examples.notion'),
+        t('webApp.toolBuilder.mcp.examples.internalApis'),
+      ],
     },
   ];
 
@@ -84,11 +103,8 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
       <div className="relative z-10 w-full max-w-5xl overflow-hidden rounded-3xl border border-blue-400/20 bg-slate-900/95 shadow-2xl">
         <div className="flex items-start justify-between border-b border-blue-400/10 px-6 pt-6 pb-4">
           <div>
-            <h2 className="text-xl font-semibold text-white">Choose a tool type</h2>
-            <p className="mt-1 text-sm text-blue-100/70">
-              Start by picking the workflow you want to automate. We will open the matching builder
-              so you can ship in minutes.
-            </p>
+            <h2 className="text-xl font-semibold text-white">{t('webApp.chooseToolType')}</h2>
+            <p className="mt-1 text-sm text-blue-100/70">{t('webApp.toolBuilder.subtitle')}</p>
           </div>
           <button
             type="button"
@@ -121,7 +137,7 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-blue-100/70">{option.description}</p>
               <div className="mt-4 text-xs font-semibold uppercase tracking-wide text-blue-100/50">
-                Popular for
+                {t('webApp.toolBuilder.popularFor')}
               </div>
               <ul className="mt-1 flex flex-wrap gap-1.5">
                 {option.examples.map(example => (
@@ -139,9 +155,7 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
         </div>
 
         <div className="border-t border-blue-400/10 px-6 py-4 text-xs text-blue-100/60">
-          Shell tools are the fastest path for general automation. Browser tools handle web flows.
-          App tools work with native macOS apps. MCP integrations plug existing services into every
-          agent.
+          {t('webApp.toolBuilder.footer')}
         </div>
       </div>
     </div>

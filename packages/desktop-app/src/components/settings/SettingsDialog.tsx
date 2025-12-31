@@ -81,7 +81,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       ? defaultTab
       : 'account'
   );
-  const [showVoiceSettings, setShowVoiceSettings] = useState(false);
+  const [voiceSettingsMode, setVoiceSettingsMode] = useState<'tts' | 'stt' | 'avatar' | null>(null);
 
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
@@ -972,7 +972,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setShowVoiceSettings(true)}
+                      onClick={() => setVoiceSettingsMode('tts')}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                     >
                       Configure
@@ -992,7 +992,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setShowVoiceSettings(true)}
+                      onClick={() => setVoiceSettingsMode('stt')}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                     >
                       Configure
@@ -1127,10 +1127,13 @@ export const SettingsDialog = memo(function SettingsDialog({
       </Dialog>
 
       {/* Voice Provider Setup Dialog */}
-      <VoiceProviderSetupDialog
-        isOpen={showVoiceSettings}
-        onClose={() => setShowVoiceSettings(false)}
-      />
+      {voiceSettingsMode && (
+        <VoiceProviderSetupDialog
+          isOpen={true}
+          onClose={() => setVoiceSettingsMode(null)}
+          mode={voiceSettingsMode}
+        />
+      )}
 
       {/* Bug Reports Dialog */}
       <Dialog

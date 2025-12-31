@@ -22,7 +22,7 @@ type TunnelRegistration = {
 type AuthenticatedUser = {
   id?: string;
   email: string;
-  source: 'oauth-token' | 'session' | 'remote-session' | 'dev-bypass';
+  source: 'oauth-token' | 'session' | 'remote-session';
   accessToken?: string;
 };
 
@@ -223,7 +223,7 @@ const buildSecurityHeaders = (
     'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
     'Content-Security-Policy': [
       "default-src 'self'",
-      `script-src 'self' 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
+      `script-src 'self' blob: 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
       `connect-src 'self' blob: https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${extraConnectSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
@@ -507,10 +507,14 @@ const setTokenCookies = (
   const isSecure = new URL(c.req.url).protocol === 'https:';
 
   if (accessToken) {
+    // httpOnly: false allows JavaScript to read the cookie for WebSocket auth
+    // WebSocket connections can't use cookies directly in some environments,
+    // so the client reads this cookie and passes it as a 'token' query param
     const accessTokenOptions = authService.getSecureCookieOptions({
       secure: isSecure,
       sameSite: 'Strict',
       maxAgeSeconds: effectiveExpiresIn,
+      httpOnly: false,
     });
     c.header(
       'Set-Cookie',
@@ -2281,11 +2285,18 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     console.log('[RemoteChatProxy]   Target URL for fetch:', targetUrl);
 
-    // Build headers for WebSocket proxy, adding remote session from query if needed
+    // Build headers for WebSocket proxy, adding remote session from query or cookie
     const wsHeaders = new Headers(c.req.raw.headers);
     const remoteSessionFromQuery = url.searchParams.get('remoteSession');
-    if (remoteSessionFromQuery && !wsHeaders.has('x-aglit-remote-session')) {
-      wsHeaders.set('x-aglit-remote-session', remoteSessionFromQuery);
+    // Also check cookies for the session token (HTTP-only cookie set after 2FA)
+    const wsCookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
+    const remoteSessionFromCookie =
+      parseCookieValue(wsCookieHeader, 'aglit_remote_session') ??
+      parseCookieValue(wsCookieHeader, 'aglit_remote_session_token');
+    // Prefer query param, fallback to cookie
+    const remoteSessionToken = remoteSessionFromQuery || remoteSessionFromCookie;
+    if (remoteSessionToken && !wsHeaders.has('x-aglit-remote-session')) {
+      wsHeaders.set('x-aglit-remote-session', remoteSessionToken);
     }
     // Add user info for desktop validation
     wsHeaders.set('x-aglit-user-email', authenticatedUser.email);
@@ -2293,7 +2304,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       wsHeaders.set('x-aglit-user-id', authenticatedUser.id);
     }
 
-    console.log('[RemoteChatProxy]   hasRemoteSession:', !!remoteSessionFromQuery);
+    console.log(
+      '[RemoteChatProxy]   hasRemoteSession:',
+      !!remoteSessionToken,
+      remoteSessionFromQuery ? '(query)' : remoteSessionFromCookie ? '(cookie)' : '(none)'
+    );
     console.log(
       '[RemoteChatProxy]   Headers being sent:',
       Object.fromEntries((wsHeaders as any).entries())
@@ -2311,7 +2326,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       // Solution: Create a WebSocketPair and use native WebSocket to connect to upstream
       console.log('[RemoteChatProxy] 🔧 Using WebSocketPair for local dev WebSocket proxy');
 
-      const wsTargetUrl = targetUrl.replace(/^http/, 'ws');
+      // Native WebSocket doesn't support custom headers, so pass auth via query params
+      const wsTarget = new URL(targetUrl.replace(/^http/, 'ws'));
+      // Add remote session token if we have it (for desktop to validate)
+      if (remoteSessionToken && !wsTarget.searchParams.has('remoteSession')) {
+        wsTarget.searchParams.set('remoteSession', remoteSessionToken);
+      }
+      // Add user email for logging/validation
+      if (authenticatedUser.email) {
+        wsTarget.searchParams.set('userEmail', authenticatedUser.email);
+      }
+      const wsTargetUrl = wsTarget.toString();
       console.log('[RemoteChatProxy] Local dev WebSocket target:', wsTargetUrl);
 
       try {

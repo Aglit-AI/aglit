@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { DetailSectionCard } from '../../../components/DetailSectionCard';
 import { SchemaEditor } from '../schema/SchemaEditor';
@@ -11,6 +12,7 @@ interface InputParametersTabProps {
 }
 
 export function InputParametersTab({ tool, formState, onFormChange }: InputParametersTabProps) {
+  const { t } = useTranslation();
   const isCustomTool = tool.isCustom && formState && onFormChange;
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
 
@@ -25,7 +27,7 @@ export function InputParametersTab({ tool, formState, onFormChange }: InputParam
             : 'text-slate-400 hover:bg-slate-700/50 hover:text-slate-200'
         }`}
       >
-        Visual
+        {t('toolManagement.schema.visual')}
       </button>
       <button
         type="button"
@@ -36,7 +38,7 @@ export function InputParametersTab({ tool, formState, onFormChange }: InputParam
             : 'text-slate-400 hover:bg-slate-700/50 hover:text-slate-200'
         }`}
       >
-        JSON
+        {t('toolManagement.schema.json')}
       </button>
     </div>
   );
@@ -44,8 +46,8 @@ export function InputParametersTab({ tool, formState, onFormChange }: InputParam
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Input Schema"
-        description="Define the input parameters this tool accepts."
+        title={t('toolManagement.schema.inputTitle')}
+        description={t('toolManagement.schema.inputDescription')}
         headerRight={toggleGroup}
       >
         <SchemaEditor

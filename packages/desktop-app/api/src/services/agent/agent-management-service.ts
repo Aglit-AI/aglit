@@ -537,11 +537,57 @@ export class AgentManagementService {
         console.error('Failed to ensure default agent versions are up to date:', err)
       );
     }
+
+    // Clean up old test agents in the background (don't block startup)
+    this.cleanupOldTestAgents().catch(err =>
+      console.warn('⚠️ [AgentManagement] Failed to cleanup old test agents:', err)
+    );
+
     verboseLog(
       `✅ [AgentManagement] Initialization complete. DefaultAgentService.getAllAgents(): ${DefaultAgentService.getAllAgents().length}, userCreatedAgents: ${this.userCreatedAgents.size}`
     );
     // Removed: TTS pre-generation on startup was causing 15+ second delays
     // TTS is now generated on-demand when the avatar speaks (1-2s per phrase)
+  }
+
+  /**
+   * Clean up old test/custom agents that are older than 7 days.
+   * Targets agents with prefixes: test-*, custom-*
+   * This runs in the background and doesn't block startup.
+   */
+  private async cleanupOldTestAgents(): Promise<void> {
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const agentsDir = storageManager.getFullFilePath(['agents'], { ensureParent: false });
+
+    try {
+      const entries = await fs.promises.readdir(agentsDir, { withFileTypes: true });
+      const ephemeralAgentDirs = entries.filter(
+        e => e.isDirectory() && (e.name.startsWith('test-') || e.name.startsWith('custom-'))
+      );
+
+      const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      let cleanedCount = 0;
+
+      for (const dir of ephemeralAgentDirs) {
+        const agentPath = path.join(agentsDir, dir.name);
+        try {
+          const stat = await fs.promises.stat(agentPath);
+          if (stat.mtimeMs < sevenDaysAgo) {
+            await fs.promises.rm(agentPath, { recursive: true, force: true });
+            this.userCreatedAgents.delete(dir.name);
+            cleanedCount++;
+          }
+        } catch {
+          // Ignore errors for individual agents
+        }
+      }
+
+      if (cleanedCount > 0) {
+        verboseLog(`🧹 [AgentManagement] Cleaned up ${cleanedCount} old test/custom agents`);
+      }
+    } catch (err) {
+      // Silently fail - this is a background cleanup task
+    }
   }
 
   private async ensureDefaultAgentVersionsUpToDate(): Promise<void> {

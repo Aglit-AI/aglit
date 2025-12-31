@@ -6,7 +6,6 @@ import modelSpiDoc from '@/content/models/model-spi.md?raw';
 import { useToastStore } from '@/hooks/useToast';
 import { useTranslation } from '@/i18n';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
-import { getAssetPath } from '@/utils/assets';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -21,6 +20,7 @@ import {
   TTS_MODELS,
 } from '@aglit-ai/types';
 import { VRM, VRMLoaderPlugin } from '@pixiv/three-vrm';
+import { VRMHumanBoneName } from '@pixiv/three-vrm';
 import {
   BookOpen,
   Check,
@@ -28,12 +28,14 @@ import {
   Globe,
   Loader2,
   Mic,
+  Play,
   Plus,
-  Speaker,
+  Square,
   Trash2,
   User,
 } from 'lucide-react';
 import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 import {
@@ -42,12 +44,14 @@ import {
   createCustomEndpointState,
 } from './CustomEndpointConfig';
 
+type DialogMode = 'tts' | 'stt' | 'avatar';
+
 interface VoiceProviderSetupDialogProps {
   isOpen: boolean;
   onClose: () => void;
+  mode: DialogMode;
 }
 
-type TabType = 'tts' | 'stt' | 'avatar';
 type ProviderMode = 'builtin' | 'custom';
 
 // Generate a unique ID for new endpoints
@@ -55,12 +59,240 @@ function generateEndpointId(): string {
   return `ep_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 7)}`;
 }
 
-export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetupDialogProps) {
+// TTS Preview Component
+interface TTSPreviewProps {
+  voice: string;
+}
+
+function TTSPreview({ voice }: TTSPreviewProps) {
+  const [isLoading, setIsLoading] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [testText, setTestText] = useState('Hello! This is a test of the text to speech system.');
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const sourceRef = useRef<AudioBufferSourceNode | null>(null);
+
+  const handleTest = useCallback(async () => {
+    if (isPlaying) {
+      // Stop playback
+      if (sourceRef.current) {
+        sourceRef.current.stop();
+        sourceRef.current = null;
+      }
+      setIsPlaying(false);
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const response = await fetch('/api/system/voice/tts/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: testText, voice }),
+      });
+
+      const data = await response.json();
+      if (!data.success) {
+        throw new Error(data.error || 'TTS synthesis failed');
+      }
+
+      // Decode base64 audio and play
+      const audioData = Uint8Array.from(atob(data.audio), c => c.charCodeAt(0));
+      const audioBuffer = audioData.buffer;
+
+      if (!audioContextRef.current) {
+        audioContextRef.current = new AudioContext();
+      }
+      const ctx = audioContextRef.current;
+
+      const decodedBuffer = await ctx.decodeAudioData(audioBuffer.slice(0));
+      const source = ctx.createBufferSource();
+      source.buffer = decodedBuffer;
+      source.connect(ctx.destination);
+      sourceRef.current = source;
+
+      source.onended = () => {
+        setIsPlaying(false);
+        sourceRef.current = null;
+      };
+
+      source.start();
+      setIsPlaying(true);
+    } catch (error) {
+      console.error('TTS preview failed:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [isPlaying, testText, voice]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (sourceRef.current) {
+        sourceRef.current.stop();
+      }
+      if (audioContextRef.current) {
+        audioContextRef.current.close();
+      }
+    };
+  }, []);
+
+  return (
+    <div className="space-y-3 p-3 bg-slate-800/50 rounded-lg border border-slate-700">
+      <h4 className="text-xs font-medium text-slate-400 uppercase tracking-wide">Test Voice</h4>
+      <textarea
+        value={testText}
+        onChange={e => setTestText(e.target.value)}
+        className="w-full px-3 py-2 text-sm bg-slate-900 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 resize-none"
+        rows={2}
+        placeholder="Enter text to test..."
+      />
+      <button
+        onClick={handleTest}
+        disabled={isLoading || !testText.trim()}
+        className={`
+          flex items-center justify-center gap-2 w-full px-4 py-2 rounded-lg text-sm font-medium transition-all
+          ${
+            isPlaying
+              ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+              : 'bg-blue-500/20 text-blue-400 hover:bg-blue-500/30'
+          }
+          disabled:opacity-50 disabled:cursor-not-allowed
+        `}
+      >
+        {isLoading ? (
+          <Loader2 size={16} className="animate-spin" />
+        ) : isPlaying ? (
+          <Square size={16} />
+        ) : (
+          <Play size={16} />
+        )}
+        {isLoading ? 'Synthesizing...' : isPlaying ? 'Stop' : 'Test Voice'}
+      </button>
+    </div>
+  );
+}
+
+// STT Preview Component
+function STTPreview() {
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [transcribedText, setTranscribedText] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  const startRecording = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+      mediaRecorderRef.current = mediaRecorder;
+      chunksRef.current = [];
+
+      mediaRecorder.ondataavailable = e => {
+        if (e.data.size > 0) {
+          chunksRef.current.push(e.data);
+        }
+      };
+
+      mediaRecorder.onstop = async () => {
+        // Stop all tracks
+        stream.getTracks().forEach(track => track.stop());
+
+        if (chunksRef.current.length === 0) return;
+
+        setIsTranscribing(true);
+        try {
+          const audioBlob = new Blob(chunksRef.current, { type: 'audio/webm' });
+          const arrayBuffer = await audioBlob.arrayBuffer();
+          const base64Audio = btoa(String.fromCharCode(...new Uint8Array(arrayBuffer)));
+
+          const response = await fetch('/api/system/voice/stt/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ audio: base64Audio, mimeType: 'audio/webm' }),
+          });
+
+          const data = await response.json();
+          if (data.success) {
+            setTranscribedText(data.text || '(No speech detected)');
+          } else {
+            setTranscribedText(`Error: ${data.error}`);
+          }
+        } catch (error) {
+          console.error('STT preview failed:', error);
+          setTranscribedText('Error: Transcription failed');
+        } finally {
+          setIsTranscribing(false);
+        }
+      };
+
+      mediaRecorder.start();
+      setIsRecording(true);
+      setTranscribedText(null);
+
+      // Auto-stop after 5 seconds
+      setTimeout(() => {
+        if (mediaRecorderRef.current?.state === 'recording') {
+          mediaRecorderRef.current.stop();
+          setIsRecording(false);
+        }
+      }, 5000);
+    } catch (error) {
+      console.error('Failed to start recording:', error);
+    }
+  }, []);
+
+  const stopRecording = useCallback(() => {
+    if (mediaRecorderRef.current?.state === 'recording') {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+    }
+  }, []);
+
+  return (
+    <div className="space-y-3 p-3 bg-slate-800/50 rounded-lg border border-slate-700">
+      <h4 className="text-xs font-medium text-slate-400 uppercase tracking-wide">
+        Test Microphone
+      </h4>
+      <button
+        onClick={isRecording ? stopRecording : startRecording}
+        disabled={isTranscribing}
+        className={`
+          flex items-center justify-center gap-2 w-full px-4 py-2 rounded-lg text-sm font-medium transition-all
+          ${
+            isRecording
+              ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30 animate-pulse'
+              : 'bg-blue-500/20 text-blue-400 hover:bg-blue-500/30'
+          }
+          disabled:opacity-50 disabled:cursor-not-allowed
+        `}
+      >
+        {isTranscribing ? <Loader2 size={16} className="animate-spin" /> : <Mic size={16} />}
+        {isTranscribing
+          ? 'Transcribing...'
+          : isRecording
+            ? 'Stop Recording (5s max)'
+            : 'Record & Transcribe'}
+      </button>
+      {transcribedText && (
+        <div className="p-2 bg-slate-900 rounded border border-slate-600">
+          <p className="text-xs text-slate-400 mb-1">Transcription:</p>
+          <p className="text-sm text-white">{transcribedText}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const DIALOG_TITLES: Record<DialogMode, string> = {
+  tts: 'Text to Speech Settings',
+  stt: 'Speech Recognition Settings',
+  avatar: 'Avatar Settings',
+};
+
+export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProviderSetupDialogProps) {
   const { t } = useTranslation();
   const { addToast } = useToastStore();
   const providerSettings = useProviderSettingsStore();
-
-  const [activeTab, setActiveTab] = useState<TabType>('tts');
   const [isSaving, setIsSaving] = useState(false);
   const [showModelSpiDocs, setShowModelSpiDocs] = useState(false);
   const [showAvatarDocs, setShowAvatarDocs] = useState(false);
@@ -107,6 +339,9 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
   const [selectedAvatarModel, setSelectedAvatarModel] = useState<string>(
     providerSettings.avatarModel ?? 'avatar-sample-a'
   );
+  const [customAvatarPath, setCustomAvatarPath] = useState<string>(
+    providerSettings.customAvatarPath ?? ''
+  );
 
   // Filter endpoints by capability
   const ttsEndpoints = useMemo(
@@ -141,6 +376,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
 
       // Avatar state
       setSelectedAvatarModel(providerSettings.avatarModel ?? 'avatar-sample-a');
+      setCustomAvatarPath(providerSettings.customAvatarPath ?? '');
     }
   }, [isOpen, providerSettings]);
 
@@ -265,6 +501,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
       // Build the settings object
       const settings: Record<string, any> = {
         avatarModel: selectedAvatarModel,
+        customAvatarPath: customAvatarPath.trim() || undefined,
         customEndpoints: finalEndpoints,
       };
 
@@ -333,49 +570,12 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
 
   const sttModels = STT_MODELS['whisper'] ?? [];
 
-  const tabs = [
-    { id: 'tts' as TabType, label: t('settings.textToSpeech'), icon: Speaker },
-    { id: 'stt' as TabType, label: t('settings.speechRecognition'), icon: Mic },
-    { id: 'avatar' as TabType, label: t('settings.avatar'), icon: User },
-  ];
-
   return (
-    <Dialog
-      isOpen={isOpen}
-      onClose={onClose}
-      title={t('dialogs.voiceSetup.title')}
-      className="max-w-2xl"
-    >
+    <Dialog isOpen={isOpen} onClose={onClose} title={DIALOG_TITLES[mode]} className="max-w-2xl">
       <div className="flex flex-col gap-6">
-        {/* Tab navigation */}
-        <div className="flex border-b border-slate-700">
-          {tabs.map(tab => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`
-                  flex-1 flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-medium
-                  transition-colors border-b-2 -mb-[1px]
-                  ${
-                    isActive
-                      ? 'text-white border-blue-500 bg-slate-800/50'
-                      : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-600'
-                  }
-                `}
-              >
-                <Icon size={16} />
-                <span className="whitespace-nowrap">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Tab content */}
-        <div className="min-h-[300px]">
-          {activeTab === 'tts' && (
+        {/* Content based on mode */}
+        <div className="min-h-[200px]">
+          {mode === 'tts' && (
             <TTSSettings
               mode={ttsMode}
               onModeChange={setTTSMode}
@@ -396,7 +596,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
             />
           )}
 
-          {activeTab === 'stt' && (
+          {mode === 'stt' && (
             <STTSettings
               mode={sttMode}
               onModeChange={setSTTMode}
@@ -414,11 +614,13 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
             />
           )}
 
-          {activeTab === 'avatar' && (
+          {mode === 'avatar' && (
             <AvatarSettings
               models={availableAvatarModels}
               selectedModel={selectedAvatarModel}
               onSelectModel={setSelectedAvatarModel}
+              customPath={customAvatarPath}
+              onCustomPathChange={setCustomAvatarPath}
             />
           )}
         </div>
@@ -427,12 +629,12 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
         <div className="flex justify-between items-center pt-4 border-t border-slate-700">
           <button
             onClick={() =>
-              activeTab === 'avatar' ? setShowAvatarDocs(true) : setShowModelSpiDocs(true)
+              mode === 'avatar' ? setShowAvatarDocs(true) : setShowModelSpiDocs(true)
             }
             className="flex items-center gap-2 px-3 py-2 text-xs text-slate-400 hover:text-blue-400 transition-colors"
           >
             <BookOpen size={14} />
-            {activeTab === 'avatar' ? t('settings.avatarDocs') : t('settings.modelSpiDocs')}
+            {mode === 'avatar' ? t('settings.avatarDocs') : t('settings.modelSpiDocs')}
           </button>
           <div className="flex gap-3">
             <button
@@ -448,7 +650,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
                   Saving...
                 </>
               ) : (
-                'Save Settings'
+                'Save'
               )}
             </GradientButton>
           </div>
@@ -629,6 +831,9 @@ function TTSSettings({
               </div>
             </div>
           )}
+
+          {/* TTS Preview */}
+          <TTSPreview voice={selectedVoice} />
         </>
       ) : (
         <div className="space-y-4">
@@ -789,6 +994,9 @@ function STTSettings({
               </button>
             ))}
           </div>
+
+          {/* STT Preview */}
+          <STTPreview />
         </div>
       ) : (
         <div className="space-y-4">
@@ -873,6 +1081,78 @@ function STTSettings({
   );
 }
 
+// Mixamo to VRM bone mapping for animation conversion
+const MIXAMO_VRM_RIG_MAP: Record<string, string> = {
+  mixamorigHips: 'hips',
+  mixamorigSpine: 'spine',
+  mixamorigSpine1: 'chest',
+  mixamorigSpine2: 'upperChest',
+  mixamorigNeck: 'neck',
+  mixamorigHead: 'head',
+  mixamorigLeftShoulder: 'leftShoulder',
+  mixamorigLeftArm: 'leftUpperArm',
+  mixamorigLeftForeArm: 'leftLowerArm',
+  mixamorigLeftHand: 'leftHand',
+  mixamorigRightShoulder: 'rightShoulder',
+  mixamorigRightArm: 'rightUpperArm',
+  mixamorigRightForeArm: 'rightLowerArm',
+  mixamorigRightHand: 'rightHand',
+  mixamorigLeftUpLeg: 'leftUpperLeg',
+  mixamorigLeftLeg: 'leftLowerLeg',
+  mixamorigLeftFoot: 'leftFoot',
+  mixamorigLeftToeBase: 'leftToes',
+  mixamorigRightUpLeg: 'rightUpperLeg',
+  mixamorigRightLeg: 'rightLowerLeg',
+  mixamorigRightFoot: 'rightFoot',
+  mixamorigRightToeBase: 'rightToes',
+};
+
+// Convert Mixamo FBX animation to VRM-compatible clip
+function convertMixamoToVRM(fbxAsset: THREE.Group, vrm: VRM): THREE.AnimationClip | null {
+  const clip =
+    THREE.AnimationClip.findByName(fbxAsset.animations, 'mixamo.com') || fbxAsset.animations[0];
+  if (!clip) return null;
+
+  const tracks: THREE.KeyframeTrack[] = [];
+  const isVrm0 = vrm.meta?.metaVersion !== '1';
+
+  clip.tracks.forEach(track => {
+    const trackSplitted = track.name.split('.');
+    const mixamoRigName = trackSplitted[0];
+    const vrmBoneName = MIXAMO_VRM_RIG_MAP[mixamoRigName];
+    if (!vrmBoneName) return;
+
+    const vrmBoneNode = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName as VRMHumanBoneName);
+    const vrmNodeName = vrmBoneNode?.name;
+    const mixamoRigNode = fbxAsset.getObjectByName(mixamoRigName);
+
+    if (!vrmNodeName || !mixamoRigNode) return;
+
+    const propertyName = trackSplitted[1];
+
+    if (track instanceof THREE.QuaternionKeyframeTrack) {
+      const values = track.values.map((v, i) => (isVrm0 ? -v : v) * (i % 2 === 0 ? -1 : 1));
+      const newTrack = new THREE.QuaternionKeyframeTrack(
+        `${vrmNodeName}.${propertyName}`,
+        [...track.times],
+        values
+      );
+      tracks.push(newTrack);
+    } else if (track instanceof THREE.VectorKeyframeTrack && propertyName === 'position') {
+      const scale = 0.01;
+      const values = track.values.map(v => v * scale);
+      const newTrack = new THREE.VectorKeyframeTrack(
+        `${vrmNodeName}.${propertyName}`,
+        [...track.times],
+        values
+      );
+      tracks.push(newTrack);
+    }
+  });
+
+  return new THREE.AnimationClip('idle', clip.duration, tracks);
+}
+
 // VRM Avatar Preview Component
 interface VRMAvatarPreviewProps {
   modelPath: string;
@@ -884,6 +1164,8 @@ function VRMAvatarPreview({ modelPath }: VRMAvatarPreviewProps) {
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const vrmRef = useRef<VRM | null>(null);
+  const mixerRef = useRef<THREE.AnimationMixer | null>(null);
+  const clockRef = useRef<THREE.Clock>(new THREE.Clock());
   const animationIdRef = useRef<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -926,10 +1208,15 @@ function VRMAvatarPreview({ modelPath }: VRMAvatarPreviewProps) {
     scene.add(fillLight);
 
     // Animation loop
+    const clock = clockRef.current;
     const animate = () => {
       animationIdRef.current = requestAnimationFrame(animate);
+      const delta = clock.getDelta();
+      if (mixerRef.current) {
+        mixerRef.current.update(delta);
+      }
       if (vrmRef.current) {
-        vrmRef.current.update(0.016);
+        vrmRef.current.update(delta);
       }
       renderer.render(scene, camera);
     };
@@ -943,6 +1230,10 @@ function VRMAvatarPreview({ modelPath }: VRMAvatarPreviewProps) {
       if (rendererRef.current && container) {
         container.removeChild(rendererRef.current.domElement);
         rendererRef.current.dispose();
+      }
+      if (mixerRef.current) {
+        mixerRef.current.stopAllAction();
+        mixerRef.current = null;
       }
       if (vrmRef.current) {
         const vrm = vrmRef.current;
@@ -960,14 +1251,18 @@ function VRMAvatarPreview({ modelPath }: VRMAvatarPreviewProps) {
     };
   }, []);
 
-  // Load VRM model when path changes
+  // Load VRM model and idle animation when path changes
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
 
     setIsLoading(true);
 
-    // Remove old VRM
+    // Clean up old resources
+    if (mixerRef.current) {
+      mixerRef.current.stopAllAction();
+      mixerRef.current = null;
+    }
     if (vrmRef.current) {
       scene.remove(vrmRef.current.scene);
       vrmRef.current = null;
@@ -976,17 +1271,39 @@ function VRMAvatarPreview({ modelPath }: VRMAvatarPreviewProps) {
     const loader = new GLTFLoader();
     loader.register(parser => new VRMLoaderPlugin(parser));
 
-    const fullPath = getAssetPath(modelPath);
+    // Use the path directly - modelPath already has leading slash (e.g., /models/AvatarSample_A.vrm)
     loader.load(
-      fullPath,
+      modelPath,
       gltf => {
         const vrm = gltf.userData.vrm as VRM;
         if (vrm) {
           vrm.scene.rotation.y = Math.PI; // Face camera
           scene.add(vrm.scene);
           vrmRef.current = vrm;
+
+          // Load idle animation
+          const fbxLoader = new FBXLoader();
+          fbxLoader.load(
+            '/models/idle.fbx',
+            fbx => {
+              const clip = convertMixamoToVRM(fbx, vrm);
+              if (clip) {
+                const mixer = new THREE.AnimationMixer(vrm.scene);
+                mixerRef.current = mixer;
+                const action = mixer.clipAction(clip);
+                action.play();
+              }
+              setIsLoading(false);
+            },
+            undefined,
+            () => {
+              // Animation load failed, still show static avatar
+              setIsLoading(false);
+            }
+          );
+        } else {
+          setIsLoading(false);
         }
-        setIsLoading(false);
       },
       undefined,
       error => {
@@ -1013,9 +1330,17 @@ interface AvatarSettingsProps {
   models: AvatarModelInfo[];
   selectedModel: string;
   onSelectModel: (model: string) => void;
+  customPath: string;
+  onCustomPathChange: (path: string) => void;
 }
 
-function AvatarSettings({ models, selectedModel, onSelectModel }: AvatarSettingsProps) {
+function AvatarSettings({
+  models,
+  selectedModel,
+  onSelectModel,
+  customPath,
+  onCustomPathChange,
+}: AvatarSettingsProps) {
   // Display names for a cleaner UI
   const getDisplayName = (id: string) => {
     if (id === 'avatar-sample-a') return 'Female';
@@ -1024,6 +1349,8 @@ function AvatarSettings({ models, selectedModel, onSelectModel }: AvatarSettings
   };
 
   const selectedModelInfo = models.find(m => m.id === selectedModel);
+  // Use custom path for preview if provided, otherwise use selected model's path
+  const previewPath = customPath.trim() || selectedModelInfo?.path || '/models/AvatarSample_A.vrm';
 
   return (
     <div className="flex gap-6">
@@ -1036,11 +1363,14 @@ function AvatarSettings({ models, selectedModel, onSelectModel }: AvatarSettings
             {models.map(model => (
               <button
                 key={model.id}
-                onClick={() => onSelectModel(model.id)}
+                onClick={() => {
+                  onSelectModel(model.id);
+                  onCustomPathChange(''); // Clear custom path when selecting a preset
+                }}
                 className={`
                   w-full p-3 rounded-xl border text-left transition-all
                   ${
-                    selectedModel === model.id
+                    selectedModel === model.id && !customPath.trim()
                       ? 'border-blue-500 bg-blue-500/10'
                       : 'border-slate-700 hover:border-slate-600 bg-slate-800/50'
                   }
@@ -1056,16 +1386,33 @@ function AvatarSettings({ models, selectedModel, onSelectModel }: AvatarSettings
                       <p className="text-xs text-slate-500">Casual style</p>
                     </div>
                   </div>
-                  {selectedModel === model.id && <Check size={16} className="text-blue-500" />}
+                  {selectedModel === model.id && !customPath.trim() && (
+                    <Check size={16} className="text-blue-500" />
+                  )}
                 </div>
               </button>
             ))}
           </div>
         </div>
 
+        {/* Custom VRM Path */}
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium text-slate-300">Custom VRM Path</h3>
+          <p className="text-xs text-slate-500">
+            Enter a path to a custom VRM file (overrides selection above)
+          </p>
+          <input
+            type="text"
+            value={customPath}
+            onChange={e => onCustomPathChange(e.target.value)}
+            placeholder="/path/to/custom-avatar.vrm"
+            className="w-full px-3 py-2 text-sm bg-slate-900 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+          />
+        </div>
+
         {/* Custom Avatars Info */}
         <div className="rounded-xl border border-slate-700 bg-slate-800/30 p-3">
-          <p className="text-xs text-slate-400 mb-2">Add custom VRM avatars:</p>
+          <p className="text-xs text-slate-400 mb-2">Find custom VRM avatars:</p>
           <div className="flex flex-wrap gap-1.5">
             <a
               href="https://hub.vroid.com/"
@@ -1093,7 +1440,7 @@ function AvatarSettings({ models, selectedModel, onSelectModel }: AvatarSettings
       <div className="w-48 flex flex-col">
         <h3 className="text-sm font-medium text-slate-300 mb-2">Preview</h3>
         <div className="flex-1 min-h-[200px]">
-          {selectedModelInfo && <VRMAvatarPreview modelPath={selectedModelInfo.path} />}
+          <VRMAvatarPreview modelPath={previewPath} />
         </div>
       </div>
     </div>

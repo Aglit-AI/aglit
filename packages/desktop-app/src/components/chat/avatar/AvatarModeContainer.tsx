@@ -53,6 +53,31 @@ function hasMultipleSpeakers(segments: SpeakerSegment[]): boolean {
   return uniqueSpeakers.size > 1;
 }
 
+/** Speech priority scores - higher = speak first */
+type SpeechPriority = 'intro' | 'ack' | 'tool' | 'thought';
+
+function getPriorityScore(priority: SpeechPriority): number {
+  switch (priority) {
+    case 'intro':
+      return 100; // Introduction phrases
+    case 'ack':
+      return 90; // Quick acknowledgments ("On it!", "Got it!")
+    case 'tool':
+      return 50; // Tool reason announcements
+    case 'thought':
+      return 10; // LLM streaming text (lowest)
+    default:
+      return 0;
+  }
+}
+
+/** User message item for the message queue */
+export type UserMessageItem = { id: string; text: string; timestamp: number; fading: boolean };
+
+/** Message display and fade duration constants */
+export const MESSAGE_DISPLAY_MS = 5000; // Show for 5 seconds
+export const MESSAGE_FADE_MS = 1000; // Fade out over 1 second
+
 type AvatarPhase = 'entering' | 'listening' | 'thinking' | 'speaking' | 'idle';
 
 interface AvatarModeContainerProps {
@@ -64,6 +89,8 @@ interface AvatarModeContainerProps {
   isProcessing?: boolean;
   /** Whether TTS audio is currently playing (for lip sync) */
   isTTSPlaying?: boolean;
+  /** Whether the LLM is processing a request (text submitted, waiting for response) */
+  isLoading?: boolean;
   liveStreams?: LiveStream[];
   onStreamClick?: (streamId: string) => void;
   /** User's voice transcription (what they said) */
@@ -144,6 +171,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   isRecording = false,
   isProcessing = false,
   isTTSPlaying = false,
+  isLoading = false,
   liveStreams = [],
   onStreamClick,
   voiceTranscription,
@@ -173,14 +201,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   avatarModelOverride,
   avatarSceneOverride,
 }: AvatarModeContainerProps) {
-  // Performance timing
-  const mountTimeRef = useRef(Date.now());
-  useEffect(() => {
-    console.log('[AvatarModeContainer] Mounted at', new Date().toISOString());
-    return () => {
-      console.log('[AvatarModeContainer] Unmounted');
-    };
-  }, []);
   const containerRef = useRef<HTMLDivElement>(null);
   const dialogScrollRef = useRef<HTMLDivElement>(null);
   const globalAvatarScene = useProviderSettingsStore(state => state.avatarScene);
@@ -196,12 +216,18 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   const [choicePage, setChoicePage] = useState(0);
   const CHOICES_PER_PAGE = 3;
 
+  // =========== USER MESSAGE QUEUE ===========
+  // Queue of user messages that fade away after a delay
+  const [userMessageQueue, setUserMessageQueue] = useState<UserMessageItem[]>([]);
+
   // =========== UNIFIED SPEECH QUEUE ===========
   // Single queue for all speech sources: intro, tool reason, LLM thoughts
   // Replaces the 3 independent TTS effects that caused race conditions
-  type SpeechItem = { text: string; priority: 'intro' | 'tool' | 'thought'; id: string };
+  type SpeechItem = { text: string; priority: SpeechPriority; id: string };
   const [speechQueue, setSpeechQueue] = useState<SpeechItem[]>([]);
   const isProcessingSpeechRef = useRef(false);
+  // Track if we're currently playing intro TTS (for greeting animation)
+  const [isPlayingIntro, setIsPlayingIntro] = useState(false);
   // Current/last spoken text for dialog display
   const [dialogText, setDialogText] = useState<string | null>(null);
 
@@ -216,80 +242,103 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     setAnimation,
     setEmotion,
     restoreSceneState,
+    onAnimationComplete,
   } = useAvatarController(sessionId);
 
   // =========== QUEUE SPEECH CALLBACK ===========
   // Add text to speech queue - skips empty/JSON strings
-  const queueSpeech = useCallback((text: string, priority: 'intro' | 'tool' | 'thought') => {
+  const queueSpeech = useCallback((text: string, priority: SpeechPriority) => {
     const trimmed = text?.trim();
     if (!trimmed || trimmed.startsWith('{') || trimmed.startsWith('[')) {
       return;
     }
-    console.log(`[AvatarModeContainer] Queueing speech (${priority}):`, trimmed.substring(0, 50));
     setSpeechQueue(prev => [...prev, { text: trimmed, priority, id: crypto.randomUUID() }]);
   }, []);
 
   // =========== SPEECH QUEUE PROCESSOR ===========
-  // Single effect that processes the queue sequentially
+  // Use ref for onPlayTTS to avoid effect re-triggering when callback changes identity
+  const onPlayTTSRef = useRef(onPlayTTS);
   useEffect(() => {
-    console.log('[AvatarModeContainer] Processor check:', {
+    onPlayTTSRef.current = onPlayTTS;
+  }, [onPlayTTS]);
+
+  // Single effect that processes the queue sequentially with priority ordering
+  useEffect(() => {
+    const playTTS = onPlayTTSRef.current;
+
+    console.log('[AvatarModeContainer] Speech queue processor:', {
       queueLength: speechQueue.length,
       isProcessing: isProcessingSpeechRef.current,
       hasAgentId: !!agentId,
-      hasOnPlayTTS: !!onPlayTTS,
+      hasPlayTTS: !!playTTS,
+      firstItem: speechQueue[0]?.text?.substring(0, 50),
     });
 
-    if (speechQueue.length === 0 || isProcessingSpeechRef.current || !agentId || !onPlayTTS) {
-      return;
-    }
+    if (speechQueue.length === 0) return;
+    if (isProcessingSpeechRef.current) return;
+    if (!agentId) return;
+    if (!playTTS) return;
 
     isProcessingSpeechRef.current = true;
-    const current = speechQueue[0];
-    console.log(
-      `[AvatarModeContainer] Processing speech (${current.priority}):`,
-      current.text.substring(0, 50)
+
+    // Pick highest priority item (not FIFO!)
+    const current = speechQueue.reduce((highest, item) =>
+      getPriorityScore(item.priority) > getPriorityScore(highest.priority) ? item : highest
     );
+
+    // Track intro playback for greeting animation
+    if (current.priority === 'intro') {
+      setIsPlayingIntro(true);
+    }
 
     // Update dialog to show what's being spoken
     setDialogText(current.text);
 
     void (async () => {
       try {
-        console.log('[AvatarModeContainer] Calling executeTool for speak...');
         const result = await executeTool({
           toolName: 'p1_avatar',
           args: {
             action: 'speak',
             text: current.text,
-            use_cached: current.priority === 'intro',
+            use_cached: current.priority === 'intro' || current.priority === 'ack',
           },
           x_aglit_tool_reason: `UI: Speak ${current.priority}`,
           agentId,
           sessionId,
         });
-        console.log('[AvatarModeContainer] executeTool result:', result.success, result.data);
 
         if (result.success) {
           const audioPath = (result.data as { audioPath?: string } | undefined)?.audioPath;
           if (audioPath) {
-            console.log('[AvatarModeContainer] Playing TTS audio:', audioPath);
-            await onPlayTTS(audioPath);
-            console.log('[AvatarModeContainer] TTS playback finished');
-          } else {
-            console.log('[AvatarModeContainer] No audioPath in result');
+            await onPlayTTSRef.current?.(audioPath);
           }
-        } else {
-          console.log('[AvatarModeContainer] executeTool failed:', result);
         }
       } catch (err) {
         console.error('[AvatarModeContainer] Speech error:', err);
       } finally {
-        console.log('[AvatarModeContainer] Removing from queue, allowing next');
-        setSpeechQueue(prev => prev.slice(1));
+        // Note: Don't clear isPlayingIntro here - it gets cleared when TTS playback
+        // actually finishes (tracked by isTTSPlaying going false)
+        // Remove the processed item by ID (not index, since we picked by priority)
+        setSpeechQueue(prev => prev.filter(item => item.id !== current.id));
         isProcessingSpeechRef.current = false;
       }
     })();
-  }, [speechQueue, agentId, sessionId, onPlayTTS]);
+  }, [speechQueue, agentId, sessionId]);
+
+  // Clear isPlayingIntro when TTS playback actually finishes
+  // This is separate from the speech queue processor because onPlayTTS returns
+  // after queuing audio, not after playback completes
+  const wasTTSPlayingRef = useRef(false);
+  useEffect(() => {
+    if (isTTSPlaying) {
+      wasTTSPlayingRef.current = true;
+    } else if (wasTTSPlayingRef.current && isPlayingIntro) {
+      // TTS just finished playing and we were in intro mode
+      setIsPlayingIntro(false);
+      wasTTSPlayingRef.current = false;
+    }
+  }, [isTTSPlaying, isPlayingIntro]);
 
   // Restore persisted scene state when opening a saved session
   const hasRestoredSceneRef = useRef<string | null>(null);
@@ -350,8 +399,10 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     return 'Tool approval pending.';
   }, [showApprovalActions, pendingToolApproval]);
 
-  // Dialog displays: current queue item text, approval text, or last spoken text
-  const displayDialogText = approvalDialogText || dialogText || '';
+  // Dialog displays: approval text, queue dialog text, tool reason, streaming text, or empty
+  // Use multiple fallbacks to ensure dialog shows something when content is available
+  const displayDialogText =
+    approvalDialogText || dialogText || currentToolReason || streamingText || '';
   const shouldRenderDialog = Boolean(displayDialogText || showApprovalActions);
 
   // Auto-scroll dialog when content changes
@@ -367,42 +418,65 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   // Handle phase transitions based on state
   // Skip animation changes when tool execution animation is active (handled by useAvatarController)
   // Also skip during 'entering' phase to let entrance animation complete
+  // NOTE: Using a ref to track phase to avoid effect re-triggering when we call setPhase
+  const phaseRef = useRef(phase);
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+
   useEffect(() => {
     if (!isLoaded) return;
 
     // Don't override during entrance animation - let it complete first
-    if (phase === 'entering') {
-      return;
-    }
+    if (phaseRef.current === 'entering') return;
 
     // Don't override animations when tool execution animation is active
-    if (toolExecutionState.isActive) {
+    if (toolExecutionState.isActive) return;
+
+    // Intro = greeting animation, no exceptions
+    if (isPlayingIntro) {
+      setAnimation('greeting');
       return;
     }
 
+    // Check if streamingText is actual content (not JSON system messages)
+    const hasRealStreamingText =
+      streamingText &&
+      !streamingText.trim().startsWith('{') &&
+      !streamingText.trim().startsWith('[');
+
     if (effectivelySpeaking) {
-      setPhase('speaking');
-      setAnimation('idle'); // Speaking uses lip sync, not a specific animation
-    } else if (isProcessing || streamingText) {
-      setPhase('thinking');
+      if (phaseRef.current !== 'speaking') {
+        setPhase('speaking');
+      }
+      setAnimation('idle');
+    } else if (isLoading || isProcessing || hasRealStreamingText) {
+      if (phaseRef.current !== 'thinking') {
+        setPhase('thinking');
+      }
       setAnimation('thinking');
       setEmotion('thinking');
     } else if (isRecording) {
-      setPhase('listening');
+      if (phaseRef.current !== 'listening') {
+        setPhase('listening');
+      }
       setAnimation('listening');
       setEmotion('neutral');
     } else {
-      setPhase('idle');
+      if (phaseRef.current !== 'idle') {
+        setPhase('idle');
+      }
       setAnimation('idle');
       setEmotion('neutral');
     }
   }, [
     isLoaded,
-    phase,
+    isLoading,
     isRecording,
     isProcessing,
     streamingText,
     effectivelySpeaking,
+    isPlayingIntro,
     toolExecutionState.isActive,
     setAnimation,
     setEmotion,
@@ -436,9 +510,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         }
       }
 
-      // Transition to listening after greeting
+      // Transition to listening after entrance - don't override animation here
+      // The phase transition effect will handle animation based on speaking state
       const timer = setTimeout(() => {
-        setAnimation('idle');
         setPhase('listening');
         onIntroReady?.();
       }, 4000);
@@ -453,36 +527,111 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     getRandomIntroPhrase,
     queueSpeech,
     hasExistingMessages,
+    introductionPhrases,
   ]);
+
+  // Queue quick acknowledgment when loading starts (user submitted text)
+  // This provides immediate audio feedback while waiting for LLM response
+  const wasLoadingRef = useRef(false);
+  const ACKNOWLEDGMENTS = ['On it!', 'Let me think...', 'Working on it...', 'Got it!'];
+  useEffect(() => {
+    // Only trigger on transition from not-loading to loading
+    if (isLoading && !wasLoadingRef.current && !isPlayingIntro && !isTTSPlaying) {
+      const ack = ACKNOWLEDGMENTS[Math.floor(Math.random() * ACKNOWLEDGMENTS.length)];
+      console.log('[AvatarModeContainer] Queueing acknowledgment:', ack);
+      queueSpeech(ack, 'ack');
+    }
+    wasLoadingRef.current = isLoading;
+  }, [isLoading, isPlayingIntro, isTTSPlaying, queueSpeech]);
 
   // Queue tool reason when it changes (auto-narrate what the agent is doing)
   const lastSpokenReasonRef = useRef<string | null>(null);
   useEffect(() => {
-    console.log('[AvatarModeContainer] toolReason effect:', {
-      currentToolReason: currentToolReason?.substring(0, 50),
-      lastSpoken: lastSpokenReasonRef.current?.substring(0, 30),
+    console.log('[AvatarModeContainer] Tool reason effect:', {
+      currentToolReason,
+      lastSpoken: lastSpokenReasonRef.current,
     });
     if (!currentToolReason) return;
     if (lastSpokenReasonRef.current === currentToolReason) return;
     lastSpokenReasonRef.current = currentToolReason;
-    console.log('[AvatarModeContainer] Queueing tool reason:', currentToolReason.substring(0, 50));
+    console.log('[AvatarModeContainer] Queueing tool reason for speech:', currentToolReason);
     queueSpeech(currentToolReason, 'tool');
   }, [currentToolReason, queueSpeech]);
 
   // Queue streaming text (LLM thoughts) as they arrive
+  // Skip system/init messages - they're not meant for TTS
   const lastSpokenResponseRef = useRef<string | null>(null);
   useEffect(() => {
-    console.log('[AvatarModeContainer] streamingText effect:', {
-      streamingText: streamingText?.substring(0, 50),
-      lastSpoken: lastSpokenResponseRef.current?.substring(0, 30),
-    });
     const text = streamingText?.trim();
     if (!text) return;
+    // Skip JSON system messages (init, result, etc.)
+    if (text.startsWith('{') || text.startsWith('[')) return;
     if (text === lastSpokenResponseRef.current) return;
     lastSpokenResponseRef.current = text;
-    console.log('[AvatarModeContainer] Queueing thought:', text.substring(0, 50));
     queueSpeech(text, 'thought');
   }, [streamingText, queueSpeech]);
+
+  // =========== USER MESSAGE QUEUE MANAGEMENT ===========
+  // Add new user messages to the queue immediately when they arrive
+  const lastQueuedMessageRef = useRef<string | null>(null);
+  useEffect(() => {
+    const text = lastUserMessage?.trim();
+    if (!text) return;
+    if (text === lastQueuedMessageRef.current) return;
+    lastQueuedMessageRef.current = text;
+
+    const newMessage: UserMessageItem = {
+      id: crypto.randomUUID(),
+      text,
+      timestamp: Date.now(),
+      fading: false,
+    };
+    setUserMessageQueue(prev => [...prev, newMessage]);
+  }, [lastUserMessage]);
+
+  // Also add voice transcriptions to the queue
+  const lastQueuedTranscriptionRef = useRef<string | null>(null);
+  useEffect(() => {
+    const text = voiceTranscription?.trim();
+    if (!text) return;
+    if (text === lastQueuedTranscriptionRef.current) return;
+    lastQueuedTranscriptionRef.current = text;
+
+    const newMessage: UserMessageItem = {
+      id: crypto.randomUUID(),
+      text,
+      timestamp: Date.now(),
+      fading: false,
+    };
+    setUserMessageQueue(prev => [...prev, newMessage]);
+  }, [voiceTranscription]);
+
+  // Timer to manage message fading and removal
+  useEffect(() => {
+    if (userMessageQueue.length === 0) return;
+
+    const interval = setInterval(() => {
+      const now = Date.now();
+      setUserMessageQueue(prev =>
+        prev
+          .map(msg => {
+            const age = now - msg.timestamp;
+            // Start fading after MESSAGE_DISPLAY_MS
+            if (age >= MESSAGE_DISPLAY_MS && !msg.fading) {
+              return { ...msg, fading: true };
+            }
+            return msg;
+          })
+          // Remove messages that have finished fading
+          .filter(msg => {
+            const age = now - msg.timestamp;
+            return age < MESSAGE_DISPLAY_MS + MESSAGE_FADE_MS;
+          })
+      );
+    }, 100);
+
+    return () => clearInterval(interval);
+  }, [userMessageQueue.length]);
 
   // Use the animation from the controller directly - it's set by setAnimation() calls
   // This includes entrance animations (walking, greeting), tool execution animations, and phase-based animations
@@ -494,141 +643,167 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   // Remove leading slash for getAssetPath (e.g., '/models/aglit.vrm' -> 'models/aglit.vrm')
   const modelPath = getAssetPath(rawPath.startsWith('/') ? rawPath.slice(1) : rawPath);
 
-  useEffect(() => {
-    if (!modelPath) {
-      return;
-    }
-    fetch(modelPath, { cache: 'force-cache' }).catch(() => {
-      // Ignore prefetch failures; loader will handle errors.
-    });
-  }, [modelPath]);
+  // Stable callback for avatar load - prevents useEffect re-runs in VRMAvatar
+  const handleAvatarLoad = useCallback(() => {
+    setIsLoaded(true);
+  }, []);
+
+  // Calculate if bottom UI is visible (affects avatar centering)
+  const hasBottomUI =
+    showExampleList || showFollowUpList || showApprovalActions || shouldRenderDialog;
 
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-full min-h-[400px] bg-gradient-to-b from-slate-800 to-slate-900 rounded-lg overflow-hidden"
+      className="flex flex-col w-full h-full min-h-[400px] bg-gradient-to-b from-slate-800 to-slate-900 rounded-lg overflow-hidden"
       style={{ flex: '1 1 auto' }}
     >
-      {/* VRM Avatar Canvas */}
-      <AvatarScene
-        modelPath={modelPath}
-        emotion={currentEmotion}
-        animation={resolvedAnimation}
-        isSpeaking={effectivelySpeaking}
-        audioLevel={audioLevel}
-        sceneState={sceneState}
-        sceneId={avatarScene}
-        onLoad={() => {
-          const loadTime = Date.now() - mountTimeRef.current;
-          console.log(`[AvatarModeContainer] Avatar loaded in ${loadTime}ms`);
-          setIsLoaded(true);
-        }}
-        onProgress={setLoadingProgress}
-      />
-
-      {/* Thought Bubble - shows during thinking phase, hides when speaking/tool active */}
-      {/* Tool reasons go to the dialog box below, not the thought bubble */}
-      {phase === 'thinking' && !isTTSPlaying && !currentToolReason && (
-        <ThoughtBubble
-          text={thoughtBubbleText || 'Thinking...'}
-          position="top-left"
-          isVisible={true}
+      {/* Avatar area - shrinks when bottom UI is visible to keep avatar centered */}
+      <div
+        className={`relative flex-1 min-h-0 transition-all duration-300 ${hasBottomUI ? 'pb-0' : ''}`}
+      >
+        {/* VRM Avatar Canvas */}
+        <AvatarScene
+          modelPath={modelPath}
+          emotion={currentEmotion}
+          animation={resolvedAnimation}
+          isSpeaking={effectivelySpeaking}
+          audioLevel={audioLevel}
+          sceneState={sceneState}
+          sceneId={avatarScene}
+          onLoad={handleAvatarLoad}
+          onProgress={setLoadingProgress}
+          onAnimationComplete={onAnimationComplete}
         />
-      )}
 
-      {/* Loading indicator - 0-100% progress bar */}
-      {!isLoaded && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/95 gap-3">
-          <div className="w-48 h-1.5 rounded-full bg-slate-700/50 overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all duration-300 ease-out"
-              style={{
-                width: `${loadingProgress}%`,
-                background: 'linear-gradient(90deg, #3b82f6, #2dd4bf)',
-              }}
-            />
+        {/* Thought Bubble - shows during thinking phase, hides when speaking/tool active */}
+        {/* Tool reasons go to the dialog box below, not the thought bubble */}
+        {phase === 'thinking' && !isTTSPlaying && !currentToolReason && (
+          <ThoughtBubble
+            text={thoughtBubbleText || 'Thinking...'}
+            position="top-left"
+            isVisible={true}
+          />
+        )}
+
+        {/* Loading indicator - 0-100% progress bar */}
+        {!isLoaded && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/95 gap-3">
+            <div className="w-48 h-1.5 rounded-full bg-slate-700/50 overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-300 ease-out"
+                style={{
+                  width: `${loadingProgress}%`,
+                  background: 'linear-gradient(90deg, #3b82f6, #2dd4bf)',
+                }}
+              />
+            </div>
+            <span className="text-slate-400 text-xs font-medium">
+              {loadingProgress > 0 ? `${loadingProgress}%` : 'Loading...'}
+            </span>
           </div>
-          <span className="text-slate-400 text-xs font-medium">
-            {loadingProgress > 0 ? `${loadingProgress}%` : 'Loading...'}
-          </span>
-        </div>
-      )}
+        )}
 
-      {/* Mini livestream dock - top left corner */}
-      {liveStreams.length > 0 && (
-        <div className="absolute top-4 left-4 flex gap-2">
-          {liveStreams.slice(0, 3).map(stream => (
-            <button
-              key={stream.streamId}
-              onClick={() => onStreamClick?.(stream.streamId)}
-              className="relative group w-16 h-12 bg-slate-800/90 hover:bg-slate-700 rounded-lg overflow-hidden border border-slate-600/50 transition-colors"
-              title={stream.windowName || stream.appName || 'Live stream'}
-            >
-              {/* App icon or placeholder */}
-              {stream.appIcon ? (
-                <img src={stream.appIcon} alt="" className="w-full h-full object-contain p-1" />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <Monitor className="w-5 h-5 text-slate-400" />
-                </div>
-              )}
-              {/* Live indicator */}
-              <div className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full animate-pulse" />
-              {/* Expand icon on hover */}
-              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                <Maximize2 className="w-4 h-4 text-white" />
-              </div>
-            </button>
-          ))}
-          {liveStreams.length > 3 && (
-            <div className="w-16 h-12 bg-slate-800/90 rounded-lg border border-slate-600/50 flex items-center justify-center text-slate-400 text-xs">
-              +{liveStreams.length - 3}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* User messages - livestream chat style overlay (top left) */}
-      {(speakerSegments.length > 0 || voiceTranscription || lastUserMessage) && (
-        <div className="absolute top-16 left-4 max-w-[320px] max-h-[200px] overflow-y-auto pointer-events-none animate-in fade-in slide-in-from-left-4 duration-300 space-y-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
-          {hasMultipleSpeakers(speakerSegments) ? (
-            // Multiple speakers detected - show each with User 1, User 2 labels
-            speakerSegments.map((segment, index) => {
-              const color = getSpeakerColor(segment.speaker);
-              return (
-                <div
-                  key={`${segment.speaker}-${index}`}
-                  className={`bg-black/60 backdrop-blur-sm rounded-lg px-3 py-2 border ${color.border}`}
-                >
-                  <div className="flex items-start gap-2">
-                    <span className={`${color.text} font-medium text-xs shrink-0`}>
-                      {formatSpeakerLabel(segment.speaker)}:
-                    </span>
-                    <span className="text-white/90 text-sm leading-snug">{segment.text}</span>
+        {/* Mini livestream dock - top left corner, responsive sizing */}
+        {liveStreams.length > 0 && (
+          <div className="absolute top-3 left-3 flex gap-2">
+            {liveStreams.slice(0, 3).map(stream => (
+              <button
+                key={stream.streamId}
+                onClick={() => onStreamClick?.(stream.streamId)}
+                className="relative group w-20 h-14 min-[600px]:w-24 min-[600px]:h-[4.5rem] min-[800px]:w-28 min-[800px]:h-20 bg-slate-800/90 hover:bg-slate-700 rounded-lg overflow-hidden border border-slate-600/50 transition-all duration-200"
+                title={stream.windowName || stream.appName || 'Live stream'}
+              >
+                {/* App icon or placeholder */}
+                {stream.appIcon ? (
+                  <img src={stream.appIcon} alt="" className="w-full h-full object-contain p-1.5" />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <Monitor className="w-6 h-6 min-[600px]:w-7 min-[600px]:h-7 text-slate-400" />
                   </div>
+                )}
+                {/* Live indicator */}
+                <div className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+                {/* Expand icon on hover */}
+                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <Maximize2 className="w-5 h-5 text-white" />
                 </div>
-              );
-            })
-          ) : (
-            // Single speaker or chat message - just show "User" label
-            <div className="bg-black/60 backdrop-blur-sm rounded-lg px-3 py-2 border border-slate-600/30">
-              <div className="flex items-start gap-2">
-                <span className="text-blue-400 font-medium text-xs shrink-0">User:</span>
-                <span className="text-white/90 text-sm leading-snug">
-                  {speakerSegments.length > 0
-                    ? speakerSegments.map(s => s.text).join(' ')
-                    : voiceTranscription || lastUserMessage}
-                </span>
+              </button>
+            ))}
+            {liveStreams.length > 3 && (
+              <div className="w-20 h-14 min-[600px]:w-24 min-[600px]:h-[4.5rem] min-[800px]:w-28 min-[800px]:h-20 bg-slate-800/90 rounded-lg border border-slate-600/50 flex items-center justify-center text-slate-400 text-sm transition-all duration-200">
+                +{liveStreams.length - 3}
               </div>
-            </div>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        )}
 
-      {/* Assistant response + selectable suggestions */}
-      {/* Show when: suggestions available, approval actions, or dialog has text */}
+        {/* User messages - queue of messages that fade away */}
+        {(userMessageQueue.length > 0 || hasMultipleSpeakers(speakerSegments)) && (
+          <div
+            className={`absolute left-3 max-w-[320px] max-h-[250px] overflow-y-auto pointer-events-none space-y-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent ${liveStreams.length > 0 ? 'top-20 min-[600px]:top-24 min-[800px]:top-28' : 'top-3'}`}
+          >
+            {hasMultipleSpeakers(speakerSegments)
+              ? // Multiple speakers detected - show each with User 1, User 2 labels
+                speakerSegments.map((segment, index) => {
+                  const color = getSpeakerColor(segment.speaker);
+                  return (
+                    <div
+                      key={`${segment.speaker}-${index}`}
+                      className={`bg-black/60 backdrop-blur-sm rounded-lg px-3 py-2 border ${color.border} animate-in fade-in slide-in-from-left-4 duration-300`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <span className={`${color.text} font-medium text-xs shrink-0`}>
+                          {formatSpeakerLabel(segment.speaker)}:
+                        </span>
+                        <span className="text-white/90 text-sm leading-snug">{segment.text}</span>
+                      </div>
+                    </div>
+                  );
+                })
+              : // Queue of user messages with fade-out
+                userMessageQueue.map(msg => (
+                  <div
+                    key={msg.id}
+                    className={`bg-black/60 backdrop-blur-sm rounded-lg px-3 py-2 border border-slate-600/30 animate-in fade-in slide-in-from-left-4 duration-300 transition-opacity ${msg.fading ? 'opacity-0' : 'opacity-100'}`}
+                    style={{ transitionDuration: `${MESSAGE_FADE_MS}ms` }}
+                  >
+                    <div className="flex items-start gap-2">
+                      <span className="text-blue-400 font-medium text-xs shrink-0">User:</span>
+                      <span className="text-white/90 text-sm leading-snug">{msg.text}</span>
+                    </div>
+                  </div>
+                ))}
+          </div>
+        )}
+
+        {/* Voice error display - inside avatar area */}
+        {voiceError && (
+          <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 max-w-md z-10">
+            <div className="flex items-center gap-2 bg-red-500/20 text-red-400 px-4 py-2 rounded-lg text-sm border border-red-500/30 backdrop-blur-sm">
+              <svg
+                className="w-4 h-4 flex-shrink-0"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+                />
+              </svg>
+              {voiceError}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom UI panel - takes real space in flex layout, not absolute */}
+      {/* This allows the avatar area to shrink and stay centered */}
       {(showExampleList || showFollowUpList || showApprovalActions || shouldRenderDialog) && (
-        <div className="absolute bottom-0 left-0 right-0 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
+        <div className="flex-shrink-0 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
           {/* Game-style choices panel - right side, above dialog */}
           {(showApprovalActions || showExampleList || showFollowUpList) && (
             <div className="mx-2 mb-2 flex justify-end">
@@ -882,28 +1057,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                 </div>
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Voice error display */}
-      {voiceError && (
-        <div className="absolute bottom-20 left-1/2 transform -translate-x-1/2 max-w-md z-10">
-          <div className="flex items-center gap-2 bg-red-500/20 text-red-400 px-4 py-2 rounded-lg text-sm border border-red-500/30 backdrop-blur-sm">
-            <svg
-              className="w-4 h-4 flex-shrink-0"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-              />
-            </svg>
-            {voiceError}
           </div>
         </div>
       )}

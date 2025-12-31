@@ -17,6 +17,11 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 // Get management API base URL lazily to ensure env vars are loaded
 const getManagementApiBase = () => getManagementApiBaseUrl();
 
+// Cache for validated access tokens to avoid repeated Google API calls
+// TTL: 60 seconds (tokens are validated once per minute max)
+const TOKEN_VALIDATION_CACHE_TTL_MS = 60_000;
+let cachedAccessToken: { token: string; validatedAt: number } | null = null;
+
 // Apple OAuth configuration
 const APPLE_CLIENT_ID = process.env.APPLE_CLIENT_ID || 'ai.aglit.signin'; // Services ID from Apple Developer Portal
 const APPLE_OAUTH_REDIRECT_URI = 'https://app.aglit.ai/auth/apple/callback';
@@ -1005,6 +1010,15 @@ export class UserOAuthRouter {
       const accessToken = session.tokens.accessToken;
       const provider = session.user.provider || 'google';
 
+      // Check cache first to avoid repeated Google API calls
+      if (
+        cachedAccessToken &&
+        cachedAccessToken.token === accessToken &&
+        Date.now() - cachedAccessToken.validatedAt < TOKEN_VALIDATION_CACHE_TTL_MS
+      ) {
+        return accessToken;
+      }
+
       // If provider is Google, we can validate against their public API
       if (provider === 'google') {
         // Test if the token is valid by making a quick API call to Google
@@ -1014,6 +1028,8 @@ export class UserOAuthRouter {
         );
 
         if (testResponse.ok) {
+          // Cache the validated token
+          cachedAccessToken = { token: accessToken, validatedAt: Date.now() };
           return accessToken;
         } else if (testResponse.status === 400 || testResponse.status === 401) {
           // Token is invalid, try to refresh it
@@ -1021,6 +1037,8 @@ export class UserOAuthRouter {
           const refreshedToken = await UserOAuthRouter.refreshAccessToken(storageManager);
 
           if (refreshedToken) {
+            // Cache the refreshed token
+            cachedAccessToken = { token: refreshedToken, validatedAt: Date.now() };
             return refreshedToken;
           } else {
             console.error(

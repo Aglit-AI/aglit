@@ -34,6 +34,8 @@ import {
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { SystemSettings, SystemSettingsService } from '../services/system-settings-service';
 import { resolveToolDirectory, touchToolIndexEntry } from '../services/tool/shared/tool-filesystem';
+import { speak } from '../services/tool/first-party-providers/system/tools/kokoro-bridge';
+import { transcribeAudio } from '../services/stt-bridge';
 import { UserInformationService } from '../services/user/user-information-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteRegistry } from '../utils/route-registry';
@@ -3027,6 +3029,110 @@ export function createSystemRouter(
     path: '/chrome-js-access-setup',
     method: 'POST',
     handler: chromeJsAccessSetupHandler,
+  });
+
+  // TTS Preview - synthesize text and return audio file path
+  const ttsPreviewHandler = async (req: Request, res: Response): Promise<void> => {
+    const { text, voice } = req.body as { text?: string; voice?: string };
+
+    if (!text) {
+      res.status(400).json({ success: false, error: 'Text is required' });
+      return;
+    }
+
+    try {
+      const result = await speak({
+        text,
+        voice: voice || 'af_bella',
+        speed: 1.0,
+        lang: 'en-us',
+      });
+
+      if (result.error) {
+        res.status(500).json({ success: false, error: result.error });
+        return;
+      }
+
+      // Read the audio file and return as base64
+      const audioBuffer = fs.readFileSync(result.outputPath);
+      const base64Audio = audioBuffer.toString('base64');
+
+      // Clean up temp file
+      try {
+        fs.unlinkSync(result.outputPath);
+      } catch {
+        // Ignore cleanup errors
+      }
+
+      res.json({
+        success: true,
+        audio: base64Audio,
+        mimeType: 'audio/wav',
+      });
+    } catch (error) {
+      console.error('❌ [SystemRouter] TTS preview failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'TTS synthesis failed',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/voice/tts/preview',
+    method: 'POST',
+    handler: ttsPreviewHandler,
+  });
+
+  // STT Preview - transcribe audio and return text
+  const sttPreviewHandler = async (req: Request, res: Response): Promise<void> => {
+    const { audio, mimeType } = req.body as { audio?: string; mimeType?: string };
+
+    if (!audio) {
+      res.status(400).json({ success: false, error: 'Audio data is required' });
+      return;
+    }
+
+    try {
+      // Decode base64 audio
+      const audioBuffer = Buffer.from(audio, 'base64');
+
+      // Write to temp file
+      const tempPath = path.join(os.tmpdir(), `stt-preview-${Date.now()}.wav`);
+      fs.writeFileSync(tempPath, audioBuffer);
+
+      // Transcribe
+      const result = await transcribeAudio(tempPath);
+
+      // Clean up temp file
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {
+        // Ignore cleanup errors
+      }
+
+      if (result.error) {
+        res.status(500).json({ success: false, error: result.error });
+        return;
+      }
+
+      res.json({
+        success: true,
+        text: result.data?.text || '',
+      });
+    } catch (error) {
+      console.error('❌ [SystemRouter] STT preview failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'STT transcription failed',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/voice/stt/preview',
+    method: 'POST',
+    handler: sttPreviewHandler,
   });
 
   // Mount BaseRouter routes on the main router

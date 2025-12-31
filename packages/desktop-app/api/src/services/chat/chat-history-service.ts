@@ -18,6 +18,7 @@ import {
 } from '@aglit-ai/types';
 import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import * as fs from 'fs';
+import * as fsPromises from 'fs/promises';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 import { DefaultAgentService } from '../agent/default-agent-service';
@@ -132,6 +133,13 @@ export class ChatHistoryService {
   private lastScanTime: Date | null = null;
   private agentNameCache: Map<string, string> = new Map();
   private userAgentCacheLoaded = false;
+
+  // Session metadata cache with TTL to avoid repeated filesystem scans
+  private sessionMetadataCache: {
+    allAgents: { data: SessionMetadata[]; timestamp: number } | null;
+    byAgent: Map<string, { data: SessionMetadata[]; timestamp: number }>;
+  } = { allAgents: null, byAgent: new Map() };
+  private static readonly SESSION_CACHE_TTL_MS = 5000; // 5 second cache
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
@@ -264,7 +272,7 @@ export class ChatHistoryService {
       return null;
     }
 
-    const metadata = await this.parseSessionMetadata(sessionPath, agentId, sessionId);
+    const metadata = await this.parseSessionMetadataAsync(sessionPath, agentId, sessionId);
     const conversation = await this.reconstructConversation(metadata, {
       includeMessages: true,
       includeToolExecutions: true,
@@ -308,88 +316,179 @@ export class ChatHistoryService {
 
   /**
    * Scan all session directories in ~/.aglit-ai/agents/
+   * Uses async I/O, parallel processing, and caching for speed.
    */
   private async scanAllSessions(agentId?: string): Promise<SessionMetadata[]> {
+    const now = Date.now();
+
+    // Check cache first
+    if (agentId) {
+      const cached = this.sessionMetadataCache.byAgent.get(agentId);
+      if (cached && now - cached.timestamp < ChatHistoryService.SESSION_CACHE_TTL_MS) {
+        return cached.data;
+      }
+    } else {
+      if (
+        this.sessionMetadataCache.allAgents &&
+        now - this.sessionMetadataCache.allAgents.timestamp <
+          ChatHistoryService.SESSION_CACHE_TTL_MS
+      ) {
+        return this.sessionMetadataCache.allAgents.data;
+      }
+    }
+
     const agentsPath = this.storageManager.getFullFilePath(['agents']);
-    const sessions: SessionMetadata[] = [];
 
-    if (!fs.existsSync(agentsPath)) {
+    try {
+      await fsPromises.access(agentsPath);
+    } catch {
       console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
-      return sessions;
+      return [];
     }
 
-    const agents = agentId
-      ? [agentId]
-      : fs.readdirSync(agentsPath).filter(name => {
-          const agentPath = path.join(agentsPath, name);
-          return fs.statSync(agentPath).isDirectory();
-        });
+    // Get list of agents to scan
+    let agents: string[];
+    if (agentId) {
+      agents = [agentId];
+    } else {
+      const entries = await fsPromises.readdir(agentsPath, { withFileTypes: true });
+      agents = entries.filter(e => e.isDirectory()).map(e => e.name);
+    }
 
-    for (const currentAgentId of agents) {
-      const sessionsPath = this.storageManager.getFullFilePath([
-        'agents',
-        currentAgentId,
-        'sessions',
-      ]);
+    // Scan all agents in parallel
+    const agentResults = await Promise.all(
+      agents.map(async currentAgentId => {
+        const sessionsPath = this.storageManager.getFullFilePath([
+          'agents',
+          currentAgentId,
+          'sessions',
+        ]);
 
-      if (!fs.existsSync(sessionsPath)) {
-        continue;
-      }
-
-      const sessionDirs = fs.readdirSync(sessionsPath).filter(name => {
-        // Skip "hidden" session - used for UI tool executions that shouldn't appear in recents
-        if (name === 'hidden') {
-          return false;
-        }
-        const sessionPath = path.join(sessionsPath, name);
-        return fs.statSync(sessionPath).isDirectory();
-      });
-
-      for (const sessionDir of sessionDirs) {
-        const sessionPath = path.join(sessionsPath, sessionDir);
         try {
-          const metadata = await this.parseSessionMetadata(sessionPath, currentAgentId, sessionDir);
-          sessions.push(metadata);
-        } catch (error) {
-          console.warn(`⚠️  [SessionHistoryService] Failed to parse session ${sessionDir}:`, error);
+          await fsPromises.access(sessionsPath);
+        } catch {
+          return [];
         }
-      }
+
+        const entries = await fsPromises.readdir(sessionsPath, { withFileTypes: true });
+        const sessionDirs = entries
+          .filter(e => e.isDirectory() && e.name !== 'hidden')
+          .map(e => e.name);
+
+        // Parse all sessions for this agent in parallel
+        const sessionResults = await Promise.all(
+          sessionDirs.map(async sessionDir => {
+            const sessionPath = path.join(sessionsPath, sessionDir);
+            try {
+              return await this.parseSessionMetadataAsync(sessionPath, currentAgentId, sessionDir);
+            } catch (error) {
+              console.warn(
+                `⚠️  [SessionHistoryService] Failed to parse session ${sessionDir}:`,
+                error
+              );
+              return null;
+            }
+          })
+        );
+
+        return sessionResults.filter((s): s is SessionMetadata => s !== null);
+      })
+    );
+
+    const result = agentResults.flat();
+
+    // Update cache
+    if (agentId) {
+      this.sessionMetadataCache.byAgent.set(agentId, { data: result, timestamp: now });
+    } else {
+      this.sessionMetadataCache.allAgents = { data: result, timestamp: now };
     }
 
-    return sessions;
+    return result;
   }
 
   /**
-   * Parse metadata from a session directory
+   * Parse metadata from a session directory using async I/O
    */
-  private async parseSessionMetadata(
+  private async parseSessionMetadataAsync(
     sessionPath: string,
     agentId: string,
     sessionId: string
   ): Promise<SessionMetadata> {
-    const stat = fs.statSync(sessionPath);
-    const hasBrowserData = fs.existsSync(path.join(sessionPath, 'browser'));
-    const hasTerminalData = fs.existsSync(path.join(sessionPath, 'terminal'));
     const toolUsePath = path.join(sessionPath, 'tool-use');
-    const hasToolUseData = fs.existsSync(toolUsePath);
-    const hasConversationLog = fs.existsSync(path.join(sessionPath, 'conversation.jsonl'));
-    const lastModifiedMs = this.getSessionLastModified(sessionPath);
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+
+    // Run all stat operations in parallel
+    const [
+      sessionStat,
+      browserExists,
+      terminalExists,
+      toolUseExists,
+      conversationExists,
+      lastModifiedMs,
+    ] = await Promise.all([
+      fsPromises.stat(sessionPath),
+      fsPromises
+        .access(path.join(sessionPath, 'browser'))
+        .then(() => true)
+        .catch(() => false),
+      fsPromises
+        .access(path.join(sessionPath, 'terminal'))
+        .then(() => true)
+        .catch(() => false),
+      fsPromises
+        .access(toolUsePath)
+        .then(() => true)
+        .catch(() => false),
+      fsPromises
+        .access(conversationLogPath)
+        .then(() => true)
+        .catch(() => false),
+      this.getSessionLastModifiedAsync(sessionPath),
+    ]);
+
     const inferredLastActivity =
-      lastModifiedMs > 0 ? new Date(lastModifiedMs) : new Date(stat.mtimeMs || stat.mtime);
+      lastModifiedMs > 0
+        ? new Date(lastModifiedMs)
+        : new Date(sessionStat.mtimeMs || sessionStat.mtime);
 
     return {
       sessionId,
       agentId,
       sessionPath,
-      createdAt: stat.birthtime,
+      createdAt: sessionStat.birthtime,
       lastActivity: inferredLastActivity,
-      hasBrowserData,
-      hasTerminalData,
-      hasToolUseData,
-      hasConversationLog,
+      hasBrowserData: browserExists,
+      hasTerminalData: terminalExists,
+      hasToolUseData: toolUseExists,
+      hasConversationLog: conversationExists,
     };
   }
 
+  private async getSessionLastModifiedAsync(sessionPath: string): Promise<number> {
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    const toolUsePath = path.join(sessionPath, 'tool-use');
+
+    // Check all paths in parallel
+    const [sessionMtime, conversationMtime, toolUseMtime] = await Promise.all([
+      fsPromises
+        .stat(sessionPath)
+        .then(s => s.mtimeMs)
+        .catch(() => 0),
+      fsPromises
+        .stat(conversationLogPath)
+        .then(s => s.mtimeMs)
+        .catch(() => 0),
+      fsPromises
+        .stat(toolUsePath)
+        .then(s => s.mtimeMs)
+        .catch(() => 0),
+    ]);
+
+    return Math.max(sessionMtime, conversationMtime, toolUseMtime);
+  }
+
+  // Keep sync versions for backwards compatibility where needed
   private getSessionLastModified(sessionPath: string): number {
     // Use session directory mtime as a fast approximation.
     // Previously this scanned all tool-use/* files which was O(n) per session,
@@ -1395,6 +1494,8 @@ ${toolsList}
   clearCache(): void {
     this.agentNameCache.clear();
     this.userAgentCacheLoaded = false;
+    this.sessionMetadataCache.allAgents = null;
+    this.sessionMetadataCache.byAgent.clear();
     verboseLog('🧹 [SessionHistoryService] Cache cleared');
   }
 

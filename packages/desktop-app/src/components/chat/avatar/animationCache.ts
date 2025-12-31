@@ -10,16 +10,14 @@ const animationCache = new Map<string, THREE.AnimationClip>();
 const animationLoadPromises = new Map<string, Promise<THREE.AnimationClip | null>>();
 
 // Animation file paths (relative to public folder, without leading slash for getAssetPath)
+// Note: 'idle' is NOT included - we use procedural idle pose instead
 const ANIMATION_FILES: Record<string, string> = {
-  idle: 'models/idle.fbx',
   walk: 'models/walking.fbx',
   walking: 'models/walking.fbx',
   greeting: 'models/greeting.fbx',
   wave: 'models/greeting.fbx',
   running: 'models/running.fbx',
   typing: 'models/typing.fbx',
-  sit_to_type: 'models/sit-to-type.fbx',
-  type_to_sit: 'models/type-to-sit.fbx',
 };
 
 // Mixamo to VRM bone mapping

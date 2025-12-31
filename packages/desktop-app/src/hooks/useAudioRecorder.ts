@@ -40,6 +40,7 @@ export interface VoiceEvent {
     | 'vad_end'
     | 'transcription'
     | 'transcription_partial'
+    | 'transcription_filtered'
     | 'processing'
     | 'llm_start'
     | 'llm_chunk'
@@ -62,8 +63,14 @@ export interface VoiceEvent {
   speakerCount?: number;
   /** Transcription text (for session_stop_command) */
   transcription?: string;
-  /** Detected intent (for session_stop_command) */
+  /** Detected intent (for session_stop_command / transcription_filtered) */
   intent?: string;
+  /** Confidence level for filtered transcriptions */
+  confidence?: 'high' | 'medium' | 'low';
+  /** Reason for filtering transcription */
+  reason?: string;
+  /** Latency in ms for intent classification */
+  latencyMs?: number;
   /** Voice approval action (for voice_approval_result) */
   action?: 'approve' | 'reject' | 'approve_all' | 'list' | 'unknown';
   /** Spoken response for TTS (for voice_approval_result) */
@@ -77,6 +84,8 @@ interface UseAudioRecorderOptions {
   agentId: string;
   /** Chat session ID - REQUIRED for voice approval and context */
   sessionId: string;
+  /** Agent name for better intent classification context */
+  agentName?: string;
   /** Sample rate for recording (default: 16000) */
   sampleRate?: number;
   /** Language for STT (default: 'en') */
@@ -85,10 +94,14 @@ interface UseAudioRecorderOptions {
   debug?: boolean;
   /** Whether TTS is currently playing (pause capture to avoid echo) */
   isTTSPlaying?: boolean;
+  /** Enable continuous listening mode (filters noise/background speech) */
+  continuousListening?: boolean;
   /** Callback when user speech is transcribed */
   onTranscription?: (text: string, speakers?: SpeakerSegment[]) => void;
   /** Callback when partial transcription is received */
   onPartialTranscription?: (text: string) => void;
+  /** Callback when transcription was filtered (noise/background) */
+  onTranscriptionFiltered?: (event: VoiceEvent) => void;
   /** Callback when TTS audio is received (binary WAV data) */
   onTTSAudio?: (audioData: ArrayBuffer) => void;
   /** Callback when LLM response is received */
@@ -174,12 +187,15 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const {
     agentId,
     sessionId,
+    agentName,
     sampleRate = 16000,
     language = 'en',
     debug = false,
     isTTSPlaying = false,
+    continuousListening = false,
     onTranscription,
     onPartialTranscription,
+    onTranscriptionFiltered,
     onTTSAudio,
     onLLMResponse,
     onEvent,
@@ -204,14 +220,27 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   // Track TTS playing state to pause audio capture (avoid echo)
   const isTTSPlayingRef = useRef<boolean>(false);
   const bargeInSentRef = useRef<boolean>(false);
+  // Track when TTS started to add a grace period before barge-in detection
+  const ttsStartTimeRef = useRef<number>(0);
+  // Grace period in ms before barge-in detection is enabled after TTS starts
+  const BARGE_IN_GRACE_PERIOD_MS = 800;
   // Track if E2E encryption is enabled for this session
   const e2eEnabledRef = useRef<boolean>(false);
 
   // Sync TTS playing state to ref
   useEffect(() => {
+    const wasTTSPlaying = isTTSPlayingRef.current;
     isTTSPlayingRef.current = isTTSPlaying;
     if (!isTTSPlaying) {
       bargeInSentRef.current = false;
+      ttsStartTimeRef.current = 0;
+    } else if (!wasTTSPlaying && isTTSPlaying) {
+      // TTS just started - record the start time for grace period
+      ttsStartTimeRef.current = Date.now();
+      console.log(
+        '🎤 [AudioRecorder] TTS started, grace period until:',
+        new Date(ttsStartTimeRef.current + BARGE_IN_GRACE_PERIOD_MS).toISOString()
+      );
     }
   }, [isTTSPlaying]);
 
@@ -391,6 +420,20 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
               setTranscription(msg.text);
               onPartialTranscription?.(msg.text);
             }
+            break;
+
+          case 'transcription_filtered':
+            // Transcription was filtered (noise, background, other person)
+            log('Transcription filtered:', msg.text, msg.intent, msg.reason);
+            onTranscriptionFiltered?.({
+              type: 'transcription_filtered',
+              text: msg.text,
+              intent: msg.intent,
+              confidence: msg.confidence,
+              reason: msg.reason,
+              latencyMs: msg.latencyMs,
+              timestamp: msg.timestamp,
+            });
             break;
 
           case 'processing':
@@ -752,8 +795,10 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           type: 'config',
           sessionId,
           agentId,
+          agentName,
           language,
           sampleRate,
+          continuousListening,
           introViaClient: true,
         })
       );
@@ -796,12 +841,23 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
             if (isTTSPlayingRef.current) {
               // Only filter very quiet audio during TTS to allow barge-in with quieter mics
-              if (energy < 0.01) {
+              // Use higher threshold (0.02) to avoid false positives from ambient noise or TTS bleedthrough
+              if (energy < 0.02) {
+                return;
+              }
+              // Check if we're still in the grace period after TTS started
+              const now = Date.now();
+              const timeSinceTTSStart = now - ttsStartTimeRef.current;
+              if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
+                // Still in grace period - don't trigger barge-in yet
                 return;
               }
               if (!bargeInSentRef.current) {
                 bargeInSentRef.current = true;
-                onEvent?.({ type: 'interrupt', timestamp: Date.now() });
+                console.log(
+                  `🎤 [AudioRecorder] Barge-in detected! Energy: ${energy.toFixed(4)}, time since TTS start: ${timeSinceTTSStart}ms`
+                );
+                onEvent?.({ type: 'interrupt', timestamp: now });
               }
             }
             if (ws.readyState === WebSocket.OPEN) {
@@ -914,12 +970,23 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         const energy = computePcmEnergy(pcmData);
         if (isTTSPlayingRef.current) {
           // Only filter very quiet audio during TTS to allow barge-in with quieter mics
-          if (energy < 0.01) {
+          // Use higher threshold (0.02) to avoid false positives from ambient noise or TTS bleedthrough
+          if (energy < 0.02) {
+            return;
+          }
+          // Check if we're still in the grace period after TTS started
+          const now = Date.now();
+          const timeSinceTTSStart = now - ttsStartTimeRef.current;
+          if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
+            // Still in grace period - don't trigger barge-in yet
             return;
           }
           if (!bargeInSentRef.current) {
             bargeInSentRef.current = true;
-            onEvent?.({ type: 'interrupt', timestamp: Date.now() });
+            console.log(
+              `🎤 [AudioRecorder] Barge-in detected! Energy: ${energy.toFixed(4)}, time since TTS start: ${timeSinceTTSStart}ms`
+            );
+            onEvent?.({ type: 'interrupt', timestamp: now });
           }
         }
 

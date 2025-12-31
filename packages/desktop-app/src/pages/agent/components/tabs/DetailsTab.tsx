@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { AgentAsset, AgentExamplePhrase, ImportSource, Provider } from '@aglit-ai/types';
 import { getProviderModels, getVisionModels, providerDisplayLabel } from '@aglit-ai/types';
@@ -24,6 +25,8 @@ function ImportSourceDialog({
   onClose: () => void;
   importSource: ImportSource;
 }) {
+  const { t } = useTranslation();
+
   if (!isOpen) return null;
 
   const formatDate = (isoDate: string) => {
@@ -38,7 +41,9 @@ function ImportSourceDialog({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
       <div className="mx-4 w-full max-w-md rounded-2xl border border-slate-700/60 bg-slate-900 p-6 shadow-xl">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold text-slate-100">Import Source</h3>
+          <h3 className="text-lg font-semibold text-slate-100">
+            {t('agents.details.importSource')}
+          </h3>
           <button
             onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition-colors"
@@ -50,16 +55,18 @@ function ImportSourceDialog({
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
-              Imported At
+              {t('agents.details.importedAt')}
             </label>
             <p className="text-sm text-slate-300">
-              {importSource.importedAt ? formatDate(importSource.importedAt) : 'Unknown'}
+              {importSource.importedAt
+                ? formatDate(importSource.importedAt)
+                : t('common.status.unknown')}
             </p>
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
-              Original Agent ID
+              {t('agents.details.originalAgentId')}
             </label>
             <p className="text-sm text-slate-300 font-mono break-all">{importSource.agentId}</p>
           </div>
@@ -67,7 +74,7 @@ function ImportSourceDialog({
           {importSource.sourceUrl && (
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1">
-                Source URL
+                {t('agents.details.sourceUrl')}
               </label>
               <a
                 href={importSource.sourceUrl}
@@ -87,7 +94,7 @@ function ImportSourceDialog({
             onClick={onClose}
             className="rounded-xl border border-slate-700/60 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700 transition-colors"
           >
-            Close
+            {t('common.action.close')}
           </button>
         </div>
       </div>

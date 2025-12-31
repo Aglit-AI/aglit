@@ -2606,7 +2606,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
  */
 export async function startRemoteAccessServer(config: RemoteAccessServerConfig = {}): Promise<any> {
   const port = config.port || parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
-  const host = config.host || process.env.SERVER_HOST || '0.0.0.0';
+  // Remote access server needs to bind to all interfaces for tunnel/remote connections
+  // Use REMOTE_ACCESS_HOST if set, otherwise default to 0.0.0.0 (not SERVER_HOST which may be localhost)
+  const host = config.host || process.env.REMOTE_ACCESS_HOST || '0.0.0.0';
 
   let remoteAccessSvc: RemoteAccessService | null = null;
   let sessionsService: ChatHistoryService | null = null;
@@ -2670,9 +2672,10 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
             // Validate the session token
             try {
               const remoteSessionService = container.resolve(RemoteSessionService);
-              // Get user email from headers (forwarded by worker)
+              // Get user email from headers (forwarded by worker) or query param (local dev WebSocket)
               const userEmail =
                 (request.headers['x-aglit-user-email'] as string | undefined)?.trim() ||
+                url.searchParams.get('userEmail')?.trim() ||
                 'websocket-session@aglit.ai';
               const { session, reason } = await remoteSessionService.validateSessionToken({
                 sessionToken: remoteSessionToken,

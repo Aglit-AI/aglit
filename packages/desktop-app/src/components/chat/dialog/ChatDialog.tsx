@@ -2419,8 +2419,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } = useAudioRecorder({
     sessionId: voiceSessionId, // Always has a value now (fallback generated if needed)
     agentId, // Required prop - validation is done in handleMicrophoneClick
+    agentName: agent?.name ?? agentId, // For intent classification context
     debug: true,
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
+    continuousListening: isAvatarMode, // Enable continuous listening in avatar mode
     onTranscription: text => {
       const trimmed = text.trim();
       // Ignore empty or very short transcriptions (likely noise/silence)
@@ -2531,6 +2533,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         // Refresh pending approvals since they may have changed
         // The approval service will emit events that update the UI
+      }
+
+      // Handle filtered transcriptions (noise, background speech, etc.)
+      if (event.type === 'transcription_filtered') {
+        console.log(
+          `🎤 Transcription filtered (${event.intent}): "${event.text}" - ${event.reason}`
+        );
+        // Optionally show a subtle indicator that audio was heard but filtered
+        // For now, just log it - could add UI feedback later
       }
     },
   });
@@ -3358,8 +3369,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           clearTimeout(lastUserMessageTimerRef.current);
         }
         setLastUserMessage(suggestion.trim());
-        // Hide input box until response arrives
-        setHideInputInAvatarMode(true);
         // Clear after 5 seconds
         lastUserMessageTimerRef.current = setTimeout(() => {
           setLastUserMessage(null);
@@ -4663,6 +4672,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   isRecording={recordingState === 'recording'}
                   isProcessing={recordingState === 'processing'}
                   isTTSPlaying={isTTSPlaying}
+                  isLoading={loading}
                   audioLevel={isTTSPlaying ? ttsAudioLevel : micAudioLevel}
                   streamingText={streamingOutput ?? undefined}
                   onExitAvatarMode={handleExitAvatarMode}

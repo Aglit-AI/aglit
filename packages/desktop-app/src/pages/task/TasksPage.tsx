@@ -269,6 +269,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   onUpdateWebhookTrigger,
   onRemoveWebhookTrigger,
 }) => {
+  const { t } = useTranslation();
   const toast = useToast();
   const [webhookConfig, setWebhookConfig] = useState<{
     enabled: boolean;
@@ -297,7 +298,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       });
       if (!result.success || !result.data) {
         setWebhookConfigStatus('error');
-        toast.error(result.error || 'Failed to load webhook config');
+        toast.error(result.error || t('taskManagement.webhooks.loadFailed'));
         return;
       }
       setWebhookConfig({
@@ -308,7 +309,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
     } finally {
       webhookRequestInFlight.current = false;
     }
-  }, [toast]);
+  }, [toast, t]);
 
   const enableWebhooks = useCallback(async () => {
     if (webhookRequestInFlight.current) {
@@ -324,7 +325,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       });
       if (!result.success || !result.data) {
         setWebhookConfigStatus('error');
-        toast.error(result.error || 'Failed to enable webhooks');
+        toast.error(result.error || t('taskManagement.webhooks.enableFailed'));
         return;
       }
       setWebhookConfig({
@@ -335,7 +336,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
     } finally {
       webhookRequestInFlight.current = false;
     }
-  }, [toast]);
+  }, [toast, t]);
 
   const disableWebhooks = useCallback(async () => {
     if (webhookRequestInFlight.current) {
@@ -351,7 +352,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       });
       if (!result.success || !result.data) {
         setWebhookConfigStatus('error');
-        toast.error(result.error || 'Failed to disable webhooks');
+        toast.error(result.error || t('taskManagement.webhooks.disableFailed'));
         return;
       }
       // P1SystemTaskWebhook_DisableOutput does not include webhookUrl since the webhook is now disabled
@@ -363,12 +364,12 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
     } finally {
       webhookRequestInFlight.current = false;
     }
-  }, [toast]);
+  }, [toast, t]);
 
   const createWebhookApiKey = useCallback(async () => {
     const trimmedName = webhookKeyName.trim();
     if (!trimmedName) {
-      toast.error('Enter a name for the API key');
+      toast.error(t('taskManagement.apiKey.enterName'));
       return;
     }
     if (webhookRequestInFlight.current) {
@@ -384,7 +385,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       });
       if (!result.success || !result.data?.key) {
         setWebhookKeyStatus('error');
-        toast.error(result.error || 'Failed to create API key');
+        toast.error(result.error || t('taskManagement.apiKey.createFailed'));
         return;
       }
       setGeneratedWebhookKey(result.data.key.key ?? null);
@@ -393,19 +394,19 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
     } finally {
       webhookRequestInFlight.current = false;
     }
-  }, [toast, webhookKeyName]);
+  }, [toast, webhookKeyName, t]);
 
   const handleCopyWebhookValue = useCallback(
     async (value: string) => {
       try {
         await navigator.clipboard.writeText(value);
-        toast.success('Copied to clipboard');
+        toast.success(t('taskManagement.apiKey.copied'));
       } catch (error) {
         console.error('Failed to copy webhook value:', error);
-        toast.error('Failed to copy');
+        toast.error(t('taskManagement.apiKey.copyFailed'));
       }
     },
-    [toast]
+    [toast, t]
   );
 
   const timezoneOptions = useMemo(() => {
@@ -851,6 +852,7 @@ const readNestedValue = (value: Record<string, any>, path: string) => {
 };
 
 const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => {
+  const { t } = useTranslation();
   const toast = useToast();
   const [tools, setTools] = useState<ActionToolOption[]>([]);
   const [toolSearch, setToolSearch] = useState('');
@@ -865,7 +867,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
     });
     if (!result.success || !result.data) {
       setToolsStatus('error');
-      toast.error(result.error || 'Failed to load tools');
+      toast.error(result.error || t('taskManagement.failedToLoadTools'));
       return;
     }
 
@@ -895,7 +897,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
     );
     setTools(merged);
     setToolsStatus('idle');
-  }, [toast]);
+  }, [toast, t]);
 
   useEffect(() => {
     void loadTools();

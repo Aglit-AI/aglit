@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 
 // Extend window interface for electronAPI
@@ -11,6 +12,7 @@ declare global {
 }
 
 const SubscriptionSuccessPage: React.FC = () => {
+  const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const plan = searchParams.get('plan') || 'Premium';
 
@@ -123,7 +125,7 @@ const SubscriptionSuccessPage: React.FC = () => {
             opacity: 0,
           }}
         >
-          Subscription Activated!
+          {t('webApp.subscriptionActivated')}
         </h1>
 
         {/* Message */}
@@ -134,7 +136,7 @@ const SubscriptionSuccessPage: React.FC = () => {
             animation: 'fadeInUp 0.6s ease-out 0.7s both',
           }}
         >
-          Your {plan} plan has been successfully activated. Welcome to premium!
+          {t('webApp.subscriptionMessage', { plan })}
         </p>
 
         {/* Close Message */}
@@ -145,7 +147,7 @@ const SubscriptionSuccessPage: React.FC = () => {
             animation: 'fadeInUp 0.6s ease-out 0.9s both',
           }}
         >
-          You can close this window and return to the app.
+          {t('webApp.closeWindowReturn')}
         </p>
       </div>
 

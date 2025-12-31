@@ -1,6 +1,8 @@
 import React, { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 
 const SubscriptionCancelledPage: React.FC = () => {
+  const { t } = useTranslation();
   useEffect(() => {
     // Auto-close window after 3 seconds
     const interval = setInterval(() => {
@@ -47,9 +49,9 @@ const SubscriptionCancelledPage: React.FC = () => {
           border: '1px solid rgba(56, 189, 248, 0.25)',
         }}
       >
-        <h1 className="text-3xl font-bold mb-4">Subscription Cancelled</h1>
-        <p className="text-lg mb-6 opacity-90">No worries! You can try again anytime.</p>
-        <p className="text-lg opacity-90">You can close this window and return to the app.</p>
+        <h1 className="text-3xl font-bold mb-4">{t('webApp.subscriptionCancelled')}</h1>
+        <p className="text-lg mb-6 opacity-90">{t('webApp.noWorries')}</p>
+        <p className="text-lg opacity-90">{t('webApp.closeWindowReturn')}</p>
       </div>
     </div>
   );

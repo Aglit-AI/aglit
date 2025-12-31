@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { DetailSectionCard } from '../../../components/DetailSectionCard';
 import { SchemaEditor } from '../schema/SchemaEditor';
@@ -11,6 +12,7 @@ interface OutputStructureTabProps {
 }
 
 export function OutputStructureTab({ tool, formState, onFormChange }: OutputStructureTabProps) {
+  const { t } = useTranslation();
   const isCustomTool = tool.isCustom && formState && onFormChange;
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
 
@@ -25,7 +27,7 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
             : 'text-slate-400 hover:bg-slate-700/50 hover:text-slate-200'
         }`}
       >
-        Visual
+        {t('toolManagement.schema.visual')}
       </button>
       <button
         type="button"
@@ -36,7 +38,7 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
             : 'text-slate-400 hover:bg-slate-700/50 hover:text-slate-200'
         }`}
       >
-        JSON
+        {t('toolManagement.schema.json')}
       </button>
     </div>
   );
@@ -44,8 +46,8 @@ export function OutputStructureTab({ tool, formState, onFormChange }: OutputStru
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Output Schema"
-        description="Define the structure of data this tool returns."
+        title={t('toolManagement.schema.outputTitle')}
+        description={t('toolManagement.schema.outputDescription')}
         headerRight={toggleGroup}
       >
         <SchemaEditor

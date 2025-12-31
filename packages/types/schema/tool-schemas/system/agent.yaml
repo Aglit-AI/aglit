@@ -286,12 +286,22 @@ p1_agent:
           maxPrompts:
             type: number
             minimum: 1
-            maximum: 5
-            description: Max prompts to execute
+            description: Max prompts to execute (default 1)
           waitSeconds:
             type: number
             minimum: 10
             description: Seconds to wait before checking results
+          filterTags:
+            type: array
+            items:
+              type: string
+            description: |
+              Filter example phrases by tags. Only phrases with ALL specified tags will be included.
+              Example: ["osworld", "benchmark"] for OSWorld benchmark prompts.
+              Available OSWorld tags: osworld, benchmark, risky (for prompts navigating to external URLs)
+          provider:
+            type: string
+            description: Provider to use for test (e.g., 'codex', 'claude', 'gemini')
 
       PublishInput:
         type: object
@@ -961,6 +971,9 @@ p1_agent:
           avatarModel:
             type: string
             description: VRM avatar model ID
+          customAvatarPath:
+            type: string
+            description: Custom path to a VRM file (overrides avatarModel)
           avatarScene:
             type: string
             description: Avatar scene preset ID

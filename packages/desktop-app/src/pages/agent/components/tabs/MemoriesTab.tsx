@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import { useCallback, useMemo, useState } from 'react';
 
 import { EntityMemory } from '@aglit-ai/types';
@@ -94,6 +96,7 @@ function MemoryDialog({
   memories,
   agentId,
 }: MemoryDialogProps) {
+  const { t } = useTranslation();
   const toast = useToast();
   const [isCreating, setIsCreating] = useState(false);
   const [newContent, setNewContent] = useState('');
@@ -122,11 +125,11 @@ function MemoryDialog({
       }
       setNewContent('');
       setIsCreating(false);
-      toast.success('Memory created');
+      toast.success(t('agents.memories.created'));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to create memory');
+      toast.error(error instanceof Error ? error.message : t('agents.memories.createFailed'));
     }
-  }, [agentId, entityId, entityType, newContent, createAppMemory, createWebsiteMemory, toast]);
+  }, [agentId, entityId, entityType, newContent, createAppMemory, createWebsiteMemory, toast, t]);
 
   const handleUpdate = useCallback(
     async (memoryId: string) => {
@@ -149,12 +152,12 @@ function MemoryDialog({
         }
         setEditingId(null);
         setEditingContent('');
-        toast.success('Memory updated');
+        toast.success(t('agents.memories.updated'));
       } catch (error) {
-        toast.error(error instanceof Error ? error.message : 'Failed to update memory');
+        toast.error(error instanceof Error ? error.message : t('agents.memories.updateFailed'));
       }
     },
-    [agentId, entityId, entityType, editingContent, updateAppMemory, updateWebsiteMemory, toast]
+    [agentId, entityId, entityType, editingContent, updateAppMemory, updateWebsiteMemory, toast, t]
   );
 
   const handleDelete = useCallback(async () => {
@@ -170,11 +173,20 @@ function MemoryDialog({
         });
       }
       setMemoryToDelete(null);
-      toast.success('Memory deleted');
+      toast.success(t('agents.memories.deleted'));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to delete memory');
+      toast.error(error instanceof Error ? error.message : t('agents.memories.deleteFailed'));
     }
-  }, [agentId, entityId, entityType, memoryToDelete, deleteAppMemory, deleteWebsiteMemory, toast]);
+  }, [
+    agentId,
+    entityId,
+    entityType,
+    memoryToDelete,
+    deleteAppMemory,
+    deleteWebsiteMemory,
+    toast,
+    t,
+  ]);
 
   const isPending =
     createAppMemory.isPending ||

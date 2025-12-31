@@ -8,7 +8,11 @@ import {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../utils/remoteSessionApi';
-import { generateEncryptionKeyPair, storeEncryptionKeyPair } from '../utils/requestEncryption';
+import {
+  generateEncryptionKeyPair,
+  hasEncryptionKey,
+  storeEncryptionKeyPair,
+} from '../utils/requestEncryption';
 import {
   generateKeyPair,
   getSigningKeyInfo,
@@ -37,6 +41,13 @@ interface AnywhereAccessSetupDialogProps {
 
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit.remoteSession.clientId';
 const TWO_FACTOR_CODE_LENGTH = 6;
+
+/** Read the remote session token from the cookie (set by server on 2FA completion) */
+const readRemoteSessionCookie = (): string | null => {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)aglit_remote_session=([^;]*)/);
+  return match ? decodeURIComponent(match[1]) : null;
+};
 
 const buildDefaultDeviceLabel = (): string => {
   if (typeof navigator === 'undefined') {
@@ -212,8 +223,8 @@ export function AnywhereAccessSetupDialog({
       if (payload?.authenticated) {
         // Before closing, verify we have both session credentials and signing keys locally
         const serverSessionId = payload.sessionId;
-        const localSessionId = getRemoteSessionId();
-        const localSessionToken = getRemoteSessionToken();
+        let localSessionId = getRemoteSessionId();
+        let localSessionToken = getRemoteSessionToken();
 
         console.log('[AnywhereAccess] Checking local credentials:', {
           serverSessionId,
@@ -222,10 +233,33 @@ export function AnywhereAccessSetupDialog({
         });
 
         // Check if we need to re-authenticate
-        const needsReauth =
+        let needsReauth =
           !localSessionId || // No session ID in localStorage
           !localSessionToken || // No session token in localStorage
           (serverSessionId && serverSessionId !== localSessionId); // Session ID mismatch
+
+        // If localStorage is missing but we have valid session via cookie and valid crypto keys,
+        // try to restore localStorage from cookie instead of forcing 2FA
+        if (needsReauth && serverSessionId) {
+          const signingKeyInfo = await getSigningKeyInfo();
+          const hasEncryption = await hasEncryptionKey();
+
+          if (signingKeyInfo && hasEncryption) {
+            // Try to read the session token from the cookie
+            const cookieToken = readRemoteSessionCookie();
+            if (cookieToken) {
+              console.log(
+                '[AnywhereAccess] Restoring localStorage from cookie (session valid, crypto keys present)'
+              );
+              // Restore localStorage from server response and cookie
+              setRemoteSessionId(serverSessionId);
+              setRemoteSessionToken(cookieToken);
+              localSessionId = serverSessionId;
+              localSessionToken = cookieToken;
+              needsReauth = false;
+            }
+          }
+        }
 
         if (needsReauth) {
           console.warn(
@@ -611,7 +645,9 @@ export function AnywhereAccessSetupDialog({
             <Shield className="h-5 w-5" />
           </span>
           <div className="space-y-1">
-            <h1 className="text-xl font-semibold text-blue-50">{t('webApp.setupInstructions.verifyDevice')}</h1>
+            <h1 className="text-xl font-semibold text-blue-50">
+              {t('webApp.setupInstructions.verifyDevice')}
+            </h1>
             <p className="text-xs text-blue-200/70">
               {t('webApp.setupInstructions.enterOneTimeCode')}
             </p>

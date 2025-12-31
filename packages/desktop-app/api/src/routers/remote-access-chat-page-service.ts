@@ -377,7 +377,7 @@ export async function renderChatPage({
   // Previously injected at </body> which caused a race condition where the React
   // bundle would load and initialize stores before the flag was set.
   const injectedHeadScript = `
-    <link rel="icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
     <script>
       window.__CHAT_MODE__ = ${serializedScope};
       window.__AGENT_ID__ = ${serializedAgentId};
@@ -600,7 +600,7 @@ export async function render2FAPage({
 
   // Bootstrap script for 2FA page - sets mode to 'two-factor' so main.tsx can route appropriately
   const injectedHeadScript = `
-    <link rel="icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
     <script>
       window.__CHAT_MODE__ = 'two-factor';
       window.__REMOTE_CHAT_SCOPE__ = 'user';
