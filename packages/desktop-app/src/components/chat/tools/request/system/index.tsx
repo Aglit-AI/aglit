@@ -1,5 +1,6 @@
 // Additional system request components - inline for efficiency
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
   Bot,
@@ -126,6 +127,7 @@ const extractToolScript = (args: Record<string, unknown>): string | null => {
 
 // p1_system_finalize_message
 export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const finalMessage = args.finalMessage as string | undefined;
   const summary = args.summary as string | undefined;
   const feedback = args.feedback as string | undefined;
@@ -142,7 +144,7 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-emerald-300">
         <MessageSquare size={14} />
-        <span className="font-medium text-sm">Finalize Message</span>
+        <span className="font-medium text-sm">{t('toolRequest.finalizeMessage')}</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
       {displayText && (
@@ -153,14 +155,14 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Feedback', value: feedback },
-          { label: 'Score', value: overallScore },
-          { label: 'Follow Up', value: followUpSuggestions },
-          { label: 'Bugs', value: bugs },
-          { label: 'Memories', value: memories },
-          { label: 'App Memory', value: appSpecificMemories },
-          { label: 'Site Memory', value: websiteSpecificMemories },
-          { label: 'Subscores', value: subscores },
+          { label: t('toolRequest.labels.feedback'), value: feedback },
+          { label: t('toolRequest.labels.score'), value: overallScore },
+          { label: t('toolRequest.labels.followUp'), value: followUpSuggestions },
+          { label: t('toolRequest.labels.bugs'), value: bugs },
+          { label: t('toolRequest.labels.memories'), value: memories },
+          { label: t('toolRequest.labels.appMemory'), value: appSpecificMemories },
+          { label: t('toolRequest.labels.siteMemory'), value: websiteSpecificMemories },
+          { label: t('toolRequest.labels.subscores'), value: subscores },
         ]}
       />
     </div>
@@ -170,6 +172,7 @@ FinalizeMessageRequest.displayName = 'FinalizeMessageRequest';
 
 // p1_avatar with action: speak (legacy: p1_system_speak, p1_system with action: speak)
 export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const text = args.text as string | undefined;
   const voice = args.voice as string | undefined;
   const language = args.language as string | undefined;
@@ -183,7 +186,10 @@ export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
         <Volume2 size={14} />
-        <span className="font-medium text-sm">Speak{voice ? ` (${voice})` : ''}</span>
+        <span className="font-medium text-sm">
+          {t('toolRequest.speak')}
+          {voice ? ` (${voice})` : ''}
+        </span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
       {text && (
@@ -194,13 +200,13 @@ export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Voice', value: voice },
-          { label: 'Language', value: language },
-          { label: 'Gender', value: gender },
-          { label: 'Accent', value: accent },
-          { label: 'Speed', value: speed },
-          { label: 'Save File', value: saveToFile },
-          { label: 'Output', value: outputPath, mono: true },
+          { label: t('toolRequest.labels.voice'), value: voice },
+          { label: t('toolRequest.labels.language'), value: language },
+          { label: t('toolRequest.labels.gender'), value: gender },
+          { label: t('toolRequest.labels.accent'), value: accent },
+          { label: t('toolRequest.labels.speed'), value: speed },
+          { label: t('toolRequest.labels.saveFile'), value: saveToFile },
+          { label: t('toolRequest.labels.output'), value: outputPath, mono: true },
         ]}
       />
     </div>
@@ -210,6 +216,7 @@ SpeakRequest.displayName = 'SpeakRequest';
 
 // p1_system_execute_tool
 export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const toolName = args.toolName as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const parameters = args.parameters as Record<string, unknown> | undefined;
@@ -220,19 +227,21 @@ export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-3 rounded-lg border border-blue-900/50 bg-blue-950/20 p-3">
       <div className="flex items-center gap-2 text-blue-200">
         <Play size={14} />
-        <span className="font-medium text-sm">Execute {toolName || 'Tool'}</span>
+        <span className="font-medium text-sm">
+          {t('toolRequest.executeTool', { tool: toolName || t('common.tool') })}
+        </span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      <KeyValueGrid rows={[{ label: 'Tool', value: toolName }]} />
+      <KeyValueGrid rows={[{ label: t('common.tool'), value: toolName }]} />
       {paramsJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Parameters</div>
+          <div className="text-xs text-slate-500">{t('toolRequest.labels.parameters')}</div>
           <CodeBlock code={paramsJson} />
         </div>
       )}
       {contextJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Context</div>
+          <div className="text-xs text-slate-500">{t('toolRequest.labels.context')}</div>
           <CodeBlock code={contextJson} />
         </div>
       )}
@@ -243,6 +252,7 @@ ExecuteToolRequest.displayName = 'ExecuteToolRequest';
 
 // p1_system_execute_tools
 export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const tools = args.tools as unknown[] | undefined;
   const count = Array.isArray(tools) ? tools.length : 0;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -256,9 +266,7 @@ export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-3 rounded-lg border border-blue-900/50 bg-blue-950/20 p-3">
       <div className="flex items-center gap-2 text-blue-200">
         <Layers size={14} />
-        <span className="font-medium text-sm">
-          Execute {count} Tool{count !== 1 ? 's' : ''}
-        </span>
+        <span className="font-medium text-sm">{t('toolRequest.executeTools', { count })}</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
       {toolNames.length > 0 && (
@@ -272,11 +280,13 @@ export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
             </span>
           ))}
           {toolNames.length > 8 && (
-            <span className="text-[11px] text-slate-500">+{toolNames.length - 8} more</span>
+            <span className="text-[11px] text-slate-500">
+              {t('common.plusMore', { count: toolNames.length - 8 })}
+            </span>
           )}
         </div>
       )}
-      <KeyValueGrid rows={[{ label: 'Count', value: count }]} />
+      <KeyValueGrid rows={[{ label: t('toolRequest.labels.count'), value: count }]} />
     </div>
   );
 });
@@ -284,6 +294,7 @@ ExecuteToolsRequest.displayName = 'ExecuteToolsRequest';
 
 // p1_system_list_tools
 export const ListToolsRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const provider = args.provider as string | undefined;
   const category = args.category as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -291,13 +302,16 @@ export const ListToolsRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex items-center gap-2 text-slate-200">
         <List size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">List Tools{provider ? ` (${provider})` : ''}</span>
+        <span className="font-medium text-sm">
+          {t('toolRequest.listTools')}
+          {provider ? ` (${provider})` : ''}
+        </span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
       <KeyValueGrid
         rows={[
-          { label: 'Provider', value: provider },
-          { label: 'Category', value: category },
+          { label: t('toolRequest.labels.provider'), value: provider },
+          { label: t('toolRequest.labels.category'), value: category },
         ]}
       />
     </div>
@@ -307,12 +321,13 @@ ListToolsRequest.displayName = 'ListToolsRequest';
 
 // p1_system_list_tool_names
 export const ListToolNamesRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex items-center gap-2 text-slate-200">
         <List size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">List Tool Names</span>
+        <span className="font-medium text-sm">{t('toolRequest.listToolNames')}</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
     </div>
@@ -322,6 +337,7 @@ ListToolNamesRequest.displayName = 'ListToolNamesRequest';
 
 // p1_system_list_agents
 export const ListAgentsRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   const includeUserCreated =
     typeof args.includeUserCreated === 'boolean' ? args.includeUserCreated : undefined;
@@ -329,13 +345,13 @@ export const ListAgentsRequest = memo(({ args }: ToolRequestProps) => {
   return (
     <BaseRequestPreview
       icon={<Bot size={14} className="text-purple-400" />}
-      title="List Agents"
+      title={t('toolRequest.listAgents')}
       reason={reason}
     >
       <KeyValueGrid
         rows={[
-          { label: 'Action', value: action },
-          { label: 'Include User', value: includeUserCreated },
+          { label: t('toolRequest.labels.action'), value: action },
+          { label: t('toolRequest.labels.includeUser'), value: includeUserCreated },
         ]}
       />
     </BaseRequestPreview>
@@ -345,19 +361,20 @@ ListAgentsRequest.displayName = 'ListAgentsRequest';
 
 // p1_system_get_agent
 export const GetAgentRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const agentId = args.agentId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const action = args.action as string | undefined;
   return (
     <BaseRequestPreview
       icon={<Bot size={14} className="text-purple-400" />}
-      title={`Get Agent ${agentId || ''}`.trim()}
+      title={`${t('toolRequest.viewAgent')} ${agentId || ''}`.trim()}
       reason={reason}
     >
       <KeyValueGrid
         rows={[
-          { label: 'Action', value: action },
-          { label: 'Agent ID', value: agentId, mono: true },
+          { label: t('toolRequest.labels.action'), value: action },
+          { label: t('toolRequest.labels.agentId'), value: agentId, mono: true },
         ]}
       />
     </BaseRequestPreview>

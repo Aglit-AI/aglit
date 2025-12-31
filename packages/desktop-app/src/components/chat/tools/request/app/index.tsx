@@ -2,6 +2,7 @@
  * App tool request components - Apple app integrations
  */
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
   Bell,
@@ -19,9 +20,9 @@ import {
 import { BaseRequestPreview, CodeBlock, KeyValueRow } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
-const formatDateRange = (start?: string, end?: string) => {
+const formatDateRange = (start?: string, end?: string, notSet?: string) => {
   if (start && end) return `${start} - ${end}`;
-  return start || end || 'Not set';
+  return start || end || notSet || 'Not set';
 };
 
 const formatList = (value?: string[] | string) => {
@@ -47,13 +48,14 @@ const TagList = ({ items }: { items: string[] }) => {
 
 // p1_app_execute_applescript
 export const ExecuteApplescriptRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const script = args.script as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3">
       <BaseRequestPreview
         icon={<Terminal size={14} className="text-purple-400" />}
-        title="Execute AppleScript"
+        title={t('toolRequest.executeAppleScript')}
         reason={reason}
       />
       {script && <CodeBlock code={script.length > 500 ? script.slice(0, 500) + '...' : script} />}
@@ -64,17 +66,22 @@ ExecuteApplescriptRequest.displayName = 'ExecuteApplescriptRequest';
 
 // p1_app_calendar
 export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const eventTitle = (args.eventTitle || args.title) as string | undefined;
-  const dateRange = formatDateRange(args.startDate as string, args.endDate as string);
+  const dateRange = formatDateRange(
+    args.startDate as string,
+    args.endDate as string,
+    t('toolRequest.notSet')
+  );
   const location = args.location as string | undefined;
   const notes = args.notes as string | undefined;
   return (
     <div className="space-y-3">
       <BaseRequestPreview
         icon={<Calendar size={14} className="text-red-400" />}
-        title={`Calendar: ${action || 'View'}`}
+        title={t('toolRequest.calendarAction', { action: action || 'View' })}
         reason={reason}
       />
       <div className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-3">
@@ -84,7 +91,7 @@ export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-slate-100">
-                  {eventTitle || 'Untitled Event'}
+                  {eventTitle || t('toolRequest.untitledEvent')}
                 </div>
                 <div className="text-xs text-slate-400">{dateRange}</div>
               </div>
@@ -96,11 +103,11 @@ export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
             </div>
             <div className="grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
               <div className="flex items-center gap-2">
-                <span className="text-slate-500">Location</span>
-                <span className="truncate">{location || 'Not set'}</span>
+                <span className="text-slate-500">{t('toolRequest.location')}</span>
+                <span className="truncate">{location || t('toolRequest.notSet')}</span>
               </div>
               <div className="flex items-center gap-2 sm:justify-end">
-                <span className="text-slate-500">Action</span>
+                <span className="text-slate-500">{t('toolRequest.labels.action')}</span>
                 <span>{action || 'view'}</span>
               </div>
             </div>
@@ -119,6 +126,7 @@ CalendarRequest.displayName = 'CalendarRequest';
 
 // p1_app_reminders
 export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const title = args.title as string | undefined;
@@ -133,7 +141,7 @@ export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-3">
       <BaseRequestPreview
         icon={<Bell size={14} className="text-orange-400" />}
-        title={`Reminders: ${action || 'View'}`}
+        title={t('toolRequest.remindersAction', { action: action || 'View' })}
         reason={reason}
       />
       <div className="rounded-xl border border-amber-500/20 bg-gradient-to-br from-amber-500/10 via-slate-900/70 to-slate-950/80 p-3">
@@ -141,7 +149,7 @@ export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
           <div className="mt-1 h-4 w-4 rounded border border-amber-300/70 bg-amber-400/10" />
           <div className="min-w-0 flex-1 space-y-2">
             <div className="text-sm font-semibold text-slate-100">
-              {title || query || 'Reminder'}
+              {title || query || t('toolRequest.reminder')}
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
               {args.listName && (
@@ -151,27 +159,28 @@ export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
               )}
               {priority && (
                 <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-200">
-                  Priority: {priority}
+                  {t('toolRequest.labels.priority')}: {priority}
                 </span>
               )}
               {limit && (
                 <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-200">
-                  Limit: {limit}
+                  {t('toolRequest.labels.limit')}: {limit}
                 </span>
               )}
               {showCompleted !== undefined && (
                 <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-200">
-                  Completed: {showCompleted ? 'Yes' : 'No'}
+                  {t('toolRequest.labels.completed')}:{' '}
+                  {showCompleted ? t('common.yes') : t('common.no')}
                 </span>
               )}
             </div>
             <div className="grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
               <div className="flex items-center gap-2">
-                <span className="text-slate-500">Due</span>
-                <span className="truncate">{dueDate || 'Not set'}</span>
+                <span className="text-slate-500">{t('toolRequest.labels.due')}</span>
+                <span className="truncate">{dueDate || t('toolRequest.notSet')}</span>
               </div>
               <div className="flex items-center gap-2 sm:justify-end">
-                <span className="text-slate-500">Action</span>
+                <span className="text-slate-500">{t('toolRequest.labels.action')}</span>
                 <span>{action || 'view'}</span>
               </div>
             </div>
@@ -190,6 +199,7 @@ RemindersRequest.displayName = 'RemindersRequest';
 
 // p1_app_notes
 export const NotesRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const folder = args.folder as string | undefined;
@@ -203,14 +213,14 @@ export const NotesRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-3">
       <BaseRequestPreview
         icon={<StickyNote size={14} className="text-yellow-400" />}
-        title={`Notes: ${action || 'View'}`}
+        title={t('toolRequest.notesAction', { action: action || 'View' })}
         reason={reason}
       />
       <div className="rounded-xl border border-yellow-400/20 bg-[linear-gradient(180deg,rgba(15,23,42,0.9)_0%,rgba(15,23,42,0.9)_20%,rgba(30,41,59,0.85)_100%)] p-3">
         <div className="border-l-4 border-yellow-400/70 pl-3">
           <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-sm font-semibold text-slate-100">
-              {title || noteName || query || 'Untitled Note'}
+              {title || noteName || query || t('toolRequest.untitledNote')}
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
               {folder && (
@@ -220,14 +230,14 @@ export const NotesRequest = memo(({ args }: ToolRequestProps) => {
               )}
               {limit && (
                 <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-200">
-                  Limit: {limit}
+                  {t('toolRequest.labels.limit')}: {limit}
                 </span>
               )}
             </div>
           </div>
           <div className="mt-2 space-y-2 text-xs text-slate-300">
             <div className="flex items-center gap-2">
-              <span className="text-slate-500">Action</span>
+              <span className="text-slate-500">{t('toolRequest.labels.action')}</span>
               <span>{action || 'view'}</span>
             </div>
             {content && (
@@ -245,6 +255,7 @@ NotesRequest.displayName = 'NotesRequest';
 
 // p1_app_mail
 export const MailRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const to = formatList(args.to as string[] | string | undefined);
@@ -258,14 +269,14 @@ export const MailRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-3">
       <BaseRequestPreview
         icon={<Mail size={14} className="text-blue-400" />}
-        title={`Mail: ${action || 'View'}`}
+        title={t('toolRequest.mailAction', { action: action || 'View' })}
         reason={reason}
       />
       <div className="rounded-xl border border-blue-500/20 bg-slate-900/70 p-3">
         <div className="flex flex-col gap-2 text-xs text-slate-300">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-sm font-semibold text-slate-100">
-              {args.subject ? (args.subject as string) : 'No subject'}
+              {args.subject ? (args.subject as string) : t('toolRequest.noSubject')}
             </div>
             <div className="flex flex-wrap gap-2 text-[11px]">
               {mailboxName && (
@@ -275,25 +286,27 @@ export const MailRequest = memo(({ args }: ToolRequestProps) => {
               )}
               {limit && (
                 <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-200">
-                  Limit: {limit}
+                  {t('toolRequest.labels.limit')}: {limit}
                 </span>
               )}
             </div>
           </div>
           <div className="grid gap-2 sm:grid-cols-[auto_minmax(0,1fr)]">
-            <span className="text-slate-500">To</span>
-            <span className="break-words">{to || 'Not set'}</span>
-            <span className="text-slate-500">Cc</span>
-            <span className="break-words">{cc || 'None'}</span>
-            <span className="text-slate-500">Bcc</span>
-            <span className="break-words">{bcc || 'None'}</span>
+            <span className="text-slate-500">{t('toolResponse.labels.to')}</span>
+            <span className="break-words">{to || t('toolRequest.notSet')}</span>
+            <span className="text-slate-500">{t('toolRequest.labels.cc')}</span>
+            <span className="break-words">{cc || t('toolRequest.none')}</span>
+            <span className="text-slate-500">{t('toolRequest.labels.bcc')}</span>
+            <span className="break-words">{bcc || t('toolRequest.none')}</span>
           </div>
           {body && (
             <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2 text-xs text-slate-300">
               {body}
             </div>
           )}
-          <div className="text-[11px] text-slate-500">Action: {action || 'view'}</div>
+          <div className="text-[11px] text-slate-500">
+            {t('toolRequest.labels.action')}: {action || 'view'}
+          </div>
         </div>
       </div>
     </div>
@@ -303,6 +316,7 @@ MailRequest.displayName = 'MailRequest';
 
 // p1_app_messages
 export const MessagesRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const message = args.message as string | undefined;
@@ -312,18 +326,18 @@ export const MessagesRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-3">
       <BaseRequestPreview
         icon={<MessageSquare size={14} className="text-green-400" />}
-        title={`Messages: ${action || 'View'}`}
+        title={t('toolRequest.messagesAction', { action: action || 'View' })}
         reason={reason}
       />
       <div className="rounded-xl border border-emerald-500/20 bg-slate-900/70 p-3">
         <div className="flex flex-col gap-2 text-xs text-slate-300">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-sm font-semibold text-slate-100">
-              {args.recipient ? (args.recipient as string) : 'Recipient'}
+              {args.recipient ? (args.recipient as string) : t('toolRequest.recipient')}
             </div>
             {limit && (
               <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-200">
-                Limit: {limit}
+                {t('toolRequest.labels.limit')}: {limit}
               </span>
             )}
           </div>
@@ -332,7 +346,9 @@ export const MessagesRequest = memo(({ args }: ToolRequestProps) => {
               {message}
             </div>
           )}
-          <div className="text-[11px] text-slate-500">Action: {action || 'view'}</div>
+          <div className="text-[11px] text-slate-500">
+            {t('toolRequest.labels.action')}: {action || 'view'}
+          </div>
         </div>
       </div>
     </div>
@@ -342,6 +358,7 @@ MessagesRequest.displayName = 'MessagesRequest';
 
 // p1_app_contacts
 export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const searchQuery = args.searchQuery as string | undefined;
@@ -349,12 +366,13 @@ export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
   const lastName = args.lastName as string | undefined;
   const email = args.email as string | undefined;
   const phone = args.phone as string | undefined;
-  const contactName = [firstName, lastName].filter(Boolean).join(' ') || searchQuery || 'Contact';
+  const contactName =
+    [firstName, lastName].filter(Boolean).join(' ') || searchQuery || t('toolRequest.contact');
   return (
     <div className="space-y-3">
       <BaseRequestPreview
         icon={<Users size={14} className="text-cyan-400" />}
-        title={`Contacts: ${action || 'View'}`}
+        title={t('toolRequest.contactsAction', { action: action || 'View' })}
         reason={reason}
       />
       <div className="rounded-xl border border-cyan-500/20 bg-slate-900/70 p-3">
@@ -366,7 +384,9 @@ export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
             <div className="min-w-0">
               <div className="text-sm font-semibold text-slate-100">{contactName}</div>
               <div className="text-xs text-slate-400">
-                {searchQuery ? `Search: ${searchQuery}` : `Action: ${action || 'view'}`}
+                {searchQuery
+                  ? `${t('toolRequest.labels.search')}: ${searchQuery}`
+                  : `${t('toolRequest.labels.action')}: ${action || 'view'}`}
               </div>
             </div>
           </div>
@@ -374,19 +394,19 @@ export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
         </div>
         <div className="mt-3 grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
           <div className="flex items-center gap-2">
-            <span className="text-slate-500">First</span>
+            <span className="text-slate-500">{t('toolRequest.labels.first')}</span>
             <span className="truncate">{firstName || '—'}</span>
           </div>
           <div className="flex items-center gap-2 sm:justify-end">
-            <span className="text-slate-500">Last</span>
+            <span className="text-slate-500">{t('toolRequest.labels.last')}</span>
             <span className="truncate">{lastName || '—'}</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-slate-500">Email</span>
+            <span className="text-slate-500">{t('toolRequest.labels.email')}</span>
             <span className="truncate">{email || '—'}</span>
           </div>
           <div className="flex items-center gap-2 sm:justify-end">
-            <span className="text-slate-500">Phone</span>
+            <span className="text-slate-500">{t('toolRequest.labels.phone')}</span>
             <span className="truncate">{phone || '—'}</span>
           </div>
         </div>
@@ -398,6 +418,7 @@ ContactsRequest.displayName = 'ContactsRequest';
 
 // p1_app_photos
 export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const limit =
@@ -407,18 +428,24 @@ export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-3">
       <BaseRequestPreview
         icon={<Image size={14} className="text-pink-400" />}
-        title={`Photos: ${action || 'View'}`}
+        title={t('toolRequest.photosAction', { action: action || 'View' })}
         reason={reason}
       />
       <div className="rounded-xl border border-pink-500/20 bg-slate-900/70 p-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="text-sm font-semibold text-slate-100">
-            {args.albumName ? (args.albumName as string) : 'All Photos'}
+            {args.albumName ? (args.albumName as string) : t('toolRequest.allPhotos')}
           </div>
           <div className="flex flex-wrap gap-2 text-[11px] text-slate-300">
-            {limit && <span className="rounded-full bg-slate-800 px-2 py-0.5">Limit: {limit}</span>}
+            {limit && (
+              <span className="rounded-full bg-slate-800 px-2 py-0.5">
+                {t('toolRequest.labels.limit')}: {limit}
+              </span>
+            )}
             {exportPath && (
-              <span className="rounded-full bg-pink-500/10 px-2 py-0.5 text-pink-200">Export</span>
+              <span className="rounded-full bg-pink-500/10 px-2 py-0.5 text-pink-200">
+                {t('common.export')}
+              </span>
             )}
           </div>
         </div>
@@ -434,7 +461,7 @@ export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
         </div>
         {exportPath && (
           <div className="mt-3 rounded-lg border border-pink-400/20 bg-slate-950/70 p-2 text-xs text-slate-300">
-            Export to: {exportPath}
+            {t('common.exportTo')}: {exportPath}
           </div>
         )}
       </div>
@@ -445,6 +472,7 @@ PhotosRequest.displayName = 'PhotosRequest';
 
 // p1_app_maps (LEGACY - no schema exists, kept for reference)
 export const MapsRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const startAddress = args.startAddress as string | undefined;
@@ -462,13 +490,13 @@ export const MapsRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-3">
       <BaseRequestPreview
         icon={<MapPin size={14} className="text-green-500" />}
-        title={`Maps: ${action || 'Search'}`}
+        title={t('toolRequest.mapsAction', { action: action || 'Search' })}
         reason={reason}
       />
       <div className="rounded-xl border border-emerald-500/20 bg-slate-900/70 p-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="text-sm font-semibold text-slate-100">
-            {args.query ? (args.query as string) : 'Location'}
+            {args.query ? (args.query as string) : t('toolRequest.location')}
           </div>
           {transportType && (
             <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-200">
@@ -478,15 +506,15 @@ export const MapsRequest = memo(({ args }: ToolRequestProps) => {
         </div>
         <div className="mt-3 space-y-2 text-xs text-slate-300">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500">Start</span>
+            <span className="text-slate-500">{t('toolRequest.labels.start')}</span>
             <span className="text-right">{startAddress || '—'}</span>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500">End</span>
+            <span className="text-slate-500">{t('toolRequest.labels.end')}</span>
             <span className="text-right">{endAddress || '—'}</span>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500">Coordinates</span>
+            <span className="text-slate-500">{t('toolRequest.labels.coordinates')}</span>
             <span className="text-right">
               {latitude && longitude ? `${latitude}, ${longitude}` : '—'}
             </span>
@@ -501,14 +529,21 @@ MapsRequest.displayName = 'MapsRequest';
 
 // p1_app_make_call
 export const MakeCallRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <BaseRequestPreview
       icon={<Phone size={14} className="text-green-400" />}
-      title="Make Call"
+      title={t('toolRequest.makeCall')}
       reason={reason}
     >
-      {args.phoneNumber && <KeyValueRow label="Number" value={args.phoneNumber as string} mono />}
+      {args.phoneNumber && (
+        <KeyValueRow
+          label={t('toolRequest.labels.number')}
+          value={args.phoneNumber as string}
+          mono
+        />
+      )}
     </BaseRequestPreview>
   );
 });

@@ -63,15 +63,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const { defaultTab } = useSettingsStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
-  const {
-    agentModeEnabled,
-    setAgentModeEnabled,
-    ttsProvider,
-    ttsModel,
-    ttsVoice,
-    sttProvider,
-    sttModel,
-  } = useProviderSettingsStore();
+  const { agentModeEnabled, setAgentModeEnabled, ttsModel } = useProviderSettingsStore();
 
   // Local state
   const [user, setUser] = useState<UserType | null>(null);
@@ -972,11 +964,9 @@ export const SettingsDialog = memo(function SettingsDialog({
                         <Speaker size={16} className="text-green-400" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-slate-100">Text-to-Speech</p>
+                        <p className="text-sm font-medium text-slate-100">Text to Speech</p>
                         <p className="text-[11px] text-slate-400 truncate">
-                          {ttsProvider
-                            ? `${ttsProvider}${ttsModel ? ` (${ttsModel})` : ''}${ttsVoice ? ` · ${ttsVoice}` : ''}`
-                            : 'Not configured'}
+                          {ttsModel || 'Not configured'}
                         </p>
                       </div>
                     </div>
@@ -997,11 +987,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-slate-100">Speech Recognition</p>
-                        <p className="text-[11px] text-slate-400 truncate">
-                          {sttProvider
-                            ? `${sttProvider}${sttModel ? ` (${sttModel})` : ''}`
-                            : 'Not configured'}
-                        </p>
+                        <p className="text-[11px] text-slate-400 truncate">Moonshine</p>
                       </div>
                     </div>
                     <button
@@ -1011,25 +997,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                     >
                       Configure
                     </button>
-                  </div>
-                </div>
-
-                {/* Custom Endpoints Info */}
-                <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
-                  <div className="flex items-start gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center shrink-0">
-                      <Globe size={16} className="text-blue-400" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-slate-100">Custom Endpoints</p>
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        Connect to self-hosted or custom AI providers with OpenAI-compatible APIs
-                        for Chat, Vision, TTS, and STT. Configure custom headers for authentication.
-                      </p>
-                      <p className="text-[11px] text-blue-400 mt-2">
-                        Click "Configure" on any provider above to add a custom endpoint.
-                      </p>
-                    </div>
                   </div>
                 </div>
               </div>

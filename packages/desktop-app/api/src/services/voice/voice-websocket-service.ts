@@ -806,7 +806,7 @@ class VoiceWebSocketService {
 
       // Trim leading AND trailing silence for better transcription
       const chunkSize = SAMPLE_RATE * BYTES_PER_SAMPLE * 0.25; // 250ms chunks
-      const silenceThreshold = 0.005; // Lower threshold to avoid cutting off soft speech
+      const silenceThreshold = 0.01; // Threshold for silence detection (higher = more aggressive trimming)
       const minAudioDurationBytes = SAMPLE_RATE * BYTES_PER_SAMPLE * 0.5; // Keep at least 0.5s of audio
 
       // Find first chunk with speech (trim leading silence)

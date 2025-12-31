@@ -250,6 +250,7 @@ type AgentDetailsFormData = {
   chatModel: string;
   visionProvider: Provider | 'system';
   visionModel: string;
+  avatarVrmPath: string;
 };
 
 type AgentDetailsFormField = keyof AgentDetailsFormData;
@@ -1126,6 +1127,7 @@ export function AgentsPage() {
     chatModel: '',
     visionProvider: 'system',
     visionModel: '',
+    avatarVrmPath: '',
   });
 
   const resolvedExamplePhrases = useMemo(() => {
@@ -1901,6 +1903,10 @@ export function AgentsPage() {
           typeof source.providerSettings?.visionModel === 'string'
             ? source.providerSettings.visionModel
             : '',
+        avatarVrmPath:
+          typeof source.providerSettings?.avatarModel === 'string'
+            ? source.providerSettings.avatarModel
+            : '',
       });
       const nextTimeout =
         typeof source.toolTimeoutSeconds === 'number'
@@ -2290,6 +2296,10 @@ export function AgentsPage() {
         typeof agentConfig.providerSettings?.visionModel === 'string'
           ? agentConfig.providerSettings.visionModel
           : '',
+      avatarVrmPath:
+        typeof agentConfig.providerSettings?.avatarModel === 'string'
+          ? agentConfig.providerSettings.avatarModel
+          : '',
     });
 
     // Update the agent in the store with the loaded data
@@ -2582,6 +2592,10 @@ export function AgentsPage() {
             typeof current.providerSettings?.visionModel === 'string'
               ? current.providerSettings.visionModel
               : '',
+          avatarVrmPath:
+            typeof current.providerSettings?.avatarModel === 'string'
+              ? current.providerSettings.avatarModel
+              : '',
         });
       }
       setDetailsSaveStatus('idle');
@@ -2695,6 +2709,10 @@ export function AgentsPage() {
           typeof updatedAgent.providerSettings?.visionModel === 'string'
             ? updatedAgent.providerSettings.visionModel
             : '',
+        avatarVrmPath:
+          typeof updatedAgent.providerSettings?.avatarModel === 'string'
+            ? updatedAgent.providerSettings.avatarModel
+            : '',
       });
 
       // Refresh cached agent data to keep derived state in sync
@@ -2757,6 +2775,10 @@ export function AgentsPage() {
       visionModel:
         typeof agentConfig.providerSettings?.visionModel === 'string'
           ? agentConfig.providerSettings.visionModel
+          : '',
+      avatarVrmPath:
+        typeof agentConfig.providerSettings?.avatarModel === 'string'
+          ? agentConfig.providerSettings.avatarModel
           : '',
     });
     setDetailsSaveStatus('idle');
