@@ -16,10 +16,14 @@ const storeBaseEnv =
  * In local dev, use relative URLs so Vite proxy can forward to localhost:8787.
  * In production, use app.aglit.ai absolute URLs.
  */
+/** Check if the hostname is a local development address */
+const isLocalDevHost = (hostname: string): boolean =>
+  hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0';
+
 const getDefaultApiBaseUrl = (): string => {
   if (typeof window !== 'undefined') {
     const { hostname } = window.location;
-    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+    if (isLocalDevHost(hostname)) {
       // Use relative URL - Vite proxy will forward to localhost:8787
       return '/api';
     }
@@ -30,7 +34,7 @@ const getDefaultApiBaseUrl = (): string => {
 const getDefaultChatBaseUrl = (): string => {
   if (typeof window !== 'undefined') {
     const { hostname } = window.location;
-    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+    if (isLocalDevHost(hostname)) {
       // Use empty string for relative URLs - Vite proxy will forward
       return '';
     }
@@ -41,7 +45,7 @@ const getDefaultChatBaseUrl = (): string => {
 const getDefaultStoreBaseUrl = (): string => {
   if (typeof window !== 'undefined') {
     const { hostname } = window.location;
-    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+    if (isLocalDevHost(hostname)) {
       // Local dev - direct to public-api worker (CORS is configured)
       return 'http://localhost:8787';
     }

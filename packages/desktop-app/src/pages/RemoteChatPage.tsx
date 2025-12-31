@@ -36,6 +36,7 @@ import type { ApiAgent } from '../types/api';
 import {
   clearEncryptionKey,
   generateEncryptionKeyPair,
+  hasEncryptionKey,
   setServerEncryptionPublicKey,
   storeEncryptionKeyPair,
 } from '../utils/requestEncryption';
@@ -746,13 +747,50 @@ export function RemoteChatPage() {
               ? payload.serverEncryptionPublicKey.trim()
               : null;
           if (serverPublicKey) {
-            void setServerEncryptionPublicKey(serverPublicKey).catch(error => {
-              console.warn(
-                '[RemoteChat] Failed to persist server encryption key:',
-                error instanceof Error ? error.message : error
-              );
-            });
+            try {
+              await setServerEncryptionPublicKey(serverPublicKey);
+            } catch (error) {
+              const errorMessage = error instanceof Error ? error.message : String(error);
+              console.warn('[RemoteChat] Failed to persist server encryption key:', errorMessage);
+              // If the error is because encryption keys are missing, we need to re-auth
+              // The server thinks we're authenticated but we can't encrypt requests
+              if (
+                errorMessage.includes('Encryption key not found') ||
+                errorMessage.includes('complete 2FA setup')
+              ) {
+                console.log('[RemoteChat] Encryption keys missing, redirecting to 2FA');
+                clearRemoteSessionToken();
+                setRemoteSessionId(null);
+                setRequiresTwoFactor(true);
+                setIsAuthenticated(false);
+                setShowLoginDialog(false);
+                setTwoFactorError('Session encryption expired. Approve the device again.');
+                setTwoFactorChallenge(null);
+                return;
+              }
+            }
           }
+          // Before marking authenticated, verify we have encryption keys
+          // This prevents the infinite loop where server says authenticated
+          // but we can't actually make encrypted API calls
+          let hasKeys = false;
+          try {
+            hasKeys = await hasEncryptionKey();
+          } catch (keyError) {
+            console.warn('[RemoteChat] Failed to check encryption keys:', keyError);
+          }
+          if (!hasKeys) {
+            console.log('[RemoteChat] Server authenticated but no encryption keys, need 2FA');
+            clearRemoteSessionToken();
+            setRemoteSessionId(null);
+            setRequiresTwoFactor(true);
+            setIsAuthenticated(false);
+            setShowLoginDialog(false);
+            setTwoFactorError('Session encryption expired. Approve the device again.');
+            setTwoFactorChallenge(null);
+            return;
+          }
+
           setError(null);
           if (retryTimerRef.current !== null) {
             clearTimeout(retryTimerRef.current);
