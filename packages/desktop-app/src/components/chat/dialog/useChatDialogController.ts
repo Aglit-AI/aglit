@@ -1174,6 +1174,7 @@ type ChatDialogController = {
   streamPreferences: StreamPreferences;
   reconnectSession: () => Promise<void>;
   handleQueueMessage: () => Promise<void>;
+  handleQueuePendingMessage: () => Promise<void>;
   queuedMessages: SessionTodoItem[];
   queuedPendingCount: number;
   queueing: boolean;
@@ -2664,7 +2665,7 @@ export function useChatDialogController({
             targetSessionId: approval.sessionId ?? currentSession?.id,
           },
           agentId,
-          reason: 'UI: Approve pending tool',
+          x_aglit_tool_reason: 'UI: Approve pending tool',
         });
         // Clear pending approval immediately after API success.
         // The tool executes in the background and results will appear in the session.
@@ -2726,7 +2727,7 @@ export function useChatDialogController({
             targetSessionId: approval.sessionId ?? currentSession?.id,
           },
           agentId,
-          reason: 'UI: Reject pending tool',
+          x_aglit_tool_reason: 'UI: Reject pending tool',
         });
         setPendingToolApproval(null);
         info('Tool rejected. You can continue with a follow-up message.');
@@ -4219,6 +4220,39 @@ export function useChatDialogController({
     }
   }, [agentId, currentSession?.id, info, message, sessionId, sessionIdRef, setMessage, showError]);
 
+  // Queue a pending user message that will be injected into the next tool response as x_aglit_user_msg
+  const handleQueuePendingMessage = useCallback(async () => {
+    const trimmed = message.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+    if (!activeSessionId) {
+      showError('No active session to queue message for.');
+      return;
+    }
+
+    try {
+      const response = await fetch(`/chats/${activeSessionId}/pending-message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: trimmed }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Failed to queue message');
+      }
+
+      setMessage('');
+      info('Message queued for next tool response.');
+    } catch (error) {
+      console.error('❌ [ChatDialog] Failed to queue pending message:', error);
+      showError('Failed to queue message. Please try again.');
+    }
+  }, [currentSession?.id, info, message, sessionId, sessionIdRef, setMessage, showError]);
+
   useEffect(() => {
     if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current) {
       return;
@@ -4538,7 +4572,7 @@ export function useChatDialogController({
         toolName: 'p1_system',
         args: { action: 'stop_session', sessionId: targetSessionId },
         agentId: agentIdentifier ?? 'root-agent',
-        reason: 'UI: Stop session',
+        x_aglit_tool_reason: 'UI: Stop session',
       });
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog(`✅ [abortStreaming] Stop request sent for session: ${targetSessionId}`);
@@ -4638,6 +4672,7 @@ export function useChatDialogController({
     streamPreferences,
     reconnectSession,
     handleQueueMessage,
+    handleQueuePendingMessage,
     queuedMessages,
     queuedPendingCount,
     queueing: queueSubmitting,

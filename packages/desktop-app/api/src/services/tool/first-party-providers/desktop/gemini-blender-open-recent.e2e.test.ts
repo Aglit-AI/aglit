@@ -371,7 +371,10 @@ function blenderIsInstalled(): boolean {
   if (process.platform !== 'darwin') {
     return false;
   }
-  const possiblePaths = ['/Applications/Blender.app', '/Applications/Blender.app/Contents/MacOS/Blender'];
+  const possiblePaths = [
+    '/Applications/Blender.app',
+    '/Applications/Blender.app/Contents/MacOS/Blender',
+  ];
   return possiblePaths.some(path => fs.existsSync(path));
 }
 
@@ -405,148 +408,148 @@ describeGemini('Gemini Blender Recent File Workflow', () => {
     }
   });
 
-  it(
-    'should execute the open-recent sequence using Gemini 2.5 Flash',
-    async () => {
-      if (!serverAvailable) {
-        console.log('⏭️ Skipping test - dev server unavailable');
-        return;
-      }
-      if (!blenderAvailable) {
-        console.log('⏭️ Skipping test - Blender not installed');
-        return;
-      }
-      if (!agentReady) {
-        console.log('⏭️ Skipping test - unable to prepare Gemini agent');
-        return;
-      }
+  it('should execute the open-recent sequence using Gemini 2.5 Flash', async () => {
+    if (!serverAvailable) {
+      console.log('⏭️ Skipping test - dev server unavailable');
+      return;
+    }
+    if (!blenderAvailable) {
+      console.log('⏭️ Skipping test - Blender not installed');
+      return;
+    }
+    if (!agentReady) {
+      console.log('⏭️ Skipping test - unable to prepare Gemini agent');
+      return;
+    }
 
-      console.log('🧠 Starting Gemini session via p1_system_create_chat...');
-      const createResult = await executeToolAPI('p1_chat', {
-        initial_text: OPEN_RECENT_INSTRUCTIONS,
-        enable_agent_mode: true,
-        __userInitiated: true,
+    console.log('🧠 Starting Gemini session via p1_system_create_chat...');
+    const createResult = await executeToolAPI('p1_chat', {
+      initial_text: OPEN_RECENT_INSTRUCTIONS,
+      enable_agent_mode: true,
+      __userInitiated: true,
+    });
+
+    if (!createResult.success) {
+      const combined = `${createResult.error ?? ''} ${createResult.response ?? ''}`.toLowerCase();
+      if (
+        combined &&
+        looksLikeProviderIssue([{ content: combined, from: 'assistant', id: '' } as any])
+      ) {
+        console.log(
+          '⚠️ Gemini provider appears unavailable (credentials missing or API offline). Skipping assertions.'
+        );
+        return;
+      }
+      console.log(`❌ create_chat failed: ${createResult.error ?? createResult.response}`);
+      expect(createResult.success).toBe(true);
+      return;
+    }
+
+    const sessionId =
+      (createResult.rawResult?._meta?.sessionId as string | undefined) ?? createResult.sessionId;
+    expect(sessionId).toBeTruthy();
+    if (!sessionId) {
+      return;
+    }
+
+    const { messages, toolExecutions } = await waitForResponse(sessionId, 120000);
+    const conversationPath = path.join(
+      os.homedir(),
+      '.aglit-ai',
+      'agents',
+      TEST_AGENT_ID,
+      'sessions',
+      sessionId,
+      'conversation.jsonl'
+    );
+
+    if (!toolExecutions.length) {
+      if (looksLikeProviderIssue(messages)) {
+        console.log('⚠️ Gemini provider appears unavailable (credentials missing or API offline).');
+        return;
+      }
+      console.log('❌ No tool executions were recorded by the Gemini agent.');
+      expect(toolExecutions.length).toBeGreaterThan(0);
+      return;
+    }
+
+    console.log(
+      `🔧 Tool execution order: ${toolExecutions.map(exec => exec.toolName).join(' → ')}`
+    );
+
+    const openCall = toolExecutions.find(exec => exec.toolName === 'p1_desktop');
+    expect(openCall).toBeTruthy();
+    if (openCall) {
+      const bundleId = (openCall.arguments?.bundleId || openCall.arguments?.appId || '') as string;
+      expect(bundleId.toLowerCase()).toContain('blender');
+    }
+
+    const names = toolExecutions.map(exec => exec.toolName);
+    const orderSatisfied = sequenceAppearsInOrder(names, REQUIRED_TOOL_SEQUENCE);
+
+    if (!orderSatisfied) {
+      console.log(`❌ Required tool order not satisfied. Observed: ${names.join(', ')}`);
+      console.log(`ℹ️ Detailed tool executions for session ${sessionId}:`);
+      toolExecutions.forEach((exec, index) => {
+        const status = exec.status ?? 'unknown';
+        const argPreview = exec.arguments ? JSON.stringify(exec.arguments).slice(0, 200) : '';
+        const resultPreview =
+          typeof exec.result === 'string'
+            ? exec.result.slice(0, 200)
+            : exec.result
+              ? JSON.stringify(exec.result).slice(0, 200)
+              : '';
+        console.log(
+          `   ${index + 1}. ${exec.toolName} [status=${status}] args=${argPreview}${
+            resultPreview ? ` result=${resultPreview}` : ''
+          }`
+        );
       });
+      console.log(`ℹ️ Full conversation log: ${conversationPath}`);
+    }
 
-      if (!createResult.success) {
-        const combined = `${createResult.error ?? ''} ${createResult.response ?? ''}`.toLowerCase();
-        if (combined && looksLikeProviderIssue([{ content: combined, from: 'assistant', id: '' } as any])) {
-          console.log(
-            '⚠️ Gemini provider appears unavailable (credentials missing or API offline). Skipping assertions.'
-          );
-          return;
+    expect(orderSatisfied).toBe(true);
+
+    const viewLog = loadToolResultFromConversation(conversationPath, 'p1_desktop');
+    expect(viewLog).toBeTruthy();
+    expect(viewLog?.json).toBeTruthy();
+    const firstWindow = viewLog?.json?.windows?.[0];
+    expect(firstWindow).toBeTruthy();
+    const visionMeta = firstWindow?.vision;
+    expect(visionMeta).toBeTruthy();
+    const indexPath = visionMeta?.indexPath as string | undefined;
+    expect(typeof indexPath).toBe('string');
+    if (indexPath) {
+      const exists = fs.existsSync(indexPath);
+      expect(exists).toBe(true);
+      if (exists) {
+        const rawIndex = fs.readFileSync(indexPath, 'utf-8');
+        let indexData: any;
+        try {
+          indexData = JSON.parse(rawIndex);
+        } catch (error) {
+          console.log(`❌ Failed to parse vision index at ${indexPath}:`, error);
+          throw error;
         }
-        console.log(`❌ create_chat failed: ${createResult.error ?? createResult.response}`);
-        expect(createResult.success).toBe(true);
-        return;
+        expect(indexData).toBeTruthy();
+        expect(Array.isArray(indexData.elements)).toBe(true);
+        expect(indexData.elements.length).toBeGreaterThan(0);
+        expect(indexData.analysisSummary?.status).toBe('complete');
+        const firstElement = indexData.elements[0];
+        expect(firstElement).toBeTruthy();
+        expect(typeof firstElement?.bbox?.x).toBe('number');
+        expect(typeof firstElement?.bbox?.y).toBe('number');
+        expect(typeof firstElement?.bbox?.width).toBe('number');
+        expect(typeof firstElement?.bbox?.height).toBe('number');
       }
-
-      const sessionId =
-        (createResult.rawResult?._meta?.sessionId as string | undefined) ?? createResult.sessionId;
-      expect(sessionId).toBeTruthy();
-      if (!sessionId) {
-        return;
-      }
-
-      const { messages, toolExecutions } = await waitForResponse(sessionId, 120000);
-      const conversationPath = path.join(
-        os.homedir(),
-        '.aglit-ai',
-        'agents',
-        TEST_AGENT_ID,
-        'sessions',
-        sessionId,
-        'conversation.jsonl'
-      );
-
-      if (!toolExecutions.length) {
-        if (looksLikeProviderIssue(messages)) {
-          console.log('⚠️ Gemini provider appears unavailable (credentials missing or API offline).');
-          return;
-        }
-        console.log('❌ No tool executions were recorded by the Gemini agent.');
-        expect(toolExecutions.length).toBeGreaterThan(0);
-        return;
-      }
-
-      console.log(
-        `🔧 Tool execution order: ${toolExecutions.map(exec => exec.toolName).join(' → ')}`
-      );
-
-      const openCall = toolExecutions.find(exec => exec.toolName === 'p1_desktop');
-      expect(openCall).toBeTruthy();
-      if (openCall) {
-        const bundleId = (openCall.arguments?.bundleId ||
-          openCall.arguments?.appId ||
-          '') as string;
-        expect(bundleId.toLowerCase()).toContain('blender');
-      }
-
-      const names = toolExecutions.map(exec => exec.toolName);
-      const orderSatisfied = sequenceAppearsInOrder(names, REQUIRED_TOOL_SEQUENCE);
-
-      if (!orderSatisfied) {
-        console.log(`❌ Required tool order not satisfied. Observed: ${names.join(', ')}`);
-        console.log(`ℹ️ Detailed tool executions for session ${sessionId}:`);
-        toolExecutions.forEach((exec, index) => {
-          const status = exec.status ?? 'unknown';
-          const argPreview = exec.arguments ? JSON.stringify(exec.arguments).slice(0, 200) : '';
-          const resultPreview =
-            typeof exec.result === 'string'
-              ? exec.result.slice(0, 200)
-              : exec.result
-                ? JSON.stringify(exec.result).slice(0, 200)
-                : '';
-          console.log(
-            `   ${index + 1}. ${exec.toolName} [status=${status}] args=${argPreview}${
-              resultPreview ? ` result=${resultPreview}` : ''
-            }`
-          );
-        });
-        console.log(`ℹ️ Full conversation log: ${conversationPath}`);
-      }
-
-      expect(orderSatisfied).toBe(true);
-
-      const viewLog = loadToolResultFromConversation(conversationPath, 'p1_desktop');
-      expect(viewLog).toBeTruthy();
-      expect(viewLog?.json).toBeTruthy();
-      const firstWindow = viewLog?.json?.windows?.[0];
-      expect(firstWindow).toBeTruthy();
-      const visionMeta = firstWindow?.vision;
-      expect(visionMeta).toBeTruthy();
-      const indexPath = visionMeta?.indexPath as string | undefined;
-      expect(typeof indexPath).toBe('string');
-      if (indexPath) {
-        const exists = fs.existsSync(indexPath);
-        expect(exists).toBe(true);
-        if (exists) {
-          const rawIndex = fs.readFileSync(indexPath, 'utf-8');
-          let indexData: any;
-          try {
-            indexData = JSON.parse(rawIndex);
-          } catch (error) {
-            console.log(`❌ Failed to parse vision index at ${indexPath}:`, error);
-            throw error;
-          }
-          expect(indexData).toBeTruthy();
-          expect(Array.isArray(indexData.elements)).toBe(true);
-          expect(indexData.elements.length).toBeGreaterThan(0);
-          expect(indexData.analysisSummary?.status).toBe('complete');
-          const firstElement = indexData.elements[0];
-          expect(firstElement).toBeTruthy();
-          expect(typeof firstElement?.bbox?.x).toBe('number');
-          expect(typeof firstElement?.bbox?.y).toBe('number');
-          expect(typeof firstElement?.bbox?.width).toBe('number');
-          expect(typeof firstElement?.bbox?.height).toBe('number');
-        }
-      }
-    },
-    180000
-  );
+    }
+  }, 180000);
 });
 
-function loadToolResultFromConversation(conversationPath: string, toolName: string): {
+function loadToolResultFromConversation(
+  conversationPath: string,
+  toolName: string
+): {
   text: string;
   json?: any;
 } | null {

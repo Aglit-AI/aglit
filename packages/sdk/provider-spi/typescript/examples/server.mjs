@@ -44,7 +44,7 @@ async function callMcp(request) {
   try {
     return await client.callTool({
       name: 'p1_system_todo',
-      arguments: { action: 'view', reason: 'SPI example: MCP call' },
+      arguments: { action: 'view', x_aglit_tool_reason: 'SPI example: MCP call' },
     });
   } finally {
     await client.close().catch(() => {});

@@ -1,4 +1,11 @@
-import { resolveTerminalTitle } from '../terminalTitle';
+/// <reference types="jest" />
+/**
+ * terminalTitle.test.ts
+ *
+ * Unit tests for terminal title resolution.
+ */
+
+import { resolveTerminalTitle } from './terminalTitle';
 
 describe('resolveTerminalTitle', () => {
   it('prefers the persisted snapshot title', () => {

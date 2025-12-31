@@ -1,11 +1,14 @@
+/// <reference types="jest" />
 /**
+ * call-transcription.e2e.test.ts
+ *
  * E2E Test for CallTool
  *
  * This test makes a real phone call and tests the transcription flow.
  * Run with: pnpm exec jest call-transcription.e2e.test.ts --testTimeout=120000
  */
 
-import { CallTool } from '../call-transcription';
+import { CallTool } from './call-transcription';
 
 // Test phone number - set via environment variable or use default
 const TEST_PHONE_NUMBER = process.env.TEST_PHONE_NUMBER || '+15555550100';
@@ -129,5 +132,5 @@ describe('CallTool E2E', () => {
 });
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise(resolve => setTimeout(resolve, ms));
 }

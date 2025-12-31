@@ -1,4 +1,5 @@
 import { CopyableCodeSnippet } from '@/components/CopyableCodeSnippet';
+import { type ToolOutput, executeTool } from '@/hooks/useToolsAPI';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -17,7 +18,6 @@ import {
   resolveDocsInstallCommand,
 } from '@aglit-ai/types';
 import { Play } from 'lucide-react';
-import { executeTool, type ToolOutput } from '@/hooks/useToolsAPI';
 
 interface DocsExamplesProps {
   baseUrl: string;
@@ -252,9 +252,7 @@ const resolveRequestValue = (value: JsonValue, context: DocsExampleContext): Jso
 };
 
 const resolveExampleRequest = (request: DocsExampleRequest, context: DocsExampleContext) => {
-  const resolvedBody = request.body
-    ? resolveRequestValue(request.body, context)
-    : undefined;
+  const resolvedBody = request.body ? resolveRequestValue(request.body, context) : undefined;
 
   const body =
     resolvedBody && typeof resolvedBody === 'object' && !Array.isArray(resolvedBody)
@@ -409,7 +407,7 @@ export function DocsExamples({
         const response = await executeTool({
           toolName: 'p1_tool',
           args: { action: 'list' },
-          reason: 'UI: Load tools for docs examples',
+          x_aglit_tool_reason: 'UI: Load tools for docs examples',
         });
         const availableTools: ToolListEntry[] = response.data?.tools ?? [];
         const entries = toolIds
@@ -487,70 +485,76 @@ export function DocsExamples({
     });
   }, [defaultLanguage, resolvedExamples]);
 
-  const handleExecute = useCallback(async (example: DocsExampleEntry) => {
-    setExecutionState(prev => ({ ...prev, [example.id]: { status: 'running' } }));
-    try {
-      const url = `${baseUrl}${example.request.path.startsWith('/') ? example.request.path : '/' + example.request.path}`;
-      const fetchOptions: RequestInit = {
-        method: example.request.method,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(example.request.headers || {}),
-        },
-      };
+  const handleExecute = useCallback(
+    async (example: DocsExampleEntry) => {
+      setExecutionState(prev => ({ ...prev, [example.id]: { status: 'running' } }));
+      try {
+        const url = `${baseUrl}${example.request.path.startsWith('/') ? example.request.path : '/' + example.request.path}`;
+        const fetchOptions: RequestInit = {
+          method: example.request.method,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(example.request.headers || {}),
+          },
+        };
 
-      if (example.request.body && ['POST', 'PUT', 'PATCH'].includes(example.request.method.toUpperCase())) {
-        fetchOptions.body = JSON.stringify(example.request.body);
-      }
-
-      if (example.request.responseMode === 'stream') {
-        // For streaming responses, just read the first chunk
-        const response = await fetch(url, fetchOptions);
-        const reader = response.body?.getReader();
-        const chunk = reader ? await reader.read() : null;
-        if (reader) {
-          await reader.cancel();
+        if (
+          example.request.body &&
+          ['POST', 'PUT', 'PATCH'].includes(example.request.method.toUpperCase())
+        ) {
+          fetchOptions.body = JSON.stringify(example.request.body);
         }
-        const result = chunk?.value ? new TextDecoder().decode(chunk.value) : 'Stream opened.';
+
+        if (example.request.responseMode === 'stream') {
+          // For streaming responses, just read the first chunk
+          const response = await fetch(url, fetchOptions);
+          const reader = response.body?.getReader();
+          const chunk = reader ? await reader.read() : null;
+          if (reader) {
+            await reader.cancel();
+          }
+          const result = chunk?.value ? new TextDecoder().decode(chunk.value) : 'Stream opened.';
+          setExecutionState(prev => ({
+            ...prev,
+            [example.id]: { status: response.ok ? 'success' : 'error', data: result },
+          }));
+          return;
+        }
+
+        const response = await fetch(url, fetchOptions);
+        const contentType = response.headers.get('content-type') || '';
+        let result: unknown;
+
+        if (contentType.includes('application/json')) {
+          result = await response.json();
+        } else {
+          result = await response.text();
+        }
+
         setExecutionState(prev => ({
           ...prev,
           [example.id]: { status: response.ok ? 'success' : 'error', data: result },
         }));
-        return;
-      }
-
-      const response = await fetch(url, fetchOptions);
-      const contentType = response.headers.get('content-type') || '';
-      let result: unknown;
-
-      if (contentType.includes('application/json')) {
-        result = await response.json();
-      } else {
-        result = await response.text();
-      }
-
-      setExecutionState(prev => ({
-        ...prev,
-        [example.id]: { status: response.ok ? 'success' : 'error', data: result },
-      }));
-      if (response.ok) {
-        setContext(prev => ({
+        if (response.ok) {
+          setContext(prev => ({
+            ...prev,
+            ...extractContext(result, example.id, example.request.path),
+          }));
+        }
+      } catch (error: unknown) {
+        const message =
+          error instanceof Error ? error.message : error ? String(error) : 'Unknown error';
+        setExecutionState(prev => ({
           ...prev,
-          ...extractContext(result, example.id, example.request.path),
+          [example.id]: {
+            status: 'error',
+            data: message,
+          },
         }));
       }
-    } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : error ? String(error) : 'Unknown error';
-      setExecutionState(prev => ({
-        ...prev,
-        [example.id]: {
-          status: 'error',
-          data: message,
-        },
-      }));
-    }
-  }, [baseUrl]);
+    },
+    [baseUrl]
+  );
 
   const handleLanguageChange = useCallback((exampleId: string, language: DocsExampleLanguage) => {
     setActiveLanguages(prev => ({ ...prev, [exampleId]: language }));

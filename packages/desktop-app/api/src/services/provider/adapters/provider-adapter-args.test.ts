@@ -1,4 +1,7 @@
+/// <reference types="jest" />
 /**
+ * provider-adapter-args.test.ts
+ *
  * Tests that verify provider adapters pass the correct --use-desktop-approvals flag.
  *
  * These tests read the actual adapter source files to verify the MCP server
@@ -20,8 +23,8 @@ const findProjectRoot = (): string => {
     }
     dir = path.dirname(dir);
   }
-  // Fallback: assume we're in packages/desktop-app/api
-  return path.resolve(__dirname, '../../..');
+  // Fallback: assume we're in packages/desktop-app/api/src/services/provider/adapters
+  return path.resolve(__dirname, '../../../../../../');
 };
 
 const projectRoot = findProjectRoot();
@@ -150,10 +153,7 @@ describe('Test Harness Verification', () => {
 });
 
 describe('Agent Management Service Verification', () => {
-  const servicePath = path.join(
-    projectRoot,
-    'api/src/services/agent/agent-management-service.ts'
-  );
+  const servicePath = path.join(projectRoot, 'api/src/services/agent/agent-management-service.ts');
 
   it('should have useDesktopApprovals method', () => {
     const content = fs.readFileSync(servicePath, 'utf-8');

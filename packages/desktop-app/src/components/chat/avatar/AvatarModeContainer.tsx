@@ -149,7 +149,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   voiceTranscription,
   lastUserMessage,
   speakerSegments = [],
-  voiceAssistantResponse,
+  voiceAssistantResponse: _voiceAssistantResponse,
   voiceError,
   agentName = 'Assistant',
   examplePhrases = [],
@@ -173,6 +173,14 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   avatarModelOverride,
   avatarSceneOverride,
 }: AvatarModeContainerProps) {
+  // Performance timing
+  const mountTimeRef = useRef(Date.now());
+  useEffect(() => {
+    console.log('[AvatarModeContainer] Mounted at', new Date().toISOString());
+    return () => {
+      console.log('[AvatarModeContainer] Unmounted');
+    };
+  }, []);
   const containerRef = useRef<HTMLDivElement>(null);
   const dialogScrollRef = useRef<HTMLDivElement>(null);
   const globalAvatarScene = useProviderSettingsStore(state => state.avatarScene);
@@ -186,15 +194,21 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [phase, setPhase] = useState<AvatarPhase>('entering');
   const [choicePage, setChoicePage] = useState(0);
-  const [introDialogText, setIntroDialogText] = useState<string | null>(null);
-  // Game-style persisted dialog - only gets replaced, never cleared
-  const [persistedDialogText, setPersistedDialogText] = useState<string | null>(null);
   const CHOICES_PER_PAGE = 3;
+
+  // =========== UNIFIED SPEECH QUEUE ===========
+  // Single queue for all speech sources: intro, tool reason, LLM thoughts
+  // Replaces the 3 independent TTS effects that caused race conditions
+  type SpeechItem = { text: string; priority: 'intro' | 'tool' | 'thought'; id: string };
+  const [speechQueue, setSpeechQueue] = useState<SpeechItem[]>([]);
+  const isProcessingSpeechRef = useRef(false);
+  // Current/last spoken text for dialog display
+  const [dialogText, setDialogText] = useState<string | null>(null);
 
   const {
     currentEmotion,
     currentAnimation,
-    speakingText,
+    speakingText: _speakingText,
     isSpeaking,
     sceneState,
     toolExecutionState,
@@ -203,6 +217,79 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     setEmotion,
     restoreSceneState,
   } = useAvatarController(sessionId);
+
+  // =========== QUEUE SPEECH CALLBACK ===========
+  // Add text to speech queue - skips empty/JSON strings
+  const queueSpeech = useCallback((text: string, priority: 'intro' | 'tool' | 'thought') => {
+    const trimmed = text?.trim();
+    if (!trimmed || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      return;
+    }
+    console.log(`[AvatarModeContainer] Queueing speech (${priority}):`, trimmed.substring(0, 50));
+    setSpeechQueue(prev => [...prev, { text: trimmed, priority, id: crypto.randomUUID() }]);
+  }, []);
+
+  // =========== SPEECH QUEUE PROCESSOR ===========
+  // Single effect that processes the queue sequentially
+  useEffect(() => {
+    console.log('[AvatarModeContainer] Processor check:', {
+      queueLength: speechQueue.length,
+      isProcessing: isProcessingSpeechRef.current,
+      hasAgentId: !!agentId,
+      hasOnPlayTTS: !!onPlayTTS,
+    });
+
+    if (speechQueue.length === 0 || isProcessingSpeechRef.current || !agentId || !onPlayTTS) {
+      return;
+    }
+
+    isProcessingSpeechRef.current = true;
+    const current = speechQueue[0];
+    console.log(
+      `[AvatarModeContainer] Processing speech (${current.priority}):`,
+      current.text.substring(0, 50)
+    );
+
+    // Update dialog to show what's being spoken
+    setDialogText(current.text);
+
+    void (async () => {
+      try {
+        console.log('[AvatarModeContainer] Calling executeTool for speak...');
+        const result = await executeTool({
+          toolName: 'p1_avatar',
+          args: {
+            action: 'speak',
+            text: current.text,
+            use_cached: current.priority === 'intro',
+          },
+          x_aglit_tool_reason: `UI: Speak ${current.priority}`,
+          agentId,
+          sessionId,
+        });
+        console.log('[AvatarModeContainer] executeTool result:', result.success, result.data);
+
+        if (result.success) {
+          const audioPath = (result.data as { audioPath?: string } | undefined)?.audioPath;
+          if (audioPath) {
+            console.log('[AvatarModeContainer] Playing TTS audio:', audioPath);
+            await onPlayTTS(audioPath);
+            console.log('[AvatarModeContainer] TTS playback finished');
+          } else {
+            console.log('[AvatarModeContainer] No audioPath in result');
+          }
+        } else {
+          console.log('[AvatarModeContainer] executeTool failed:', result);
+        }
+      } catch (err) {
+        console.error('[AvatarModeContainer] Speech error:', err);
+      } finally {
+        console.log('[AvatarModeContainer] Removing from queue, allowing next');
+        setSpeechQueue(prev => prev.slice(1));
+        isProcessingSpeechRef.current = false;
+      }
+    })();
+  }, [speechQueue, agentId, sessionId, onPlayTTS]);
 
   // Restore persisted scene state when opening a saved session
   const hasRestoredSceneRef = useRef<string | null>(null);
@@ -249,48 +336,30 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   );
   const approvalActionsDisabled = isApproving || isRejecting;
 
-  // Thought bubble shows streaming/thinking text directly
-  // No complex filtering - just show what the LLM is thinking
-  const thoughtBubbleText = streamingText?.trim() || null;
+  // Thought bubble just shows "Thinking..." while waiting for LLM
+  const thoughtBubbleText = null;
 
-  // Extract tool reason from pending approval if available
+  // Extract approval text for display (if pending)
   const approvalDialogText = useMemo(() => {
     if (!showApprovalActions || !pendingToolApproval) return null;
-    // Try to get reason from tool arguments first
-    const reason = pendingToolApproval.tool?.arguments?.reason;
+    const reason = pendingToolApproval.tool?.arguments?.x_aglit_tool_reason;
     if (reason && typeof reason === 'string') return reason;
-    // Fall back to message if available
     if (pendingToolApproval.message) return pendingToolApproval.message;
-    // Fall back to tool name
     const toolName = pendingToolApproval.tool?.displayName || pendingToolApproval.tool?.name;
     if (toolName) return `Requesting to use: ${toolName}`;
     return 'Tool approval pending.';
   }, [showApprovalActions, pendingToolApproval]);
 
-  // Dialog shows: tool reason, spoken text, approval text, or intro phrases
-  // Tool reason has priority so it shows when a tool is executing
-  // Streaming/thinking text goes to the thought bubble, not here
-  const currentDialogText =
-    currentToolReason || speakingText || approvalDialogText || introDialogText || null;
-
-  // Update persisted dialog when new content arrives (game-style persistence)
-  useEffect(() => {
-    if (currentDialogText && currentDialogText.trim()) {
-      setPersistedDialogText(currentDialogText);
-    }
-    // Only update when new content arrives - never clear
-  }, [currentDialogText]);
-
-  // Show dialog if we have persisted text (game-style: always visible once shown)
-  const shouldRenderDialog = Boolean(persistedDialogText || showApprovalActions);
-  const dialogText = persistedDialogText || '';
+  // Dialog displays: current queue item text, approval text, or last spoken text
+  const displayDialogText = approvalDialogText || dialogText || '';
+  const shouldRenderDialog = Boolean(displayDialogText || showApprovalActions);
 
   // Auto-scroll dialog when content changes
   useEffect(() => {
     if (dialogScrollRef.current) {
       dialogScrollRef.current.scrollTop = dialogScrollRef.current.scrollHeight;
     }
-  }, [persistedDialogText]);
+  }, [displayDialogText]);
 
   // Effective speaking state - either from avatar controller or TTS playback
   const effectivelySpeaking = isSpeaking || isTTSPlaying;
@@ -352,60 +421,18 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   }, [introductionPhrases]);
 
   // NOTE: Intro phrases are pre-generated at agent creation time, not at component mount.
-  // The pre-cache was moved to the agent service to avoid API calls on every mount.
-
-  // Speak intro phrase using the avatar speak action (p1_avatar with action: speak)
-  // Uses pre-cached audio files generated at agent creation
-  const speakIntroPhrase = useCallback(
-    async (phrase: string) => {
-      setIntroDialogText(phrase);
-
-      if (!agentId) {
-        return;
-      }
-
-      try {
-        const result = await executeTool({
-          toolName: 'p1_avatar',
-          args: {
-            action: 'speak',
-            text: phrase,
-            use_cached: true,
-          },
-          reason: 'UI: Avatar intro phrase',
-          agentId,
-          sessionId,
-        });
-
-        const audioPath = (result.data as { audioPath?: string } | undefined)?.audioPath;
-        if (audioPath && onPlayTTS) {
-          await onPlayTTS(audioPath);
-          // Clear intro text after playback completes so it doesn't block other dialog text
-          setIntroDialogText(null);
-        } else {
-          // No audio to play - clear after a brief delay
-          setTimeout(() => setIntroDialogText(null), 3000);
-        }
-      } catch (error) {
-        console.error('[AvatarModeContainer] Intro phrase error:', error);
-        // Clear on error so we don't get stuck
-        setTimeout(() => setIntroDialogText(null), 3000);
-      }
-    },
-    [agentId, sessionId, onPlayTTS]
-  );
 
   // Entrance animation when avatar loads
   useEffect(() => {
     if (isLoaded && phase === 'entering') {
       setAnimation('greeting');
 
-      // Speak intro phrase only for new sessions (no existing messages)
+      // Queue intro phrase only for new sessions (no existing messages)
       if (!introSpokenRef.current && !hasExistingMessages) {
         introSpokenRef.current = true;
         const phrase = getRandomIntroPhrase();
         if (phrase) {
-          void speakIntroPhrase(phrase);
+          queueSpeech(phrase, 'intro');
         }
       }
 
@@ -424,44 +451,38 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     setAnimation,
     onIntroReady,
     getRandomIntroPhrase,
-    speakIntroPhrase,
+    queueSpeech,
     hasExistingMessages,
   ]);
 
-  // Speak tool reason when it changes (auto-narrate what the agent is doing)
+  // Queue tool reason when it changes (auto-narrate what the agent is doing)
   const lastSpokenReasonRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!currentToolReason || !agentId || !onPlayTTS) {
-      return;
-    }
-    if (lastSpokenReasonRef.current === currentToolReason) {
-      return;
-    }
+    console.log('[AvatarModeContainer] toolReason effect:', {
+      currentToolReason: currentToolReason?.substring(0, 50),
+      lastSpoken: lastSpokenReasonRef.current?.substring(0, 30),
+    });
+    if (!currentToolReason) return;
+    if (lastSpokenReasonRef.current === currentToolReason) return;
     lastSpokenReasonRef.current = currentToolReason;
+    console.log('[AvatarModeContainer] Queueing tool reason:', currentToolReason.substring(0, 50));
+    queueSpeech(currentToolReason, 'tool');
+  }, [currentToolReason, queueSpeech]);
 
-    // Clear any lingering intro text so tool reason shows in dialog
-    setIntroDialogText(null);
-
-    void (async () => {
-      try {
-        const result = await executeTool({
-          toolName: 'p1_avatar',
-          args: { action: 'speak', text: currentToolReason, use_cached: false },
-          reason: 'UI: Auto-speak tool reason',
-          agentId,
-          sessionId,
-        });
-        if (result.success) {
-          const audioPath = (result.data as { audioPath?: string } | undefined)?.audioPath;
-          if (audioPath) {
-            void onPlayTTS(audioPath);
-          }
-        }
-      } catch (err) {
-        console.error('[AvatarModeContainer] Tool reason speak error:', err);
-      }
-    })();
-  }, [currentToolReason, agentId, sessionId, onPlayTTS]);
+  // Queue streaming text (LLM thoughts) as they arrive
+  const lastSpokenResponseRef = useRef<string | null>(null);
+  useEffect(() => {
+    console.log('[AvatarModeContainer] streamingText effect:', {
+      streamingText: streamingText?.substring(0, 50),
+      lastSpoken: lastSpokenResponseRef.current?.substring(0, 30),
+    });
+    const text = streamingText?.trim();
+    if (!text) return;
+    if (text === lastSpokenResponseRef.current) return;
+    lastSpokenResponseRef.current = text;
+    console.log('[AvatarModeContainer] Queueing thought:', text.substring(0, 50));
+    queueSpeech(text, 'thought');
+  }, [streamingText, queueSpeech]);
 
   // Use the animation from the controller directly - it's set by setAnimation() calls
   // This includes entrance animations (walking, greeting), tool execution animations, and phase-based animations
@@ -498,6 +519,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         sceneState={sceneState}
         sceneId={avatarScene}
         onLoad={() => {
+          const loadTime = Date.now() - mountTimeRef.current;
+          console.log(`[AvatarModeContainer] Avatar loaded in ${loadTime}ms`);
           setIsLoaded(true);
         }}
         onProgress={setLoadingProgress}
@@ -603,15 +626,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       )}
 
       {/* Assistant response + selectable suggestions */}
-      {/* Include shouldRenderDialog to prevent panel from unmounting when dialog has persisted text */}
-      {(showExampleList ||
-        showFollowUpList ||
-        showApprovalActions ||
-        voiceAssistantResponse ||
-        streamingText ||
-        speakingText ||
-        introDialogText ||
-        shouldRenderDialog) && (
+      {/* Show when: suggestions available, approval actions, or dialog has text */}
+      {(showExampleList || showFollowUpList || showApprovalActions || shouldRenderDialog) && (
         <div className="absolute bottom-0 left-0 right-0 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
           {/* Game-style choices panel - right side, above dialog */}
           {(showApprovalActions || showExampleList || showFollowUpList) && (
@@ -838,10 +854,10 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                       ref={dialogScrollRef}
                       className="text-white/95 text-sm leading-relaxed h-[80px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent pointer-events-auto"
                     >
-                      {dialogText}
+                      {displayDialogText}
                     </div>
-                    {/* Typing indicator when processing */}
-                    {isProcessing && !voiceAssistantResponse && !speakingText && (
+                    {/* Typing indicator when processing and queue is empty */}
+                    {isProcessing && speechQueue.length === 0 && !isTTSPlaying && (
                       <div className="flex items-center gap-1 mt-2">
                         <div
                           className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"

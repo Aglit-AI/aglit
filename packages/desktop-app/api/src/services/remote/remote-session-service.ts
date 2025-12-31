@@ -1108,6 +1108,28 @@ export class RemoteSessionService {
             coerced.location = this.lookupLocationForIp(coerced.ipAddress);
           }
           this.sessions.set(coerced.sessionId, coerced);
+
+          // Pre-warm encryption key cache for active sessions with encryption material
+          // This prevents 'no_encryption_key' errors on first request after app restart
+          if (
+            coerced.status === 'active' &&
+            coerced.encryptionPublicKey &&
+            coerced.encryptionServerPrivateKey
+          ) {
+            try {
+              const derivedKey = this.deriveEncryptionKey(coerced);
+              this.encryptionKeyCache.set(coerced.sessionId, {
+                key: derivedKey,
+                expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
+              });
+            } catch (err) {
+              // Log but don't fail startup - key will be derived on first request
+              console.warn(
+                `[RemoteSessionService] Failed to pre-warm encryption cache for session ${coerced.sessionId}:`,
+                err
+              );
+            }
+          }
         }
       }
 
@@ -1128,6 +1150,17 @@ export class RemoteSessionService {
     }
 
     this.initialized = true;
+
+    // Log encryption cache status
+    const cachedCount = this.encryptionKeyCache.size;
+    const activeCount = Array.from(this.sessions.values()).filter(
+      s => s.status === 'active'
+    ).length;
+    if (cachedCount > 0) {
+      console.log(
+        `[RemoteSessionService] Pre-warmed encryption cache for ${cachedCount}/${activeCount} active sessions`
+      );
+    }
 
     // Perform a cleanup on initial load
     await this.cleanupExpiredEntries();

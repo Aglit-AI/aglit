@@ -39,9 +39,15 @@ import {
   isLanguageSupported,
   warmupKokoroEnvironment,
 } from './kokoro-bridge';
+import {
+  speakWithCustomEndpoint,
+  findCustomEndpoint,
+  endpointSupportsTTS,
+} from './custom-tts-bridge';
 import { resolveSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { PathManager } from '../../../../../utils/path-manager';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { SystemSettingsService } from '../../../../system-settings-service';
 import {
   AVATAR_MODELS,
   getAvatarModel,
@@ -508,6 +514,12 @@ export class AvatarTool extends BaseTool {
           resultData.animation = animation;
           break;
         case 'speak': {
+          console.log(`[AvatarTool] speak action called:`, {
+            text: text?.substring(0, 50),
+            use_cached,
+            agentId: context?.agentId,
+            reason: args.x_aglit_tool_reason,
+          });
           // Get agent's TTS settings first (needed for cache lookup with voice ID)
           let voice: string | undefined = explicitVoice;
           let agentSpeed: number | undefined;
@@ -549,6 +561,10 @@ export class AvatarTool extends BaseTool {
               INTRO_PHRASE_ASSET_SUBDIR,
               cachedFilename
             );
+
+            console.log(`[AvatarTool] Cache check: voice="${voice}", filename="${cachedFilename}"`);
+            console.log(`[AvatarTool] Cache path: ${cachedFilePath}`);
+            console.log(`[AvatarTool] Cache exists: ${fs.existsSync(cachedFilePath)}`);
 
             if (fs.existsSync(cachedFilePath)) {
               const audioPath = `/session-assets/${encodeURIComponent(
@@ -608,24 +624,91 @@ export class AvatarTool extends BaseTool {
           // Use explicit speed from args, or fall back to agent's configured speed
           const ttsSpeed = typeof speed === 'number' && Number.isFinite(speed) ? speed : agentSpeed;
 
-          // Generate TTS
-          console.log('[AvatarTool] 🎤 Generating TTS with:', {
-            voice: ttsVoice,
-            lang: ttsLang,
-            speed: ttsSpeed,
-            outputPath,
-          });
-          const result = await speak({
-            text: text!,
-            voice: ttsVoice,
-            lang: ttsLang,
-            speed: ttsSpeed,
-            outputPath,
-          });
+          // Check for custom TTS provider
+          let ttsResult: { path?: string; error?: string; durationMs?: number } | null = null;
 
-          if (result.error) {
-            console.error('[AvatarTool] ❌ TTS error:', result.error);
-            return this.createErrorResult(result.error, { windowId: 'system' });
+          // Get custom TTS settings from agent first, then fall back to system settings
+          try {
+            let providerSettings = null;
+
+            // Check agent-level settings first
+            if (context?.agentId) {
+              const agentService = container.resolve(AgentManagementService);
+              const agent = await agentService.getAgent(context.agentId);
+              if (agent?.providerSettings?.ttsProvider === 'custom') {
+                providerSettings = agent.providerSettings;
+              }
+            }
+
+            // Fall back to system settings if agent doesn't have custom TTS
+            if (!providerSettings) {
+              const systemSettingsService = container.resolve(SystemSettingsService);
+              const systemSettings = await systemSettingsService.getSettings();
+              if (systemSettings.providerSettings?.ttsProvider === 'custom') {
+                providerSettings = systemSettings.providerSettings;
+              }
+            }
+
+            if (providerSettings?.ttsProvider === 'custom' && providerSettings?.ttsEndpointId) {
+              const customEndpoint = findCustomEndpoint(
+                providerSettings.customEndpoints,
+                providerSettings.ttsEndpointId
+              );
+
+              if (customEndpoint && endpointSupportsTTS(customEndpoint)) {
+                console.log('[AvatarTool] 🎤 Using custom TTS endpoint:', customEndpoint.name);
+                try {
+                  const customResult = await speakWithCustomEndpoint(
+                    customEndpoint,
+                    text!,
+                    ttsVoice,
+                    providerSettings.ttsModel,
+                    ttsSpeed,
+                    ttsLang,
+                    outputPath
+                  );
+                  ttsResult = { path: customResult.path, durationMs: customResult.durationMs };
+                } catch (customErr) {
+                  console.error('[AvatarTool] ❌ Custom TTS error:', customErr);
+                  console.log('[AvatarTool] 📢 Falling back to Kokoro TTS');
+                  // Fall through to Kokoro
+                }
+              } else {
+                console.warn('[AvatarTool] Custom TTS endpoint not found or lacks TTS capability');
+              }
+            }
+          } catch (err) {
+            console.warn('[AvatarTool] Error checking custom TTS settings:', err);
+          }
+
+          // Fall back to Kokoro TTS if custom endpoint not used or failed
+          if (!ttsResult) {
+            console.log('[AvatarTool] 🎤 Generating TTS with Kokoro:', {
+              voice: ttsVoice,
+              lang: ttsLang,
+              speed: ttsSpeed,
+              outputPath,
+            });
+            const kokoroResult = await speak({
+              text: text!,
+              voice: ttsVoice,
+              lang: ttsLang,
+              speed: ttsSpeed,
+              outputPath,
+            });
+
+            if (kokoroResult.error) {
+              console.error('[AvatarTool] ❌ Kokoro TTS error:', kokoroResult.error);
+              return this.createErrorResult(kokoroResult.error, { windowId: 'system' });
+            }
+            ttsResult = { path: kokoroResult.outputPath };
+          }
+
+          if (!ttsResult?.path) {
+            console.error('[AvatarTool] ❌ TTS failed to produce audio file');
+            return this.createErrorResult('TTS failed to produce audio file', {
+              windowId: 'system',
+            });
           }
 
           console.log('[AvatarTool] ✅ TTS generated successfully, audioPath:', audioPath);

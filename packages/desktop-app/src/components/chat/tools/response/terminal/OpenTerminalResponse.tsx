@@ -1,13 +1,15 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { P1TerminalOutput } from '@aglit-ai/types';
 import { CheckCircle2, Terminal } from 'lucide-react';
 
-import { ToolResponseProps, extractTypedOutput } from '../../shared';
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Response preview for p1_terminal (action=open) - shows the created terminal with CWD */
 export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   // Extract typed output from execution._meta (preferred) or result._meta
   const typedResult = extractTypedOutput<P1TerminalOutput>(result, _meta);
   const argsCwd = args.cwd || args.working_directory || args.workingDirectory;
@@ -35,7 +37,7 @@ export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: Tool
       <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
         {success ? <CheckCircle2 size={16} /> : <Terminal size={16} />}
         <span className="font-medium">
-          {success ? 'Terminal Opened' : 'Failed to open terminal'}
+          {success ? t('toolResponse.terminalOpened') : t('toolResponse.failedToOpenTerminal')}
         </span>
       </div>
       <div
@@ -43,7 +45,7 @@ export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: Tool
       >
         {windowId && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Terminal ID:</span>
+            <span className="text-slate-500">{t('toolResponse.terminalId')}:</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
               {windowId}
             </code>
@@ -51,7 +53,7 @@ export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: Tool
         )}
         {workingDirectory && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Working Directory:</span>
+            <span className="text-slate-500">{t('toolResponse.workingDirectory')}:</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">
               {workingDirectory}
             </code>
@@ -59,32 +61,34 @@ export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: Tool
         )}
         {shell && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Shell:</span>
+            <span className="text-slate-500">{t('toolResponse.shell')}:</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
               {shell}
             </code>
           </div>
         )}
         {!windowId && !workingDirectory && !shell && (
-          <div className="text-sm text-slate-400 italic">No details available</div>
+          <div className="text-sm text-slate-400 italic">
+            {t('toolResponse.noDetailsAvailable')}
+          </div>
         )}
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: resultSuccess ?? success },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Shell', value: shell },
-          { label: 'CWD', value: workingDirectory, mono: true },
-          { label: 'Mode', value: executionMode },
-          { label: 'Output', value: output, mono: true },
-          { label: 'Exit', value: exitCode },
-          { label: 'Content', value: content, mono: true },
-          { label: 'Rows', value: rows },
-          { label: 'Cols', value: cols },
-          { label: 'Status', value: processStatus },
-          { label: 'Running', value: isProcessRunning },
-          { label: 'Sessions', value: sessions },
+          { label: t('toolResponse.labels.success'), value: resultSuccess ?? success },
+          { label: t('toolResponse.labels.window'), value: windowId, mono: true },
+          { label: t('toolResponse.labels.session'), value: sessionId, mono: true },
+          { label: t('toolResponse.labels.shell'), value: shell },
+          { label: t('toolResponse.labels.cwd'), value: workingDirectory, mono: true },
+          { label: t('toolResponse.labels.mode'), value: executionMode },
+          { label: t('toolResponse.labels.output'), value: output, mono: true },
+          { label: t('toolResponse.labels.exit'), value: exitCode },
+          { label: t('toolResponse.labels.content'), value: content, mono: true },
+          { label: t('toolResponse.labels.rows'), value: rows },
+          { label: t('toolResponse.labels.cols'), value: cols },
+          { label: t('toolResponse.labels.status'), value: processStatus },
+          { label: t('toolResponse.labels.running'), value: isProcessRunning },
+          { label: t('toolResponse.labels.sessions'), value: sessions },
         ]}
       />
     </div>

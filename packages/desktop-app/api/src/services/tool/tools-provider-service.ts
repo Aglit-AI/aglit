@@ -48,7 +48,9 @@ export class ToolsProviderService {
     @inject(delay(() => ToolExecutionStreamingInterceptor))
     private readonly streamingInterceptor: ToolExecutionStreamingInterceptor,
     @inject(delay(() => ToolMetricsService))
-    private readonly toolMetricsService?: ToolMetricsService
+    private readonly toolMetricsService?: ToolMetricsService,
+    @inject(delay(() => PendingUserMessageService))
+    private readonly pendingUserMessageService?: PendingUserMessageService
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -176,7 +178,24 @@ export class ToolsProviderService {
         console.warn('[ToolsProviderService] Streaming interceptor error:', err);
       }
 
-      const finalResult = await this.applyResponseSizeLimit(result, enrichedContext);
+      let finalResult = await this.applyResponseSizeLimit(result, enrichedContext);
+
+      // Check for and inject pending user message
+      if (enrichedContext?.sessionId && this.pendingUserMessageService) {
+        const pendingMessage = this.pendingUserMessageService.consumePending(
+          enrichedContext.sessionId
+        );
+        if (pendingMessage) {
+          finalResult = {
+            ...finalResult,
+            _meta: {
+              ...finalResult._meta,
+              x_aglit_user_msg: pendingMessage,
+            },
+          };
+        }
+      }
+
       this.recordToolExecutionMetric(
         entry.descriptor,
         toolId,

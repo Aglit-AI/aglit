@@ -351,6 +351,10 @@ export class SystemToolsProvider {
             return this.handleExpandLiveStream(args, context);
           case 'collapse_live_stream':
             return this.handleCollapseLiveStream(args, context);
+          case 'play_audio':
+            return this.handlePlayAudio(args, context);
+          case 'play_video':
+            return this.handlePlayVideo(args, context);
           default:
             return {
               content: [{ type: 'text', text: `Unknown p1_system action: ${action}` }],
@@ -1801,6 +1805,204 @@ export class SystemToolsProvider {
         action: 'collapse_live_stream',
         success: true,
         stream_id: streamId || null,
+      },
+    };
+  }
+
+  private async handlePlayAudio(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const filePath = args?.path;
+    const copyToSession = args?.copy_to_session ?? false;
+    const startTime = typeof args?.start_time === 'number' ? args.start_time : undefined;
+    const endTime = typeof args?.end_time === 'number' ? args.end_time : undefined;
+    const duration = typeof args?.duration === 'number' ? args.duration : undefined;
+
+    if (!filePath || typeof filePath !== 'string') {
+      return {
+        content: [{ type: 'text', text: 'path is required' }],
+        isError: true,
+      };
+    }
+
+    // Expand home directory
+    const expandedPath = filePath.startsWith('~')
+      ? path.join(process.env.HOME || '', filePath.slice(1))
+      : filePath;
+
+    // Check if file exists
+    if (!fs.existsSync(expandedPath)) {
+      return {
+        content: [{ type: 'text', text: `Audio file not found: ${expandedPath}` }],
+        isError: true,
+      };
+    }
+
+    const sessionId = context?.sessionId;
+    const agentId = context?.agentId || 'root-agent';
+    let sessionAssetUri: string | undefined;
+
+    // Copy to session folder if requested (for remote playback)
+    if (copyToSession && sessionId) {
+      try {
+        const userDataDir = PathManager.getUserDataPath();
+        const sessionPath = path.join(userDataDir, 'agents', agentId, 'sessions', sessionId);
+        const artifactsDir = path.join(sessionPath, 'artifacts');
+        fs.mkdirSync(artifactsDir, { recursive: true });
+
+        const filename = path.basename(expandedPath);
+        const destPath = path.join(artifactsDir, filename);
+        fs.copyFileSync(expandedPath, destPath);
+
+        sessionAssetUri = `aglit-ai-dev://session/agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`;
+      } catch (err) {
+        console.warn('[SystemToolsProvider] Failed to copy audio to session:', err);
+      }
+    }
+
+    // Build range info for message
+    let rangeInfo = '';
+    if (startTime !== undefined || endTime !== undefined || duration !== undefined) {
+      const parts: string[] = [];
+      if (startTime !== undefined) parts.push(`from ${startTime}s`);
+      if (endTime !== undefined) parts.push(`to ${endTime}s`);
+      else if (duration !== undefined) parts.push(`for ${duration}s`);
+      rangeInfo = ` (${parts.join(' ')})`;
+    }
+
+    // Emit event to frontend to play the audio
+    if (sessionId) {
+      emitEventToSession(sessionId, {
+        type: 'play_media',
+        mediaType: 'audio',
+        path: expandedPath,
+        sessionAssetUri,
+        startTime,
+        endTime,
+        duration,
+      });
+    }
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            action: 'play_audio',
+            success: true,
+            path: expandedPath,
+            sessionAssetUri,
+            startTime,
+            endTime,
+            duration,
+            message: `Playing audio: ${path.basename(expandedPath)}${rangeInfo}`,
+          }),
+        },
+      ],
+      isError: false,
+      _meta: {
+        action: 'play_audio',
+        success: true,
+        path: expandedPath,
+        sessionAssetUri,
+        startTime,
+        endTime,
+        duration,
+      },
+    };
+  }
+
+  private async handlePlayVideo(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const filePath = args?.path;
+    const copyToSession = args?.copy_to_session ?? true; // Default true for video
+    const startTime = typeof args?.start_time === 'number' ? args.start_time : undefined;
+    const endTime = typeof args?.end_time === 'number' ? args.end_time : undefined;
+    const duration = typeof args?.duration === 'number' ? args.duration : undefined;
+
+    if (!filePath || typeof filePath !== 'string') {
+      return {
+        content: [{ type: 'text', text: 'path is required' }],
+        isError: true,
+      };
+    }
+
+    // Expand home directory
+    const expandedPath = filePath.startsWith('~')
+      ? path.join(process.env.HOME || '', filePath.slice(1))
+      : filePath;
+
+    // Check if file exists
+    if (!fs.existsSync(expandedPath)) {
+      return {
+        content: [{ type: 'text', text: `Video file not found: ${expandedPath}` }],
+        isError: true,
+      };
+    }
+
+    const sessionId = context?.sessionId;
+    const agentId = context?.agentId || 'root-agent';
+    let sessionAssetUri: string | undefined;
+
+    // Copy to session folder (default for video to support remote playback)
+    if (copyToSession && sessionId) {
+      try {
+        const userDataDir = PathManager.getUserDataPath();
+        const sessionPath = path.join(userDataDir, 'agents', agentId, 'sessions', sessionId);
+        const artifactsDir = path.join(sessionPath, 'artifacts');
+        fs.mkdirSync(artifactsDir, { recursive: true });
+
+        const filename = path.basename(expandedPath);
+        const destPath = path.join(artifactsDir, filename);
+        fs.copyFileSync(expandedPath, destPath);
+
+        sessionAssetUri = `aglit-ai-dev://session/agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`;
+      } catch (err) {
+        console.warn('[SystemToolsProvider] Failed to copy video to session:', err);
+      }
+    }
+
+    // Emit event to frontend to play the video
+    if (sessionId) {
+      emitEventToSession(sessionId, {
+        type: 'play_media',
+        mediaType: 'video',
+        path: expandedPath,
+        sessionAssetUri,
+        startTime,
+        endTime,
+        duration,
+      });
+    }
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            action: 'play_video',
+            success: true,
+            path: expandedPath,
+            sessionAssetUri,
+            startTime,
+            endTime,
+            duration,
+            message: `Playing video: ${path.basename(expandedPath)}${startTime !== undefined ? ` from ${startTime}s` : ''}`,
+          }),
+        },
+      ],
+      isError: false,
+      _meta: {
+        action: 'play_video',
+        success: true,
+        path: expandedPath,
+        sessionAssetUri,
+        startTime,
+        endTime,
+        duration,
       },
     };
   }

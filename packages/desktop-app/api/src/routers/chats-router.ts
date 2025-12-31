@@ -24,6 +24,7 @@ import {
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
+import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
@@ -206,6 +207,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionTodoService = container.resolve(SessionTodoService);
+  const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const systemSettingsService = container.resolve(SystemSettingsService);
   const browserProfileService = container.resolve(BrowserProfileService);
   const terminalProfileService = container.resolve(TerminalProfileService);
@@ -700,6 +702,29 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  // Handler for queuing a pending user message
+  // The message will be injected into the next tool call response as x_aglit_user_msg
+  const queuePendingUserMessageHandler = async (req: Request, res: Response) => {
+    const { sessionId } = req.params;
+    const { message } = req.body ?? {};
+
+    if (!sessionId) {
+      return res.status(400).json({ error: 'Missing sessionId' });
+    }
+
+    if (!message || typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ error: 'Missing or empty message' });
+    }
+
+    try {
+      pendingUserMessageService.queue(sessionId, message.trim());
+      res.json({ success: true, sessionId, queued: true });
+    } catch (error: any) {
+      console.error('❌ [ChatsRouter] Failed to queue pending user message:', error);
+      res.status(500).json({ error: error.message || 'Failed to queue message' });
+    }
+  };
+
   // Register all routes
   // ===========================================
   // NOTE: Most chat operations are now via p1_system_chat tool.
@@ -739,6 +764,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:agentId/:sessionId/voice-mode',
       method: 'POST',
       handler: updateVoiceModeHandler,
+    },
+    // Queue a pending user message to be injected into the next tool response
+    {
+      path: '/:sessionId/pending-message',
+      method: 'POST',
+      handler: queuePendingUserMessageHandler,
     },
   ]);
 

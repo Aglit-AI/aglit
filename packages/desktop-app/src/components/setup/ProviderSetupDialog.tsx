@@ -1,3 +1,4 @@
+import { typedApi } from '@/api/desktop-api';
 import { Dialog } from '@/components/Dialog';
 import { DocsButton } from '@/components/DocsButton';
 import { GradientButton } from '@/components/GradientButton';
@@ -6,7 +7,7 @@ import {
   InteractiveTerminal,
   type TerminalStreamStatus,
 } from '@/components/terminal/InteractiveTerminal';
-import { typedApi } from '@/api/desktop-api';
+import modelsDoc from '@/content/models/models.md?raw';
 import { useToastStore } from '@/hooks/useToast';
 import { useProviderSettingsStore as providerSettingsStore } from '@/stores/providerSettingsStore';
 import { getAssetPath } from '@/utils/assets';
@@ -19,19 +20,19 @@ import {
 } from '@/utils/providerSettings';
 import { ProviderSetupStatus } from '@/utils/setupChecks';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
-import modelsDoc from '@/content/models/models.md?raw';
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Provider, getProviderModels, providerDisplayLabel } from '@aglit-ai/types';
 import { ArrowRight, Check, Globe, Loader2, ShieldAlert } from 'lucide-react';
 
-import { useProviderSetup } from './useProviderSetup';
 import {
   CustomEndpointConfig,
-  createCustomEndpointState,
   type CustomEndpointState,
+  createCustomEndpointState,
 } from './CustomEndpointConfig';
+import { useProviderSetup } from './useProviderSetup';
 
 type ProviderMode = 'builtin' | 'custom';
 
@@ -41,6 +42,7 @@ interface ProviderSetupDialogProps {
 }
 
 export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProps) {
+  const { t } = useTranslation();
   usePerformanceMonitor('ProviderSetupDialog');
   useWhyDidYouUpdate('ProviderSetupDialog', { isOpen });
   const {
@@ -95,7 +97,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
 
   const providerComplete = Boolean(
     (providerStatus?.providerConfigured && providerStatus?.providerAuthenticated) ||
-      (providerMode === 'custom' && customChatConfig.isConnected)
+    (providerMode === 'custom' && customChatConfig.isConnected)
   );
   const visionConfigured = Boolean(providerStatus?.visionProviderConfigured);
 
@@ -233,7 +235,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     providerSelection && chatProvider ? (
       <InteractiveTerminal
         key={`provider-${providerSelection}`}
-        title="Provider Login Terminal"
+        title={t('dialogs.providerSetup.terminalTitle')}
         autoLaunch={isOpen && Boolean(providerSelection)}
         launchTerminal={launchProviderTerminal}
         metadata={{ privacyMode: 'private' }}
@@ -318,8 +320,8 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
         <div className="flex flex-col h-[80vh] max-h-[80vh] gap-5">
           <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
             <ProviderStep
-              title="Chat AI Provider"
-              description="Select a built-in provider or connect to a custom endpoint."
+              title={t('dialogs.providerSetup.chatProvider')}
+              description={t('settings.customEndpointsDescription')}
               providerComplete={providerComplete}
               providerSelection={providerSelection}
               defaultProvider={chatProvider}
@@ -390,6 +392,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
 }
 
 export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProps) {
+  const { t } = useTranslation();
   usePerformanceMonitor('VisionProviderSetupDialog');
   useWhyDidYouUpdate('VisionProviderSetupDialog', { isOpen });
   const {
@@ -439,7 +442,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
 
   const providerComplete = Boolean(
     (providerStatus?.visionProviderConfigured && providerStatus?.visionProviderAuthenticated) ||
-      (visionMode === 'custom' && customVisionConfig.isConnected)
+    (visionMode === 'custom' && customVisionConfig.isConnected)
   );
 
   const handleVisionProviderSelection = (provider: Provider) => {
@@ -561,7 +564,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
     visionProviderSelection && chatProvider ? (
       <InteractiveTerminal
         key={`vision-provider-${visionProviderSelection}`}
-        title="Vision Provider Login Terminal"
+        title={t('dialogs.providerSetup.visionTerminalTitle')}
         autoLaunch={isOpen && Boolean(visionProviderSelection)}
         launchTerminal={async () => {
           const response = await typedApi.post(
@@ -612,8 +615,8 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
         <div className="flex flex-col h-[80vh] max-h-[80vh] gap-5">
           <div className="flex flex-col flex-grow rounded-lg border border-blue-400/20 bg-slate-950/60 p-4 min-h-0">
             <ProviderStep
-              title="Vision AI Provider"
-              description="Select a built-in provider or connect to a custom vision endpoint."
+              title={t('dialogs.providerSetup.visionProvider')}
+              description={t('settings.customEndpointsDescription')}
               providerComplete={providerComplete}
               providerSelection={visionProviderSelection}
               defaultProvider={visionProvider ?? chatProvider ?? null}
@@ -724,6 +727,7 @@ function ProviderStep({
   onCustomConfigChange,
   capability = 'chat',
 }: ProviderStepProps) {
+  const { t } = useTranslation();
   const [currentPage, setCurrentPage] = useState(0);
 
   const getAvailableModels = (provider: Provider): string[] => {
@@ -832,19 +836,19 @@ function ProviderStep({
             <DocsButton
               onClick={onDocsClick}
               variant="compact"
-              label="Provider Docs"
-              title="View provider SPI docs"
+              label={t('settings.viewDocumentation')}
+              title={t('dialogs.providerSetup.viewDocs')}
             />
           ) : null}
           {providerComplete ? (
             <span className="flex items-center gap-1 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200">
               <Check className="h-3 w-3" />
-              Connected
+              {t('common.status.connected')}
             </span>
           ) : (
             <span className="flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/10 px-3 py-1 text-xs text-amber-200">
               <ShieldAlert className="h-3 w-3" />
-              Action required
+              {t('common.status.pending')}
             </span>
           )}
         </div>
@@ -896,72 +900,72 @@ function ProviderStep({
               <div className="grid grid-cols-1 gap-2">
                 {paginatedCards.map(card => {
                   const isSelected = activeProvider === card.id;
-                return (
-                  <button
-                    key={card.id}
-                    type="button"
-                    onClick={() => onSelectProvider(card.id)}
-                    className={`flex items-center gap-3 rounded-lg border-2 p-3 text-left transition w-full relative ${
-                      isSelected
-                        ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_15px_rgba(34,211,238,0.25)]'
-                        : 'border-blue-400/30 bg-slate-900/40 hover:border-blue-300/60'
-                    }`}
-                  >
-                    <img
-                      src={card.image}
-                      alt={card.name}
-                      className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1"
-                    />
-                    <div className="flex-1">
-                      <div className="text-sm font-semibold text-blue-100">{card.name}</div>
-                      <div className="text-xs text-blue-200/70">{card.description}</div>
-                    </div>
-                    {isSelected && (
-                      <div className="absolute top-2 right-2 flex items-center justify-center w-5 h-5 rounded-full border border-cyan-400 bg-cyan-400/10 text-cyan-100">
-                        <Check className="h-3 w-3" />
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => onSelectProvider(card.id)}
+                      className={`flex items-center gap-3 rounded-lg border-2 p-3 text-left transition w-full relative ${
+                        isSelected
+                          ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_15px_rgba(34,211,238,0.25)]'
+                          : 'border-blue-400/30 bg-slate-900/40 hover:border-blue-300/60'
+                      }`}
+                    >
+                      <img
+                        src={card.image}
+                        alt={card.name}
+                        className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1"
+                      />
+                      <div className="flex-1">
+                        <div className="text-sm font-semibold text-blue-100">{card.name}</div>
+                        <div className="text-xs text-blue-200/70">{card.description}</div>
                       </div>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            {totalPages > 1 && (
-              <div className="flex items-center justify-center gap-2 text-xs text-blue-200/70">
-                {Array.from({ length: totalPages }).map((_, index) => (
-                  <button
-                    key={`provider-page-${index}`}
-                    type="button"
-                    onClick={() => setCurrentPage(index)}
-                    className={`h-2 w-6 rounded-full ${
-                      currentPage === index ? 'bg-cyan-400' : 'bg-blue-500/30'
-                    }`}
-                    aria-label={`Go to provider page ${index + 1}`}
-                  />
-                ))}
+                      {isSelected && (
+                        <div className="absolute top-2 right-2 flex items-center justify-center w-5 h-5 rounded-full border border-cyan-400 bg-cyan-400/10 text-cyan-100">
+                          <Check className="h-3 w-3" />
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-            )}
-            {activeProvider && (
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-blue-100 block">Model name</label>
-                <select
-                  value={selectedModel}
-                  onChange={e => onModelChange(e.target.value)}
-                  className="w-full rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1.5 text-xs text-blue-100 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
-                >
-                  <option value="">{`Use default (${defaultModelPlaceholder || 'recommended'})`}</option>
-                  {modelSuggestions.map(model => (
-                    <option key={`${modelListId}-${model}`} value={model}>
-                      {model}
-                    </option>
+              {totalPages > 1 && (
+                <div className="flex items-center justify-center gap-2 text-xs text-blue-200/70">
+                  {Array.from({ length: totalPages }).map((_, index) => (
+                    <button
+                      key={`provider-page-${index}`}
+                      type="button"
+                      onClick={() => setCurrentPage(index)}
+                      className={`h-2 w-6 rounded-full ${
+                        currentPage === index ? 'bg-cyan-400' : 'bg-blue-500/30'
+                      }`}
+                      aria-label={t('dialogs.providerSetup.goToPage', { index: index + 1 })}
+                    />
                   ))}
-                </select>
-                <p className="text-xs text-blue-200/60">
-                  {isVisionStep
-                    ? 'Select an image-capable model.'
-                    : 'Leave blank to use the default model.'}
-                </p>
-              </div>
-            )}
+                </div>
+              )}
+              {activeProvider && (
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-blue-100 block">Model name</label>
+                  <select
+                    value={selectedModel}
+                    onChange={e => onModelChange(e.target.value)}
+                    className="w-full rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1.5 text-xs text-blue-100 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
+                  >
+                    <option value="">{`Use default (${defaultModelPlaceholder || 'recommended'})`}</option>
+                    {modelSuggestions.map(model => (
+                      <option key={`${modelListId}-${model}`} value={model}>
+                        {model}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-blue-200/60">
+                    {isVisionStep
+                      ? 'Select an image-capable model.'
+                      : 'Leave blank to use the default model.'}
+                  </p>
+                </div>
+              )}
             </div>
 
             {errorMessage && (

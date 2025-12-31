@@ -1,4 +1,7 @@
+/// <reference types="jest" />
 /**
+ * devtools-javascript-execution.e2e.test.ts
+ *
  * E2E Integration test for DevTools JavaScript execution across browsers.
  *
  * Tests the fallback mechanism that executes JavaScript via DevTools console
@@ -14,7 +17,7 @@
  *
  * Run with:
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js \
- *     packages/desktop-app/api/src/services/tool/first-party-providers/browser/__tests__/devtools-javascript-execution.test.ts \
+ *     packages/desktop-app/api/src/services/tool/first-party-providers/browser/devtools-javascript-execution.e2e.test.ts \
  *     --runInBand
  *
  * Run specific browser:
@@ -83,12 +86,7 @@ const BROWSER_CONFIGS: Record<SupportedBrowser, BrowserConfig> = {
   },
 };
 
-const BROWSER_TOOLS = [
-  'p1_browser',
-  'p1_browser_action',
-  'p1_desktop',
-  'p1_system',
-] as const;
+const BROWSER_TOOLS = ['p1_browser', 'p1_browser_action', 'p1_desktop', 'p1_system'] as const;
 
 interface ToolResult {
   success: boolean;
@@ -374,7 +372,7 @@ describe('DevTools JavaScript Execution', () => {
         action: 'navigate',
         url: 'https://example.com',
         browserType: browser,
-        reason: `Test navigation for ${browser}`,
+        x_aglit_tool_reason: `Test navigation for ${browser}`,
       });
 
       if (navResult.success) {
@@ -417,7 +415,7 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return 1 + 1',
-          reason: `Test simple math in ${browser}`,
+          x_aglit_tool_reason: `Test simple math in ${browser}`,
         },
         sessionId
       );
@@ -452,7 +450,7 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return document.querySelector("h1")?.textContent',
-          reason: `Test DOM query in ${browser}`,
+          x_aglit_tool_reason: `Test DOM query in ${browser}`,
         },
         sessionId
       );
@@ -487,7 +485,7 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'throw new Error("Test error from ' + browser + '")',
-          reason: `Test error handling in ${browser}`,
+          x_aglit_tool_reason: `Test error handling in ${browser}`,
         },
         sessionId
       );
@@ -528,7 +526,7 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return "first"',
-          reason: `First execution in ${browser}`,
+          x_aglit_tool_reason: `First execution in ${browser}`,
         },
         sessionId
       );
@@ -543,7 +541,7 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return "second"',
-          reason: `Second execution in ${browser}`,
+          x_aglit_tool_reason: `Second execution in ${browser}`,
         },
         sessionId
       );
@@ -585,7 +583,7 @@ describe('DevTools JavaScript Execution', () => {
               hrefs: links.map(a => a.href).slice(0, 3)
             };
           `,
-          reason: `Test complex return in ${browser}`,
+          x_aglit_tool_reason: `Test complex return in ${browser}`,
         },
         sessionId
       );
@@ -620,7 +618,7 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return undefined',
-          reason: `Test undefined in ${browser}`,
+          x_aglit_tool_reason: `Test undefined in ${browser}`,
         },
         sessionId
       );
@@ -635,7 +633,7 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return null',
-          reason: `Test null in ${browser}`,
+          x_aglit_tool_reason: `Test null in ${browser}`,
         },
         sessionId
       );

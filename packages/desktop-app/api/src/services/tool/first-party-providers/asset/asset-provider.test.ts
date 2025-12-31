@@ -1,19 +1,26 @@
+/// <reference types="jest" />
+/**
+ * asset-provider.test.ts
+ *
+ * Unit tests for AssetProvider session asset handling.
+ */
+
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { SESSION_ASSET_SCHEME } from '../../../../../config/app-scheme';
-import type { FileStorageManager } from '../../../../core/file-storage-manager';
-import type { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
-import type { ToolExecutionContext } from '../../../tool-provider-types';
-import { AssetProvider } from '../asset-provider';
+import { SESSION_ASSET_SCHEME } from '../../../../config/app-scheme';
+import type { FileStorageManager } from '../../../core/file-storage-manager';
+import type { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
+import type { ToolExecutionContext } from '../../tool-provider-types';
+import { AssetProvider } from './asset-provider';
 
 const annotateImageMock = jest.fn();
 const imageToBase64DataUrlMock = jest.fn();
 const sharpMetadataMock = jest.fn();
 
-jest.mock('../../../../../utils/image-annotator', () => {
-  const actual = jest.requireActual('../../../../../utils/image-annotator');
+jest.mock('../../../../utils/image-annotator', () => {
+  const actual = jest.requireActual('../../../../utils/image-annotator');
   return {
     ...actual,
     ImageAnnotator: jest.fn().mockImplementation(() => ({

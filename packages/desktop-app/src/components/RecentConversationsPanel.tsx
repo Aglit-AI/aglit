@@ -1,6 +1,7 @@
+import { useTranslation } from '@/i18n';
+
 import React, { memo } from 'react';
 
-import { useTranslation } from '@/i18n';
 import {
   ConversationSearchResult,
   P1ChatConversationSummary,
@@ -203,7 +204,10 @@ const normalizePausedAction = (
 */
 
 interface RecentConversationsPanelProps {
-  onConversationClick?: (summary: P1ChatConversationSummary, context: RecentConversationContext) => void;
+  onConversationClick?: (
+    summary: P1ChatConversationSummary,
+    context: RecentConversationContext
+  ) => void;
   title?: string;
   emptyStateMessage?: string;
   customEntries?: CustomConversationEntry[];
@@ -264,7 +268,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const result = await executeTool({
         toolName: 'p1_system',
         args: { action: 'stop_session', sessionId },
-        reason: 'UI: Stop chat session',
+        x_aglit_tool_reason: 'UI: Stop chat session',
         agentId: agentId ?? undefined,
       });
       if (!result.success) {
@@ -390,7 +394,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     const coerceToISOString = (input: Date | string | number): string =>
-      input instanceof Date ? input.toISOString() : typeof input === 'string' ? input : new Date(input).toISOString();
+      input instanceof Date
+        ? input.toISOString()
+        : typeof input === 'string'
+          ? input
+          : new Date(input).toISOString();
 
     if (includeActiveSessions) {
       streamingSessionEntries.forEach(([sessionId, activeEntry]) => {
@@ -679,7 +687,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         const result = await executeTool({
           toolName: 'p1_chat',
           args: { action: 'search', query, limit: 20 },
-          reason: 'UI: Search conversations',
+          x_aglit_tool_reason: 'UI: Search conversations',
         });
 
         if (result?.success && result.data?.results) {
@@ -724,7 +732,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         agentId: result.agentId,
         agentName: result.agentId, // Will be resolved by the click handler
         title: sanitizedTitle,
-        lastActivity: typeof result.lastActivity === 'string' ? result.lastActivity : new Date(result.lastActivity).toISOString(),
+        lastActivity:
+          typeof result.lastActivity === 'string'
+            ? result.lastActivity
+            : new Date(result.lastActivity).toISOString(),
         messageCount: 0,
         toolExecutionCount: 0,
         hasErrors: false,
@@ -896,9 +907,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {!showSearchResults && (
         <div ref={conversationListRef} className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
           {loading && displaySummaries.length === 0 ? (
-            <div className="py-2 text-center text-xs text-slate-400">{t('common.status.loading')}</div>
+            <div className="py-2 text-center text-xs text-slate-400">
+              {t('common.status.loading')}
+            </div>
           ) : displaySummaries.length === 0 ? (
-            <div className="py-2 text-center text-xs text-slate-400">{resolvedEmptyStateMessage}</div>
+            <div className="py-2 text-center text-xs text-slate-400">
+              {resolvedEmptyStateMessage}
+            </div>
           ) : (
             <div className="space-y-1">
               {displaySummaries.map(entry => {
@@ -921,7 +936,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   metadata,
                   disabled,
                 };
-                const channelType = resolveConversationChannel(summary.sessionContext as SessionContext | undefined, activeEntry);
+                const channelType = resolveConversationChannel(
+                  summary.sessionContext as SessionContext | undefined,
+                  activeEntry
+                );
                 const defaultIcon = renderChannelIcon(
                   channelType,
                   'mt-0.5 flex-shrink-0 text-slate-400'
@@ -1007,7 +1025,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 );
               })}
               {isLoadingMoreHistory ? (
-                <div className="py-2 text-center text-xs text-slate-400">{t('chat.loadingMore')}</div>
+                <div className="py-2 text-center text-xs text-slate-400">
+                  {t('chat.loadingMore')}
+                </div>
               ) : null}
             </div>
           )}
@@ -1140,14 +1160,14 @@ function ApprovalDialog({
             toolName: 'p1_system',
             args: { action: 'approve', toolExecutionId },
             agentId,
-            reason: 'UI: Approve pending tool from Recent Conversations',
+            x_aglit_tool_reason: 'UI: Approve pending tool from Recent Conversations',
           });
         } else {
           await executeTool({
             toolName: 'p1_system',
             args: { action: 'reject', toolExecutionId, reason },
             agentId,
-            reason: 'UI: Reject pending tool from Recent Conversations',
+            x_aglit_tool_reason: 'UI: Reject pending tool from Recent Conversations',
           });
         }
       })

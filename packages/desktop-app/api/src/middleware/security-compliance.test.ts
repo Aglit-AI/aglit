@@ -1,3 +1,10 @@
+/// <reference types="jest" />
+/**
+ * security-compliance.test.ts
+ *
+ * Security compliance tests for router security.
+ */
+
 import * as fs from 'fs/promises';
 import * as path from 'path';
 
@@ -57,7 +64,9 @@ describe('Security Compliance Tests', () => {
         });
 
         if (!hasRequiredSecurity) {
-          throw new Error(`${routerFile} should implement ${requiredSecurity.join(' or ')} protection`);
+          throw new Error(
+            `${routerFile} should implement ${requiredSecurity.join(' or ')} protection`
+          );
         }
         expect(hasRequiredSecurity).toBe(true);
       });
@@ -66,7 +75,7 @@ describe('Security Compliance Tests', () => {
 
   describe('CSRF Middleware Implementation', () => {
     it('should have proper CSRF middleware with token generation', async () => {
-      const csrfMiddlewarePath = path.join(__dirname, '../middleware/csrf-middleware.ts');
+      const csrfMiddlewarePath = path.join(__dirname, 'csrf-middleware.ts');
       const content = await fs.readFile(csrfMiddlewarePath, 'utf-8');
 
       // Check for key CSRF functions
@@ -151,7 +160,7 @@ describe('Security Compliance Tests', () => {
     });
 
     it('should verify Express app sets up CSRF for external access', async () => {
-      const mainPath = path.join(__dirname, '../../../desktop-app/electron/main.ts');
+      const mainPath = path.join(__dirname, '../../../../electron/main.ts');
 
       try {
         const content = await fs.readFile(mainPath, 'utf-8');
@@ -171,7 +180,7 @@ describe('Security Compliance Tests', () => {
 
   describe('Package Dependencies', () => {
     it('should have required CSRF dependencies', async () => {
-      const packagePath = path.join(__dirname, '../../../package.json');
+      const packagePath = path.join(__dirname, '../../../../package.json');
       const content = await fs.readFile(packagePath, 'utf-8');
       const packageJson = JSON.parse(content);
 

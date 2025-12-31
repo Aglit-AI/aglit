@@ -274,12 +274,18 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     analyserRef.current = null;
   }, [log]);
 
-  // Clean up on unmount
+  // Clean up on unmount only
+  // IMPORTANT: Don't include cleanup in deps - we always want the latest cleanup ref
+  // but we don't want to re-run this effect when cleanup changes (which would
+  // cause premature WebSocket disconnection)
+  const cleanupRef = useRef(cleanup);
+  cleanupRef.current = cleanup;
+
   useEffect(() => {
     return () => {
-      cleanup();
+      cleanupRef.current();
     };
-  }, [cleanup]);
+  }, []); // Only run on unmount
 
   // Update audio level visualization
   const updateAudioLevel = useCallback(() => {
@@ -548,6 +554,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
   // Start recording
   const startRecording = useCallback(async () => {
+    const t0 = performance.now();
+    const logTiming = (step: string) =>
+      console.log(`🎤 [startRecording] ${step} @ ${(performance.now() - t0).toFixed(0)}ms`);
+
+    logTiming('START');
     console.log(
       '🎤 [startRecording] Called with agentId:',
       JSON.stringify(agentId),
@@ -583,21 +594,40 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       }
 
       log('Starting voice recording...');
+      logTiming('setRecordingState(connecting)');
 
       // 1. Get microphone permission
+      // Note: Disable browser audio processing - it can be too aggressive and filter out speech
+      // We handle noise/silence detection on the backend instead
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
           sampleRate,
-          echoCancellation: true,
-          noiseSuppression: true,
-          // Disable AGC - it pushes audio to near-max levels which breaks Moonshine STT
+          echoCancellation: false,
+          noiseSuppression: false,
           autoGainControl: false,
         },
       });
 
       mediaStreamRef.current = stream;
+      logTiming('getUserMedia complete');
       log('Got microphone access');
+
+      // Log which microphone is being used
+      const audioTracks = stream.getAudioTracks();
+      if (audioTracks.length > 0) {
+        const track = audioTracks[0];
+        const settings = track.getSettings();
+        console.log('🎤 [AudioRecorder] Active microphone:', {
+          label: track.label,
+          deviceId: settings.deviceId,
+          channelCount: settings.channelCount,
+          sampleRate: settings.sampleRate,
+          echoCancellation: settings.echoCancellation,
+          noiseSuppression: settings.noiseSuppression,
+          autoGainControl: settings.autoGainControl,
+        });
+      }
 
       // 2. Set up AudioContext and AudioWorklet
       const audioContext = new AudioContext({ sampleRate });
@@ -624,6 +654,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       source.connect(analyser);
 
       // 3. Connect to WebSocket with retry logic
+      logTiming('Starting WebSocket connection');
       const wsUrl = getWebSocketUrl();
       const maxRetries = 3;
       const retryDelays = [1000, 2000, 4000]; // Exponential backoff
@@ -713,6 +744,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       }
 
       wsRef.current = ws;
+      logTiming('WebSocket connected');
 
       // Send config now that we're connected
       ws.send(
@@ -741,6 +773,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           workletBlobUrlRef.current = workletUrl;
 
           await audioContext.audioWorklet.addModule(workletUrl);
+          logTiming('AudioWorklet module loaded');
 
           const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor');
           workletNodeRef.current = workletNode;
@@ -795,6 +828,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           // Start audio level visualization
           updateAudioLevel();
           setRecordingState('recording');
+          logTiming('setRecordingState(recording) - READY');
 
           log('Audio pipeline ready');
         } catch (workletError) {

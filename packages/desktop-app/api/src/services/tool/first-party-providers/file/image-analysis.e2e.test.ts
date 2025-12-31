@@ -21,9 +21,7 @@ const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
 
 const providerFilterEnv =
-  process.env.IMAGE_ANALYSIS_PROVIDERS ||
-  process.env.TEST_PROVIDERS ||
-  process.env.PROVIDERS;
+  process.env.IMAGE_ANALYSIS_PROVIDERS || process.env.TEST_PROVIDERS || process.env.PROVIDERS;
 const providerFilter = providerFilterEnv
   ?.split(',')
   .map(value => value.trim().toLowerCase())
@@ -35,13 +33,9 @@ const TARGET_PROVIDERS: Provider[] =
     : [...PROVIDERS];
 
 if (providerFilter && providerFilter.length > 0) {
-  const unknown = providerFilter.filter(
-    candidate => !PROVIDERS.includes(candidate as Provider)
-  );
+  const unknown = providerFilter.filter(candidate => !PROVIDERS.includes(candidate as Provider));
   if (unknown.length > 0) {
-    console.warn(
-      `⚠️ Unknown providers in IMAGE_ANALYSIS_PROVIDERS filter: ${unknown.join(', ')}`
-    );
+    console.warn(`⚠️ Unknown providers in IMAGE_ANALYSIS_PROVIDERS filter: ${unknown.join(', ')}`);
   }
   if (TARGET_PROVIDERS.length === 0) {
     throw new Error(
@@ -65,18 +59,27 @@ async function createTestImage(): Promise<void> {
   try {
     await new Promise<void>((resolve, reject) => {
       const convert = spawn('convert', [
-        '-size', `${IMAGE_WIDTH}x${IMAGE_HEIGHT}`,
+        '-size',
+        `${IMAGE_WIDTH}x${IMAGE_HEIGHT}`,
         'xc:red',
-        '-fill', 'white',
-        '-draw', `circle ${IMAGE_WIDTH / 2},${IMAGE_HEIGHT / 2} ${IMAGE_WIDTH / 2},${IMAGE_HEIGHT / 4}`,
-        '-font', 'Helvetica',
-        '-pointsize', '72',
-        '-fill', 'black',
-        '-gravity', 'center',
-        '-annotate', '+0+250', 'TEST IMAGE',
+        '-fill',
+        'white',
+        '-draw',
+        `circle ${IMAGE_WIDTH / 2},${IMAGE_HEIGHT / 2} ${IMAGE_WIDTH / 2},${IMAGE_HEIGHT / 4}`,
+        '-font',
+        'Helvetica',
+        '-pointsize',
+        '72',
+        '-fill',
+        'black',
+        '-gravity',
+        'center',
+        '-annotate',
+        '+0+250',
+        'TEST IMAGE',
         TEST_IMAGE_PATH,
       ]);
-      convert.on('close', code => code === 0 ? resolve() : reject(new Error(`code ${code}`)));
+      convert.on('close', code => (code === 0 ? resolve() : reject(new Error(`code ${code}`))));
       convert.on('error', reject);
     });
     return;
@@ -104,9 +107,12 @@ async function createFallbackTestImage(): Promise<void> {
 
     await new Promise<void>((resolve, reject) => {
       const sips = spawn('sips', [
-        '-z', String(IMAGE_HEIGHT), String(IMAGE_WIDTH),
+        '-z',
+        String(IMAGE_HEIGHT),
+        String(IMAGE_WIDTH),
         tempPath,
-        '--out', TEST_IMAGE_PATH,
+        '--out',
+        TEST_IMAGE_PATH,
       ]);
       sips.on('close', code => {
         fs.unlinkSync(tempPath);
@@ -134,8 +140,8 @@ function createMinimalPng(width: number, height: number, rgb: [number, number, n
   const ihdrData = Buffer.alloc(13);
   ihdrData.writeUInt32BE(width, 0);
   ihdrData.writeUInt32BE(height, 4);
-  ihdrData.writeUInt8(8, 8);  // bit depth
-  ihdrData.writeUInt8(2, 9);  // color type (RGB)
+  ihdrData.writeUInt8(8, 8); // bit depth
+  ihdrData.writeUInt8(2, 9); // color type (RGB)
   ihdrData.writeUInt8(0, 10); // compression
   ihdrData.writeUInt8(0, 11); // filter
   ihdrData.writeUInt8(0, 12); // interlace
@@ -223,7 +229,7 @@ function getCrc32Table(): number[] {
   for (let i = 0; i < 256; i++) {
     let c = i;
     for (let j = 0; j < 8; j++) {
-      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     }
     crc32Table[i] = c >>> 0;
   }
@@ -231,7 +237,8 @@ function getCrc32Table(): number[] {
 }
 
 function adler32(data: Buffer): number {
-  let a = 1, b = 0;
+  let a = 1,
+    b = 0;
   for (let i = 0; i < data.length; i++) {
     a = (a + data[i]) % 65521;
     b = (b + a) % 65521;
@@ -296,7 +303,9 @@ describe('ImageAnalysisTool E2E Tests', () => {
     // Verify image was created and check size
     if (fs.existsSync(TEST_IMAGE_PATH)) {
       const stats = fs.statSync(TEST_IMAGE_PATH);
-      console.log(`✅ Test image created at: ${TEST_IMAGE_PATH} (${Math.round(stats.size / 1024)}KB)`);
+      console.log(
+        `✅ Test image created at: ${TEST_IMAGE_PATH} (${Math.round(stats.size / 1024)}KB)`
+      );
     } else {
       console.log('❌ Failed to create test image');
     }
@@ -377,7 +386,9 @@ describe('ImageAnalysisTool E2E Tests', () => {
 
       if (isProviderError) {
         console.log(`   ⚠️ ${provider.toUpperCase()} provider issue detected - skipping assertion`);
-        console.log('   This usually means the provider API key is not configured or provider is unavailable');
+        console.log(
+          '   This usually means the provider API key is not configured or provider is unavailable'
+        );
         // Don't fail - this is an expected state when provider isn't configured
         return;
       }
@@ -400,20 +411,21 @@ describe('ImageAnalysisTool E2E Tests', () => {
           lowerResponse.includes('shape') ||
           lowerResponse.includes('graphic') ||
           lowerResponse.includes('picture') ||
-          lowerResponse.includes('blue') ||  // Some providers may see different colors
+          lowerResponse.includes('blue') || // Some providers may see different colors
           lowerResponse.includes('green');
 
         if (describesTestImage) {
           console.log(`   ✅ ${provider.toUpperCase()} accurately described the test image`);
         } else if (describesAnyImage) {
-          console.log(`   ⚠️ ${provider.toUpperCase()} described an image but may have hallucinated content`);
+          console.log(
+            `   ⚠️ ${provider.toUpperCase()} described an image but may have hallucinated content`
+          );
         }
 
         expect(describesTestImage || describesAnyImage).toBe(true);
       } else {
         console.log(`   ⚠️ ${provider.toUpperCase()} tool execution failed`);
       }
-
     }, 120000); // 2 minute timeout per provider
   }
 });

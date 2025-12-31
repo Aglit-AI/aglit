@@ -525,7 +525,7 @@ export function useAvatarController(sessionId: string): UseAvatarControllerResul
           }
           // Extract tool reason - prefer explicit reason, fall back to displayName or generated
           const args = detail.data?.arguments || {};
-          let reason = args.reason || detail.data?.reason;
+          let reason = args.x_aglit_tool_reason || detail.data?.x_aglit_tool_reason;
 
           // Generate a natural-sounding default reason if none provided
           if (!reason || typeof reason !== 'string') {

@@ -1473,7 +1473,7 @@ export function RemoteChatPage() {
         const result = await executeTool({
           toolName: 'p1_chat',
           args: { action: 'get_config', agentId },
-          reason: `UI: Get chat config for ${agentId}`,
+          x_aglit_tool_reason: `UI: Get chat config for ${agentId}`,
         });
 
         if (result.success && result.data) {
@@ -1691,7 +1691,7 @@ export function RemoteChatPage() {
         const response = await executeTool({
           toolName: 'p1_agent',
           args: { action: 'get', agentId: effectiveId },
-          reason: `UI: Get agent ${effectiveId}`,
+          x_aglit_tool_reason: `UI: Get agent ${effectiveId}`,
         });
 
         const resolvedAgent =

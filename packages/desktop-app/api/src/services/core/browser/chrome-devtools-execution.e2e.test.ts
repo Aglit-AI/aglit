@@ -1,4 +1,7 @@
+/// <reference types="jest" />
 /**
+ * chrome-devtools-execution.e2e.test.ts
+ *
  * Integration test for Chrome DevTools JavaScript execution.
  *
  * Tests the fallback mechanism that executes JavaScript via DevTools console
@@ -10,7 +13,7 @@
  *   - Chrome's "Allow JavaScript from Apple Events" should be DISABLED to test the fallback
  *
  * Run with:
- *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/core/browser/__tests__/chrome-devtools-execution.test.ts --runInBand
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/core/browser/chrome-devtools-execution.e2e.test.ts --runInBand
  */
 
 import { exec } from 'child_process';
@@ -22,12 +25,7 @@ const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const TEST_AGENT_ID = 'test-chrome-devtools';
 
-const BROWSER_TOOLS = [
-  'p1_browser',
-  'p1_browser_action',
-  'p1_desktop',
-  'p1_system',
-] as const;
+const BROWSER_TOOLS = ['p1_browser', 'p1_browser_action', 'p1_desktop', 'p1_system'] as const;
 
 interface ToolResult {
   success: boolean;
@@ -297,7 +295,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
         action: 'navigate',
         url: 'https://example.com',
         browserType: 'chrome',
-        reason: 'Test navigation',
+        x_aglit_tool_reason: 'Test navigation',
       });
 
       if (navResult.success) {
@@ -351,7 +349,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return 1 + 1',
-          reason: 'Test simple math',
+          x_aglit_tool_reason: 'Test simple math',
         },
         sessionId
       );
@@ -384,7 +382,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return document.querySelector("h1")?.textContent',
-          reason: 'Test DOM query',
+          x_aglit_tool_reason: 'Test DOM query',
         },
         sessionId
       );
@@ -416,7 +414,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'throw new Error("Test error")',
-          reason: 'Test error handling',
+          x_aglit_tool_reason: 'Test error handling',
         },
         sessionId
       );
@@ -458,7 +456,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
             const hrefs = links.map(a => a.href);
             return { count: links.length, hrefs: hrefs };
           `,
-          reason: 'Test complex JS',
+          x_aglit_tool_reason: 'Test complex JS',
         },
         sessionId
       );
@@ -495,7 +493,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return "first"',
-          reason: 'First execution',
+          x_aglit_tool_reason: 'First execution',
         },
         sessionId
       );
@@ -509,7 +507,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return "second"',
-          reason: 'Second execution',
+          x_aglit_tool_reason: 'Second execution',
         },
         sessionId
       );
@@ -543,7 +541,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
             action: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 1',
-            reason: 'Rapid test 1',
+            x_aglit_tool_reason: 'Rapid test 1',
           },
           sessionId
         ),
@@ -553,7 +551,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
             action: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 2',
-            reason: 'Rapid test 2',
+            x_aglit_tool_reason: 'Rapid test 2',
           },
           sessionId
         ),
@@ -563,7 +561,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
             action: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 3',
-            reason: 'Rapid test 3',
+            x_aglit_tool_reason: 'Rapid test 3',
           },
           sessionId
         ),

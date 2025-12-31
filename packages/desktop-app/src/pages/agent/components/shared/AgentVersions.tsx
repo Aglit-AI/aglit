@@ -43,7 +43,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
           toolName: 'p1_agent',
           args: { action: 'list_versions', agentId: agent.id },
           agentId: ROOT_AGENT_ID, // System tools must use root-agent
-          reason: 'UI: Fetch agent version history',
+          x_aglit_tool_reason: 'UI: Fetch agent version history',
         });
         if (aborted) return;
 
@@ -100,7 +100,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
           toolName: 'p1_agent',
           args: { action: 'compare_versions', agentId: agent.id, fromVersion, toVersion },
           agentId: ROOT_AGENT_ID, // System tools must use root-agent
-          reason: 'UI: Compare agent versions',
+          x_aglit_tool_reason: 'UI: Compare agent versions',
         });
         if (aborted) return;
 

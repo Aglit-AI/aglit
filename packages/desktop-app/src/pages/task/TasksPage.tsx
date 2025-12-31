@@ -1,6 +1,9 @@
+import { useTranslation } from '@/i18n';
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useTranslation } from '@/i18n';
+import type { components } from '@aglit-ai/types/generated/desktop-api-types';
+import type { ToolSummaryDef } from '@aglit-ai/types/generated/tool-schemas';
 import {
   AlertCircle,
   CalendarClock,
@@ -15,12 +18,10 @@ import {
   Workflow,
 } from 'lucide-react';
 
-import type { components } from '@aglit-ai/types/generated/desktop-api-types';
-import type { ToolSummaryDef } from '@aglit-ai/types/generated/tool-schemas';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
-import { DocsButton } from '../../components/DocsButton';
 import { Dialog } from '../../components/Dialog';
 import { ConfirmDialog } from '../../components/Dialog';
+import { DocsButton } from '../../components/DocsButton';
 import {
   type ActionConfig,
   type BaseListItem,
@@ -269,8 +270,13 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   onRemoveWebhookTrigger,
 }) => {
   const toast = useToast();
-  const [webhookConfig, setWebhookConfig] = useState<{ enabled: boolean; webhookUrl: string | null } | null>(null);
-  const [webhookConfigStatus, setWebhookConfigStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [webhookConfig, setWebhookConfig] = useState<{
+    enabled: boolean;
+    webhookUrl: string | null;
+  } | null>(null);
+  const [webhookConfigStatus, setWebhookConfigStatus] = useState<'idle' | 'loading' | 'error'>(
+    'idle'
+  );
   const [webhookKeyName, setWebhookKeyName] = useState('');
   const [generatedWebhookKey, setGeneratedWebhookKey] = useState<string | null>(null);
   const [webhookKeyStatus, setWebhookKeyStatus] = useState<'idle' | 'loading' | 'error'>('idle');
@@ -287,7 +293,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'get_config' },
-        reason: 'UI: Load task webhook config',
+        x_aglit_tool_reason: 'UI: Load task webhook config',
       });
       if (!result.success || !result.data) {
         setWebhookConfigStatus('error');
@@ -314,7 +320,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'enable' },
-        reason: 'UI: Enable task webhooks',
+        x_aglit_tool_reason: 'UI: Enable task webhooks',
       });
       if (!result.success || !result.data) {
         setWebhookConfigStatus('error');
@@ -341,7 +347,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'disable' },
-        reason: 'UI: Disable task webhooks',
+        x_aglit_tool_reason: 'UI: Disable task webhooks',
       });
       if (!result.success || !result.data) {
         setWebhookConfigStatus('error');
@@ -374,7 +380,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'create_api_key', name: trimmedName },
-        reason: 'UI: Create task webhook API key',
+        x_aglit_tool_reason: 'UI: Create task webhook API key',
       });
       if (!result.success || !result.data?.key) {
         setWebhookKeyStatus('error');
@@ -766,8 +772,7 @@ const buildDefaultToolArgs = (toolId: string, schema?: Record<string, any> | nul
     return {
       action: 'send_message',
       agent_id: 'root-agent',
-      message:
-        'Webhook event {{results.webhook.eventType}}: {{results.webhook.payload.message}}',
+      message: 'Webhook event {{results.webhook.eventType}}: {{results.webhook.payload.message}}',
     };
   }
 
@@ -856,7 +861,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
     const result = await executeTool({
       toolName: 'p1_tool',
       args: { action: 'list' },
-      reason: 'UI: List tools for task actions',
+      x_aglit_tool_reason: 'UI: List tools for task actions',
     });
     if (!result.success || !result.data) {
       setToolsStatus('error');
@@ -1044,16 +1049,12 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
                               isNumber ? Number(event.target.value) : event.target.value
                             )
                           }
-                          placeholder={
-                            param.schema.description || `Enter ${param.key}`
-                          }
+                          placeholder={param.schema.description || `Enter ${param.key}`}
                           className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
                         />
                       )}
                       {param.schema.description ? (
-                        <p className="mt-1 text-xs text-slate-500">
-                          {param.schema.description}
-                        </p>
+                        <p className="mt-1 text-xs text-slate-500">{param.schema.description}</p>
                       ) : null}
                     </div>
                   );
@@ -1616,7 +1617,9 @@ export function TasksPage() {
         ...currentTimeTrigger,
         daysOfWeek: normalizeDays(currentTimeTrigger.daysOfWeek),
       });
-    const currentWebhookTriggers = normalizeWebhookTriggers(getWebhookTriggers(currentTask.trigger));
+    const currentWebhookTriggers = normalizeWebhookTriggers(
+      getWebhookTriggers(currentTask.trigger)
+    );
     const webhookChanged =
       JSON.stringify(normalizeWebhookTriggers(webhookTriggers)) !==
       JSON.stringify(currentWebhookTriggers);
@@ -1636,11 +1639,7 @@ export function TasksPage() {
   const hasFormChanges = hasDetailsChanges || hasTriggerChanges || hasActionChanges;
   const hasAnyUnsaved = hasFormChanges;
 
-  useUnsavedChangesGuard(
-    'tasks-page',
-    hasAnyUnsaved,
-    t('taskManagement.unsavedChangesWarning')
-  );
+  useUnsavedChangesGuard('tasks-page', hasAnyUnsaved, t('taskManagement.unsavedChangesWarning'));
 
   const handleCreateTask = useCallback(async () => {
     try {
@@ -1703,9 +1702,7 @@ export function TasksPage() {
         counter += 1;
       }
 
-      const triggerClone = JSON.parse(
-        JSON.stringify(currentTask.trigger ?? [getDefaultTrigger()])
-      );
+      const triggerClone = JSON.parse(JSON.stringify(currentTask.trigger ?? [getDefaultTrigger()]));
       const sequenceClone = JSON.parse(
         JSON.stringify(
           currentTask.sequence ?? {

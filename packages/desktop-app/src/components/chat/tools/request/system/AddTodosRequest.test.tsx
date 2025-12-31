@@ -1,9 +1,10 @@
-import { describe, expect, it } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
+import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+
+import { describe, expect, it } from '@jest/globals';
 
 import { AddTodosRequest } from './AddTodosRequest';
-import type { ReactElement } from 'react';
 
 const renderRequest = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -32,7 +33,7 @@ describe('AddTodosRequest', () => {
       <AddTodosRequest
         args={{
           items: ['Ship build', 'Verify tests'],
-          reason: 'UI: Add tasks',
+          x_aglit_tool_reason: 'UI: Add tasks',
         }}
       />
     );

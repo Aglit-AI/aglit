@@ -1,8 +1,15 @@
+/// <reference types="jest" />
+/**
+ * click-annotation.test.ts
+ *
+ * Unit tests for click annotation utilities.
+ */
+
 import {
   buildClickResourceMeta,
   ClickPhase,
   createClickAnnotationMetadata,
-} from '../../utils/click-annotation';
+} from './click-annotation';
 
 describe('click annotation utilities', () => {
   describe('createClickAnnotationMetadata', () => {

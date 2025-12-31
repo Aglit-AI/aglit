@@ -1,5 +1,6 @@
 // Additional browser request components - inline for efficiency
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
   ArrowRight,
@@ -15,13 +16,14 @@ import {
   XCircle,
 } from 'lucide-react';
 
-import { ToolRequestProps } from '../../shared';
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { ToolRequestProps } from '../../shared';
 
 export { BrowserNavigateRequest } from './BrowserNavigateRequest';
 
 // p1_browser (action=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     url,
@@ -32,13 +34,13 @@ export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequest
     pauseOnStart,
     pauseOnExceptions,
   } = args as Record<string, unknown>;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : '';
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
         <Network size={14} />
-        <span className="font-medium text-sm">Navigate (with Network Logs)</span>
+        <span className="font-medium text-sm">{t('toolRequest.navigateWithNetworkLogs')}</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
       <div className="px-3 py-2 rounded bg-slate-800 border border-slate-700/60">
@@ -46,13 +48,13 @@ export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequest
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'Browser', value: browserType },
-          { label: 'Display', value: displayNumber },
-          { label: 'Cookies', value: initialCookies },
-          { label: 'Pause Start', value: pauseOnStart },
-          { label: 'Pause Errors', value: pauseOnExceptions },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+          { label: t('toolRequest.labels.browser'), value: browserType },
+          { label: t('toolRequest.labels.display'), value: displayNumber },
+          { label: t('toolRequest.labels.cookies'), value: initialCookies },
+          { label: t('toolRequest.labels.pauseStart'), value: pauseOnStart },
+          { label: t('toolRequest.labels.pauseErrors'), value: pauseOnExceptions },
         ]}
       />
     </div>
@@ -62,13 +64,14 @@ BrowserNavigateWithNetworkLogsRequest.displayName = 'BrowserNavigateWithNetworkL
 
 // p1_browser (action=execute_javascript)
 export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     windowId,
     url,
     tabIndex,
     code,
-    reason,
+    x_aglit_tool_reason,
     context,
     timeout,
     levels,
@@ -83,13 +86,13 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason) as string | undefined;
+  const effectiveReason = x_aglit_tool_reason as string | undefined;
   const script = ((code || (args.script as string)) as string) || '';
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-amber-300">
         <Code size={14} />
-        <span className="font-medium text-sm">Execute JavaScript</span>
+        <span className="font-medium text-sm">{t('toolRequest.executeJavascript')}</span>
       </div>
       {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
       <pre className="px-3 py-2 rounded bg-slate-900 border border-slate-700/60 text-xs text-slate-300 font-mono overflow-x-auto max-h-[150px]">
@@ -97,23 +100,23 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
       </pre>
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'URL', value: url },
-          { label: 'Tab', value: tabIndex },
-          { label: 'Timeout', value: timeout },
-          { label: 'Levels', value: levels },
-          { label: 'Page', value: page },
-          { label: 'Page Size', value: pageSize },
-          { label: 'Search', value: search },
-          { label: 'Args', value: includeArguments },
-          { label: 'Console', value: forceOpenConsole },
-          { label: 'Context', value: context, mono: true },
-          { label: 'File', value: filePath, mono: true },
-          { label: 'Selector', value: selector },
-          { label: 'File Name', value: file_name },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Stream', value: streamId, mono: true },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+          { label: t('toolRequest.labels.url'), value: url },
+          { label: t('toolRequest.labels.tab'), value: tabIndex },
+          { label: t('toolRequest.labels.timeout'), value: timeout },
+          { label: t('toolRequest.labels.levels'), value: levels },
+          { label: t('toolRequest.labels.page'), value: page },
+          { label: t('toolRequest.labels.pageSize'), value: pageSize },
+          { label: t('toolRequest.labels.search'), value: search },
+          { label: t('toolRequest.labels.args'), value: includeArguments },
+          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
+          { label: t('toolRequest.labels.context'), value: context, mono: true },
+          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
+          { label: t('toolRequest.labels.selector'), value: selector },
+          { label: t('toolRequest.labels.fileName'), value: file_name },
+          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
+          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
         ]}
       />
     </div>
@@ -123,13 +126,14 @@ BrowserExecuteJavascriptRequest.displayName = 'BrowserExecuteJavascriptRequest';
 
 // p1_browser (action=list_tabs)
 export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     windowId,
     url,
     tabIndex,
     code,
-    reason,
+    x_aglit_tool_reason,
     context,
     timeout,
     levels,
@@ -144,13 +148,13 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason) as string | undefined;
+  const effectiveReason = x_aglit_tool_reason as string | undefined;
   const resolvedWindowId = typeof windowId === 'string' ? windowId : undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
         <Layers size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">List Browser Tabs</span>
+        <span className="font-medium text-sm">{t('toolRequest.listBrowserTabs')}</span>
       </div>
       {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
       {resolvedWindowId && (
@@ -160,23 +164,23 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'URL', value: url },
-          { label: 'Tab', value: tabIndex },
-          { label: 'Code', value: code, mono: true },
-          { label: 'Timeout', value: timeout },
-          { label: 'Levels', value: levels },
-          { label: 'Page', value: page },
-          { label: 'Page Size', value: pageSize },
-          { label: 'Search', value: search },
-          { label: 'Args', value: includeArguments },
-          { label: 'Console', value: forceOpenConsole },
-          { label: 'Context', value: context, mono: true },
-          { label: 'File', value: filePath, mono: true },
-          { label: 'Selector', value: selector },
-          { label: 'File Name', value: file_name },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Stream', value: streamId, mono: true },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.url'), value: url },
+          { label: t('toolRequest.labels.tab'), value: tabIndex },
+          { label: t('toolRequest.labels.code'), value: code, mono: true },
+          { label: t('toolRequest.labels.timeout'), value: timeout },
+          { label: t('toolRequest.labels.levels'), value: levels },
+          { label: t('toolRequest.labels.page'), value: page },
+          { label: t('toolRequest.labels.pageSize'), value: pageSize },
+          { label: t('toolRequest.labels.search'), value: search },
+          { label: t('toolRequest.labels.args'), value: includeArguments },
+          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
+          { label: t('toolRequest.labels.context'), value: context, mono: true },
+          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
+          { label: t('toolRequest.labels.selector'), value: selector },
+          { label: t('toolRequest.labels.fileName'), value: file_name },
+          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
+          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
         ]}
       />
     </div>
@@ -186,13 +190,14 @@ BrowserListTabsRequest.displayName = 'BrowserListTabsRequest';
 
 // p1_browser (action=select_file)
 export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     windowId,
     url,
     tabIndex,
     code,
-    reason,
+    x_aglit_tool_reason,
     context,
     timeout,
     levels,
@@ -207,14 +212,14 @@ export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason) as string | undefined;
+  const effectiveReason = x_aglit_tool_reason as string | undefined;
   const resolvedFilePath = typeof filePath === 'string' ? filePath : undefined;
   const resolvedSelector = typeof selector === 'string' ? selector : undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
         <Upload size={14} />
-        <span className="font-medium text-sm">Upload File to Input</span>
+        <span className="font-medium text-sm">{t('toolRequest.uploadFileToInput')}</span>
       </div>
       {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
       {resolvedFilePath && (
@@ -230,22 +235,22 @@ export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'URL', value: url },
-          { label: 'Tab', value: tabIndex },
-          { label: 'Code', value: code, mono: true },
-          { label: 'Timeout', value: timeout },
-          { label: 'Levels', value: levels },
-          { label: 'Page', value: page },
-          { label: 'Page Size', value: pageSize },
-          { label: 'Search', value: search },
-          { label: 'Args', value: includeArguments },
-          { label: 'Console', value: forceOpenConsole },
-          { label: 'Context', value: context, mono: true },
-          { label: 'File Name', value: file_name },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Stream', value: streamId, mono: true },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+          { label: t('toolRequest.labels.url'), value: url },
+          { label: t('toolRequest.labels.tab'), value: tabIndex },
+          { label: t('toolRequest.labels.code'), value: code, mono: true },
+          { label: t('toolRequest.labels.timeout'), value: timeout },
+          { label: t('toolRequest.labels.levels'), value: levels },
+          { label: t('toolRequest.labels.page'), value: page },
+          { label: t('toolRequest.labels.pageSize'), value: pageSize },
+          { label: t('toolRequest.labels.search'), value: search },
+          { label: t('toolRequest.labels.args'), value: includeArguments },
+          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
+          { label: t('toolRequest.labels.context'), value: context, mono: true },
+          { label: t('toolRequest.labels.fileName'), value: file_name },
+          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
+          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
         ]}
       />
     </div>
@@ -255,13 +260,14 @@ BrowserSelectFileRequest.displayName = 'BrowserSelectFileRequest';
 
 // p1_browser (action=open_tab)
 export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     windowId,
     url,
     tabIndex,
     code,
-    reason,
+    x_aglit_tool_reason,
     context,
     timeout,
     levels,
@@ -276,13 +282,13 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason) as string | undefined;
+  const effectiveReason = x_aglit_tool_reason as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
         <PlusCircle size={14} />
-        <span className="font-medium text-sm">Open New Tab</span>
+        <span className="font-medium text-sm">{t('toolRequest.openNewTab')}</span>
       </div>
       {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
       {resolvedUrl && (
@@ -292,23 +298,23 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'Tab', value: tabIndex },
-          { label: 'Code', value: code, mono: true },
-          { label: 'Timeout', value: timeout },
-          { label: 'Levels', value: levels },
-          { label: 'Page', value: page },
-          { label: 'Page Size', value: pageSize },
-          { label: 'Search', value: search },
-          { label: 'Args', value: includeArguments },
-          { label: 'Console', value: forceOpenConsole },
-          { label: 'Context', value: context, mono: true },
-          { label: 'File', value: filePath, mono: true },
-          { label: 'Selector', value: selector },
-          { label: 'File Name', value: file_name },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Stream', value: streamId, mono: true },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+          { label: t('toolRequest.labels.tab'), value: tabIndex },
+          { label: t('toolRequest.labels.code'), value: code, mono: true },
+          { label: t('toolRequest.labels.timeout'), value: timeout },
+          { label: t('toolRequest.labels.levels'), value: levels },
+          { label: t('toolRequest.labels.page'), value: page },
+          { label: t('toolRequest.labels.pageSize'), value: pageSize },
+          { label: t('toolRequest.labels.search'), value: search },
+          { label: t('toolRequest.labels.args'), value: includeArguments },
+          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
+          { label: t('toolRequest.labels.context'), value: context, mono: true },
+          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
+          { label: t('toolRequest.labels.selector'), value: selector },
+          { label: t('toolRequest.labels.fileName'), value: file_name },
+          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
+          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
         ]}
       />
     </div>
@@ -318,13 +324,14 @@ BrowserOpenTabRequest.displayName = 'BrowserOpenTabRequest';
 
 // p1_browser (action=close_tab)
 export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     windowId,
     url,
     tabIndex,
     code,
-    reason,
+    x_aglit_tool_reason,
     context,
     timeout,
     levels,
@@ -339,35 +346,37 @@ export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason) as string | undefined;
+  const effectiveReason = x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-rose-300">
         <XCircle size={14} />
         <span className="font-medium text-sm">
-          Close Tab {tabIndex !== undefined ? `#${tabIndex}` : ''}
+          {tabIndex !== undefined
+            ? t('toolRequest.closeTabNumber', { index: tabIndex })
+            : t('toolRequest.closeTab')}
         </span>
       </div>
       {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'URL', value: url },
-          { label: 'Code', value: code, mono: true },
-          { label: 'Timeout', value: timeout },
-          { label: 'Levels', value: levels },
-          { label: 'Page', value: page },
-          { label: 'Page Size', value: pageSize },
-          { label: 'Search', value: search },
-          { label: 'Args', value: includeArguments },
-          { label: 'Console', value: forceOpenConsole },
-          { label: 'Context', value: context, mono: true },
-          { label: 'File', value: filePath, mono: true },
-          { label: 'Selector', value: selector },
-          { label: 'File Name', value: file_name },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Stream', value: streamId, mono: true },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+          { label: t('toolRequest.labels.url'), value: url },
+          { label: t('toolRequest.labels.code'), value: code, mono: true },
+          { label: t('toolRequest.labels.timeout'), value: timeout },
+          { label: t('toolRequest.labels.levels'), value: levels },
+          { label: t('toolRequest.labels.page'), value: page },
+          { label: t('toolRequest.labels.pageSize'), value: pageSize },
+          { label: t('toolRequest.labels.search'), value: search },
+          { label: t('toolRequest.labels.args'), value: includeArguments },
+          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
+          { label: t('toolRequest.labels.context'), value: context, mono: true },
+          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
+          { label: t('toolRequest.labels.selector'), value: selector },
+          { label: t('toolRequest.labels.fileName'), value: file_name },
+          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
+          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
         ]}
       />
     </div>
@@ -377,13 +386,14 @@ BrowserCloseTabRequest.displayName = 'BrowserCloseTabRequest';
 
 // p1_browser (action=switch_tab)
 export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     windowId,
     url,
     tabIndex,
     code,
-    reason,
+    x_aglit_tool_reason,
     context,
     timeout,
     levels,
@@ -398,35 +408,37 @@ export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason) as string | undefined;
+  const effectiveReason = x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
         <ArrowRight size={14} />
         <span className="font-medium text-sm">
-          Switch to Tab {tabIndex !== undefined ? `#${tabIndex}` : ''}
+          {tabIndex !== undefined
+            ? t('toolRequest.switchToTabNumber', { index: tabIndex })
+            : t('toolRequest.switchTab')}
         </span>
       </div>
       {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'URL', value: url },
-          { label: 'Code', value: code, mono: true },
-          { label: 'Timeout', value: timeout },
-          { label: 'Levels', value: levels },
-          { label: 'Page', value: page },
-          { label: 'Page Size', value: pageSize },
-          { label: 'Search', value: search },
-          { label: 'Args', value: includeArguments },
-          { label: 'Console', value: forceOpenConsole },
-          { label: 'Context', value: context, mono: true },
-          { label: 'File', value: filePath, mono: true },
-          { label: 'Selector', value: selector },
-          { label: 'File Name', value: file_name },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Stream', value: streamId, mono: true },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+          { label: t('toolRequest.labels.url'), value: url },
+          { label: t('toolRequest.labels.code'), value: code, mono: true },
+          { label: t('toolRequest.labels.timeout'), value: timeout },
+          { label: t('toolRequest.labels.levels'), value: levels },
+          { label: t('toolRequest.labels.page'), value: page },
+          { label: t('toolRequest.labels.pageSize'), value: pageSize },
+          { label: t('toolRequest.labels.search'), value: search },
+          { label: t('toolRequest.labels.args'), value: includeArguments },
+          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
+          { label: t('toolRequest.labels.context'), value: context, mono: true },
+          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
+          { label: t('toolRequest.labels.selector'), value: selector },
+          { label: t('toolRequest.labels.fileName'), value: file_name },
+          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
+          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
         ]}
       />
     </div>
@@ -436,6 +448,7 @@ BrowserSwitchTabRequest.displayName = 'BrowserSwitchTabRequest';
 
 // p1_browser (action=list)
 export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     url,
@@ -446,24 +459,24 @@ export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
     pauseOnStart,
     pauseOnExceptions,
   } = args as Record<string, unknown>;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
         <List size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">List Browser Sessions</span>
+        <span className="font-medium text-sm">{t('toolRequest.listBrowserSessions')}</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'URL', value: url },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'Browser', value: browserType },
-          { label: 'Display', value: displayNumber },
-          { label: 'Cookies', value: initialCookies },
-          { label: 'Pause Start', value: pauseOnStart },
-          { label: 'Pause Errors', value: pauseOnExceptions },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.url'), value: url },
+          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+          { label: t('toolRequest.labels.browser'), value: browserType },
+          { label: t('toolRequest.labels.display'), value: displayNumber },
+          { label: t('toolRequest.labels.cookies'), value: initialCookies },
+          { label: t('toolRequest.labels.pauseStart'), value: pauseOnStart },
+          { label: t('toolRequest.labels.pauseErrors'), value: pauseOnExceptions },
         ]}
       />
     </div>
@@ -473,13 +486,14 @@ BrowserListBrowsersRequest.displayName = 'BrowserListBrowsersRequest';
 
 // p1_browser (action=view_logs)
 export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     windowId,
     url,
     tabIndex,
     code,
-    reason,
+    x_aglit_tool_reason,
     context,
     timeout,
     levels,
@@ -494,38 +508,36 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason) as string | undefined;
+  const effectiveReason = x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
         <FileText size={14} className="text-amber-400" />
-        <span className="font-medium text-sm">View Console Logs</span>
+        <span className="font-medium text-sm">{t('toolRequest.viewConsoleLogs')}</span>
       </div>
       {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
       {Array.isArray(levels) && levels.length > 0 && (
-        <div className="text-xs text-slate-500">
-          Levels: {(levels as string[]).join(', ')}
-        </div>
+        <div className="text-xs text-slate-500">Levels: {(levels as string[]).join(', ')}</div>
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'URL', value: url },
-          { label: 'Tab', value: tabIndex },
-          { label: 'Code', value: code, mono: true },
-          { label: 'Timeout', value: timeout },
-          { label: 'Page', value: page },
-          { label: 'Page Size', value: pageSize },
-          { label: 'Search', value: search },
-          { label: 'Args', value: includeArguments },
-          { label: 'Console', value: forceOpenConsole },
-          { label: 'Context', value: context, mono: true },
-          { label: 'File', value: filePath, mono: true },
-          { label: 'Selector', value: selector },
-          { label: 'File Name', value: file_name },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Stream', value: streamId, mono: true },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+          { label: t('toolRequest.labels.url'), value: url },
+          { label: t('toolRequest.labels.tab'), value: tabIndex },
+          { label: t('toolRequest.labels.code'), value: code, mono: true },
+          { label: t('toolRequest.labels.timeout'), value: timeout },
+          { label: t('toolRequest.labels.page'), value: page },
+          { label: t('toolRequest.labels.pageSize'), value: pageSize },
+          { label: t('toolRequest.labels.search'), value: search },
+          { label: t('toolRequest.labels.args'), value: includeArguments },
+          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
+          { label: t('toolRequest.labels.context'), value: context, mono: true },
+          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
+          { label: t('toolRequest.labels.selector'), value: selector },
+          { label: t('toolRequest.labels.fileName'), value: file_name },
+          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
+          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
         ]}
       />
     </div>
@@ -535,13 +547,14 @@ BrowserViewLogsRequest.displayName = 'BrowserViewLogsRequest';
 
 // p1_browser (action=download_file)
 export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     windowId,
     url,
     tabIndex,
     code,
-    reason,
+    x_aglit_tool_reason,
     context,
     timeout,
     levels,
@@ -556,14 +569,14 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason) as string | undefined;
+  const effectiveReason = x_aglit_tool_reason as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : undefined;
   const resolvedFileName = typeof file_name === 'string' ? file_name : undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
         <Download size={14} />
-        <span className="font-medium text-sm">Download File</span>
+        <span className="font-medium text-sm">{t('toolRequest.downloadFile')}</span>
       </div>
       {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
       {resolvedUrl && (
@@ -572,26 +585,28 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
         </div>
       )}
       {resolvedFileName && (
-        <div className="text-xs text-slate-500">Save as: {resolvedFileName}</div>
+        <div className="text-xs text-slate-500">
+          {t('toolRequest.saveAs', { fileName: resolvedFileName })}
+        </div>
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'Tab', value: tabIndex },
-          { label: 'Code', value: code, mono: true },
-          { label: 'Timeout', value: timeout },
-          { label: 'Levels', value: levels },
-          { label: 'Page', value: page },
-          { label: 'Page Size', value: pageSize },
-          { label: 'Search', value: search },
-          { label: 'Args', value: includeArguments },
-          { label: 'Console', value: forceOpenConsole },
-          { label: 'Context', value: context, mono: true },
-          { label: 'File', value: filePath, mono: true },
-          { label: 'Selector', value: selector },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Stream', value: streamId, mono: true },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+          { label: t('toolRequest.labels.tab'), value: tabIndex },
+          { label: t('toolRequest.labels.code'), value: code, mono: true },
+          { label: t('toolRequest.labels.timeout'), value: timeout },
+          { label: t('toolRequest.labels.levels'), value: levels },
+          { label: t('toolRequest.labels.page'), value: page },
+          { label: t('toolRequest.labels.pageSize'), value: pageSize },
+          { label: t('toolRequest.labels.search'), value: search },
+          { label: t('toolRequest.labels.args'), value: includeArguments },
+          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
+          { label: t('toolRequest.labels.context'), value: context, mono: true },
+          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
+          { label: t('toolRequest.labels.selector'), value: selector },
+          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
+          { label: t('toolRequest.labels.stream'), value: streamId, mono: true },
         ]}
       />
     </div>
@@ -601,13 +616,14 @@ BrowserDownloadFileRequest.displayName = 'BrowserDownloadFileRequest';
 
 // p1_browser (action=check_download_progress)
 export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTranslation();
   const {
     operation,
     windowId,
     url,
     tabIndex,
     code,
-    reason,
+    x_aglit_tool_reason,
     context,
     timeout,
     levels,
@@ -622,13 +638,13 @@ export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestPr
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = (reason) as string | undefined;
+  const effectiveReason = x_aglit_tool_reason as string | undefined;
   const resolvedStreamId = typeof streamId === 'string' ? streamId : undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
         <RefreshCw size={14} />
-        <span className="font-medium text-sm">Check Download Progress</span>
+        <span className="font-medium text-sm">{t('toolRequest.checkDownloadProgress')}</span>
       </div>
       {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
       {resolvedStreamId && (
@@ -638,23 +654,23 @@ export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestPr
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'URL', value: url },
-          { label: 'Tab', value: tabIndex },
-          { label: 'Code', value: code, mono: true },
-          { label: 'Timeout', value: timeout },
-          { label: 'Levels', value: levels },
-          { label: 'Page', value: page },
-          { label: 'Page Size', value: pageSize },
-          { label: 'Search', value: search },
-          { label: 'Args', value: includeArguments },
-          { label: 'Console', value: forceOpenConsole },
-          { label: 'Context', value: context, mono: true },
-          { label: 'File', value: filePath, mono: true },
-          { label: 'Selector', value: selector },
-          { label: 'File Name', value: file_name },
-          { label: 'Session', value: sessionId, mono: true },
+          { label: t('toolRequest.labels.operation'), value: operation },
+          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
+          { label: t('toolRequest.labels.url'), value: url },
+          { label: t('toolRequest.labels.tab'), value: tabIndex },
+          { label: t('toolRequest.labels.code'), value: code, mono: true },
+          { label: t('toolRequest.labels.timeout'), value: timeout },
+          { label: t('toolRequest.labels.levels'), value: levels },
+          { label: t('toolRequest.labels.page'), value: page },
+          { label: t('toolRequest.labels.pageSize'), value: pageSize },
+          { label: t('toolRequest.labels.search'), value: search },
+          { label: t('toolRequest.labels.args'), value: includeArguments },
+          { label: t('toolRequest.labels.console'), value: forceOpenConsole },
+          { label: t('toolRequest.labels.context'), value: context, mono: true },
+          { label: t('toolRequest.labels.file'), value: filePath, mono: true },
+          { label: t('toolRequest.labels.selector'), value: selector },
+          { label: t('toolRequest.labels.fileName'), value: file_name },
+          { label: t('toolRequest.labels.session'), value: sessionId, mono: true },
         ]}
       />
     </div>

@@ -2,6 +2,7 @@
  * File tool response components
  */
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Eye, File, FileEdit, ImageIcon, Pencil, Trash2, XCircle } from 'lucide-react';
 
@@ -32,6 +33,7 @@ function extractContentText(content: unknown): string | null {
 
 // p1_file_view
 export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const output = extractTypedOutput<{
     success?: boolean;
@@ -60,14 +62,18 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
         {hasError ? <XCircle size={16} /> : <Eye size={16} />}
-        <span className="font-medium">File View {filePath ? formatPath(filePath) : ''}</span>
+        <span className="font-medium">
+          {filePath
+            ? t('toolResponse.fileViewPath', { path: formatPath(filePath) })
+            : t('toolResponse.fileView')}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Lines', value: totalLines },
-          { label: 'Truncated', value: isTruncated },
-          { label: 'MIME', value: mimeType },
-          { label: 'Result', value: contentItems ? 'content' : undefined },
+          { label: t('toolResponse.labels.lines'), value: totalLines },
+          { label: t('toolResponse.labels.truncated'), value: isTruncated },
+          { label: t('toolResponse.labels.mime'), value: mimeType },
+          { label: t('toolResponse.labels.result'), value: contentItems ? 'content' : undefined },
         ]}
       />
       {content && (
@@ -82,11 +88,13 @@ FileViewResponse.displayName = 'FileViewResponse';
 
 // p1_file_write
 export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const output = extractTypedOutput<{ success?: boolean; filePath?: string; bytesWritten?: number }>(
-    result,
-    _meta
-  );
+  const output = extractTypedOutput<{
+    success?: boolean;
+    filePath?: string;
+    bytesWritten?: number;
+  }>(result, _meta);
   const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
   const metaFilePath =
     meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
@@ -99,18 +107,18 @@ export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolRes
   const bytesWritten = output?.bytesWritten;
   return (
     <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
-      <div
-        className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-      >
+      <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
         {hasError ? <XCircle size={16} /> : <File size={16} />}
-        <span className="font-medium">{success ? 'File Written' : 'Write Failed'}</span>
+        <span className="font-medium">
+          {success ? t('toolResponse.fileWritten') : t('toolResponse.writeFailed')}
+        </span>
       </div>
       {filePath && (
         <div className="rounded-md border border-emerald-900/60 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
           {filePath}
         </div>
       )}
-      <KeyValueGrid rows={[{ label: 'Bytes', value: bytesWritten }]} />
+      <KeyValueGrid rows={[{ label: t('toolResponse.labels.bytes'), value: bytesWritten }]} />
       {contentText && (
         <pre className="px-3 py-2 rounded bg-slate-950 border border-emerald-900/40 text-xs text-emerald-50/80 font-mono overflow-x-auto max-h-[160px]">
           {contentText.length > 600 ? contentText.slice(0, 600) + '\n...' : contentText}
@@ -123,6 +131,7 @@ FileWriteResponse.displayName = 'FileWriteResponse';
 
 // p1_file_update
 export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const output = extractTypedOutput<{
     success?: boolean;
@@ -145,14 +154,16 @@ export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolRe
     <div className="space-y-3 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3">
       <div className={`flex items-center gap-2 ${success ? 'text-amber-300' : 'text-rose-300'}`}>
         {hasError ? <XCircle size={16} /> : <FileEdit size={16} />}
-        <span className="font-medium">{success ? 'File Updated' : 'Update Failed'}</span>
+        <span className="font-medium">
+          {success ? t('toolResponse.fileUpdated') : t('toolResponse.updateFailed')}
+        </span>
       </div>
       {filePath && (
         <div className="rounded-md border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-100/80 font-mono break-all">
           {filePath}
         </div>
       )}
-      <KeyValueGrid rows={[{ label: 'Lines', value: linesModified }]} />
+      <KeyValueGrid rows={[{ label: t('toolResponse.labels.lines'), value: linesModified }]} />
       {diff && (
         <pre className="px-3 py-2 rounded bg-slate-950 border border-amber-900/40 text-xs text-amber-50/80 font-mono overflow-x-auto max-h-[200px]">
           {diff.length > 1000 ? diff.slice(0, 1000) + '\n...' : diff}
@@ -170,6 +181,7 @@ FileUpdateResponse.displayName = 'FileUpdateResponse';
 
 // p1_file_delete
 export const FileDeleteResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const output = extractTypedOutput<{ success?: boolean; filePath?: string }>(result, _meta);
   const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
@@ -185,7 +197,9 @@ export const FileDeleteResponse = memo(({ args, isError, result, _meta }: ToolRe
     <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
       <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
         {hasError ? <XCircle size={16} /> : <Trash2 size={16} />}
-        <span className="font-medium">{success ? 'File Deleted' : 'Delete Failed'}</span>
+        <span className="font-medium">
+          {success ? t('toolResponse.fileDeleted') : t('toolResponse.deleteFailed')}
+        </span>
       </div>
       {filePath && (
         <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
@@ -203,48 +217,54 @@ export const FileDeleteResponse = memo(({ args, isError, result, _meta }: ToolRe
 FileDeleteResponse.displayName = 'FileDeleteResponse';
 
 // p1_file_image_analyze
-export const FileImageAnalyzeResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const output = extractTypedOutput<{
-    success?: boolean;
-    filePath?: string;
-    analysis?: string;
-    boundingBoxes?: unknown[];
-  }>(result, _meta);
-  const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
-  const metaFilePath =
-    meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
-  const contentItems = (output as { content?: unknown[] } | null)?.content;
-  const contentText = extractContentText(contentItems);
-  const rawIsError = (output as { isError?: boolean } | null)?.isError;
-  const filePath = output?.filePath || metaFilePath || argsPath;
-  const analysis = output?.analysis;
-  const boundingBoxes = Array.isArray(output?.boundingBoxes) ? output?.boundingBoxes : undefined;
-  const hasError = output?.success === false || rawIsError === true || isError;
-  const success = !hasError;
-  const displayAnalysis = analysis || contentText;
-  return (
-    <div className="space-y-3 rounded-lg border border-purple-900/60 bg-purple-950/20 p-3">
-      <div
-        className={`flex items-center gap-2 ${success ? 'text-purple-300' : 'text-rose-300'}`}
-      >
-        {hasError ? <XCircle size={16} /> : <ImageIcon size={16} />}
-        <span className="font-medium">{success ? 'Image Analyzed' : 'Analysis Failed'}</span>
-      </div>
-      {filePath && (
-        <div className="rounded-md border border-purple-900/60 bg-purple-950/30 px-3 py-2 text-xs text-purple-100/80 font-mono break-all">
-          {filePath}
+export const FileImageAnalyzeResponse = memo(
+  ({ args, isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
+    const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
+    const output = extractTypedOutput<{
+      success?: boolean;
+      filePath?: string;
+      analysis?: string;
+      boundingBoxes?: unknown[];
+    }>(result, _meta);
+    const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
+    const metaFilePath =
+      meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
+    const contentItems = (output as { content?: unknown[] } | null)?.content;
+    const contentText = extractContentText(contentItems);
+    const rawIsError = (output as { isError?: boolean } | null)?.isError;
+    const filePath = output?.filePath || metaFilePath || argsPath;
+    const analysis = output?.analysis;
+    const boundingBoxes = Array.isArray(output?.boundingBoxes) ? output?.boundingBoxes : undefined;
+    const hasError = output?.success === false || rawIsError === true || isError;
+    const success = !hasError;
+    const displayAnalysis = analysis || contentText;
+    return (
+      <div className="space-y-3 rounded-lg border border-purple-900/60 bg-purple-950/20 p-3">
+        <div className={`flex items-center gap-2 ${success ? 'text-purple-300' : 'text-rose-300'}`}>
+          {hasError ? <XCircle size={16} /> : <ImageIcon size={16} />}
+          <span className="font-medium">
+            {success ? t('toolResponse.imageAnalyzed') : t('toolResponse.analysisFailed')}
+          </span>
         </div>
-      )}
-      <KeyValueGrid rows={[{ label: 'Regions', value: boundingBoxes?.length }]} />
-      {displayAnalysis && <div className="text-sm text-slate-300">{displayAnalysis}</div>}
-    </div>
-  );
-});
+        {filePath && (
+          <div className="rounded-md border border-purple-900/60 bg-purple-950/30 px-3 py-2 text-xs text-purple-100/80 font-mono break-all">
+            {filePath}
+          </div>
+        )}
+        <KeyValueGrid
+          rows={[{ label: t('toolResponse.labels.regions'), value: boundingBoxes?.length }]}
+        />
+        {displayAnalysis && <div className="text-sm text-slate-300">{displayAnalysis}</div>}
+      </div>
+    );
+  }
+);
 FileImageAnalyzeResponse.displayName = 'FileImageAnalyzeResponse';
 
 // p1_file_annotate
 export const FileAnnotateResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const argsPath = typeof args.assetPath === 'string' ? args.assetPath : undefined;
   const label = typeof args.label === 'string' ? args.label : undefined;
   const output = extractTypedOutput<{
@@ -266,24 +286,28 @@ export const FileAnnotateResponse = memo(({ args, isError, result, _meta }: Tool
     <div className="space-y-3 rounded-lg border border-blue-900/60 bg-blue-950/20 p-3">
       <div className={`flex items-center gap-2 ${success ? 'text-blue-300' : 'text-rose-300'}`}>
         {hasError ? <XCircle size={16} /> : <Pencil size={16} />}
-        <span className="font-medium">{success ? 'Asset Annotated' : 'Annotation Failed'}</span>
+        <span className="font-medium">
+          {success ? t('toolResponse.assetAnnotated') : t('toolResponse.annotationFailed')}
+        </span>
       </div>
       {argsPath && (
         <div className="rounded-md border border-blue-900/60 bg-blue-950/30 px-3 py-2 text-xs text-blue-100/80 font-mono break-all">
           {argsPath}
         </div>
       )}
-      {label && <div className="text-xs text-slate-300">Label: {label}</div>}
+      {label && (
+        <div className="text-xs text-slate-300">
+          {t('toolResponse.label')}: {label}
+        </div>
+      )}
       <KeyValueGrid
         rows={[
-          { label: 'Count', value: annotationCount },
-          { label: 'Output', value: annotatedAssetPath, mono: true },
-          { label: 'Window', value: metaWindowId, mono: true },
+          { label: t('toolResponse.labels.count'), value: annotationCount },
+          { label: t('toolResponse.labels.output'), value: annotatedAssetPath, mono: true },
+          { label: t('toolResponse.labels.window'), value: metaWindowId, mono: true },
         ]}
       />
-      {contentText && (
-        <div className="text-xs text-slate-400">{contentText.slice(0, 200)}</div>
-      )}
+      {contentText && <div className="text-xs text-slate-400">{contentText.slice(0, 200)}</div>}
     </div>
   );
 });
@@ -291,6 +315,7 @@ FileAnnotateResponse.displayName = 'FileAnnotateResponse';
 
 // p1_file_search
 export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const argsPath = typeof args.path === 'string' ? args.path : undefined;
   const output = extractTypedOutput<{
     success?: boolean;
@@ -316,7 +341,9 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className={`flex items-center gap-2 ${success ? 'text-slate-200' : 'text-rose-300'}`}>
         {hasError ? <XCircle size={16} /> : <File size={16} />}
-        <span className="font-medium">{success ? 'Search Results' : 'Search Failed'}</span>
+        <span className="font-medium">
+          {success ? t('toolResponse.searchResults') : t('toolResponse.searchFailed')}
+        </span>
       </div>
       {searchPath && (
         <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
@@ -325,9 +352,9 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Matches', value: matchCount },
-          { label: 'Mode', value: searchMode },
-          { label: 'Window', value: metaWindowId, mono: true },
+          { label: t('toolResponse.labels.matches'), value: matchCount },
+          { label: t('toolResponse.labels.mode'), value: searchMode },
+          { label: t('toolResponse.labels.window'), value: metaWindowId, mono: true },
         ]}
       />
       {displayMatches && (

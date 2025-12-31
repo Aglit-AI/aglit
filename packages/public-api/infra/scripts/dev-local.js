@@ -196,7 +196,7 @@ function killExistingProcesses() {
           .filter(Boolean);
 
         if (pids.length > 0) {
-          execSync(`kill ${pids.join(' ')}`, { stdio: 'ignore' });
+          execSync(`kill -9 ${pids.join(' ')}`, { stdio: 'ignore' });
           console.log(`${GREEN}✓ Killed processes using port ${port}${RESET}`);
           killedAny = true;
         }
@@ -207,7 +207,7 @@ function killExistingProcesses() {
 
     // Also kill any remaining wrangler/workerd processes
     try {
-      execSync('pkill -f "wrangler|workerd"', { stdio: 'ignore' });
+      execSync('pkill -9 -f "wrangler|workerd"', { stdio: 'ignore' });
       console.log(`${GREEN}✓ Killed remaining wrangler/workerd processes${RESET}`);
       killedAny = true;
     } catch (err) {

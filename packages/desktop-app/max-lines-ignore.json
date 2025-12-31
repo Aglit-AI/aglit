@@ -45,5 +45,6 @@
   "api/src/services/provider/provider-request-handler.ts",
   "api/src/services/tool/first-party-providers/system/tools/agent-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/tool-tool.ts",
-  "src/pages/task/TasksPage.tsx"
+  "src/pages/task/TasksPage.tsx",
+  "src/components/chat/avatar/VRMAvatar.tsx"
 ]

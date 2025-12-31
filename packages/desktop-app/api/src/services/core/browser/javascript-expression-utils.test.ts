@@ -1,4 +1,11 @@
-import { ensureFinalExpressionReturns } from '../../browser/javascript-expression-utils';
+/// <reference types="jest" />
+/**
+ * javascript-expression-utils.test.ts
+ *
+ * Unit tests for JavaScript expression utilities.
+ */
+
+import { ensureFinalExpressionReturns } from './javascript-expression-utils';
 
 describe('ensureFinalExpressionReturns', () => {
   it('adds a return for trailing expression statements', () => {

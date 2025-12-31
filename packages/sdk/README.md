@@ -4,7 +4,7 @@ MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime.
 
 - Requires the Aglit AI desktop app/API running locally (set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL` as needed).
 - Type-safe `fetch` wrapper for the desktop API
-- JSON-RPC tool executor with a required `reason`
+- JSON-RPC tool executor with a required `x_aglit_tool_reason`
 - OpenAPI specs for Desktop + Tool Builder + Provider SPI APIs
 - Client generation helpers for other languages
 
@@ -68,7 +68,7 @@ const desktop = createDesktopClient({ baseUrl });
 const tasks = await desktop.GET('/tasks');
 console.log(tasks.data?.tasks?.length);
 
-// Execute terminal tools (open + type) — reason is required
+// Execute terminal tools (open + type) — x_aglit_tool_reason is required
 const sessionId = `sdk-${Date.now()}`;
 const opened = await executeTool({
   baseUrl,
@@ -80,8 +80,8 @@ const opened = await executeTool({
       name: 'p1_terminal_session',
       arguments: {
         action: 'open',
-        reason: 'SDK example: open terminal',
-        reason: 'SDK example: open terminal',
+        x_aglit_tool_reason: 'SDK example: open terminal',
+        x_aglit_tool_reason: 'SDK example: open terminal',
       },
     },
     context: { sessionId, agentId },
@@ -102,8 +102,8 @@ await executeTool({
         windowId,
         text: 'echo hello-from-sdk',
         submit_command: true,
-        reason: 'SDK example: run echo',
-        reason: 'SDK example: run echo',
+        x_aglit_tool_reason: 'SDK example: run echo',
+        x_aglit_tool_reason: 'SDK example: run echo',
       },
     },
     context: { sessionId, agentId },
@@ -113,7 +113,7 @@ await executeTool({
 
 ## Prefer SDK examples for automation
 
-The SDK ships ready-to-run examples for common automation surfaces. Always include `reason` to explain why the tool is being called.
+The SDK ships ready-to-run examples for common automation surfaces. Always include `x_aglit_tool_reason` to explain why the tool is being called.
 
 ### Terminal commands
 
@@ -128,8 +128,8 @@ await executeTool({
       name: 'p1_terminal_session',
       arguments: {
         action: 'open',
-        reason: 'SDK example: open terminal',
-        reason: 'SDK example: open terminal',
+        x_aglit_tool_reason: 'SDK example: open terminal',
+        x_aglit_tool_reason: 'SDK example: open terminal',
       },
     },
     context: { sessionId: 'sdk-shell', agentId: 'root-agent' },
@@ -158,8 +158,8 @@ await executeTool({
         windowId: '<window-id-from-open>',
         text: 'ls -la /tmp',
         submit_command: true,
-        reason: 'SDK example: list temp files',
-        reason: 'SDK example: list temp files',
+        x_aglit_tool_reason: 'SDK example: list temp files',
+        x_aglit_tool_reason: 'SDK example: list temp files',
       },
     },
     context: { sessionId: 'sdk-shell', agentId: 'root-agent' },
@@ -182,7 +182,7 @@ const nav = await executeTool({
       arguments: {
         operation: 'navigate',
         url: 'https://example.com',
-        reason: 'SDK example: warm up page',
+        x_aglit_tool_reason: 'SDK example: warm up page',
       },
     },
     context: { sessionId: 'sdk-browser', agentId: 'root-agent' },
@@ -204,7 +204,7 @@ await executeTool({
         operation: 'execute_javascript',
         windowId,
         code: 'document.title',
-        reason: 'SDK example: read page title',
+        x_aglit_tool_reason: 'SDK example: read page title',
       },
     },
     context: { sessionId: 'sdk-browser', agentId: 'root-agent' },
@@ -225,7 +225,7 @@ await executeTool({
       name: 'p1_app_execute_applescript',
       arguments: {
         script: 'return "sdk-ok"',
-        reason: 'SDK example: test AppleScript runner',
+        x_aglit_tool_reason: 'SDK example: test AppleScript runner',
       },
     },
     context: { sessionId: 'sdk-app', agentId: 'root-agent' },
@@ -243,7 +243,7 @@ const { data } = await createChat({
   executorAgentId: 'root-agent',
   targetAgentId: 'root-agent',
   initialText: 'Summarize yesterday’s errors',
-  reason: 'SDK example: create a chat programmatically',
+  x_aglit_tool_reason: 'SDK example: create a chat programmatically',
 });
 ```
 

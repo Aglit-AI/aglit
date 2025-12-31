@@ -87,11 +87,7 @@ const KeyValueGrid = ({
       {items.map(row => (
         <div key={row.label} className="contents">
           <div className="text-slate-500">{row.label}</div>
-          <div
-            className={`text-slate-300 text-right break-words ${
-              row.mono ? 'font-mono' : ''
-            }`}
-          >
+          <div className={`text-slate-300 text-right break-words ${row.mono ? 'font-mono' : ''}`}>
             {row.displayValue}
           </div>
         </div>
@@ -141,7 +137,7 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
   const websiteSpecificMemories = args.websiteSpecificMemories as string[] | undefined;
   const subscores = args.subscores as Record<string, unknown> | undefined;
   const displayText = finalMessage || summary;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-emerald-300">
@@ -182,7 +178,7 @@ export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
   const speed = args.speed as number | undefined;
   const saveToFile = args.save_to_file as boolean | undefined;
   const outputPath = args.output_path as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-blue-300">
@@ -215,7 +211,7 @@ SpeakRequest.displayName = 'SpeakRequest';
 // p1_system_execute_tool
 export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
   const toolName = args.toolName as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const parameters = args.parameters as Record<string, unknown> | undefined;
   const testContext = args.testContext as Record<string, unknown> | undefined;
   const paramsJson = formatJsonBlock(parameters, 900);
@@ -227,11 +223,7 @@ export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
         <span className="font-medium text-sm">Execute {toolName || 'Tool'}</span>
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      <KeyValueGrid
-        rows={[
-          { label: 'Tool', value: toolName },
-        ]}
-      />
+      <KeyValueGrid rows={[{ label: 'Tool', value: toolName }]} />
       {paramsJson && (
         <div className="space-y-1">
           <div className="text-xs text-slate-500">Parameters</div>
@@ -253,7 +245,7 @@ ExecuteToolRequest.displayName = 'ExecuteToolRequest';
 export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
   const tools = args.tools as unknown[] | undefined;
   const count = Array.isArray(tools) ? tools.length : 0;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const toolNames = Array.isArray(tools)
     ? tools
         .map(tool => (tool && typeof tool === 'object' ? (tool as Record<string, unknown>) : null))
@@ -294,7 +286,7 @@ ExecuteToolsRequest.displayName = 'ExecuteToolsRequest';
 export const ListToolsRequest = memo(({ args }: ToolRequestProps) => {
   const provider = args.provider as string | undefined;
   const category = args.category as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex items-center gap-2 text-slate-200">
@@ -315,7 +307,7 @@ ListToolsRequest.displayName = 'ListToolsRequest';
 
 // p1_system_list_tool_names
 export const ListToolNamesRequest = memo(({ args }: ToolRequestProps) => {
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex items-center gap-2 text-slate-200">
@@ -330,7 +322,7 @@ ListToolNamesRequest.displayName = 'ListToolNamesRequest';
 
 // p1_system_list_agents
 export const ListAgentsRequest = memo(({ args }: ToolRequestProps) => {
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const includeUserCreated =
     typeof args.includeUserCreated === 'boolean' ? args.includeUserCreated : undefined;
   const action = args.action as string | undefined;
@@ -354,7 +346,7 @@ ListAgentsRequest.displayName = 'ListAgentsRequest';
 // p1_system_get_agent
 export const GetAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const action = args.action as string | undefined;
   return (
     <BaseRequestPreview
@@ -383,7 +375,7 @@ export const CreateOrUpdateAgentRequest = memo(({ args }: ToolRequestProps) => {
   const importAgentId = args.importAgentId as string | undefined;
   const toolTimeoutSeconds =
     typeof args.toolTimeoutSeconds === 'number' ? args.toolTimeoutSeconds : undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const agentConfig = (args.agent && typeof args.agent === 'object' ? args.agent : {}) as Record<
     string,
     unknown
@@ -517,7 +509,7 @@ CreateOrUpdateAgentRequest.displayName = 'CreateOrUpdateAgentRequest';
 // p1_system_update_system
 export const UpdateSystemRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-amber-300">
@@ -548,7 +540,7 @@ ListBrowserProfilesRequest.displayName = 'ListBrowserProfilesRequest';
 export const GetBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex items-center gap-2 text-blue-200">
@@ -575,7 +567,7 @@ export const CreateOrUpdateBrowserProfileRequest = memo(({ args }: ToolRequestPr
   const cloneFrom = args.cloneFrom as string | undefined;
   const securitySettings = formatJsonBlock(args.securitySettings, 900);
   const settings = formatJsonBlock(args.settings, 900);
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-blue-900/50 bg-blue-950/20 p-3">
       <div className="flex flex-wrap items-center gap-2 text-blue-200">
@@ -586,7 +578,9 @@ export const CreateOrUpdateBrowserProfileRequest = memo(({ args }: ToolRequestPr
         {name && <span className="text-[11px] font-mono text-blue-200/70">{name}</span>}
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {description && <div className="text-xs text-slate-300">{truncateText(description, 200)}</div>}
+      {description && (
+        <div className="text-xs text-slate-300">{truncateText(description, 200)}</div>
+      )}
       <KeyValueGrid
         rows={[
           { label: 'Action', value: action },
@@ -614,7 +608,7 @@ CreateOrUpdateBrowserProfileRequest.displayName = 'CreateOrUpdateBrowserProfileR
 export const DeleteBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
       <div className="flex items-center gap-2 text-rose-200">
@@ -638,7 +632,7 @@ export const LaunchBrowserProfileRequest = memo(({ args }: ToolRequestProps) => 
   const url = args.url as string | undefined;
   const headless = args.headless as boolean | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
       <div className="flex items-center gap-2 text-emerald-200">
@@ -670,7 +664,7 @@ LaunchBrowserProfileRequest.displayName = 'LaunchBrowserProfileRequest';
 export const GetBrowserProfileSessionsRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex items-center gap-2 text-blue-200">
@@ -759,7 +753,7 @@ ListTerminalProfilesRequest.displayName = 'ListTerminalProfilesRequest';
 export const GetTerminalProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex items-center gap-2 text-emerald-200">
@@ -786,7 +780,7 @@ export const CreateOrUpdateTerminalProfileRequest = memo(({ args }: ToolRequestP
   const cloneFrom = args.cloneFrom as string | undefined;
   const securitySettings = formatJsonBlock(args.securitySettings, 900);
   const settings = formatJsonBlock(args.settings, 900);
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-emerald-900/50 bg-emerald-950/20 p-3">
       <div className="flex flex-wrap items-center gap-2 text-emerald-200">
@@ -797,7 +791,9 @@ export const CreateOrUpdateTerminalProfileRequest = memo(({ args }: ToolRequestP
         {name && <span className="text-[11px] font-mono text-emerald-200/70">{name}</span>}
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {description && <div className="text-xs text-slate-300">{truncateText(description, 200)}</div>}
+      {description && (
+        <div className="text-xs text-slate-300">{truncateText(description, 200)}</div>
+      )}
       <KeyValueGrid
         rows={[
           { label: 'Action', value: action },
@@ -825,7 +821,7 @@ CreateOrUpdateTerminalProfileRequest.displayName = 'CreateOrUpdateTerminalProfil
 export const DeleteTerminalProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
       <div className="flex items-center gap-2 text-rose-200">
@@ -849,7 +845,7 @@ export const LaunchTerminalProfileRequest = memo(({ args }: ToolRequestProps) =>
   const command = args.command as string | undefined;
   const workingDirectory = args.workingDirectory as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
       <div className="flex items-center gap-2 text-emerald-200">
@@ -881,7 +877,7 @@ LaunchTerminalProfileRequest.displayName = 'LaunchTerminalProfileRequest';
 export const GetTerminalProfileSessionsRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex items-center gap-2 text-emerald-200">
@@ -970,7 +966,7 @@ ListDesktopAppProfilesRequest.displayName = 'ListDesktopAppProfilesRequest';
 export const GetDesktopAppProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex items-center gap-2 text-blue-200">
@@ -997,7 +993,7 @@ export const CreateOrUpdateDesktopAppProfileRequest = memo(({ args }: ToolReques
   const cloneFrom = args.cloneFrom as string | undefined;
   const allowedAppIds = Array.isArray(args.allowedAppIds) ? args.allowedAppIds : undefined;
   const settings = formatJsonBlock(args.settings, 900);
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-blue-900/50 bg-blue-950/20 p-3">
       <div className="flex flex-wrap items-center gap-2 text-blue-200">
@@ -1008,7 +1004,9 @@ export const CreateOrUpdateDesktopAppProfileRequest = memo(({ args }: ToolReques
         {name && <span className="text-[11px] font-mono text-blue-200/70">{name}</span>}
       </div>
       {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      {description && <div className="text-xs text-slate-300">{truncateText(description, 200)}</div>}
+      {description && (
+        <div className="text-xs text-slate-300">{truncateText(description, 200)}</div>
+      )}
       {allowedAppIds && allowedAppIds.length > 0 && (
         <div className="flex flex-wrap gap-2 text-[11px]">
           {allowedAppIds.map(appId => (
@@ -1042,7 +1040,7 @@ CreateOrUpdateDesktopAppProfileRequest.displayName = 'CreateOrUpdateDesktopAppPr
 export const DeleteDesktopAppProfileRequest = memo(({ args }: ToolRequestProps) => {
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
       <div className="flex items-center gap-2 text-rose-200">
@@ -1234,7 +1232,7 @@ CloseTerminalSessionRequest.displayName = 'CloseTerminalSessionRequest';
 export const CreateApiKeyRequest = memo(({ args }: ToolRequestProps) => {
   const name = args.name as string | undefined;
   const agentId = args.agentId as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3">
       <div className="flex items-center gap-2 text-amber-200">
@@ -1257,7 +1255,7 @@ CreateApiKeyRequest.displayName = 'CreateApiKeyRequest';
 export const PublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
       <div className="flex items-center gap-2 text-emerald-200">
@@ -1279,7 +1277,7 @@ PublishPublicChatRequest.displayName = 'PublishPublicChatRequest';
 export const UnpublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
       <div className="flex items-center gap-2 text-rose-200">
@@ -1301,7 +1299,7 @@ UnpublishPublicChatRequest.displayName = 'UnpublishPublicChatRequest';
 export const PublishLocalAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
       <div className="flex items-center gap-2 text-emerald-200">
@@ -1323,7 +1321,7 @@ PublishLocalAgentRequest.displayName = 'PublishLocalAgentRequest';
 export const UnpublishLocalAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
       <div className="flex items-center gap-2 text-rose-200">
@@ -1369,7 +1367,7 @@ export const CreateOrUpdateToolRequest = memo(({ args }: ToolRequestProps) => {
         600
       )
     : null;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex flex-wrap items-center gap-2 text-slate-200">
@@ -1441,7 +1439,7 @@ CreateOrUpdateToolRequest.displayName = 'CreateOrUpdateToolRequest';
 // p1_tool (action=test)
 export const TestToolRequest = memo(({ args }: ToolRequestProps) => {
   const toolId = args.toolId as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const action = args.action as string | undefined;
   const cloneFrom = args.cloneFrom as string | undefined;
   const name = args.name as string | undefined;
@@ -1500,7 +1498,7 @@ TestToolRequest.displayName = 'TestToolRequest';
 
 export const TestAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const prompts = Array.isArray(args.prompts)
     ? (args.prompts as string[]).filter(prompt => typeof prompt === 'string' && prompt.length > 0)
     : [];
@@ -1654,7 +1652,7 @@ ClearEvaluationRequest.displayName = 'ClearEvaluationRequest';
 // Agent management continued
 export const DeleteAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <BaseRequestPreview
       icon={<Trash2 size={14} className="text-rose-400" />}
@@ -1671,7 +1669,7 @@ export const PreviewAgentRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
   const url = args.url as string | undefined;
   const ownerId = args.ownerId as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <BaseRequestPreview
       icon={<Eye size={14} className="text-purple-400" />}
@@ -1693,7 +1691,7 @@ PreviewAgentRequest.displayName = 'PreviewAgentRequest';
 export const GetAgentVersionsRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <BaseRequestPreview
       icon={<List size={14} className="text-purple-400" />}
@@ -1714,9 +1712,11 @@ GetAgentVersionsRequest.displayName = 'GetAgentVersionsRequest';
 export const GetAgentVersionRequest = memo(({ args }: ToolRequestProps) => {
   const agentId = args.agentId as string | undefined;
   const versionId =
-    typeof args.versionId === 'number' && Number.isFinite(args.versionId) ? args.versionId : undefined;
+    typeof args.versionId === 'number' && Number.isFinite(args.versionId)
+      ? args.versionId
+      : undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <BaseRequestPreview
       icon={<Eye size={14} className="text-purple-400" />}
@@ -1746,7 +1746,7 @@ export const CompareAgentVersionsRequest = memo(({ args }: ToolRequestProps) => 
       ? args.toVersion
       : undefined;
   const action = args.action as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <BaseRequestPreview
       icon={<GitCompare size={14} className="text-purple-400" />}
@@ -1779,7 +1779,7 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
   const sequence = args.sequence;
   const nextRunAt = args.nextRunAt as string | undefined;
   const search = args.search as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const triggerJson = formatJsonBlock(trigger, 1000);
   const sequenceJson = formatJsonBlock(sequence, 1000);
   return (
@@ -1787,11 +1787,7 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
       <div className="flex flex-wrap items-center gap-2 text-blue-200">
         <Plus size={14} />
         <span className="font-medium text-sm">
-          {action === 'clone'
-            ? 'Clone Task'
-            : taskId
-              ? 'Update Task'
-              : 'Create Task'}
+          {action === 'clone' ? 'Clone Task' : taskId ? 'Update Task' : 'Create Task'}
         </span>
         {name && <span className="text-[11px] font-mono text-blue-200/70">{name}</span>}
       </div>
@@ -1842,7 +1838,7 @@ export const ListTasksRequest = memo(({ args }: ToolRequestProps) => {
   const status = args.status as string | undefined;
   const categories = Array.isArray(args.categories) ? args.categories : undefined;
   const nextRunAt = args.nextRunAt as string | undefined;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex items-center gap-2 text-slate-200">

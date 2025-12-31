@@ -147,7 +147,13 @@ components:
             arguments:
               type: object
               additionalProperties: true
-              description: Tool arguments including reason
+              description: Tool arguments
+              required:
+                - x_aglit_tool_reason
+              properties:
+                x_aglit_tool_reason:
+                  type: string
+                  description: Reason for tool execution
         _meta:
           type: object
           description: Optional metadata for the request
@@ -1019,8 +1025,8 @@ components:
 
     Provider:
       type: string
-      enum: [claude, codex, gemini, qwen, mock, custom]
-      description: Supported AI providers (includes 'custom' for user-registered endpoints)
+      enum: [claude, codex, gemini, qwen, ollama, mock, custom]
+      description: Supported AI providers (includes 'ollama' for local models and 'custom' for user-registered endpoints)
 
     TTSProvider:
       type: string

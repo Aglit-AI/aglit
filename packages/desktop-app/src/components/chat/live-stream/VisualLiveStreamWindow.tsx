@@ -981,9 +981,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
     const startInteractiveCapture = async () => {
       // Parse windowId to number if present (p1_desktop expects number)
-      const numericWindowId = windowId
-        ? parseInt(windowId.replace(/^window:/, ''), 10)
-        : undefined;
+      const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
 
       if (streamType === 'desktop') {
         // For desktop: start interactive capture (bypasses session-active check)
@@ -997,7 +995,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           },
           agentId,
           sessionId,
-          reason: 'UI: Start interactive desktop capture',
+          x_aglit_tool_reason: 'UI: Start interactive desktop capture',
           userInitiated: true,
         }).catch(err => {
           console.warn(
@@ -1017,7 +1015,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           },
           agentId,
           sessionId,
-          reason: 'UI: Start interactive app capture',
+          x_aglit_tool_reason: 'UI: Start interactive app capture',
           userInitiated: true,
         }).catch(err => {
           console.warn('[VisualLiveStreamWindow] Failed to start app interactive capture:', err);

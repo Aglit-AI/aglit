@@ -1,5 +1,6 @@
 import {
   DEFAULT_TERMINAL_PROFILE_IDS,
+  ProviderModelSettings,
   RemoteClientSession,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
@@ -31,7 +32,7 @@ import {
   TunnelError,
 } from '../services/remote/remote-access-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
-import { SystemSettingsService } from '../services/system-settings-service';
+import { SystemSettings, SystemSettingsService } from '../services/system-settings-service';
 import { resolveToolDirectory, touchToolIndexEntry } from '../services/tool/shared/tool-filesystem';
 import { UserInformationService } from '../services/user/user-information-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -1533,15 +1534,21 @@ export function createSystemRouter(
     handler: getSettingsHandler,
   });
 
-  // General settings update handler (for agentModeEnabled and other boolean settings)
+  // General settings update handler (for agentModeEnabled, providerSettings, etc.)
   const updateSettingsHandler = createTypedHandler<'/system/settings', 'put'>(async (req, res) => {
     try {
-      const { agentModeEnabled } = req.body as { agentModeEnabled?: boolean };
+      const { agentModeEnabled, providerSettings } = req.body as {
+        agentModeEnabled?: boolean;
+        providerSettings?: ProviderModelSettings;
+      };
       const systemSettingsService = container.resolve(SystemSettingsService);
 
-      const updates: Record<string, boolean | undefined> = {};
+      const updates: Partial<SystemSettings> = {};
       if (typeof agentModeEnabled === 'boolean') {
         updates.agentModeEnabled = agentModeEnabled;
+      }
+      if (providerSettings && typeof providerSettings === 'object') {
+        updates.providerSettings = providerSettings;
       }
 
       if (Object.keys(updates).length === 0) {
@@ -1553,12 +1560,13 @@ export function createSystemRouter(
 
       await systemSettingsService.updateSettings(updates);
 
-      const agentModeEnabledResult = await systemSettingsService.isAgentModeEnabled();
+      const settings = await systemSettingsService.getSettings();
 
       res.json({
         success: true,
         settings: {
-          agentModeEnabled: agentModeEnabledResult,
+          agentModeEnabled: settings.agentModeEnabled ?? false,
+          providerSettings: settings.providerSettings ?? {},
         },
       });
     } catch (error: any) {

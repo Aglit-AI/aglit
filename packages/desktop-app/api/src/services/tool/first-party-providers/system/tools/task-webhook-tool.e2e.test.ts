@@ -2,11 +2,7 @@ import { TestHarness } from '../../../../../testing/tool-test-harness';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function waitForRuns(
-  baseUrl: string,
-  taskId: string,
-  timeoutMs = 10_000
-): Promise<any[]> {
+async function waitForRuns(baseUrl: string, taskId: string, timeoutMs = 10_000): Promise<any[]> {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     const response = await fetch(`${baseUrl}/tasks/${encodeURIComponent(taskId)}/runs`);
@@ -21,7 +17,9 @@ async function waitForRuns(
   return [];
 }
 
-const buildWebhookRequestTarget = (templateUrl: string): { url: string; headers?: Record<string, string> } => {
+const buildWebhookRequestTarget = (
+  templateUrl: string
+): { url: string; headers?: Record<string, string> } => {
   const parsed = new URL(templateUrl);
   const isLocalhost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
   if (isLocalhost) {
@@ -88,7 +86,7 @@ describe('Webhook task triggers', () => {
               toolId: 'p1_system_wait',
               arguments: {
                 seconds: 1,
-                reason: 'Webhook says: {{results.webhook.payload.message}}',
+                x_aglit_tool_reason: 'Webhook says: {{results.webhook.payload.message}}',
               },
             },
           },
@@ -104,11 +102,7 @@ describe('Webhook task triggers', () => {
       throw new Error('Task creation did not return task id.');
     }
 
-    const enableResult = await harness.executeTool(
-      'p1_task',
-      { action: 'enable' },
-      'root-agent'
-    );
+    const enableResult = await harness.executeTool('p1_task', { action: 'enable' }, 'root-agent');
     if (!enableResult.success) {
       throw new Error(`Failed to configure webhook access: ${enableResult.error}`);
     }
@@ -173,11 +167,7 @@ describe('Webhook task triggers', () => {
     expect(echoReason).toContain(webhookPayloadInput.message);
     expect(results?.webhook?.payload?.ticketId).toBe(webhookPayloadInput.ticketId);
 
-    const disableResult = await harness.executeTool(
-      'p1_task',
-      { action: 'disable' },
-      'root-agent'
-    );
+    const disableResult = await harness.executeTool('p1_task', { action: 'disable' }, 'root-agent');
     if (!disableResult.success) {
       throw new Error(`Failed to disable webhook: ${disableResult.error}`);
     }

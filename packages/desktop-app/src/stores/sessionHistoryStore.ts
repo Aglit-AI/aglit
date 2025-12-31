@@ -33,12 +33,16 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       const result = await executeTool({
         toolName: 'p1_chat',
         args: { action: 'list', limit, ...(agentId ? { agentId } : {}) },
-        reason: 'UI: Load recent conversations',
+        x_aglit_tool_reason: 'UI: Load recent conversations',
       });
 
       if (result.success && result.data) {
         // Cast to the list action output type
-        const data = result.data as { summaries: P1ChatConversationSummary[]; totalCount: number; lastScanTime?: string };
+        const data = result.data as {
+          summaries: P1ChatConversationSummary[];
+          totalCount: number;
+          lastScanTime?: string;
+        };
         set({
           summaries: data.summaries ?? [],
           totalCount: data.totalCount ?? 0,
@@ -62,7 +66,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       const result = await executeTool({
         toolName: 'p1_chat',
         args: { action: 'get', sessionId, agentId },
-        reason: 'UI: Load conversation',
+        x_aglit_tool_reason: 'UI: Load conversation',
       });
 
       // Cast to the get action output type
@@ -87,7 +91,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       await executeTool({
         toolName: 'p1_chat',
         args: { action: 'refresh' },
-        reason: 'UI: Refresh chat history',
+        x_aglit_tool_reason: 'UI: Refresh chat history',
       });
 
       await get().loadRecentConversations();

@@ -82,11 +82,7 @@ function getTestAgentId(provider: Provider): string {
   return `test-annotate-${provider}`;
 }
 
-const ANNOTATE_TEST_TOOL_IDS = [
-  'p1_chat',
-  'p1_file_annotate',
-  'p1_system',
-] as const;
+const ANNOTATE_TEST_TOOL_IDS = ['p1_chat', 'p1_file_annotate', 'p1_system'] as const;
 
 async function createTestAgent(harness: TestHarness, provider: Provider): Promise<boolean> {
   const agentId = getTestAgentId(provider);
@@ -752,12 +748,9 @@ async function createChatSession(
     payload.attachments = attachments;
   }
 
-  const result = await harnessInstance.executeCustomTool(
-    'p1_chat',
-    { ...payload },
-    agentId,
-    { sessionId }
-  );
+  const result = await harnessInstance.executeCustomTool('p1_chat', { ...payload }, agentId, {
+    sessionId,
+  });
 
   if (!result.success) {
     const details = result.error || result.response || 'unknown error';

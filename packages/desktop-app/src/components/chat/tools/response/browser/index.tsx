@@ -1,5 +1,6 @@
 // Additional browser response components - inline for efficiency
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
   ArrowRight,
@@ -15,8 +16,8 @@ import {
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
-import { ToolResponseProps, extractTypedOutput } from '../../shared';
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 export { BrowserNavigateResponse } from './BrowserNavigateResponse';
 
@@ -29,6 +30,7 @@ interface CapturedFrame {
 // p1_browser (action=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsResponse = memo(
   ({ args, isError, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const result = extractTypedOutput<{
       windowId?: string;
       url?: string;
@@ -69,31 +71,31 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
           className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-          <span className="font-medium">Navigate (with Network Logs)</span>
+          <span className="font-medium">{t('toolResponse.navigateWithNetworkLogs')}</span>
         </div>
         <div className="text-xs text-slate-500 break-all">{url}</div>
         <KeyValueGrid
           rows={[
-            { label: 'Window', value: windowId, mono: true },
-            { label: 'URL', value: resultUrl },
-            { label: 'Title', value: title },
-            { label: 'Capture', value: capturePath, mono: true },
-            { label: 'Screenshot', value: screenshotPath, mono: true },
-            { label: 'Trace', value: traceZipPath, mono: true },
-            { label: 'Console', value: consoleLogsPath, mono: true },
-            { label: 'Network', value: networkLogsPath, mono: true },
-            { label: 'Debugger', value: debuggerEnabled },
-            { label: 'Scripts', value: scriptCount },
-            { label: 'Pause', value: pauseOnExceptions },
-            { label: 'Browsers', value: browsers },
-            { label: 'Count', value: count },
+            { label: t('toolResponse.labels.window'), value: windowId, mono: true },
+            { label: t('toolResponse.labels.url'), value: resultUrl },
+            { label: t('toolResponse.labels.title'), value: title },
+            { label: t('toolResponse.labels.capture'), value: capturePath, mono: true },
+            { label: t('toolResponse.labels.screenshot'), value: screenshotPath, mono: true },
+            { label: t('toolResponse.labels.trace'), value: traceZipPath, mono: true },
+            { label: t('toolResponse.labels.console'), value: consoleLogsPath, mono: true },
+            { label: t('toolResponse.labels.network'), value: networkLogsPath, mono: true },
+            { label: t('toolResponse.labels.debugger'), value: debuggerEnabled },
+            { label: t('toolResponse.labels.scripts'), value: scriptCount },
+            { label: t('toolResponse.labels.pause'), value: pauseOnExceptions },
+            { label: t('toolResponse.labels.browsers'), value: browsers },
+            { label: t('toolResponse.labels.count'), value: count },
           ]}
         />
         {screenshotUrl && (
           <div className="rounded-lg overflow-hidden border border-slate-700/60">
             <SecureImage
               src={screenshotUrl}
-              alt="Page screenshot"
+              alt={t('toolResponse.pageScreenshot')}
               className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
               loading="lazy"
             />
@@ -107,6 +109,7 @@ BrowserNavigateWithNetworkLogsResponse.displayName = 'BrowserNavigateWithNetwork
 
 // p1_browser (action=execute_javascript)
 export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -130,7 +133,9 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
     status?: string;
     progress?: number;
   }>(_meta?.result, _meta);
-  const stdout = result?.consoleOutput?.join('\n') || (result?.result !== undefined ? String(result.result) : null);
+  const stdout =
+    result?.consoleOutput?.join('\n') ||
+    (result?.result !== undefined ? String(result.result) : null);
   const stderr = result?.error;
   const {
     success,
@@ -181,31 +186,31 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">JavaScript Result</span>
+        <span className="font-medium">{t('toolResponse.javascriptResult')}</span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: success },
-          { label: 'Operation', value: operation },
-          { label: 'Result', value: actionResult, mono: true },
-          { label: 'Console', value: consoleOutput },
-          { label: 'Error', value: error },
-          { label: 'Tabs', value: tabs },
-          { label: 'Active Tab', value: activeTabIndex },
-          { label: 'Tab', value: tabIndex },
-          { label: 'URL', value: url },
-          { label: 'Title', value: title },
-          { label: 'Remaining', value: remainingTabs },
-          { label: 'Logs', value: logs },
-          { label: 'Total', value: totalCount },
-          { label: 'Page', value: page },
-          { label: 'File', value: fileName },
-          { label: 'Size', value: fileSize },
-          { label: 'Type', value: fileType },
-          { label: 'Stream', value: streamId, mono: true },
-          { label: 'Path', value: filePath, mono: true },
-          { label: 'Status', value: status },
-          { label: 'Progress', value: progress },
+          { label: t('toolResponse.labels.success'), value: success },
+          { label: t('toolResponse.labels.operation'), value: operation },
+          { label: t('toolResponse.labels.result'), value: actionResult, mono: true },
+          { label: t('toolResponse.labels.console'), value: consoleOutput },
+          { label: t('toolResponse.labels.error'), value: error },
+          { label: t('toolResponse.labels.tabs'), value: tabs },
+          { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
+          { label: t('toolResponse.labels.tab'), value: tabIndex },
+          { label: t('toolResponse.labels.url'), value: url },
+          { label: t('toolResponse.labels.title'), value: title },
+          { label: t('toolResponse.labels.remaining'), value: remainingTabs },
+          { label: t('toolResponse.labels.logs'), value: logs },
+          { label: t('toolResponse.labels.total'), value: totalCount },
+          { label: t('toolResponse.labels.page'), value: page },
+          { label: t('toolResponse.labels.file'), value: fileName },
+          { label: t('toolResponse.labels.size'), value: fileSize },
+          { label: t('toolResponse.labels.type'), value: fileType },
+          { label: t('toolResponse.labels.stream'), value: streamId, mono: true },
+          { label: t('toolResponse.labels.path'), value: filePath, mono: true },
+          { label: t('toolResponse.labels.status'), value: status },
+          { label: t('toolResponse.labels.progress'), value: progress },
         ]}
       />
       {stdout && (
@@ -225,6 +230,7 @@ BrowserExecuteJavascriptResponse.displayName = 'BrowserExecuteJavascriptResponse
 
 // p1_browser (action=list_tabs)
 export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -298,32 +304,30 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Layers size={16} />}
-        <span className="font-medium">
-          {tabList.length} Tab{tabList.length !== 1 ? 's' : ''}
-        </span>
+        <span className="font-medium">{t('toolResponse.tabCount', { count: tabList.length })}</span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: success },
-          { label: 'Operation', value: operation },
-          { label: 'Result', value: actionResult, mono: true },
-          { label: 'Console', value: consoleOutput },
-          { label: 'Error', value: error },
-          { label: 'Active Tab', value: activeTabIndex },
-          { label: 'Tab', value: tabIndex },
-          { label: 'URL', value: url },
-          { label: 'Title', value: title },
-          { label: 'Remaining', value: remainingTabs },
-          { label: 'Logs', value: logs },
-          { label: 'Total', value: totalCount },
-          { label: 'Page', value: page },
-          { label: 'File', value: fileName },
-          { label: 'Size', value: fileSize },
-          { label: 'Type', value: fileType },
-          { label: 'Stream', value: streamId, mono: true },
-          { label: 'Path', value: filePath, mono: true },
-          { label: 'Status', value: status },
-          { label: 'Progress', value: progress },
+          { label: t('toolResponse.labels.success'), value: success },
+          { label: t('toolResponse.labels.operation'), value: operation },
+          { label: t('toolResponse.labels.result'), value: actionResult, mono: true },
+          { label: t('toolResponse.labels.console'), value: consoleOutput },
+          { label: t('toolResponse.labels.error'), value: error },
+          { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
+          { label: t('toolResponse.labels.tab'), value: tabIndex },
+          { label: t('toolResponse.labels.url'), value: url },
+          { label: t('toolResponse.labels.title'), value: title },
+          { label: t('toolResponse.labels.remaining'), value: remainingTabs },
+          { label: t('toolResponse.labels.logs'), value: logs },
+          { label: t('toolResponse.labels.total'), value: totalCount },
+          { label: t('toolResponse.labels.page'), value: page },
+          { label: t('toolResponse.labels.file'), value: fileName },
+          { label: t('toolResponse.labels.size'), value: fileSize },
+          { label: t('toolResponse.labels.type'), value: fileType },
+          { label: t('toolResponse.labels.stream'), value: streamId, mono: true },
+          { label: t('toolResponse.labels.path'), value: filePath, mono: true },
+          { label: t('toolResponse.labels.status'), value: status },
+          { label: t('toolResponse.labels.progress'), value: progress },
         ]}
       />
       {tabList.length > 0 && (
@@ -333,11 +337,13 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
               key={i}
               className={`text-xs px-2 py-1 rounded ${tab.active ? 'bg-blue-500/20 text-blue-200' : 'bg-slate-800 text-slate-400'}`}
             >
-              {tab.title || tab.url || `Tab ${i}`}
+              {tab.title || tab.url || t('toolResponse.tabFallback', { index: i })}
             </div>
           ))}
           {tabList.length > 10 && (
-            <div className="text-xs text-slate-500">...and {tabList.length - 10} more</div>
+            <div className="text-xs text-slate-500">
+              {t('toolResponse.andMore', { count: tabList.length - 10 })}
+            </div>
           )}
         </div>
       )}
@@ -348,6 +354,7 @@ BrowserListTabsResponse.displayName = 'BrowserListTabsResponse';
 
 // p1_browser (action=select_file)
 export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -417,7 +424,8 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
     progress: result?.progress,
   };
   const inputFilePath = (args.filePath || args.fileName) as string | undefined;
-  const resolvedFileName = fileName || (_meta?.fileName as string) || (args.fileName as string) || undefined;
+  const resolvedFileName =
+    fileName || (_meta?.fileName as string) || (args.fileName as string) || undefined;
   const resolvedFileType = fileType || (_meta?.fileType as string) || undefined;
   const summary = resolvedFileName || inputFilePath;
 
@@ -425,40 +433,39 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <FileCheck size={16} />}
-        <span className="font-medium">{isError ? 'Upload Failed' : 'File Uploaded to Input'}</span>
+        <span className="font-medium">
+          {isError ? t('toolResponse.uploadFailed') : t('toolResponse.fileUploadedToInput')}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: success },
-          { label: 'Operation', value: operation },
-          { label: 'Result', value: actionResult, mono: true },
-          { label: 'Console', value: consoleOutput },
-          { label: 'Error', value: error },
-          { label: 'Tabs', value: tabs },
-          { label: 'Active Tab', value: activeTabIndex },
-          { label: 'Tab', value: tabIndex },
-          { label: 'URL', value: url },
-          { label: 'Title', value: title },
-          { label: 'Remaining', value: remainingTabs },
-          { label: 'Logs', value: logs },
-          { label: 'Total', value: totalCount },
-          { label: 'Page', value: page },
-          { label: 'File', value: resolvedFileName },
-          { label: 'Size', value: fileSize },
-          { label: 'Type', value: resolvedFileType },
-          { label: 'Stream', value: streamId, mono: true },
-          { label: 'Path', value: filePath || inputFilePath, mono: true },
-          { label: 'Status', value: status },
-          { label: 'Progress', value: progress },
+          { label: t('toolResponse.labels.success'), value: success },
+          { label: t('toolResponse.labels.operation'), value: operation },
+          { label: t('toolResponse.labels.result'), value: actionResult, mono: true },
+          { label: t('toolResponse.labels.console'), value: consoleOutput },
+          { label: t('toolResponse.labels.error'), value: error },
+          { label: t('toolResponse.labels.tabs'), value: tabs },
+          { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
+          { label: t('toolResponse.labels.tab'), value: tabIndex },
+          { label: t('toolResponse.labels.url'), value: url },
+          { label: t('toolResponse.labels.title'), value: title },
+          { label: t('toolResponse.labels.remaining'), value: remainingTabs },
+          { label: t('toolResponse.labels.logs'), value: logs },
+          { label: t('toolResponse.labels.total'), value: totalCount },
+          { label: t('toolResponse.labels.page'), value: page },
+          { label: t('toolResponse.labels.file'), value: resolvedFileName },
+          { label: t('toolResponse.labels.size'), value: fileSize },
+          { label: t('toolResponse.labels.type'), value: resolvedFileType },
+          { label: t('toolResponse.labels.stream'), value: streamId, mono: true },
+          { label: t('toolResponse.labels.path'), value: filePath || inputFilePath, mono: true },
+          { label: t('toolResponse.labels.status'), value: status },
+          { label: t('toolResponse.labels.progress'), value: progress },
         ]}
       />
       {summary && <div className="text-xs text-slate-400 break-all">{summary}</div>}
       {resolvedFileType && <div className="text-xs text-slate-500">{resolvedFileType}</div>}
       {!isError && (
-        <div className="text-xs text-slate-500">
-          Injected via JavaScript (bypasses native picker). Use this to attach files to upload
-          inputs.
-        </div>
+        <div className="text-xs text-slate-500">{t('toolResponse.fileInjectionDescription')}</div>
       )}
     </div>
   );
@@ -470,6 +477,7 @@ export { BrowserNavigateResponse as BrowserOpenTabResponse } from './BrowserNavi
 
 // p1_browser (action=close_tab)
 export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -544,32 +552,34 @@ export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolRespo
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
         <span className="font-medium">
-          Tab Closed {tabIndex !== undefined ? `#${tabIndex}` : ''}
+          {tabIndex !== undefined
+            ? t('toolResponse.tabClosedNum', { num: tabIndex })
+            : t('toolResponse.tabClosed')}
         </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: success },
-          { label: 'Operation', value: operation },
-          { label: 'Result', value: actionResult, mono: true },
-          { label: 'Console', value: consoleOutput },
-          { label: 'Error', value: error },
-          { label: 'Tabs', value: tabs },
-          { label: 'Active Tab', value: activeTabIndex },
-          { label: 'Tab', value: resultTabIndex ?? tabIndex },
-          { label: 'URL', value: url },
-          { label: 'Title', value: title },
-          { label: 'Remaining', value: remainingTabs },
-          { label: 'Logs', value: logs },
-          { label: 'Total', value: totalCount },
-          { label: 'Page', value: page },
-          { label: 'File', value: fileName },
-          { label: 'Size', value: fileSize },
-          { label: 'Type', value: fileType },
-          { label: 'Stream', value: streamId, mono: true },
-          { label: 'Path', value: filePath, mono: true },
-          { label: 'Status', value: status },
-          { label: 'Progress', value: progress },
+          { label: t('toolResponse.labels.success'), value: success },
+          { label: t('toolResponse.labels.operation'), value: operation },
+          { label: t('toolResponse.labels.result'), value: actionResult, mono: true },
+          { label: t('toolResponse.labels.console'), value: consoleOutput },
+          { label: t('toolResponse.labels.error'), value: error },
+          { label: t('toolResponse.labels.tabs'), value: tabs },
+          { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
+          { label: t('toolResponse.labels.tab'), value: resultTabIndex ?? tabIndex },
+          { label: t('toolResponse.labels.url'), value: url },
+          { label: t('toolResponse.labels.title'), value: title },
+          { label: t('toolResponse.labels.remaining'), value: remainingTabs },
+          { label: t('toolResponse.labels.logs'), value: logs },
+          { label: t('toolResponse.labels.total'), value: totalCount },
+          { label: t('toolResponse.labels.page'), value: page },
+          { label: t('toolResponse.labels.file'), value: fileName },
+          { label: t('toolResponse.labels.size'), value: fileSize },
+          { label: t('toolResponse.labels.type'), value: fileType },
+          { label: t('toolResponse.labels.stream'), value: streamId, mono: true },
+          { label: t('toolResponse.labels.path'), value: filePath, mono: true },
+          { label: t('toolResponse.labels.status'), value: status },
+          { label: t('toolResponse.labels.progress'), value: progress },
         ]}
       />
     </div>
@@ -579,6 +589,7 @@ BrowserCloseTabResponse.displayName = 'BrowserCloseTabResponse';
 
 // p1_browser (action=switch_tab)
 export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -654,32 +665,34 @@ export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResp
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <ArrowRight size={16} />}
         <span className="font-medium">
-          Switched to Tab {tabIndex !== undefined ? `#${tabIndex}` : ''}
+          {tabIndex !== undefined
+            ? t('toolResponse.switchedToTabNum', { num: tabIndex })
+            : t('toolResponse.switchedToTab')}
         </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: success },
-          { label: 'Operation', value: operation },
-          { label: 'Result', value: actionResult, mono: true },
-          { label: 'Console', value: consoleOutput },
-          { label: 'Error', value: error },
-          { label: 'Tabs', value: tabs },
-          { label: 'Active Tab', value: activeTabIndex },
-          { label: 'Tab', value: resultTabIndex ?? tabIndex },
-          { label: 'URL', value: url },
-          { label: 'Title', value: resultTitle },
-          { label: 'Remaining', value: remainingTabs },
-          { label: 'Logs', value: logs },
-          { label: 'Total', value: totalCount },
-          { label: 'Page', value: page },
-          { label: 'File', value: fileName },
-          { label: 'Size', value: fileSize },
-          { label: 'Type', value: fileType },
-          { label: 'Stream', value: streamId, mono: true },
-          { label: 'Path', value: filePath, mono: true },
-          { label: 'Status', value: status },
-          { label: 'Progress', value: progress },
+          { label: t('toolResponse.labels.success'), value: success },
+          { label: t('toolResponse.labels.operation'), value: operation },
+          { label: t('toolResponse.labels.result'), value: actionResult, mono: true },
+          { label: t('toolResponse.labels.console'), value: consoleOutput },
+          { label: t('toolResponse.labels.error'), value: error },
+          { label: t('toolResponse.labels.tabs'), value: tabs },
+          { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
+          { label: t('toolResponse.labels.tab'), value: resultTabIndex ?? tabIndex },
+          { label: t('toolResponse.labels.url'), value: url },
+          { label: t('toolResponse.labels.title'), value: resultTitle },
+          { label: t('toolResponse.labels.remaining'), value: remainingTabs },
+          { label: t('toolResponse.labels.logs'), value: logs },
+          { label: t('toolResponse.labels.total'), value: totalCount },
+          { label: t('toolResponse.labels.page'), value: page },
+          { label: t('toolResponse.labels.file'), value: fileName },
+          { label: t('toolResponse.labels.size'), value: fileSize },
+          { label: t('toolResponse.labels.type'), value: fileType },
+          { label: t('toolResponse.labels.stream'), value: streamId, mono: true },
+          { label: t('toolResponse.labels.path'), value: filePath, mono: true },
+          { label: t('toolResponse.labels.status'), value: status },
+          { label: t('toolResponse.labels.progress'), value: progress },
         ]}
       />
       {title && <div className="text-xs text-slate-400">{title}</div>}
@@ -690,6 +703,7 @@ BrowserSwitchTabResponse.displayName = 'BrowserSwitchTabResponse';
 
 // p1_browser (action=list)
 export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{
     windowId?: string;
     url?: string;
@@ -725,25 +739,23 @@ export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolRespons
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <List size={16} />}
-        <span className="font-medium">
-          {count} Browser Session{count !== 1 ? 's' : ''}
-        </span>
+        <span className="font-medium">{t('toolResponse.browserSessionCount', { count })}</span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'URL', value: url },
-          { label: 'Title', value: title },
-          { label: 'Capture', value: capturePath, mono: true },
-          { label: 'Screenshot', value: screenshotPath, mono: true },
-          { label: 'Trace', value: traceZipPath, mono: true },
-          { label: 'Console', value: consoleLogsPath, mono: true },
-          { label: 'Network', value: networkLogsPath, mono: true },
-          { label: 'Debugger', value: debuggerEnabled },
-          { label: 'Scripts', value: scriptCount },
-          { label: 'Pause', value: pauseOnExceptions },
-          { label: 'Browsers', value: browsers },
-          { label: 'Count', value: resultCount ?? count },
+          { label: t('toolResponse.labels.window'), value: windowId, mono: true },
+          { label: t('toolResponse.labels.url'), value: url },
+          { label: t('toolResponse.labels.title'), value: title },
+          { label: t('toolResponse.labels.capture'), value: capturePath, mono: true },
+          { label: t('toolResponse.labels.screenshot'), value: screenshotPath, mono: true },
+          { label: t('toolResponse.labels.trace'), value: traceZipPath, mono: true },
+          { label: t('toolResponse.labels.console'), value: consoleLogsPath, mono: true },
+          { label: t('toolResponse.labels.network'), value: networkLogsPath, mono: true },
+          { label: t('toolResponse.labels.debugger'), value: debuggerEnabled },
+          { label: t('toolResponse.labels.scripts'), value: scriptCount },
+          { label: t('toolResponse.labels.pause'), value: pauseOnExceptions },
+          { label: t('toolResponse.labels.browsers'), value: browsers },
+          { label: t('toolResponse.labels.count'), value: resultCount ?? count },
         ]}
       />
     </div>
@@ -753,6 +765,7 @@ BrowserListBrowsersResponse.displayName = 'BrowserListBrowsersResponse';
 
 // p1_browser (action=view_logs)
 export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{ logs?: Array<{ level?: string; text?: string }> }>(
     _meta?.result,
     _meta
@@ -830,33 +843,31 @@ export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponsePro
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <FileText size={16} />}
-        <span className="font-medium">
-          {logs.length} Log{logs.length !== 1 ? 's' : ''}
-        </span>
+        <span className="font-medium">{t('toolResponse.logCount', { count: logs.length })}</span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: success },
-          { label: 'Operation', value: operation },
-          { label: 'Result', value: actionResult, mono: true },
-          { label: 'Console', value: consoleOutput },
-          { label: 'Error', value: error },
-          { label: 'Tabs', value: tabs },
-          { label: 'Active Tab', value: activeTabIndex },
-          { label: 'Tab', value: tabIndex },
-          { label: 'URL', value: url },
-          { label: 'Title', value: title },
-          { label: 'Remaining', value: remainingTabs },
-          { label: 'Logs', value: logResult },
-          { label: 'Total', value: totalCount },
-          { label: 'Page', value: page },
-          { label: 'File', value: fileName },
-          { label: 'Size', value: fileSize },
-          { label: 'Type', value: fileType },
-          { label: 'Stream', value: streamId, mono: true },
-          { label: 'Path', value: filePath, mono: true },
-          { label: 'Status', value: status },
-          { label: 'Progress', value: progress },
+          { label: t('toolResponse.labels.success'), value: success },
+          { label: t('toolResponse.labels.operation'), value: operation },
+          { label: t('toolResponse.labels.result'), value: actionResult, mono: true },
+          { label: t('toolResponse.labels.console'), value: consoleOutput },
+          { label: t('toolResponse.labels.error'), value: error },
+          { label: t('toolResponse.labels.tabs'), value: tabs },
+          { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
+          { label: t('toolResponse.labels.tab'), value: tabIndex },
+          { label: t('toolResponse.labels.url'), value: url },
+          { label: t('toolResponse.labels.title'), value: title },
+          { label: t('toolResponse.labels.remaining'), value: remainingTabs },
+          { label: t('toolResponse.labels.logs'), value: logResult },
+          { label: t('toolResponse.labels.total'), value: totalCount },
+          { label: t('toolResponse.labels.page'), value: page },
+          { label: t('toolResponse.labels.file'), value: fileName },
+          { label: t('toolResponse.labels.size'), value: fileSize },
+          { label: t('toolResponse.labels.type'), value: fileType },
+          { label: t('toolResponse.labels.stream'), value: streamId, mono: true },
+          { label: t('toolResponse.labels.path'), value: filePath, mono: true },
+          { label: t('toolResponse.labels.status'), value: status },
+          { label: t('toolResponse.labels.progress'), value: progress },
         ]}
       />
       {logs.length > 0 && (
@@ -878,6 +889,7 @@ BrowserViewLogsResponse.displayName = 'BrowserViewLogsResponse';
 
 // p1_browser (action=download_file)
 export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -950,34 +962,38 @@ export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolRespons
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Download size={16} />}
-        <span className="font-medium">{isError ? 'Download Failed' : 'Download Started'}</span>
+        <span className="font-medium">
+          {isError ? t('toolResponse.downloadFailed') : t('toolResponse.downloadStarted')}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: success },
-          { label: 'Operation', value: operation },
-          { label: 'Result', value: actionResult, mono: true },
-          { label: 'Console', value: consoleOutput },
-          { label: 'Error', value: error },
-          { label: 'Tabs', value: tabs },
-          { label: 'Active Tab', value: activeTabIndex },
-          { label: 'Tab', value: tabIndex },
-          { label: 'URL', value: url },
-          { label: 'Title', value: title },
-          { label: 'Remaining', value: remainingTabs },
-          { label: 'Logs', value: logs },
-          { label: 'Total', value: totalCount },
-          { label: 'Page', value: page },
-          { label: 'File', value: fileName },
-          { label: 'Size', value: fileSize },
-          { label: 'Type', value: fileType },
-          { label: 'Stream', value: streamId, mono: true },
-          { label: 'Path', value: filePath, mono: true },
-          { label: 'Status', value: status },
-          { label: 'Progress', value: progress },
+          { label: t('toolResponse.labels.success'), value: success },
+          { label: t('toolResponse.labels.operation'), value: operation },
+          { label: t('toolResponse.labels.result'), value: actionResult, mono: true },
+          { label: t('toolResponse.labels.console'), value: consoleOutput },
+          { label: t('toolResponse.labels.error'), value: error },
+          { label: t('toolResponse.labels.tabs'), value: tabs },
+          { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
+          { label: t('toolResponse.labels.tab'), value: tabIndex },
+          { label: t('toolResponse.labels.url'), value: url },
+          { label: t('toolResponse.labels.title'), value: title },
+          { label: t('toolResponse.labels.remaining'), value: remainingTabs },
+          { label: t('toolResponse.labels.logs'), value: logs },
+          { label: t('toolResponse.labels.total'), value: totalCount },
+          { label: t('toolResponse.labels.page'), value: page },
+          { label: t('toolResponse.labels.file'), value: fileName },
+          { label: t('toolResponse.labels.size'), value: fileSize },
+          { label: t('toolResponse.labels.type'), value: fileType },
+          { label: t('toolResponse.labels.stream'), value: streamId, mono: true },
+          { label: t('toolResponse.labels.path'), value: filePath, mono: true },
+          { label: t('toolResponse.labels.status'), value: status },
+          { label: t('toolResponse.labels.progress'), value: progress },
         ]}
       />
-      {fileName && <div className="text-xs text-slate-400">File: {fileName}</div>}
+      {fileName && (
+        <div className="text-xs text-slate-400">{t('toolResponse.file', { name: fileName })}</div>
+      )}
       {filePath && <div className="text-xs text-slate-500 break-all">{filePath}</div>}
     </div>
   );
@@ -987,6 +1003,7 @@ BrowserDownloadFileResponse.displayName = 'BrowserDownloadFileResponse';
 // p1_browser (action=check_download_progress)
 export const BrowserCheckDownloadProgressResponse = memo(
   ({ isError, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const result = extractTypedOutput<{
       success?: boolean;
       operation?: string;
@@ -1071,35 +1088,37 @@ export const BrowserCheckDownloadProgressResponse = memo(
           )}
           <span className="font-medium">
             {isError
-              ? 'Download Error'
+              ? t('toolResponse.downloadError')
               : isComplete
-                ? 'Download Complete'
-                : `Downloading${progress ? ` (${Math.round(progress)}%)` : ''}`}
+                ? t('toolResponse.downloadComplete')
+                : progress
+                  ? t('toolResponse.downloadingProgress', { percent: Math.round(progress) })
+                  : t('toolResponse.downloading')}
           </span>
         </div>
         <KeyValueGrid
           rows={[
-            { label: 'Success', value: success },
-            { label: 'Operation', value: operation },
-            { label: 'Result', value: actionResult, mono: true },
-            { label: 'Console', value: consoleOutput },
-            { label: 'Error', value: error },
-            { label: 'Tabs', value: tabs },
-            { label: 'Active Tab', value: activeTabIndex },
-            { label: 'Tab', value: tabIndex },
-            { label: 'URL', value: url },
-            { label: 'Title', value: title },
-            { label: 'Remaining', value: remainingTabs },
-            { label: 'Logs', value: logs },
-            { label: 'Total', value: totalCount },
-            { label: 'Page', value: page },
-            { label: 'File', value: fileName },
-            { label: 'Size', value: fileSize },
-            { label: 'Type', value: fileType },
-            { label: 'Stream', value: streamId, mono: true },
-            { label: 'Path', value: filePath, mono: true },
-            { label: 'Status', value: status },
-            { label: 'Progress', value: progress },
+            { label: t('toolResponse.labels.success'), value: success },
+            { label: t('toolResponse.labels.operation'), value: operation },
+            { label: t('toolResponse.labels.result'), value: actionResult, mono: true },
+            { label: t('toolResponse.labels.console'), value: consoleOutput },
+            { label: t('toolResponse.labels.error'), value: error },
+            { label: t('toolResponse.labels.tabs'), value: tabs },
+            { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
+            { label: t('toolResponse.labels.tab'), value: tabIndex },
+            { label: t('toolResponse.labels.url'), value: url },
+            { label: t('toolResponse.labels.title'), value: title },
+            { label: t('toolResponse.labels.remaining'), value: remainingTabs },
+            { label: t('toolResponse.labels.logs'), value: logs },
+            { label: t('toolResponse.labels.total'), value: totalCount },
+            { label: t('toolResponse.labels.page'), value: page },
+            { label: t('toolResponse.labels.file'), value: fileName },
+            { label: t('toolResponse.labels.size'), value: fileSize },
+            { label: t('toolResponse.labels.type'), value: fileType },
+            { label: t('toolResponse.labels.stream'), value: streamId, mono: true },
+            { label: t('toolResponse.labels.path'), value: filePath, mono: true },
+            { label: t('toolResponse.labels.status'), value: status },
+            { label: t('toolResponse.labels.progress'), value: progress },
           ]}
         />
         {fileName && <div className="text-xs text-slate-400">{fileName}</div>}

@@ -199,6 +199,7 @@ export function DetailsTab({
       codex: 'chat-gpt.png',
       gemini: 'google.png',
       qwen: 'qwen.png',
+      ollama: 'ollama.png',
       mock: 'chat-gpt.png',
       custom: 'logo.png',
     };
@@ -215,6 +216,7 @@ export function DetailsTab({
         codex: 'OpenAI',
         gemini: 'Google',
         qwen: 'Qwen',
+        ollama: 'Ollama',
         mock: 'Mock',
         custom: 'Custom',
       };
@@ -226,6 +228,7 @@ export function DetailsTab({
       codex: 'OpenAI',
       gemini: 'Google',
       qwen: 'Qwen',
+      ollama: 'Ollama',
       mock: 'Mock',
       custom: 'Custom',
     };

@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { CheckCircle2, Circle, CircleDot, XCircle } from 'lucide-react';
 
@@ -17,6 +18,7 @@ interface TodoListSnapshotProps {
 
 /** Renders a snapshot of the todo list as it was at a point in time */
 export const TodoListSnapshot = memo(({ todos, maxItems = 10 }: TodoListSnapshotProps) => {
+  const { t } = useTranslation();
   const displayTodos = todos.slice(0, maxItems);
   const hasMore = todos.length > maxItems;
 
@@ -35,7 +37,7 @@ export const TodoListSnapshot = memo(({ todos, maxItems = 10 }: TodoListSnapshot
   if (todos.length === 0) {
     return (
       <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 text-center text-sm text-slate-400">
-        No todos in list
+        {t('toolResponse.noTodosInList')}
       </div>
     );
   }
@@ -49,17 +51,25 @@ export const TodoListSnapshot = memo(({ todos, maxItems = 10 }: TodoListSnapshot
       </div>
       {hasMore && (
         <div className="px-4 py-2 text-xs text-slate-500 border-t border-slate-700/40 bg-slate-800/30">
-          + {todos.length - maxItems} more items
+          {t('toolResponse.moreItems', { count: todos.length - maxItems })}
         </div>
       )}
       <div className="px-4 py-2 text-xs text-slate-400 border-t border-slate-700/40 bg-slate-800/30 flex gap-4">
-        <span className="text-emerald-400">{counts.completed} done</span>
+        <span className="text-emerald-400">
+          {t('toolResponse.countDone', { count: counts.completed })}
+        </span>
         {counts.inProgress > 0 && (
-          <span className="text-sky-400">{counts.inProgress} in progress</span>
+          <span className="text-sky-400">
+            {t('toolResponse.countInProgress', { count: counts.inProgress })}
+          </span>
         )}
-        <span className="text-slate-400">{counts.pending} pending</span>
+        <span className="text-slate-400">
+          {t('toolResponse.countPending', { count: counts.pending })}
+        </span>
         {counts.cancelled > 0 && (
-          <span className="text-rose-400">{counts.cancelled} cancelled</span>
+          <span className="text-rose-400">
+            {t('toolResponse.countCancelled', { count: counts.cancelled })}
+          </span>
         )}
       </div>
     </div>
@@ -73,6 +83,7 @@ interface TodoItemRowProps {
 
 /** Renders a single todo item row with status icon and content */
 const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
+  const { t } = useTranslation();
   const StatusIcon = () => {
     switch (item.status) {
       case 'completed':
@@ -105,18 +116,18 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
   const getStatusLabel = () => {
     switch (item.status) {
       case 'completed':
-        return 'Done';
+        return t('chat.todoStatus.done');
       case 'cancelled':
-        if (item.cancelledType === 'not_possible') return 'Not Possible';
-        if (item.cancelledType === 'no_longer_needed') return 'No Longer Needed';
-        if (item.cancelledType === 'blocked') return 'Blocked';
-        if (item.cancelledType === 'error') return 'Error';
-        return 'Cancelled';
+        if (item.cancelledType === 'not_possible') return t('chat.todoStatus.notPossible');
+        if (item.cancelledType === 'no_longer_needed') return t('chat.todoStatus.noLongerNeeded');
+        if (item.cancelledType === 'blocked') return t('chat.todoStatus.blocked');
+        if (item.cancelledType === 'error') return t('chat.todoStatus.error');
+        return t('chat.todoStatus.cancelled');
       case 'in_progress':
       case 'processing':
-        return 'In Progress';
+        return t('chat.todoStatus.inProgress');
       default:
-        return 'Pending';
+        return t('chat.todoStatus.pending');
     }
   };
 
@@ -147,10 +158,14 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
               : 'text-slate-200'
           }`}
         >
-          {item.content || <span className="italic text-slate-500">No content</span>}
+          {item.content || (
+            <span className="italic text-slate-500">{t('toolResponse.noContent')}</span>
+          )}
         </p>
         {item.status === 'cancelled' && item.cancelledReason && (
-          <p className="mt-1 text-xs text-rose-300/80 italic">Reason: {item.cancelledReason}</p>
+          <p className="mt-1 text-xs text-rose-300/80 italic">
+            {t('toolResponse.reason')}: {item.cancelledReason}
+          </p>
         )}
       </div>
       <span

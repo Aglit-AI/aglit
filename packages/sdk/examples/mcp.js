@@ -9,7 +9,8 @@ async function runMcpExample() {
   let SSEClientTransport;
   try {
     ({ Client } = await import('@modelcontextprotocol/sdk/client/index.js'));
-    ({ StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js'));
+    ({ StreamableHTTPClientTransport } =
+      await import('@modelcontextprotocol/sdk/client/streamableHttp.js'));
     ({ SSEClientTransport } = await import('@modelcontextprotocol/sdk/client/sse.js'));
   } catch (err) {
     return { skipped: true, reason: `MCP SDK not available: ${err?.message ?? err}` };
@@ -42,7 +43,10 @@ async function runMcpExample() {
       ? new SSEClientTransport(new URL(url), { requestInit, eventSourceInit: requestInit })
       : new StreamableHTTPClientTransport(new URL(url), { requestInit });
 
-  const client = new Client({ name: 'aglit-sdk-mcp-example', version: '1.0.0' }, { capabilities: {} });
+  const client = new Client(
+    { name: 'aglit-sdk-mcp-example', version: '1.0.0' },
+    { capabilities: {} }
+  );
   await client.connect(transport);
 
   try {
@@ -57,7 +61,7 @@ async function runMcpExample() {
       name: todoTool.name,
       arguments: {
         action: 'view',
-        reason: 'SDK example: MCP tool call',
+        x_aglit_tool_reason: 'SDK example: MCP tool call',
       },
     });
 

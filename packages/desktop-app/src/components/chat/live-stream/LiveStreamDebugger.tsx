@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { LiveStream } from '@aglit-ai/types';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreVertical } from 'lucide-react';
@@ -244,24 +245,29 @@ const ToolsTab = memo(function ToolsTab({ stream }: { stream: LiveStream }) {
           Recent Actions ({Math.min(5, annotations.length)} of {annotations.length})
         </h4>
         <div className="space-y-2 max-h-[200px] overflow-y-auto">
-          {annotations.slice(-5).reverse().map((annotation, idx) => (
-            <div
-              key={`${annotation.timestamp}-${idx}`}
-              className="p-2 rounded-lg bg-slate-800/30 border border-slate-700/30"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-300 capitalize">
-                  {annotation.action || 'Action'}
-                </span>
-                <span className="text-xs text-slate-500">
-                  {new Date(annotation.timestamp).toLocaleTimeString()}
-                </span>
+          {annotations
+            .slice(-5)
+            .reverse()
+            .map((annotation, idx) => (
+              <div
+                key={`${annotation.timestamp}-${idx}`}
+                className="p-2 rounded-lg bg-slate-800/30 border border-slate-700/30"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-slate-300 capitalize">
+                    {annotation.action || 'Action'}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {new Date(annotation.timestamp).toLocaleTimeString()}
+                  </span>
+                </div>
+                {annotation.toolReason && (
+                  <p className="text-xs text-slate-400 mt-1 line-clamp-2">
+                    {annotation.toolReason}
+                  </p>
+                )}
               </div>
-              {annotation.toolReason && (
-                <p className="text-xs text-slate-400 mt-1 line-clamp-2">{annotation.toolReason}</p>
-              )}
-            </div>
-          ))}
+            ))}
         </div>
       </div>
     </div>
@@ -330,10 +336,8 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
       <div className="grid grid-cols-3 gap-2 mb-4">
         {pageFrames.map((frame, idx) => {
           const globalIdx = page * pageSize + idx;
-          const frameSrc =
-            'src' in frame && typeof frame.src === 'string' ? frame.src : null;
-          const framePath =
-            'path' in frame && typeof frame.path === 'string' ? frame.path : null;
+          const frameSrc = 'src' in frame && typeof frame.src === 'string' ? frame.src : null;
+          const framePath = 'path' in frame && typeof frame.path === 'string' ? frame.path : null;
           const imageSrc = frameSrc || framePath;
 
           return (
@@ -409,6 +413,7 @@ const SettingsTab = memo(function SettingsTab({
   stream: LiveStream;
   browserProfileId?: string;
 }) {
+  const { t } = useTranslation();
   const toast = useToast();
   const [launching, setLaunching] = useState(false);
 
@@ -428,17 +433,17 @@ const SettingsTab = memo(function SettingsTab({
       );
 
       if (result.success) {
-        toast.success('Opening browser profile. Complete the login in the new window.');
+        toast.success(t('liveStream.browserProfileOpening'));
       } else {
-        toast.error(result.error || 'Failed to open browser profile.');
+        toast.error(result.error || t('liveStream.browserProfileFailed'));
       }
     } catch (error) {
       console.error('Failed to open browser profile:', error);
-      toast.error('Failed to open browser profile. Ensure the browser agent is reachable.');
+      toast.error(t('liveStream.browserProfileUnreachable'));
     } finally {
       setLaunching(false);
     }
-  }, [browserProfileId, toast]);
+  }, [browserProfileId, toast, t]);
 
   if (stream.appId !== 'browser') {
     return (

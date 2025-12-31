@@ -10,7 +10,7 @@ jest.setTimeout(120000);
 
 const FIXTURE_DIR = path.join(
   process.cwd(),
-  'packages/desktop-app/api/src/services/vision/__tests__/fixtures'
+  'packages/desktop-app/api/src/services/vision/fixtures'
 );
 const BLENDER_SCREENSHOT = path.join(FIXTURE_DIR, 'blender-file-menu.webp');
 const DETECTOR_SCRIPT = path.join(
@@ -27,8 +27,7 @@ describeIfReady('ScreenVision detector (Blender fixture)', () => {
 
   beforeAll(() => {
     process.env.AGLIT_VISION_SCRIPT = DETECTOR_SCRIPT;
-    process.env.AGLIT_VISION_DOWNSCALE_WIDTH =
-      process.env.AGLIT_VISION_DOWNSCALE_WIDTH ?? '1280';
+    process.env.AGLIT_VISION_DOWNSCALE_WIDTH = process.env.AGLIT_VISION_DOWNSCALE_WIDTH ?? '1280';
     service = new ScreenVisionService();
   });
 

@@ -388,7 +388,7 @@ export class TestHarness {
             },
             targetSessionId: params.sessionId,
           },
-          reason: 'Test: Approve pending tool',
+          x_aglit_tool_reason: 'Test: Approve pending tool',
         }),
       }
     );
@@ -498,7 +498,10 @@ export class TestHarness {
 
     try {
       // Cast to Record to allow adding reason property (not in schema types)
-      const argsWithReason = { ...(args as Record<string, unknown>), reason: `Test: ${toolName}` };
+      const argsWithReason = {
+        ...(args as Record<string, unknown>),
+        x_aglit_tool_reason: `Test: ${toolName}`,
+      };
       const response = await fetch(`${this.serverUrl}/agents/${agentId}/tools/execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -575,7 +578,12 @@ export class TestHarness {
     agentId: string,
     options?: ExecuteToolOptions
   ): Promise<ToolExecutionResult> {
-    return this.executeTool(toolName as TypedToolId, args as ToolInput<TypedToolId>, agentId, options);
+    return this.executeTool(
+      toolName as TypedToolId,
+      args as ToolInput<TypedToolId>,
+      agentId,
+      options
+    );
   }
 
   /**

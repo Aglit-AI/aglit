@@ -134,27 +134,31 @@ export function AgentEvaluation({
     consumeNavigation();
   }, [pendingNavigation, consumeNavigation]);
 
-  const fetchSessionData = useCallback(async (sessionId: string, agentId: string): Promise<SessionConversation | null> => {
-    try {
-      const result = await executeTool({
-        toolName: 'p1_chat',
-        args: {
-          action: 'get',
-          sessionId,
-          agentId,
-        },
-        reason: 'UI: Fetch session data for evaluation',
-      });
-      if (!result.success) {
-        throw new Error(result.error || 'Failed to fetch session');
+  const fetchSessionData = useCallback(
+    async (sessionId: string, agentId: string): Promise<SessionConversation | null> => {
+      try {
+        const result = await executeTool({
+          toolName: 'p1_chat',
+          args: {
+            action: 'get',
+            sessionId,
+            agentId,
+          },
+          x_aglit_tool_reason: 'UI: Fetch session data for evaluation',
+        });
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to fetch session');
+        }
+        // Tool returns conversation type; cast to SessionConversation for compatibility
+        return ((result.data as any)?.conversation ??
+          null) as unknown as SessionConversation | null;
+      } catch (error) {
+        console.error('[AgentEvaluation] Failed to fetch session:', error);
+        return null;
       }
-      // Tool returns conversation type; cast to SessionConversation for compatibility
-      return ((result.data as any)?.conversation ?? null) as unknown as SessionConversation | null;
-    } catch (error) {
-      console.error('[AgentEvaluation] Failed to fetch session:', error);
-      return null;
-    }
-  }, []);
+    },
+    []
+  );
 
   // Fetch evaluations from API
   useEffect(() => {
@@ -169,7 +173,7 @@ export function AgentEvaluation({
             agentId: agent.id,
             includeAddressed: true,
           },
-          reason: `UI: Get evaluations for ${agent.id}`,
+          x_aglit_tool_reason: `UI: Get evaluations for ${agent.id}`,
         });
         if (!result.success || !result.data) {
           throw new Error(result.error || 'Failed to fetch evaluations');
@@ -207,7 +211,7 @@ export function AgentEvaluation({
                   sessionId: meta.sessionId,
                   agentId: meta.agentId,
                 },
-                reason: 'UI: Fetch session errors for evaluation',
+                x_aglit_tool_reason: 'UI: Fetch session errors for evaluation',
               });
               if (errorResult.success && errorResult.data) {
                 errorsMap[evaluation.id] = errorResult.data;

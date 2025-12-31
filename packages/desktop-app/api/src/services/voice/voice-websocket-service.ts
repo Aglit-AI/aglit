@@ -881,15 +881,23 @@ class VoiceWebSocketService {
       const audioPath = path.join(tempDir, `voice-ws-${session.id}-${timestamp}.wav`);
       await this.writeWavFile(audioPath, trimmedAudio, session.config.sampleRate || SAMPLE_RATE);
 
-      // Debug: Save a copy for analysis (always enabled temporarily for debugging)
-      try {
-        const debugAudioDir = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-debug');
-        fs.mkdirSync(debugAudioDir, { recursive: true });
-        const debugPath = path.join(debugAudioDir, `voice-${timestamp}.wav`);
-        fs.copyFileSync(audioPath, debugPath);
-        voiceLog(`🎤 [VoiceWS] Saved debug audio: ${debugPath}`);
-      } catch (e) {
-        // Ignore debug save errors
+      // Debug: Save a copy for analysis
+      // Enable via AGLIT_SAVE_VOICE_DEBUG=1 (defaults to enabled in dev, disabled in prod)
+      const isDev = process.env.NODE_ENV !== 'production' && !process.env.AGLIT_IS_PACKAGED;
+      const saveDebugAudio =
+        process.env.AGLIT_SAVE_VOICE_DEBUG === '1' ||
+        (isDev && process.env.AGLIT_SAVE_VOICE_DEBUG !== '0');
+      if (saveDebugAudio) {
+        try {
+          const baseDir = isDev ? '.aglit-ai-dev' : '.aglit-ai';
+          const debugAudioDir = path.join(os.homedir(), baseDir, 'logs', 'voice-debug');
+          fs.mkdirSync(debugAudioDir, { recursive: true });
+          const debugPath = path.join(debugAudioDir, `voice-${timestamp}.wav`);
+          fs.copyFileSync(audioPath, debugPath);
+          voiceLog(`🎤 [VoiceWS] Saved debug audio: ${debugPath}`);
+        } catch (e) {
+          // Ignore debug save errors
+        }
       }
 
       // Transcribe with Whisper (with or without diarization)

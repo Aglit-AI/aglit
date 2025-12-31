@@ -22,6 +22,9 @@ from typing import Optional
 # Suppress warnings
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
+# Configure ONNX runtime - single thread to avoid memory pressure
+os.environ['OMP_NUM_THREADS'] = '1'
+
 # Try to load espeakng-loader for multilingual support
 try:
     import espeakng_loader
@@ -159,13 +162,16 @@ def main() -> int:
         print(json.dumps({"error": "Failed to load model", "fatal": True}), flush=True)
         return 1
 
-    # Warm up with a short synthesis
+    # Warm up with short phrases (JIT compilation happens on first runs)
     log("Warming up model...")
     import tempfile
     warmup_path = os.path.join(tempfile.gettempdir(), "kokoro_warmup.wav")
-    warmup_result = synthesize("Ready", warmup_path, speed=1.5)
+    # Run 3 warmup passes to fully warm JIT cache
+    for i in range(3):
+        synthesize("Hi", warmup_path, speed=1.5)
     if os.path.exists(warmup_path):
         os.remove(warmup_path)
+    log("Warmup complete")
 
     # Signal ready
     print(json.dumps({"ready": True}), flush=True)

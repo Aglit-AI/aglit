@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { CheckCircle2, XCircle } from 'lucide-react';
 
@@ -22,6 +23,7 @@ interface MarkTodoDoneToolOutput {
 
 /** Response preview for p1_system_mark_todo_done - shows success/failure */
 export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)
   const typedResult = extractTypedOutput<MarkTodoDoneToolOutput>(result, _meta);
 
@@ -46,7 +48,11 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
           <XCircle size={16} />
         )}
         <span className="font-medium">
-          {success ? (isCancelled ? 'Todo Cancelled' : 'Todo Completed') : 'Failed to update todo'}
+          {success
+            ? isCancelled
+              ? t('toolResponse.todoCancelled')
+              : t('toolResponse.todoCompleted')
+            : t('toolResponse.failedToUpdateTodo')}
         </span>
       </div>
       <div
@@ -54,7 +60,7 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
       >
         {content && <div className="text-sm text-slate-300">{content}</div>}
         <div className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500">ID:</span>
+          <span className="text-slate-500">{t('toolResponse.id')}:</span>
           <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
             {todoId}
           </code>

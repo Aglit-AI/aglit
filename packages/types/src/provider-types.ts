@@ -48,6 +48,12 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'coder-model', name: 'coder-model', supportsVision: false, isDefault: true },
     { id: 'vision-model', name: 'vision-model', supportsVision: true },
   ],
+  ollama: [
+    { id: 'qwen3:4b-instruct', name: 'Qwen3 4B Instruct', supportsVision: false, isDefault: true },
+    { id: 'llama3.3:latest', name: 'Llama 3.3', supportsVision: false },
+    { id: 'llama3.2-vision:11b', name: 'Llama 3.2 Vision 11B', supportsVision: true },
+    { id: 'mistral:latest', name: 'Mistral', supportsVision: false },
+  ],
   mock: [{ id: 'mock-model', name: 'mock-model', supportsVision: true, isDefault: true }],
   custom: [], // Custom endpoints define their own models
 };
@@ -434,6 +440,16 @@ export const AVATAR_MODELS: AvatarModelInfo[] = [
     defaultVoice: 'am_adam',
     category: 'system',
   },
+  // Modified AvatarSample_C with long hair - programmatically generated
+  {
+    id: 'avatar-sample-c-longhair',
+    name: 'Assistant (Male, Long Hair)',
+    path: '/models/AvatarSample_C_longhair.vrm',
+    description:
+      'Male avatar with long flowing hair extending to waist. Experimental LLM-generated modification.',
+    defaultVoice: 'am_adam',
+    category: 'system',
+  },
 ];
 
 export const AVATAR_SCENES: AvatarSceneInfo[] = [
@@ -533,6 +549,7 @@ export const PROVIDER_LOGO_FILES: Record<Provider, string> = {
   codex: 'chat-gpt.png',
   gemini: 'google.png',
   qwen: 'qwen.png',
+  ollama: 'ollama.png',
   mock: 'logo.png',
   custom: 'logo.png', // Custom endpoints use default logo
 };
@@ -568,6 +585,9 @@ export function normalizeProviderInput(value?: string | null): Provider | null {
   if (lower === 'qwen' || lower === 'tongyi') {
     return 'qwen';
   }
+  if (lower === 'ollama') {
+    return 'ollama';
+  }
   if (lower === 'mock') {
     return 'mock';
   }
@@ -587,8 +607,12 @@ export function providerDisplayLabel(provider: Provider | null | undefined): str
       return 'Google';
     case 'qwen':
       return 'Qwen';
+    case 'ollama':
+      return 'Ollama';
     case 'mock':
       return 'Mock';
+    case 'custom':
+      return 'Custom';
     default:
       return 'Unknown';
   }

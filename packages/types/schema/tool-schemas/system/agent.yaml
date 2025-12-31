@@ -716,7 +716,7 @@ p1_agent:
             type: boolean
             description: Tool is only available via remote MCP (excluded from local sessions)
           reason:
-            description: Require or configure the tool reason parameter
+            description: Require or configure the x_aglit_tool_reason parameter
 
       AgentImportSource:
         type: object
@@ -734,8 +734,8 @@ p1_agent:
 
       Provider:
         type: string
-        enum: [claude, codex, gemini, qwen, mock, custom]
-        description: Supported AI providers (includes 'custom' for user-registered endpoints)
+        enum: [claude, codex, gemini, qwen, ollama, mock, custom]
+        description: Supported AI providers (includes 'ollama' for local models and 'custom' for user-registered endpoints)
 
       TTSProvider:
         type: string
@@ -853,6 +853,37 @@ p1_agent:
           isHealthy:
             type: boolean
 
+      # =========================================================================
+      # Avatar Material Override
+      # =========================================================================
+
+      AvatarMaterialOverride:
+        type: object
+        description: Material properties to override on a VRM avatar mesh
+        required: [meshPattern]
+        properties:
+          meshPattern:
+            type: string
+            description: Pattern to match mesh/material names (e.g., 'hair', 'eye', 'dress')
+          color:
+            type: string
+            description: Hex color to apply (e.g., '#FF0000')
+          opacity:
+            type: number
+            minimum: 0
+            maximum: 1
+            description: Material opacity (0-1)
+          metalness:
+            type: number
+            minimum: 0
+            maximum: 1
+            description: PBR metalness value (0-1)
+          roughness:
+            type: number
+            minimum: 0
+            maximum: 1
+            description: PBR roughness value (0-1)
+
       ProviderModelSettings:
         type: object
         description: Provider and model configuration for chat, vision, TTS, STT, and avatar
@@ -917,6 +948,14 @@ p1_agent:
           sttEndpointId:
             type: string
             description: Custom endpoint ID when sttProvider is 'custom'
+
+          # --- Ollama (simplified configuration) ---
+          ollamaEndpoint:
+            type: string
+            description: Direct Ollama endpoint URL (e.g., http://localhost:11434)
+          ollamaModel:
+            type: string
+            description: Direct Ollama model name (e.g., llama3, mistral)
 
           # --- Avatar ---
           avatarModel:

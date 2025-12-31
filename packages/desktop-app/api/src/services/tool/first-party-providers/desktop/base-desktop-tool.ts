@@ -1,9 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 
-import {
-  isAnySessionAssetUri,
-  stripAnySessionAssetScheme,
-} from '../../../../config/app-scheme';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../config/app-scheme';
 import { BaseTool } from '../base-tool';
 import { DesktopTool } from './types';
 import { ERROR_MESSAGES } from './constants';
@@ -44,10 +41,10 @@ const normalizeExecOutput = (value: unknown): string => {
 };
 
 /**
- * Extract reason from tool args, checking both `reason` and `reason`
+ * Extract reason from tool args, checking `x_aglit_tool_reason`
  */
 export function extractReasonFromArgs(args: Record<string, unknown>, defaultReason = ''): string {
-  const candidates = [args?.reason, args?.reason];
+  const candidates = [args?.x_aglit_tool_reason];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
       return candidate.trim();

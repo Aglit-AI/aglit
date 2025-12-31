@@ -119,7 +119,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       const response = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'configure_claude', agentId: agent.id },
-        reason: `UI: Configure Claude for ${agent.id}`,
+        x_aglit_tool_reason: `UI: Configure Claude for ${agent.id}`,
       });
 
       if (response.success) {
@@ -139,7 +139,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       const response = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'configure_claude', agentId: agent.id, autoRestart: true },
-        reason: `UI: Configure Claude Desktop for ${agent.id}`,
+        x_aglit_tool_reason: `UI: Configure Claude Desktop for ${agent.id}`,
       });
 
       if (response?.success !== false) {
@@ -206,7 +206,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       const response = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'configure_chatgpt', agentId: agent.id },
-        reason: `UI: Configure ChatGPT for ${agent.id}`,
+        x_aglit_tool_reason: `UI: Configure ChatGPT for ${agent.id}`,
       });
       const instructions = (response.data as { instructions?: string } | undefined)?.instructions;
 
@@ -412,7 +412,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'update', agentId: agent.id, remoteMcpEnabled: false },
-        reason: `UI: Disable MCP for ${agent.id}`,
+        x_aglit_tool_reason: `UI: Disable MCP for ${agent.id}`,
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to disable MCP');

@@ -197,7 +197,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     executeTool({
       toolName: 'p1_chat',
       args: { action: 'get_config', agentId },
-      reason: 'UI: Load chat config',
+      x_aglit_tool_reason: 'UI: Load chat config',
     })
       .then(result => {
         if (!isSubscribed) return;
@@ -342,7 +342,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
               ? { requireApiKey: changes.requireApiKey }
               : {}),
           },
-          reason: 'UI: Update chat config',
+          x_aglit_tool_reason: 'UI: Update chat config',
         });
 
         if (result.success && result.data) {
@@ -364,9 +364,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
           setRequireApiKey(result.data.requireApiKey !== false);
           if (Object.prototype.hasOwnProperty.call(result.data, 'customThemeCss')) {
             setCustomThemeCss(
-              typeof result.data.customThemeCss === 'string'
-                ? result.data.customThemeCss
-                : null
+              typeof result.data.customThemeCss === 'string' ? result.data.customThemeCss : null
             );
           }
         } else {
@@ -456,7 +454,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
           agentId,
           apiKeyName: name,
         },
-        reason: 'UI: Generate agent API key for remote chat',
+        x_aglit_tool_reason: 'UI: Generate agent API key for remote chat',
       });
 
       if (!result.success || !result.data) {

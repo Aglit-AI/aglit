@@ -61,7 +61,7 @@ export function useTasks() {
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'list' },
-        reason: 'UI: List tasks',
+        x_aglit_tool_reason: 'UI: List tasks',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to list tasks');
@@ -81,7 +81,7 @@ export function useCreateTask() {
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'create', ...normalizeCreateTaskPayload(payload) },
-        reason: 'UI: Create task',
+        x_aglit_tool_reason: 'UI: Create task',
       });
       if (!result.success || !result.data?.task) {
         throw new Error(result.error || 'Failed to create task');
@@ -116,7 +116,7 @@ export function useUpdateTask() {
           // Convert null to undefined for tool input compatibility
           nextRunAt: updates.nextRunAt ?? undefined,
         },
-        reason: 'UI: Update task',
+        x_aglit_tool_reason: 'UI: Update task',
       });
       if (!result.success || !result.data?.task) {
         throw new Error(result.error || 'Failed to update task');
@@ -139,7 +139,7 @@ export function useDeleteTask() {
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'delete', taskId },
-        reason: 'UI: Delete task',
+        x_aglit_tool_reason: 'UI: Delete task',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete task');
@@ -161,7 +161,7 @@ export function useCancelTask() {
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'cancel', taskId },
-        reason: 'UI: Cancel task',
+        x_aglit_tool_reason: 'UI: Cancel task',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to cancel task');
@@ -189,7 +189,7 @@ export function useTaskRuns(taskId: string | null) {
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'list_runs', taskId },
-        reason: 'UI: List task runs',
+        x_aglit_tool_reason: 'UI: List task runs',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load task runs');
@@ -220,7 +220,7 @@ export function useRecordTaskRun() {
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'record_run', taskId, run },
-        reason: 'UI: Record task run',
+        x_aglit_tool_reason: 'UI: Record task run',
       });
       const data = result.data as { action: 'record_run'; run?: ApiTaskRunDetail } | undefined;
       if (!result.success || !data?.run) {

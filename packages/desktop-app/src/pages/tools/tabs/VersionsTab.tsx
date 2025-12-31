@@ -52,7 +52,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       const response = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'list_versions' as const, toolId: tool.id },
-        reason: 'UI: Load tool versions',
+        x_aglit_tool_reason: 'UI: Load tool versions',
       });
       if (!response.success) {
         throw new Error(response.error || 'Failed to load versions');
@@ -81,7 +81,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       const response = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'rollback', toolId: tool.id, version },
-        reason: 'UI: Roll back tool version',
+        x_aglit_tool_reason: 'UI: Roll back tool version',
       });
       if (!response.success) {
         throw new Error(response.error || 'Failed to rollback');
@@ -109,7 +109,7 @@ export function VersionsTab({ tool }: VersionsTabProps) {
       const response = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'delete', toolId: tool.id, version },
-        reason: 'UI: Delete tool version',
+        x_aglit_tool_reason: 'UI: Delete tool version',
       });
       if (!response.success) {
         throw new Error(response.error || 'Failed to delete tool version');

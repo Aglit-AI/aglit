@@ -9,8 +9,8 @@ import type {
   SessionConversation,
   Provider as SessionProvider,
 } from '@aglit-ai/types';
-import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { BUILDER_SHORTCUT_COPY, normalizeExamplePhrase } from '@aglit-ai/types';
+import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import {
   BarChart3,
   Code,
@@ -31,7 +31,6 @@ import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
-import { systemTools } from '../../generated/tool-client';
 import {
   ActionConfig,
   BaseListItem,
@@ -42,9 +41,10 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
-import { executeTool } from '../../hooks/useToolsAPI';
+import { systemTools } from '../../generated/tool-client';
 import { useAgents } from '../../hooks/useAgents';
 import { useToast } from '../../hooks/useToast';
+import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
@@ -706,11 +706,23 @@ const SecurityTabContent = React.memo(
 
       void (async () => {
         try {
-          const result = await systemTools.terminalProfile({ action: 'list' as const }, 'UI: List terminal profiles for tool security');
+          const result = await systemTools.terminalProfile(
+            { action: 'list' as const },
+            'UI: List terminal profiles for tool security'
+          );
 
           if (cancelled) return;
 
-          const listData = result.data as { profiles?: Array<{ id: string; name: string; description?: string; settings?: { metadata?: { categories?: string[] } } }> } | undefined;
+          const listData = result.data as
+            | {
+                profiles?: Array<{
+                  id: string;
+                  name: string;
+                  description?: string;
+                  settings?: { metadata?: { categories?: string[] } };
+                }>;
+              }
+            | undefined;
           if (!result.success || !listData?.profiles) {
             throw new Error(result.error || 'Failed to list terminal profiles');
           }
@@ -1039,13 +1051,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   );
   const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
   const [_enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
-const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
+  const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
   const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
   const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
     null
   );
-const preferredProviderRef = useRef<SessionProvider>('claude');
-const preferredModelRef = useRef<string | undefined>(undefined);
+  const preferredProviderRef = useRef<SessionProvider>('claude');
+  const preferredModelRef = useRef<string | undefined>(undefined);
   const defaultBuilderContextId = useMemo<RootAgentContextId>(() => {
     if (category === 'builtin') {
       return ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser;
@@ -1359,7 +1371,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
             action: 'view',
             file_path: filePath,
           },
-          reason: 'UI: Read tool implementation file',
+          x_aglit_tool_reason: 'UI: Read tool implementation file',
         });
 
         if (cancelled) return;
@@ -1440,7 +1452,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       const result = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'list' },
-        reason: 'UI: List tools',
+        x_aglit_tool_reason: 'UI: List tools',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load tools');
@@ -1459,19 +1471,18 @@ const preferredModelRef = useRef<string | undefined>(undefined);
           tool.createdAt || new Date().toISOString()
         )
       );
-      const customTools: ExtendedToolListItem[] = (result.data.customTools ?? []).map(
-        (entry) =>
-          createExtendedTool(
-            ToolBuilderService.mapCustomTool(entry as unknown as CustomToolApiModel),
-            {
-              createdAt: entry.createdAt || new Date().toISOString(),
-              isActive: false,
-              isCustom: true,
-              isDefault: false, // Custom tools are not default
-              tags: [],
-            },
-            entry.createdAt || new Date().toISOString()
-          )
+      const customTools: ExtendedToolListItem[] = (result.data.customTools ?? []).map(entry =>
+        createExtendedTool(
+          ToolBuilderService.mapCustomTool(entry as unknown as CustomToolApiModel),
+          {
+            createdAt: entry.createdAt || new Date().toISOString(),
+            isActive: false,
+            isCustom: true,
+            isDefault: false, // Custom tools are not default
+            tags: [],
+          },
+          entry.createdAt || new Date().toISOString()
+        )
       );
 
       const combined = [...customTools, ...builtinTools].sort(ToolBuilderService.sortTools);
@@ -1893,7 +1904,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       const createResult = await (executeTool as any)({
         toolName: 'p1_tool',
         args: { action: 'create', ...payload },
-        reason: 'UI: Create tool',
+        x_aglit_tool_reason: 'UI: Create tool',
       });
       const createData = createResult.data as { toolId?: string } | undefined;
       if (!createResult.success || !createData?.toolId) {
@@ -1903,7 +1914,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       const data = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'get' as const, toolId: createData.toolId },
-        reason: 'UI: Load created tool',
+        x_aglit_tool_reason: 'UI: Load created tool',
       });
       if (!data.success || !data.data?.tool) {
         throw new Error(data.error || 'Failed to load created tool');
@@ -2045,7 +2056,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       const createResult = await (executeTool as any)({
         toolName: 'p1_tool',
         args: { action: 'create', ...payload },
-        reason: 'UI: Clone tool',
+        x_aglit_tool_reason: 'UI: Clone tool',
       });
       const createData = createResult.data as { toolId?: string } | undefined;
       if (!createResult.success || !createData?.toolId) {
@@ -2055,7 +2066,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       const data = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'get' as const, toolId: createData.toolId },
-        reason: 'UI: Load cloned tool',
+        x_aglit_tool_reason: 'UI: Load cloned tool',
       });
       if (!data.success || !data.data?.tool) {
         throw new Error(data.error || 'Failed to load cloned tool');
@@ -2142,12 +2153,12 @@ const preferredModelRef = useRef<string | undefined>(undefined);
         ? (executeTool as any)({
             toolName: 'p1_tool',
             args: { action: 'create', ...payload },
-            reason: 'UI: Create tool',
+            x_aglit_tool_reason: 'UI: Create tool',
           })
         : (executeTool as any)({
             toolName: 'p1_tool',
             args: { action: 'update', toolId: selectedTool.id, ...payload },
-            reason: 'UI: Update tool',
+            x_aglit_tool_reason: 'UI: Update tool',
           }));
       if (!saveResult.success) {
         throw new Error(saveResult.error || 'Failed to save tool');
@@ -2156,7 +2167,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       const data = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'get' as const, toolId: selectedTool.id },
-        reason: 'UI: Load saved tool',
+        x_aglit_tool_reason: 'UI: Load saved tool',
       });
       if (!data.success || !data.data?.tool) {
         throw new Error(data.error || 'Failed to load saved tool');
@@ -2176,7 +2187,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
           content: fileContent || '',
           overwrite: true,
         },
-        reason: 'UI: Write tool implementation file',
+        x_aglit_tool_reason: 'UI: Write tool implementation file',
       });
       if (!writeResult.success) {
         throw new Error(writeResult.error || 'Failed to write tool file');
@@ -2258,7 +2269,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       const deleteResult = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'delete', toolId: selectedTool.id },
-        reason: 'UI: Delete tool',
+        x_aglit_tool_reason: 'UI: Delete tool',
       });
       if (!deleteResult.success) {
         throw new Error(deleteResult.error || 'Failed to delete tool');
@@ -2434,7 +2445,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
                 ...(containerProfileId ? { terminal: containerProfileId } : {}),
               }
             : undefined,
-        reason: 'UI: Execute tool from tools page',
+        x_aglit_tool_reason: 'UI: Execute tool from tools page',
       });
 
       return result.raw ?? result.data ?? result;
@@ -2728,9 +2739,7 @@ const preferredModelRef = useRef<string | undefined>(undefined);
       <BarChart3 size={14} /> {t('toolManagement.metrics')}
     </button>
   );
-  const docsButtonNode = (
-    <DocsButton onClick={handleOpenDocumentation} />
-  );
+  const docsButtonNode = <DocsButton onClick={handleOpenDocumentation} />;
   const titleActionsNode = (
     <div className="flex items-center gap-2">
       {docsButtonNode}

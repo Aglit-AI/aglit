@@ -2,6 +2,7 @@
  * App tool response components - Apple app integrations
  */
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
   Bell,
@@ -19,8 +20,6 @@ import {
 import { BaseResponsePreview, CodeBlock } from '../../components/BaseToolPreview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
-const formatResultStatus = (success?: boolean) => (success ? 'Success' : 'Failed');
-
 const formatDateRange = (start?: string, end?: string) => {
   if (start && end) return `${start} - ${end}`;
   return start || end || '';
@@ -28,6 +27,7 @@ const formatDateRange = (start?: string, end?: string) => {
 
 // p1_app_execute_applescript
 export const ExecuteApplescriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{ result?: unknown; executionTime?: number }>(
     _meta?.result,
     _meta
@@ -35,7 +35,7 @@ export const ExecuteApplescriptResponse = memo(({ isError, _meta }: ToolResponse
   return (
     <BaseResponsePreview
       icon={<Terminal size={16} className={isError ? 'text-rose-400' : 'text-purple-400'} />}
-      title="AppleScript Result"
+      title={t('toolResponse.appleScriptResult')}
       isError={isError}
     >
       {result?.result !== undefined && (
@@ -48,7 +48,9 @@ export const ExecuteApplescriptResponse = memo(({ isError, _meta }: ToolResponse
         />
       )}
       {result?.executionTime && (
-        <div className="text-xs text-slate-500">Executed in {result.executionTime}ms</div>
+        <div className="text-xs text-slate-500">
+          {t('toolResponse.executedIn', { ms: result.executionTime })}
+        </div>
       )}
     </BaseResponsePreview>
   );
@@ -57,6 +59,7 @@ ExecuteApplescriptResponse.displayName = 'ExecuteApplescriptResponse';
 
 // p1_app_calendar
 export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     events?: Array<{
@@ -76,12 +79,12 @@ export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProp
   return (
     <BaseResponsePreview
       icon={<Calendar size={16} className={isError ? 'text-rose-400' : 'text-red-400'} />}
-      title={`Calendar: ${action || 'View'}`}
+      title={t('toolResponse.calendarAction', { action: action || 'View' })}
       isError={isError}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {formatResultStatus(result?.success)}
+          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
           <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-red-200">
@@ -90,7 +93,7 @@ export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProp
         )}
         {eventCount > 0 && (
           <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {eventCount} event{eventCount !== 1 ? 's' : ''}
+            {t('toolResponse.eventCount', { count: eventCount })}
           </span>
         )}
       </div>
@@ -102,7 +105,9 @@ export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProp
               key={`${event.id || event.title || index}`}
               className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
             >
-              <div className="font-semibold text-slate-100">{event.title || 'Untitled'}</div>
+              <div className="font-semibold text-slate-100">
+                {event.title || t('toolResponse.untitled')}
+              </div>
               <div className="text-slate-400">
                 {formatDateRange(event.startDate, event.endDate)}
               </div>
@@ -118,6 +123,7 @@ CalendarResponse.displayName = 'CalendarResponse';
 
 // p1_app_reminders
 export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     reminders?: Array<{ id?: string; title?: string; dueDate?: string; completed?: boolean }>;
@@ -126,18 +132,16 @@ export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponsePro
     operation?: string;
   }>(_meta?.result, _meta);
   const reminderCount = Array.isArray(result?.reminders) ? result.reminders.length : 0;
-  const previewReminders = Array.isArray(result?.reminders)
-    ? result.reminders.slice(0, 4)
-    : [];
+  const previewReminders = Array.isArray(result?.reminders) ? result.reminders.slice(0, 4) : [];
   return (
     <BaseResponsePreview
       icon={<Bell size={16} className={isError ? 'text-rose-400' : 'text-orange-400'} />}
-      title={`Reminders: ${action || 'View'}`}
+      title={t('toolResponse.remindersAction', { action: action || 'View' })}
       isError={isError}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {formatResultStatus(result?.success)}
+          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
           <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-amber-200">
@@ -146,7 +150,7 @@ export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponsePro
         )}
         {reminderCount > 0 && (
           <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {reminderCount} reminder{reminderCount !== 1 ? 's' : ''}
+            {t('toolResponse.reminderCount', { count: reminderCount })}
           </span>
         )}
       </div>
@@ -166,9 +170,13 @@ export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponsePro
                 }`}
               />
               <div className="min-w-0">
-                <div className="font-semibold text-slate-100">{reminder.title || 'Reminder'}</div>
+                <div className="font-semibold text-slate-100">
+                  {reminder.title || t('toolResponse.reminder')}
+                </div>
                 {reminder.dueDate && (
-                  <div className="text-slate-400">Due: {reminder.dueDate}</div>
+                  <div className="text-slate-400">
+                    {t('toolResponse.due', { date: reminder.dueDate })}
+                  </div>
                 )}
               </div>
             </div>
@@ -182,6 +190,7 @@ RemindersResponse.displayName = 'RemindersResponse';
 
 // p1_app_notes
 export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     notes?: Array<{ id?: string; title?: string; body?: string; folder?: string }>;
@@ -194,12 +203,12 @@ export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
   return (
     <BaseResponsePreview
       icon={<StickyNote size={16} className={isError ? 'text-rose-400' : 'text-yellow-400'} />}
-      title={`Notes: ${action || 'View'}`}
+      title={t('toolResponse.notesAction', { action: action || 'View' })}
       isError={isError}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {formatResultStatus(result?.success)}
+          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
           <span className="rounded-full bg-yellow-500/10 px-2 py-0.5 text-yellow-200">
@@ -208,7 +217,7 @@ export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
         )}
         {noteCount > 0 && (
           <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {noteCount} note{noteCount !== 1 ? 's' : ''}
+            {t('toolResponse.noteCount', { count: noteCount })}
           </span>
         )}
       </div>
@@ -221,7 +230,9 @@ export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
               className="rounded-lg border border-yellow-400/20 bg-slate-900/70 p-2 text-xs text-slate-300"
             >
               <div className="border-l-4 border-yellow-400/70 pl-2">
-                <div className="font-semibold text-slate-100">{note.title || 'Untitled'}</div>
+                <div className="font-semibold text-slate-100">
+                  {note.title || t('toolResponse.untitled')}
+                </div>
                 {note.folder && <div className="text-[11px] text-yellow-200">{note.folder}</div>}
                 {note.body && <div className="mt-1 line-clamp-3 text-slate-300">{note.body}</div>}
               </div>
@@ -236,6 +247,7 @@ NotesResponse.displayName = 'NotesResponse';
 
 // p1_app_mail
 export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     messages?: Array<{ id?: string; subject?: string; from?: string; date?: string }>;
@@ -248,12 +260,12 @@ export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
   return (
     <BaseResponsePreview
       icon={<Mail size={16} className={isError ? 'text-rose-400' : 'text-blue-400'} />}
-      title={`Mail: ${action || 'View'}`}
+      title={t('toolResponse.mailAction', { action: action || 'View' })}
       isError={isError}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {formatResultStatus(result?.success)}
+          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
           <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-blue-200">
@@ -262,7 +274,7 @@ export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
         )}
         {messageCount > 0 && (
           <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {messageCount} message{messageCount !== 1 ? 's' : ''}
+            {t('toolResponse.messageCount', { count: messageCount })}
           </span>
         )}
       </div>
@@ -275,9 +287,13 @@ export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
               className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
             >
               <div className="font-semibold text-slate-100">
-                {message.subject || 'No subject'}
+                {message.subject || t('toolResponse.noSubject')}
               </div>
-              {message.from && <div className="text-slate-400">From: {message.from}</div>}
+              {message.from && (
+                <div className="text-slate-400">
+                  {t('toolResponse.from', { from: message.from })}
+                </div>
+              )}
               {message.date && <div className="text-slate-500">{message.date}</div>}
             </div>
           ))}
@@ -290,6 +306,7 @@ MailResponse.displayName = 'MailResponse';
 
 // p1_app_messages
 export const MessagesResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     messages?: Array<{
@@ -307,12 +324,12 @@ export const MessagesResponse = memo(({ args, isError, _meta }: ToolResponseProp
   return (
     <BaseResponsePreview
       icon={<MessageSquare size={16} className={isError ? 'text-rose-400' : 'text-green-400'} />}
-      title={`Messages: ${action || 'View'}`}
+      title={t('toolResponse.messagesAction', { action: action || 'View' })}
       isError={isError}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {formatResultStatus(result?.success)}
+          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
           <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
@@ -333,10 +350,14 @@ export const MessagesResponse = memo(({ args, isError, _meta }: ToolResponseProp
               }`}
             >
               <div className="font-semibold text-[11px] text-slate-300">
-                {message.isFromMe ? 'You' : message.sender || 'Sender'}
+                {message.isFromMe
+                  ? t('toolResponse.you')
+                  : message.sender || t('toolResponse.sender')}
               </div>
-              <div>{message.text || 'Message'}</div>
-              {message.date && <div className="mt-1 text-[10px] text-slate-400">{message.date}</div>}
+              <div>{message.text || t('toolResponse.message')}</div>
+              {message.date && (
+                <div className="mt-1 text-[10px] text-slate-400">{message.date}</div>
+              )}
             </div>
           ))}
         </div>
@@ -348,6 +369,7 @@ MessagesResponse.displayName = 'MessagesResponse';
 
 // p1_app_contacts
 export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     contacts?: Array<{
@@ -366,12 +388,12 @@ export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProp
   return (
     <BaseResponsePreview
       icon={<Users size={16} className={isError ? 'text-rose-400' : 'text-cyan-400'} />}
-      title={`Contacts: ${action || 'View'}`}
+      title={t('toolResponse.contactsAction', { action: action || 'View' })}
       isError={isError}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {formatResultStatus(result?.success)}
+          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
           <span className="rounded-full bg-cyan-500/10 px-2 py-0.5 text-cyan-200">
@@ -380,7 +402,7 @@ export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProp
         )}
         {contactCount > 0 && (
           <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {contactCount} contact{contactCount !== 1 ? 's' : ''}
+            {t('toolResponse.contactCount', { count: contactCount })}
           </span>
         )}
       </div>
@@ -401,9 +423,11 @@ export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProp
                   {initials}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-slate-100">{name || 'Contact'}</div>
+                  <div className="font-semibold text-slate-100">
+                    {name || t('toolResponse.contact')}
+                  </div>
                   <div className="text-slate-400">
-                    {[email, phone].filter(Boolean).join(' • ') || 'No details'}
+                    {[email, phone].filter(Boolean).join(' • ') || t('toolResponse.noDetails')}
                   </div>
                 </div>
               </div>
@@ -418,10 +442,17 @@ ContactsResponse.displayName = 'ContactsResponse';
 
 // p1_app_photos
 export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     albums?: Array<{ id?: string; name?: string; photoCount?: number }>;
-    photos?: Array<{ id?: string; filename?: string; date?: string; width?: number; height?: number }>;
+    photos?: Array<{
+      id?: string;
+      filename?: string;
+      date?: string;
+      width?: number;
+      height?: number;
+    }>;
     message?: string;
     success?: boolean;
     operation?: string;
@@ -433,12 +464,12 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
   return (
     <BaseResponsePreview
       icon={<Image size={16} className={isError ? 'text-rose-400' : 'text-pink-400'} />}
-      title={`Photos: ${action || 'View'}`}
+      title={t('toolResponse.photosAction', { action: action || 'View' })}
       isError={isError}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {formatResultStatus(result?.success)}
+          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
           <span className="rounded-full bg-pink-500/10 px-2 py-0.5 text-pink-200">
@@ -447,12 +478,12 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
         )}
         {albumCount > 0 && (
           <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {albumCount} album{albumCount !== 1 ? 's' : ''}
+            {t('toolResponse.albumCount', { count: albumCount })}
           </span>
         )}
         {photoCount > 0 && (
           <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {photoCount} photo{photoCount !== 1 ? 's' : ''}
+            {t('toolResponse.photoCount', { count: photoCount })}
           </span>
         )}
       </div>
@@ -464,9 +495,11 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
               key={`${album.id || album.name || index}`}
               className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2"
             >
-              <div className="font-semibold text-slate-100">{album.name || 'Album'}</div>
+              <div className="font-semibold text-slate-100">
+                {album.name || t('toolResponse.album')}
+              </div>
               <div className="text-slate-400">
-                {album.photoCount ?? 0} photo{album.photoCount === 1 ? '' : 's'}
+                {t('toolResponse.photoCount', { count: album.photoCount ?? 0 })}
               </div>
             </div>
           ))}
@@ -479,7 +512,9 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
               key={`${photo.id || photo.filename || index}`}
               className="aspect-[4/3] rounded-lg border border-slate-700/60 bg-gradient-to-br from-pink-500/20 via-slate-900/70 to-slate-950/80 p-2 text-[11px] text-slate-300"
             >
-              <div className="font-semibold text-slate-100">{photo.filename || 'Photo'}</div>
+              <div className="font-semibold text-slate-100">
+                {photo.filename || t('toolResponse.photo')}
+              </div>
               {photo.date && <div className="text-slate-400">{photo.date}</div>}
             </div>
           ))}
@@ -492,6 +527,7 @@ PhotosResponse.displayName = 'PhotosResponse';
 
 // p1_app_maps (LEGACY - no schema exists, kept for reference)
 export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     results?: Array<{
@@ -509,12 +545,12 @@ export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
   return (
     <BaseResponsePreview
       icon={<MapPin size={16} className={isError ? 'text-rose-400' : 'text-green-500'} />}
-      title={`Maps: ${action || 'Search'}`}
+      title={t('toolResponse.mapsAction', { action: action || 'Search' })}
       isError={isError}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {formatResultStatus(result?.success)}
+          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
           <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
@@ -540,7 +576,9 @@ export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
               key={`${item.name || item.address || index}`}
               className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
             >
-              <div className="font-semibold text-slate-100">{item.name || 'Result'}</div>
+              <div className="font-semibold text-slate-100">
+                {item.name || t('toolResponse.result')}
+              </div>
               {item.address && <div className="text-slate-400">{item.address}</div>}
               {item.latitude !== undefined && item.longitude !== undefined && (
                 <div className="text-[11px] text-slate-500">
@@ -553,7 +591,7 @@ export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
       )}
       {result?.directions?.steps && result.directions.steps.length > 0 && (
         <div className="rounded-lg border border-emerald-500/20 bg-slate-900/70 p-2 text-xs text-slate-300">
-          <div className="mb-1 font-semibold text-emerald-100">Directions</div>
+          <div className="mb-1 font-semibold text-emerald-100">{t('toolResponse.directions')}</div>
           <ol className="space-y-1">
             {result.directions.steps.slice(0, 4).map((step, index) => (
               <li key={`${step}-${index}`} className="text-slate-300">
@@ -561,7 +599,9 @@ export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
               </li>
             ))}
             {result.directions.steps.length > 4 && (
-              <li className="text-slate-500">+{result.directions.steps.length - 4} more</li>
+              <li className="text-slate-500">
+                {t('toolResponse.more', { count: result.directions.steps.length - 4 })}
+              </li>
             )}
           </ol>
         </div>
@@ -573,11 +613,12 @@ MapsResponse.displayName = 'MapsResponse';
 
 // p1_app_make_call
 export const MakeCallResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{ success?: boolean; message?: string }>(_meta?.result, _meta);
   return (
     <BaseResponsePreview
       icon={<Phone size={16} className={isError ? 'text-rose-400' : 'text-green-400'} />}
-      title="Make Call"
+      title={t('toolResponse.makeCall')}
       isError={isError}
     >
       {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}

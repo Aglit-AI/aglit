@@ -35,7 +35,6 @@ import {
   getLanguageFromPath,
 } from './tool-previews';
 import { normalizeToolIdentifier } from './toolIdentifiers';
-import { KeyValueGrid } from './tools/browserPreviewUtils';
 // New tool components - organized by provider and request/response
 import {
   // System (todos + wait)
@@ -86,24 +85,16 @@ import {
   // System (tasks)
   CreateOrUpdateTaskRequest,
   CreateOrUpdateTaskResponse,
-  DeleteDesktopAppProfileRequest,
-  DeleteDesktopAppProfileResponse,
   // System (tools and MCP)
   CreateOrUpdateToolRequest,
   CreateOrUpdateToolResponse,
-  IntegrateWithMcpRequest,
-  IntegrateWithMcpResponse,
-  SearchMcpServersRequest,
-  SearchMcpServersResponse,
+  DeleteDesktopAppProfileRequest,
+  DeleteDesktopAppProfileResponse,
   DeleteTaskRequest,
   DeleteTaskResponse,
   // Desktop
   DesktopWindowRequest,
   DesktopWindowResponse,
-  GetDesktopAppProfileRequest,
-  GetDesktopAppProfileResourcesRequest,
-  GetDesktopAppProfileResourcesResponse,
-  GetDesktopAppProfileResponse,
   FileAnnotateRequest,
   FileAnnotateResponse,
   // File
@@ -123,18 +114,24 @@ import {
   GetBrowserProfileResponse,
   GetBrowserProfileSessionsRequest,
   GetBrowserProfileSessionsResponse,
+  GetDesktopAppProfileRequest,
+  GetDesktopAppProfileResourcesRequest,
+  GetDesktopAppProfileResourcesResponse,
+  GetDesktopAppProfileResponse,
+  IntegrateWithMcpRequest,
+  IntegrateWithMcpResponse,
   LaunchBrowserProfileRequest,
   LaunchBrowserProfileResponse,
-  ListDesktopAppProfilesRequest,
-  ListDesktopAppProfilesResponse,
-  ListDesktopSessionsRequest,
-  ListDesktopSessionsResponse,
   // System (agents)
   ListAgentsRequest,
   ListAgentsResponse,
   // System (browser profiles)
   ListBrowserProfilesRequest,
   ListBrowserProfilesResponse,
+  ListDesktopAppProfilesRequest,
+  ListDesktopAppProfilesResponse,
+  ListDesktopSessionsRequest,
+  ListDesktopSessionsResponse,
   ListTasksRequest,
   ListTasksResponse,
   MarkTodoDoneRequest,
@@ -154,6 +151,8 @@ import {
   PublishPublicChatResponse,
   RemindersRequest,
   RemindersResponse,
+  SearchMcpServersRequest,
+  SearchMcpServersResponse,
   SpeakRequest,
   SpeakResponse,
   TerminalTypeRequest,
@@ -180,6 +179,7 @@ import {
   WaitRequest,
   WaitResponse,
 } from './tools';
+import { KeyValueGrid } from './tools/browserPreviewUtils';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 
 interface FormattedToolRequestAndResponseProps {
@@ -248,7 +248,10 @@ const extractScreenshotUrl = (
   return undefined;
 };
 
-const flattenKeyValues = (value: unknown, prefix = ''): Array<{ label: string; value: unknown }> => {
+const flattenKeyValues = (
+  value: unknown,
+  prefix = ''
+): Array<{ label: string; value: unknown }> => {
   if (value === null || value === undefined) return [];
 
   if (Array.isArray(value)) {
@@ -522,7 +525,12 @@ function FormattedToolRequestAndResponseComponent({
 
       return <BrowserJavaScriptResponsePreview stdout={stdout} stderr={stderr} />;
     }
-    return <BrowserJavaScriptPreview code={args.script || args.code || ''} reason={args.reason} />;
+    return (
+      <BrowserJavaScriptPreview
+        code={args.script || args.code || ''}
+        reason={args.x_aglit_tool_reason}
+      />
+    );
   };
 
   const renderBrowserDownloadPreview = () => {
@@ -542,7 +550,7 @@ function FormattedToolRequestAndResponseComponent({
       <BrowserDownloadPreview
         url={args.url || ''}
         fileName={(meta?.fileName as string | undefined) || args.file_name}
-        reason={args.reason}
+        reason={args.x_aglit_tool_reason}
         streamId={meta?.streamId as string | undefined}
         filePath={meta?.filePath as string | undefined}
         isError={isError}
@@ -700,7 +708,7 @@ function FormattedToolRequestAndResponseComponent({
           if (windowId) {
             return (
               <TerminalSnapshotPreview
-                reason={args.reason}
+                reason={args.x_aglit_tool_reason}
                 commandCount={meta?.commandCount as number | undefined}
                 windowId={windowId}
               />
@@ -860,7 +868,8 @@ function FormattedToolRequestAndResponseComponent({
     case 'p1_desktop': {
       const desktopAction = args.action as string | undefined;
       const reason =
-        (args.reason as string | undefined) || (args.reason as string | undefined);
+        (args.x_aglit_tool_reason as string | undefined) ||
+        (args.x_aglit_tool_reason as string | undefined);
       const argumentAppId =
         (args.appId as string | undefined) ||
         (args.bundleId as string | undefined) ||
@@ -961,7 +970,7 @@ function FormattedToolRequestAndResponseComponent({
               <AppViewPreview
                 appId={appId}
                 appName={appName}
-                reason={args.reason}
+                reason={args.x_aglit_tool_reason}
                 screenshotUrl={screenshotUrl}
                 windowTitle={windowTitle}
               />
@@ -969,7 +978,7 @@ function FormattedToolRequestAndResponseComponent({
           }
           return (
             <DesktopViewPreview
-              reason={args.reason}
+              reason={args.x_aglit_tool_reason}
               screenshotUrl={screenshotUrl}
               displayId={meta?.displayId as number | undefined}
             />
@@ -1012,7 +1021,7 @@ function FormattedToolRequestAndResponseComponent({
               <AppClickPreview
                 appId={appId}
                 appName={appName}
-                reason={args.reason}
+                reason={args.x_aglit_tool_reason}
                 x={x}
                 y={y}
                 screenshotUrl={screenshotUrl}
@@ -1025,7 +1034,7 @@ function FormattedToolRequestAndResponseComponent({
           }
           return (
             <DesktopClickPreview
-              reason={args.reason}
+              reason={args.x_aglit_tool_reason}
               x={x}
               y={y}
               clickType={clickType}
@@ -1054,13 +1063,14 @@ function FormattedToolRequestAndResponseComponent({
           const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
           const appName = meta?.appName as string | undefined;
           const direction = args.direction as string | undefined;
-          const amount = (args.amount as number | undefined) ?? (args.distance as number | undefined);
+          const amount =
+            (args.amount as number | undefined) ?? (args.distance as number | undefined);
           if (appId || appName) {
             return (
               <AppScrollPreview
                 appId={appId}
                 appName={appName}
-                reason={args.reason}
+                reason={args.x_aglit_tool_reason}
                 direction={direction}
                 amount={amount}
                 screenshotUrl={screenshotUrl}
@@ -1069,7 +1079,7 @@ function FormattedToolRequestAndResponseComponent({
           }
           return (
             <DesktopScrollPreview
-              reason={args.reason}
+              reason={args.x_aglit_tool_reason}
               direction={direction}
               amount={amount}
               screenshotUrl={screenshotUrl}
@@ -1090,7 +1100,7 @@ function FormattedToolRequestAndResponseComponent({
               appId={appId}
               appName={meta?.appName as string | undefined}
               text={(args.text as string | undefined) || (args.value as string | undefined) || ''}
-              reason={args.reason}
+              reason={args.x_aglit_tool_reason}
               screenshotUrl={screenshotUrl}
             />
           );
@@ -1099,7 +1109,7 @@ function FormattedToolRequestAndResponseComponent({
         case 'move_cursor':
           return (
             <DesktopClickPreview
-              reason={args.reason}
+              reason={args.x_aglit_tool_reason}
               x={typeof args.x === 'number' ? args.x : 0}
               y={typeof args.y === 'number' ? args.y : 0}
               screenshotUrl={undefined}

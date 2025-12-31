@@ -111,6 +111,8 @@
               properties:
                 agentModeEnabled:
                   type: boolean
+                providerSettings:
+                  type: object
       responses:
         '200':
           description: Updated settings
@@ -127,6 +129,8 @@
                     properties:
                       agentModeEnabled:
                         type: boolean
+                      providerSettings:
+                        type: object
 
   /system/settings/llm-provider:
     put:

@@ -1425,7 +1425,7 @@ export function AgentsPage() {
       toolName: 'p1_agent',
       args: { action: 'preview', url },
       agentId: ROOT_AGENT_ID, // System tools must use root-agent
-      reason: 'UI: Preview agent before import',
+      x_aglit_tool_reason: 'UI: Preview agent before import',
     });
 
     if (result.isError || !result.data?.success) {
@@ -1461,7 +1461,7 @@ export function AgentsPage() {
       toolName: 'p1_agent',
       args: { action: 'import', importUrl: url },
       agentId: ROOT_AGENT_ID, // System tools must use root-agent
-      reason: 'UI: Import agent from URL',
+      x_aglit_tool_reason: 'UI: Import agent from URL',
     });
 
     if (result.isError || !(result.data as any)?.success) {
@@ -1569,7 +1569,7 @@ export function AgentsPage() {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'publish', agentId },
-        reason: 'UI: Publish local agent',
+        x_aglit_tool_reason: 'UI: Publish local agent',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
 
@@ -1621,7 +1621,7 @@ export function AgentsPage() {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'unpublish', agentId, publicAgentId },
-        reason: 'UI: Unpublish local agent',
+        x_aglit_tool_reason: 'UI: Unpublish local agent',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
 
@@ -2928,7 +2928,7 @@ export function AgentsPage() {
                   ...(containerProfileId ? { terminal: containerProfileId } : {}),
                 }
               : undefined,
-          reason: 'UI: Tool test',
+          x_aglit_tool_reason: 'UI: Tool test',
         });
 
         return result.raw ?? result.data ?? result;

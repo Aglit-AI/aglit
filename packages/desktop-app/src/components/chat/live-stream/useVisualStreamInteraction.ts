@@ -115,7 +115,6 @@ export function useVisualStreamInteraction({
   appId,
   enabled = true,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
-
   // Determine if we have enough context for interactions
   const isReady = useMemo(() => {
     if (!enabled || !sessionId || !agentId) {
@@ -142,7 +141,7 @@ export function useVisualStreamInteraction({
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
 
-      const resolvedAppId = streamType === 'app' ? appId ?? '' : 'desktop';
+      const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
 
       // Parse windowId to number if present (p1_desktop expects number)
       const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
@@ -160,7 +159,7 @@ export function useVisualStreamInteraction({
           },
           agentId,
           sessionId,
-          reason: 'UI: User click on live stream',
+          x_aglit_tool_reason: 'UI: User click on live stream',
           userInitiated: true,
         });
       } catch (error) {
@@ -192,7 +191,7 @@ export function useVisualStreamInteraction({
         return;
       }
 
-      const resolvedAppId = streamType === 'app' ? appId ?? '' : 'desktop';
+      const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
       const scrollAmount = Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000);
 
       // Parse windowId to number if present (p1_desktop expects number)
@@ -212,7 +211,7 @@ export function useVisualStreamInteraction({
           },
           agentId,
           sessionId,
-          reason: 'UI: User scroll on live stream',
+          x_aglit_tool_reason: 'UI: User scroll on live stream',
           userInitiated: true,
         });
       } catch (error) {
@@ -250,7 +249,7 @@ export function useVisualStreamInteraction({
           },
           agentId,
           sessionId,
-          reason: reason ?? 'UI: User typing on live stream',
+          x_aglit_tool_reason: reason ?? 'UI: User typing on live stream',
           userInitiated: true,
         });
       } catch (error) {

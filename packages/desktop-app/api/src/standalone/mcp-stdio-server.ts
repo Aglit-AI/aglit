@@ -308,7 +308,7 @@ async function getAgentConfig() {
           arguments: {
             action: 'get',
             agentId,
-            reason: 'MCP: Fetching agent name for server initialization',
+            x_aglit_tool_reason: 'MCP: Fetching agent name for server initialization',
           },
         },
         _meta: {
@@ -324,7 +324,9 @@ async function getAgentConfig() {
 
     // MCP CallToolResult has the typed output in _meta.result, not directly in result
     // result = { content: [...], _meta: { result: { agent: {...} } } }
-    const callToolResult = toolResponse.data?.result as { _meta?: { result?: unknown } } | undefined;
+    const callToolResult = toolResponse.data?.result as
+      | { _meta?: { result?: unknown } }
+      | undefined;
     const toolResult = callToolResult?._meta?.result as P1Agent_GetOutput | undefined;
     agentName = toolResult?.agent?.name || 'Executive Assistant';
     process.stderr.write(`✅ [MCP Stdio] Loaded agent config: ${agentName}\n`);
@@ -417,7 +419,7 @@ function setupMCPHandlers(server: Server) {
             arguments: {
               action: 'get',
               agentId,
-              reason: 'MCP: Fetching agent config for tool listing',
+              x_aglit_tool_reason: 'MCP: Fetching agent config for tool listing',
             },
           },
           _meta: {
@@ -431,11 +433,15 @@ function setupMCPHandlers(server: Server) {
       // Extract agent config from tool result
       // MCP CallToolResult has the typed output in _meta.result, not directly in result
       // result = { content: [...], _meta: { result: { agent: {...} } } }
-      const callToolResult = toolResponse.data?.result as { _meta?: { result?: unknown } } | undefined;
+      const callToolResult = toolResponse.data?.result as
+        | { _meta?: { result?: unknown } }
+        | undefined;
       const toolResult = callToolResult?._meta?.result as P1Agent_GetOutput | undefined;
       // AgentConfigDef has toolIds, toolIdToAgentSpecificToolContext, etc.
       const agentResponse = toolResult?.agent ?? {};
-      process.stderr.write(`⏱️  [MCP Stdio] Agent config fetch took ${Date.now() - agentConfigStart}ms\n`);
+      process.stderr.write(
+        `⏱️  [MCP Stdio] Agent config fetch took ${Date.now() - agentConfigStart}ms\n`
+      );
       process.stderr.write(
         `✅ [MCP Stdio] Agent config received: ${JSON.stringify(agentResponse).substring(0, 200)}...\n`
       );
@@ -452,11 +458,11 @@ function setupMCPHandlers(server: Server) {
       // This applies to tools like "copy assistant messages", "copy user messages", "copy system prompt"
       // which are only useful when accessed via the remote MCP server
       const allToolIds = Array.from(toolIdSet);
-      const remoteMcpOnlyCount = allToolIds.filter((id) => {
+      const remoteMcpOnlyCount = allToolIds.filter(id => {
         const ctx = toolContexts[id];
         return ctx?.remote_mcp_only === true;
       }).length;
-      const toolIds = allToolIds.filter((id) => {
+      const toolIds = allToolIds.filter(id => {
         const ctx = toolContexts[id];
         return ctx?.remote_mcp_only !== true;
       });
@@ -482,8 +488,12 @@ function setupMCPHandlers(server: Server) {
         name: ct.tool?.name || ct.id,
       }));
       const allTools = [...standardTools, ...customTools];
-      process.stderr.write(`⏱️  [MCP Stdio] Tools registry fetch took ${Date.now() - toolsFetchStart}ms\n`);
-      process.stderr.write(`✅ [MCP Stdio] Tools registry has ${standardTools.length} standard + ${customTools.length} custom = ${allTools.length} total tools\n`);
+      process.stderr.write(
+        `⏱️  [MCP Stdio] Tools registry fetch took ${Date.now() - toolsFetchStart}ms\n`
+      );
+      process.stderr.write(
+        `✅ [MCP Stdio] Tools registry has ${standardTools.length} standard + ${customTools.length} custom = ${allTools.length} total tools\n`
+      );
 
       const tools = toolIds.map((stableId: string, index: number) => {
         // Type context as Partial<AgentToolContext> for proper property access
@@ -548,9 +558,7 @@ function setupMCPHandlers(server: Server) {
             )
           : baseSchema;
         if (reasonRequired) {
-          process.stderr.write(
-            `🟦 [MCP Stdio] Requiring reason for tool ${sanitizedName}\n`
-          );
+          process.stderr.write(`🟦 [MCP Stdio] Requiring reason for tool ${sanitizedName}\n`);
         }
 
         return {
@@ -565,7 +573,9 @@ function setupMCPHandlers(server: Server) {
       });
 
       process.stderr.write(`✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId}\n`);
-      process.stderr.write(`⏱️  [MCP Stdio] Total tools/list handler took ${Date.now() - startTime}ms\n`);
+      process.stderr.write(
+        `⏱️  [MCP Stdio] Total tools/list handler took ${Date.now() - startTime}ms\n`
+      );
 
       return {
         tools,

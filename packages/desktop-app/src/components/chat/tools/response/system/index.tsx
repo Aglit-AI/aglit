@@ -1,5 +1,6 @@
 // Additional system response components - inline for efficiency
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
   Bot,
@@ -115,11 +116,7 @@ const KeyValueGrid = ({
       {items.map(row => (
         <div key={row.label} className="contents">
           <div className="text-slate-500">{row.label}</div>
-          <div
-            className={`text-slate-300 text-right break-words ${
-              row.mono ? 'font-mono' : ''
-            }`}
-          >
+          <div className={`text-slate-300 text-right break-words ${row.mono ? 'font-mono' : ''}`}>
             {row.displayValue}
           </div>
         </div>
@@ -149,7 +146,8 @@ const AgentSummaryCard = ({ agent }: { agent: unknown }) => {
     ? record.categories.filter(category => typeof category === 'string' && category.length > 0)
     : [];
   const importSource = toAgentRecord(record.importSource);
-  const sourceUrl = typeof importSource?.sourceUrl === 'string' ? importSource.sourceUrl : undefined;
+  const sourceUrl =
+    typeof importSource?.sourceUrl === 'string' ? importSource.sourceUrl : undefined;
   const externalAgentId =
     typeof importSource?.externalAgentId === 'string' ? importSource.externalAgentId : undefined;
   const importedAt =
@@ -209,6 +207,7 @@ const TaskCard = ({
   task: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
 }) => {
+  const { t } = useTranslation();
   const name = typeof task.name === 'string' ? task.name : undefined;
   const description = typeof task.description === 'string' ? task.description : undefined;
   const status = typeof task.status === 'string' ? task.status : undefined;
@@ -251,19 +250,19 @@ const TaskCard = ({
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Next Run', value: nextRunAt, mono: true },
-          { label: 'Task ID', value: taskId, mono: true },
+          { label: t('toolResponse.labels.nextRun'), value: nextRunAt, mono: true },
+          { label: t('toolResponse.labels.taskId'), value: taskId, mono: true },
         ]}
       />
       {triggerJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Trigger</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.labels.trigger')}</div>
           <CodeBlock code={triggerJson} />
         </div>
       )}
       {sequenceJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Sequence</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.labels.sequence')}</div>
           <CodeBlock code={sequenceJson} />
         </div>
       )}
@@ -281,6 +280,7 @@ const BrowserProfileCard = ({
   profile: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
 }) => {
+  const { t } = useTranslation();
   const name = typeof profile.name === 'string' ? profile.name : undefined;
   const description = typeof profile.description === 'string' ? profile.description : undefined;
   const id = typeof profile.id === 'string' ? profile.id : undefined;
@@ -294,9 +294,7 @@ const BrowserProfileCard = ({
   const metadata = settings ? toRecord(settings.metadata) : null;
   const securitySettings = settings ? settings.securitySettings : undefined;
   const usageStats = toRecord(profile.usageStats);
-  const categories = Array.isArray(metadata?.categories)
-    ? (metadata?.categories as string[])
-    : [];
+  const categories = Array.isArray(metadata?.categories) ? (metadata?.categories as string[]) : [];
   const securityJson = formatJsonBlock(securitySettings, 900);
 
   const accentClasses = {
@@ -333,25 +331,25 @@ const BrowserProfileCard = ({
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Default', value: isDefault },
-          { label: 'Version', value: version },
-          { label: 'Last Used', value: lastUsed, mono: true },
-          { label: 'Created', value: createdAt, mono: true },
-          { label: 'Updated', value: updatedAt, mono: true },
+          { label: t('toolResponse.labels.default'), value: isDefault },
+          { label: t('toolResponse.labels.version'), value: version },
+          { label: t('toolResponse.labels.lastUsed'), value: lastUsed, mono: true },
+          { label: t('toolResponse.labels.created'), value: createdAt, mono: true },
+          { label: t('toolResponse.labels.updated'), value: updatedAt, mono: true },
         ]}
       />
       {usageStats && (
         <KeyValueGrid
           rows={[
-            { label: 'Total Sessions', value: usageStats.totalSessions },
-            { label: 'Completed', value: usageStats.completedSessions },
-            { label: 'Active', value: usageStats.activeSessions },
+            { label: t('toolResponse.labels.totalSessions'), value: usageStats.totalSessions },
+            { label: t('toolResponse.labels.completed'), value: usageStats.completedSessions },
+            { label: t('toolResponse.labels.active'), value: usageStats.activeSessions },
           ]}
         />
       )}
       {securityJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Security</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.labels.security')}</div>
           <CodeBlock code={securityJson} />
         </div>
       )}
@@ -360,6 +358,7 @@ const BrowserProfileCard = ({
 };
 
 const BrowserSessionCard = ({ session }: { session: Record<string, unknown> }) => {
+  const { t } = useTranslation();
   const sessionId = typeof session.sessionId === 'string' ? session.sessionId : undefined;
   const profileId =
     typeof session.browserProfileId === 'string' ? session.browserProfileId : undefined;
@@ -371,15 +370,15 @@ const BrowserSessionCard = ({ session }: { session: Record<string, unknown> }) =
     <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
       <div className="flex items-center gap-2 text-slate-200">
         <Layers size={14} className="text-blue-300" />
-        <span className="text-sm font-medium">Browser Session</span>
+        <span className="text-sm font-medium">{t('toolResponse.sections.browserSession')}</span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Profile', value: profileId, mono: true },
-          { label: 'Agent', value: agentId, mono: true },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'Created', value: createdAt, mono: true },
+          { label: t('toolResponse.labels.session'), value: sessionId, mono: true },
+          { label: t('toolResponse.labels.profile'), value: profileId, mono: true },
+          { label: t('toolResponse.labels.agent'), value: agentId, mono: true },
+          { label: t('toolResponse.labels.window'), value: windowId, mono: true },
+          { label: t('toolResponse.labels.created'), value: createdAt, mono: true },
         ]}
       />
     </div>
@@ -387,6 +386,7 @@ const BrowserSessionCard = ({ session }: { session: Record<string, unknown> }) =
 };
 
 const BrowserResourceCard = ({ resource }: { resource: Record<string, unknown> }) => {
+  const { t } = useTranslation();
   const resourceId = typeof resource.resourceId === 'string' ? resource.resourceId : undefined;
   const sessionId = typeof resource.sessionId === 'string' ? resource.sessionId : undefined;
   const url = typeof resource.url === 'string' ? resource.url : undefined;
@@ -398,7 +398,7 @@ const BrowserResourceCard = ({ resource }: { resource: Record<string, unknown> }
     <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
       <div className="flex items-center gap-2 text-slate-200">
         <Settings size={14} className="text-blue-300" />
-        <span className="text-sm font-medium">Browser Resource</span>
+        <span className="text-sm font-medium">{t('toolResponse.sections.browserResource')}</span>
       </div>
       {url && (
         <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
@@ -407,10 +407,10 @@ const BrowserResourceCard = ({ resource }: { resource: Record<string, unknown> }
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Resource', value: resourceId, mono: true },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'Registered', value: registeredAt },
+          { label: t('toolResponse.labels.resourceId'), value: resourceId, mono: true },
+          { label: t('toolResponse.labels.session'), value: sessionId, mono: true },
+          { label: t('toolResponse.labels.window'), value: windowId, mono: true },
+          { label: t('toolResponse.labels.registered'), value: registeredAt },
         ]}
       />
     </div>
@@ -424,6 +424,7 @@ const TerminalProfileCard = ({
   profile: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
 }) => {
+  const { t } = useTranslation();
   const name = typeof profile.name === 'string' ? profile.name : undefined;
   const description = typeof profile.description === 'string' ? profile.description : undefined;
   const id = typeof profile.id === 'string' ? profile.id : undefined;
@@ -433,9 +434,7 @@ const TerminalProfileCard = ({
   const settings = toRecord(profile.settings);
   const metadata = settings ? toRecord(settings.metadata) : null;
   const securitySettings = settings ? settings.securitySettings : undefined;
-  const categories = Array.isArray(metadata?.categories)
-    ? (metadata?.categories as string[])
-    : [];
+  const categories = Array.isArray(metadata?.categories) ? (metadata?.categories as string[]) : [];
   const securityJson = formatJsonBlock(securitySettings, 900);
 
   const accentClasses = {
@@ -472,13 +471,13 @@ const TerminalProfileCard = ({
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Last Used', value: lastUsed, mono: true },
-          { label: 'Created', value: createdAt, mono: true },
+          { label: t('toolResponse.labels.lastUsed'), value: lastUsed, mono: true },
+          { label: t('toolResponse.labels.created'), value: createdAt, mono: true },
         ]}
       />
       {securityJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Security</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.labels.security')}</div>
           <CodeBlock code={securityJson} />
         </div>
       )}
@@ -487,6 +486,7 @@ const TerminalProfileCard = ({
 };
 
 const TerminalSessionCard = ({ session }: { session: Record<string, unknown> }) => {
+  const { t } = useTranslation();
   const sessionId =
     typeof session.sessionId === 'string'
       ? session.sessionId
@@ -509,20 +509,20 @@ const TerminalSessionCard = ({ session }: { session: Record<string, unknown> }) 
     <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
       <div className="flex items-center gap-2 text-slate-200">
         <Layers size={14} className="text-emerald-300" />
-        <span className="text-sm font-medium">Terminal Session</span>
+        <span className="text-sm font-medium">{t('toolResponse.sections.terminalSession')}</span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Profile', value: profileId, mono: true },
-          { label: 'Agent', value: agentId, mono: true },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'Working Dir', value: workingDirectory, mono: true },
-          { label: 'Shell', value: shell },
-          { label: 'Mode', value: executionMode },
-          { label: 'Active', value: isActive },
-          { label: 'Created', value: createdAt, mono: true },
-          { label: 'Last Activity', value: lastActivity, mono: true },
+          { label: t('toolResponse.labels.session'), value: sessionId, mono: true },
+          { label: t('toolResponse.labels.profile'), value: profileId, mono: true },
+          { label: t('toolResponse.labels.agent'), value: agentId, mono: true },
+          { label: t('toolResponse.labels.window'), value: windowId, mono: true },
+          { label: t('toolResponse.labels.workingDir'), value: workingDirectory, mono: true },
+          { label: t('toolResponse.labels.shell'), value: shell },
+          { label: t('toolResponse.labels.mode'), value: executionMode },
+          { label: t('toolResponse.labels.active'), value: isActive },
+          { label: t('toolResponse.labels.created'), value: createdAt, mono: true },
+          { label: t('toolResponse.labels.lastActivity'), value: lastActivity, mono: true },
         ]}
       />
     </div>
@@ -530,6 +530,7 @@ const TerminalSessionCard = ({ session }: { session: Record<string, unknown> }) 
 };
 
 const TerminalResourceCard = ({ resource }: { resource: Record<string, unknown> }) => {
+  const { t } = useTranslation();
   const resourceId = typeof resource.resourceId === 'string' ? resource.resourceId : undefined;
   const sessionId = typeof resource.sessionId === 'string' ? resource.sessionId : undefined;
   const windowId = typeof resource.windowId === 'string' ? resource.windowId : undefined;
@@ -541,15 +542,15 @@ const TerminalResourceCard = ({ resource }: { resource: Record<string, unknown> 
     <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
       <div className="flex items-center gap-2 text-slate-200">
         <Settings size={14} className="text-emerald-300" />
-        <span className="text-sm font-medium">Terminal Resource</span>
+        <span className="text-sm font-medium">{t('toolResponse.sections.terminalResource')}</span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Resource', value: resourceId, mono: true },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'PID', value: pid },
-          { label: 'Registered', value: registeredAt },
+          { label: t('toolResponse.labels.resourceId'), value: resourceId, mono: true },
+          { label: t('toolResponse.labels.session'), value: sessionId, mono: true },
+          { label: t('toolResponse.labels.window'), value: windowId, mono: true },
+          { label: t('toolResponse.labels.pid'), value: pid },
+          { label: t('toolResponse.labels.registered'), value: registeredAt },
         ]}
       />
     </div>
@@ -563,6 +564,7 @@ const DesktopAppProfileCard = ({
   profile: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
 }) => {
+  const { t } = useTranslation();
   const name = typeof profile.name === 'string' ? profile.name : undefined;
   const description = typeof profile.description === 'string' ? profile.description : undefined;
   const id = typeof profile.id === 'string' ? profile.id : undefined;
@@ -575,9 +577,7 @@ const DesktopAppProfileCard = ({
   const settings = toRecord(profile.settings);
   const metadata = settings ? toRecord(settings.metadata) : null;
   const securitySettings = settings ? toRecord(settings.securitySettings) : null;
-  const categories = Array.isArray(metadata?.categories)
-    ? (metadata?.categories as string[])
-    : [];
+  const categories = Array.isArray(metadata?.categories) ? (metadata?.categories as string[]) : [];
   const allowedAppIds = Array.isArray(securitySettings?.allowedAppIds)
     ? (securitySettings?.allowedAppIds as string[])
     : [];
@@ -621,12 +621,12 @@ const DesktopAppProfileCard = ({
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Default', value: isDefault },
-          { label: 'Version', value: version },
-          { label: 'Last Used', value: lastUsed, mono: true },
-          { label: 'Created', value: createdAt, mono: true },
-          { label: 'Updated', value: updatedAt, mono: true },
-          { label: 'Allow All', value: allowAllApps },
+          { label: t('toolResponse.labels.default'), value: isDefault },
+          { label: t('toolResponse.labels.version'), value: version },
+          { label: t('toolResponse.labels.lastUsed'), value: lastUsed, mono: true },
+          { label: t('toolResponse.labels.created'), value: createdAt, mono: true },
+          { label: t('toolResponse.labels.updated'), value: updatedAt, mono: true },
+          { label: t('toolResponse.labels.allowAll'), value: allowAllApps },
         ]}
       />
       {allowedAppIds.length > 0 && (
@@ -658,6 +658,7 @@ const DesktopAppProfileCard = ({
 };
 
 const DesktopSessionCard = ({ session }: { session: Record<string, unknown> }) => {
+  const { t } = useTranslation();
   const sessionId =
     typeof session.sessionId === 'string'
       ? session.sessionId
@@ -677,19 +678,19 @@ const DesktopSessionCard = ({ session }: { session: Record<string, unknown> }) =
     <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
       <div className="flex items-center gap-2 text-slate-200">
         <Layers size={14} className="text-blue-300" />
-        <span className="text-sm font-medium">Desktop Session</span>
+        <span className="text-sm font-medium">{t('toolResponse.sections.desktopSession')}</span>
       </div>
       {appName && <div className="text-xs text-slate-300">{appName}</div>}
       <KeyValueGrid
         rows={[
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'Profile', value: profileId, mono: true },
-          { label: 'Agent', value: agentId, mono: true },
-          { label: 'App ID', value: appId, mono: true },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'Active', value: isActive },
-          { label: 'Created', value: createdAt, mono: true },
-          { label: 'Last Activity', value: lastActivity, mono: true },
+          { label: t('toolResponse.labels.session'), value: sessionId, mono: true },
+          { label: t('toolResponse.labels.profile'), value: profileId, mono: true },
+          { label: t('toolResponse.labels.agent'), value: agentId, mono: true },
+          { label: t('toolResponse.labels.appId'), value: appId, mono: true },
+          { label: t('toolResponse.labels.window'), value: windowId, mono: true },
+          { label: t('toolResponse.labels.active'), value: isActive },
+          { label: t('toolResponse.labels.created'), value: createdAt, mono: true },
+          { label: t('toolResponse.labels.lastActivity'), value: lastActivity, mono: true },
         ]}
       />
     </div>
@@ -697,6 +698,7 @@ const DesktopSessionCard = ({ session }: { session: Record<string, unknown> }) =
 };
 
 const DesktopAppResourceCard = ({ resource }: { resource: Record<string, unknown> }) => {
+  const { t } = useTranslation();
   const resourceId = typeof resource.resourceId === 'string' ? resource.resourceId : undefined;
   const sessionId = typeof resource.sessionId === 'string' ? resource.sessionId : undefined;
   const appId = typeof resource.appId === 'string' ? resource.appId : undefined;
@@ -710,17 +712,17 @@ const DesktopAppResourceCard = ({ resource }: { resource: Record<string, unknown
     <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
       <div className="flex items-center gap-2 text-slate-200">
         <Settings size={14} className="text-blue-300" />
-        <span className="text-sm font-medium">Desktop Resource</span>
+        <span className="text-sm font-medium">{t('toolResponse.sections.desktopResource')}</span>
       </div>
       {windowName && <div className="text-xs text-slate-300">{windowName}</div>}
       <KeyValueGrid
         rows={[
-          { label: 'Resource', value: resourceId, mono: true },
-          { label: 'Session', value: sessionId, mono: true },
-          { label: 'App ID', value: appId, mono: true },
-          { label: 'App', value: appName },
-          { label: 'Window', value: windowId, mono: true },
-          { label: 'Registered', value: registeredAt },
+          { label: t('toolResponse.labels.resourceId'), value: resourceId, mono: true },
+          { label: t('toolResponse.labels.session'), value: sessionId, mono: true },
+          { label: t('toolResponse.labels.appId'), value: appId, mono: true },
+          { label: t('toolResponse.labels.app'), value: appName },
+          { label: t('toolResponse.labels.window'), value: windowId, mono: true },
+          { label: t('toolResponse.labels.registered'), value: registeredAt },
         ]}
       />
     </div>
@@ -757,6 +759,7 @@ const extractToolScript = (args: Record<string, unknown>): string | null => {
 
 // p1_system_finalize_message
 export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const finalMessage = args.finalMessage as string | undefined;
   const summary = args.summary as string | undefined;
   const displayText = finalMessage || summary;
@@ -768,7 +771,9 @@ export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolRespo
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">{isError ? 'Finalize Failed' : 'Session Finalized'}</span>
+        <span className="font-medium">
+          {isError ? t('toolResponse.finalizeFailed') : t('toolResponse.sessionFinalized')}
+        </span>
       </div>
       {displayText && (
         <div className="text-xs text-slate-400 line-clamp-3">
@@ -778,8 +783,8 @@ export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolRespo
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: result?.success },
-          { label: 'Session', value: result?.sessionId, mono: true },
+          { label: t('toolResponse.labels.success'), value: result?.success },
+          { label: t('toolResponse.labels.session'), value: result?.sessionId, mono: true },
         ]}
       />
     </div>
@@ -789,6 +794,7 @@ FinalizeMessageResponse.displayName = 'FinalizeMessageResponse';
 
 // p1_avatar with action: speak (legacy: p1_system_speak, p1_system with action: speak)
 export const SpeakResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const text = args.text as string | undefined;
   const result = extractTypedOutput<{ success?: boolean; duration?: number; audioPath?: string }>(
     _meta?.result,
@@ -798,7 +804,9 @@ export const SpeakResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-blue-300'}`}>
         {isError ? <XCircle size={16} /> : <Volume2 size={16} />}
-        <span className="font-medium">{isError ? 'Speech Failed' : 'Spoken'}</span>
+        <span className="font-medium">
+          {isError ? t('toolResponse.speechFailed') : t('toolResponse.spoken')}
+        </span>
       </div>
       {text && (
         <div className="text-xs text-slate-400">
@@ -808,9 +816,9 @@ export const SpeakResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: result?.success },
-          { label: 'Duration', value: result?.duration },
-          { label: 'Audio', value: result?.audioPath, mono: true },
+          { label: t('toolResponse.labels.success'), value: result?.success },
+          { label: t('toolResponse.labels.duration'), value: result?.duration },
+          { label: t('toolResponse.labels.audio'), value: result?.audioPath, mono: true },
         ]}
       />
     </div>
@@ -820,6 +828,7 @@ SpeakResponse.displayName = 'SpeakResponse';
 
 // p1_system_execute_tool
 export const ExecuteToolResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const toolName = args.toolName as string | undefined;
   const output = extractTypedOutput<{
     result?: unknown;
@@ -832,18 +841,24 @@ export const ExecuteToolResponse = memo(({ args, isError, result, _meta }: ToolR
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Play size={16} />}
         <span className="font-medium">
-          {output?.toolName || toolName || 'Tool'} {isError ? 'Failed' : 'Executed'}
+          {isError
+            ? t('toolResponse.toolExecutionFailed', {
+                tool: output?.toolName || toolName || t('toolResponse.tool'),
+              })
+            : t('toolResponse.toolExecuted', {
+                tool: output?.toolName || toolName || t('toolResponse.tool'),
+              })}
         </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Tool', value: output?.toolName || toolName },
-          { label: 'Time', value: output?.executionTime },
+          { label: t('toolResponse.labels.tool'), value: output?.toolName || toolName },
+          { label: t('toolResponse.labels.time'), value: output?.executionTime },
         ]}
       />
       {resultJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Result</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.labels.result')}</div>
           <CodeBlock code={resultJson} />
         </div>
       )}
@@ -854,6 +869,7 @@ ExecuteToolResponse.displayName = 'ExecuteToolResponse';
 
 // p1_system_execute_tools
 export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const tools = args.tools as unknown[] | undefined;
   const count = Array.isArray(tools) ? tools.length : 0;
   const output = extractTypedOutput<{
@@ -880,20 +896,22 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
       <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {hasError ? <XCircle size={16} /> : <Layers size={16} />}
         <span className="font-medium">
-          {count} Tool{count !== 1 ? 's' : ''} {hasError ? 'Failed' : 'Executed'}
+          {hasError
+            ? t('toolResponse.toolsExecutionFailed', { count })
+            : t('toolResponse.toolsExecuted', { count })}
         </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: successCount },
-          { label: 'Failure', value: failureCount },
-          { label: 'Results', value: results.length },
-          { label: 'Window', value: metaWindowId, mono: true },
+          { label: t('toolResponse.labels.success'), value: successCount },
+          { label: t('toolResponse.labels.failure'), value: failureCount },
+          { label: t('toolResponse.labels.results'), value: results.length },
+          { label: t('toolResponse.labels.window'), value: metaWindowId, mono: true },
         ]}
       />
       {displayResults && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Results</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.labels.results')}</div>
           <CodeBlock code={displayResults} />
         </div>
       )}
@@ -904,6 +922,7 @@ ExecuteToolsResponse.displayName = 'ExecuteToolsResponse';
 
 // p1_system_list_tools
 export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{ tools?: unknown[]; count?: number }>(result, _meta);
   const tools = Array.isArray(output?.tools) ? output?.tools : [];
   const toolCount = output?.count ?? tools.length;
@@ -912,7 +931,9 @@ export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseP
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <List size={16} />}
         <span className="font-medium">
-          {isError ? 'List Failed' : `${toolCount} Tool${toolCount !== 1 ? 's' : ''} Found`}
+          {isError
+            ? t('toolResponse.listFailed')
+            : t('toolResponse.toolsFound', { count: toolCount })}
         </span>
       </div>
       {tools.length > 0 && (
@@ -932,9 +953,7 @@ export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseP
               >
                 <div className="flex items-center gap-2 text-slate-200">
                   <span className="text-sm font-medium">{name}</span>
-                  {id && (
-                    <span className="text-[11px] font-mono text-slate-500">{id}</span>
-                  )}
+                  {id && <span className="text-[11px] font-mono text-slate-500">{id}</span>}
                 </div>
                 {description && <div className="text-xs text-slate-400">{description}</div>}
                 {category && (
@@ -946,7 +965,9 @@ export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseP
             );
           })}
           {tools.length > 4 && (
-            <div className="text-xs text-slate-500">+{tools.length - 4} more tools</div>
+            <div className="text-xs text-slate-500">
+              {t('toolResponse.moreToolsCount', { count: tools.length - 4 })}
+            </div>
           )}
         </div>
       )}
@@ -957,6 +978,7 @@ ListToolsResponse.displayName = 'ListToolsResponse';
 
 // p1_system_list_tool_names
 export const ListToolNamesResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{ tools?: string[]; count?: number }>(result, _meta);
   const tools = Array.isArray(output?.tools) ? output?.tools : [];
   const count = output?.count ?? tools.length;
@@ -965,7 +987,7 @@ export const ListToolNamesResponse = memo(({ isError, result, _meta }: ToolRespo
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <List size={16} />}
         <span className="font-medium">
-          {isError ? 'List Failed' : `${count} Tool Name${count !== 1 ? 's' : ''}`}
+          {isError ? t('toolResponse.listFailed') : t('toolResponse.toolNamesCount', { count })}
         </span>
       </div>
       {tools.length > 0 && (
@@ -979,7 +1001,9 @@ export const ListToolNamesResponse = memo(({ isError, result, _meta }: ToolRespo
             </span>
           ))}
           {tools.length > 12 && (
-            <span className="text-[11px] text-slate-500">+{tools.length - 12} more</span>
+            <span className="text-[11px] text-slate-500">
+              {t('toolResponse.moreCount', { count: tools.length - 12 })}
+            </span>
           )}
         </div>
       )}
@@ -990,6 +1014,7 @@ ListToolNamesResponse.displayName = 'ListToolNamesResponse';
 
 // p1_system_list_agents
 export const ListAgentsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{
     agents?: unknown[];
     total?: number;
@@ -1002,15 +1027,15 @@ export const ListAgentsResponse = memo(({ isError, result, _meta }: ToolResponse
   const hasError = output?.success === false || isError;
   return (
     <BaseResponsePreview
-      title={hasError ? 'List Failed' : `${count} Agent${count !== 1 ? 's' : ''} Found`}
+      title={hasError ? t('toolResponse.listFailed') : t('toolResponse.agentsFound', { count })}
       isError={hasError}
       icon={hasError ? <XCircle size={16} /> : <Bot size={16} />}
     >
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: output?.operation },
-          { label: 'Total', value: total },
-          { label: 'Returned', value: count },
+          { label: t('toolResponse.labels.operation'), value: output?.operation },
+          { label: t('toolResponse.labels.total'), value: total },
+          { label: t('toolResponse.labels.returned'), value: count },
         ]}
       />
       {agents.length > 0 ? (
@@ -1019,11 +1044,13 @@ export const ListAgentsResponse = memo(({ isError, result, _meta }: ToolResponse
             <AgentSummaryCard key={`agent-${index}`} agent={agent} />
           ))}
           {agents.length > 6 && (
-            <div className="text-xs text-slate-500">+{agents.length - 6} more</div>
+            <div className="text-xs text-slate-500">
+              {t('toolResponse.moreCount', { count: agents.length - 6 })}
+            </div>
           )}
         </div>
       ) : (
-        <div className="text-xs text-slate-500">No agents returned.</div>
+        <div className="text-xs text-slate-500">{t('toolResponse.noAgentsReturned')}</div>
       )}
     </BaseResponsePreview>
   );
@@ -1032,6 +1059,7 @@ ListAgentsResponse.displayName = 'ListAgentsResponse';
 
 // p1_system_get_agent
 export const GetAgentResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{
     agent?: unknown;
     agentId?: string;
@@ -1060,17 +1088,28 @@ export const GetAgentResponse = memo(({ args, isError, result, _meta }: ToolResp
   const hasError = output?.success === false || isError;
   return (
     <BaseResponsePreview
-      title={hasError ? 'Get Agent Failed' : `Agent: ${name || agentId || 'Unknown'}`}
+      title={
+        hasError
+          ? t('toolResponse.getAgentFailed')
+          : t('toolResponse.agentInfo', { name: name || agentId || t('toolResponse.unknown') })
+      }
       isError={hasError}
       icon={hasError ? <XCircle size={16} /> : <Bot size={16} />}
     >
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: output?.operation },
-          { label: 'Found', value: output?.found },
-          { label: 'Agent ID', value: agentId, mono: true },
-          { label: 'Import URL', value: importSource?.sourceUrl as string | undefined, mono: true },
-          { label: 'Imported At', value: importSource?.importedAt as string | undefined },
+          { label: t('toolResponse.labels.operation'), value: output?.operation },
+          { label: t('toolResponse.labels.found'), value: output?.found },
+          { label: t('toolResponse.labels.agentId'), value: agentId, mono: true },
+          {
+            label: t('toolResponse.labels.importUrl'),
+            value: importSource?.sourceUrl as string | undefined,
+            mono: true,
+          },
+          {
+            label: t('toolResponse.labels.importedAt'),
+            value: importSource?.importedAt as string | undefined,
+          },
         ]}
       />
       {shortDescription && <KeyValueRow label="Summary" value={shortDescription} />}
@@ -1086,22 +1125,27 @@ export const GetAgentResponse = memo(({ args, isError, result, _meta }: ToolResp
             </span>
           ))}
           {categories.length > 8 && (
-            <span className="text-[11px] text-slate-500">+{categories.length - 8} more</span>
+            <span className="text-[11px] text-slate-500">
+              {t('common.more', { count: categories.length - 8 })}
+            </span>
           )}
         </div>
       )}
       {toolIds.length > 0 && (
-        <KeyValueRow label="Tools" value={`${toolIds.length} tool${toolIds.length !== 1 ? 's' : ''} configured`} />
+        <KeyValueRow
+          label={t('toolResponse.labels.tool')}
+          value={t('toolResponse.toolsConfigured', { count: toolIds.length })}
+        />
       )}
       {systemPrompt && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">System Prompt</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.sections.systemPrompt')}</div>
           <CodeBlock code={truncateText(systemPrompt, 800)} />
         </div>
       )}
       {examplePhrases.length > 0 && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Example Phrases</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.sections.examplePhrases')}</div>
           <CodeBlock
             code={examplePhrases
               .slice(0, 6)
@@ -1109,7 +1153,9 @@ export const GetAgentResponse = memo(({ args, isError, result, _meta }: ToolResp
               .join('\n')}
           />
           {examplePhrases.length > 6 && (
-            <div className="text-xs text-slate-500">+{examplePhrases.length - 6} more</div>
+            <div className="text-xs text-slate-500">
+              {t('common.more', { count: examplePhrases.length - 6 })}
+            </div>
           )}
         </div>
       )}
@@ -1121,136 +1167,147 @@ GetAgentResponse.displayName = 'GetAgentResponse';
 // p1_system_create_or_update_agent
 export const CreateOrUpdateAgentResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-  const agentId = args.agentId as string | undefined;
-  const name = args.name as string | undefined;
-  const output = extractTypedOutput<{
-    success?: boolean;
-    operation?: string;
-    agentId?: string;
-    changes?: Array<{ field?: string; action?: string; from?: unknown; to?: unknown }>;
-    clonedFrom?: string;
-    cleanedUpRemoteAccess?: boolean;
-    config?: Record<string, unknown>;
-  }>(result, _meta);
-  const effectiveAgentId = output?.agentId || agentId;
-  const operation = output?.operation;
-  const title = isError
-    ? 'Agent Update Failed'
-    : operation === 'deleted'
-      ? 'Agent Deleted'
-      : operation === 'cloned'
-        ? 'Agent Cloned'
-        : operation === 'imported'
-          ? 'Agent Imported'
-          : operation === 'updated'
-            ? 'Agent Updated'
-            : 'Agent Created';
-  const changes = Array.isArray(output?.changes) ? output?.changes : [];
-  const configRecord = toAgentRecord(output?.config);
-  const nameFromResult = configRecord?.name as string | undefined;
-  const systemPrompt = configRecord?.systemPrompt as string | undefined;
-  const categories = Array.isArray(configRecord?.categories)
-    ? (configRecord?.categories as string[]).filter(category => typeof category === 'string')
-    : [];
-  const toolIds = Array.isArray(configRecord?.toolIds)
-    ? (configRecord?.toolIds as string[]).filter(toolId => typeof toolId === 'string')
-    : [];
-  return (
-    <BaseResponsePreview
-      title={title}
-      isError={isError}
-      icon={isError ? <XCircle size={16} /> : <Bot size={16} />}
-    >
-      {(nameFromResult || name) && (
-        <KeyValueRow label="Name" value={(nameFromResult || name) as string} />
-      )}
-      {effectiveAgentId && <KeyValueRow label="Agent ID" value={effectiveAgentId} mono />}
-      <KeyValueGrid
-        rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Success', value: output?.success },
-          { label: 'Cloned From', value: output?.clonedFrom, mono: true },
-          {
-            label: 'Remote Cleanup',
-            value: output?.cleanedUpRemoteAccess,
-          },
-        ]}
-      />
-      {configRecord && <AgentSummaryCard agent={configRecord} />}
-      {categories.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
-          {categories.slice(0, 6).map(category => (
-            <span
-              key={category}
-              className="rounded-full border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 text-purple-200"
-            >
-              {category}
-            </span>
-          ))}
-          {categories.length > 6 && (
-            <span className="text-[11px] text-slate-500">+{categories.length - 6} more</span>
-          )}
-        </div>
-      )}
-      {toolIds.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
-          {toolIds.slice(0, 10).map(toolId => (
-            <span
-              key={toolId}
-              className="rounded-full border border-slate-700/60 bg-slate-900/70 px-2 py-0.5 text-slate-200"
-            >
-              {toolId}
-            </span>
-          ))}
-          {toolIds.length > 10 && (
-            <span className="text-[11px] text-slate-500">+{toolIds.length - 10} more</span>
-          )}
-        </div>
-      )}
-      {systemPrompt && (
-        <div className="space-y-1">
-          <div className="text-xs text-slate-500">System Prompt</div>
-          <CodeBlock code={truncateText(systemPrompt, 700)} />
-        </div>
-      )}
-      {changes.length > 0 && (
-        <div className="space-y-2">
-          <div className="text-xs text-slate-500">Changes</div>
-          <CodeBlock
-            code={changes
-              .slice(0, 8)
-              .map(change => {
-                const field = change.field || 'field';
-                if (change.action === 'removed') {
-                  return `${field}: removed (was ${formatChangeValue(change.from)})`;
-                }
-                if (change.action === 'updated') {
-                  return `${field}: ${formatChangeValue(change.from)} -> ${formatChangeValue(change.to)}`;
-                }
-                return `${field}: ${formatChangeValue(change.to ?? change.from)}`;
-              })
-              .join('\n')}
-          />
-          {changes.length > 8 && (
-            <div className="text-xs text-slate-500">+{changes.length - 8} more</div>
-          )}
-        </div>
-      )}
-    </BaseResponsePreview>
-  );
-});
+    const { t } = useTranslation();
+    const agentId = args.agentId as string | undefined;
+    const name = args.name as string | undefined;
+    const output = extractTypedOutput<{
+      success?: boolean;
+      operation?: string;
+      agentId?: string;
+      changes?: Array<{ field?: string; action?: string; from?: unknown; to?: unknown }>;
+      clonedFrom?: string;
+      cleanedUpRemoteAccess?: boolean;
+      config?: Record<string, unknown>;
+    }>(result, _meta);
+    const effectiveAgentId = output?.agentId || agentId;
+    const operation = output?.operation;
+    const title = isError
+      ? t('toolResponse.agentUpdateFailed')
+      : operation === 'deleted'
+        ? t('toolResponse.agentDeleted')
+        : operation === 'cloned'
+          ? t('toolResponse.agentCloned')
+          : operation === 'imported'
+            ? t('toolResponse.agentImported')
+            : operation === 'updated'
+              ? t('toolResponse.agentUpdated')
+              : t('toolResponse.agentCreated');
+    const changes = Array.isArray(output?.changes) ? output?.changes : [];
+    const configRecord = toAgentRecord(output?.config);
+    const nameFromResult = configRecord?.name as string | undefined;
+    const systemPrompt = configRecord?.systemPrompt as string | undefined;
+    const categories = Array.isArray(configRecord?.categories)
+      ? (configRecord?.categories as string[]).filter(category => typeof category === 'string')
+      : [];
+    const toolIds = Array.isArray(configRecord?.toolIds)
+      ? (configRecord?.toolIds as string[]).filter(toolId => typeof toolId === 'string')
+      : [];
+    return (
+      <BaseResponsePreview
+        title={title}
+        isError={isError}
+        icon={isError ? <XCircle size={16} /> : <Bot size={16} />}
+      >
+        {(nameFromResult || name) && (
+          <KeyValueRow label="Name" value={(nameFromResult || name) as string} />
+        )}
+        {effectiveAgentId && <KeyValueRow label="Agent ID" value={effectiveAgentId} mono />}
+        <KeyValueGrid
+          rows={[
+            { label: t('toolResponse.labels.operation'), value: operation },
+            { label: t('toolResponse.labels.success'), value: output?.success },
+            { label: t('toolResponse.labels.clonedFrom'), value: output?.clonedFrom, mono: true },
+            {
+              label: t('toolResponse.labels.remoteCleanup'),
+              value: output?.cleanedUpRemoteAccess,
+            },
+          ]}
+        />
+        {configRecord && <AgentSummaryCard agent={configRecord} />}
+        {categories.length > 0 && (
+          <div className="flex flex-wrap gap-2 text-[11px]">
+            {categories.slice(0, 6).map(category => (
+              <span
+                key={category}
+                className="rounded-full border border-purple-500/30 bg-purple-500/10 px-2 py-0.5 text-purple-200"
+              >
+                {category}
+              </span>
+            ))}
+            {categories.length > 6 && (
+              <span className="text-[11px] text-slate-500">
+                {t('common.more', { count: categories.length - 6 })}
+              </span>
+            )}
+          </div>
+        )}
+        {toolIds.length > 0 && (
+          <div className="flex flex-wrap gap-2 text-[11px]">
+            {toolIds.slice(0, 10).map(toolId => (
+              <span
+                key={toolId}
+                className="rounded-full border border-slate-700/60 bg-slate-900/70 px-2 py-0.5 text-slate-200"
+              >
+                {toolId}
+              </span>
+            ))}
+            {toolIds.length > 10 && (
+              <span className="text-[11px] text-slate-500">
+                {t('common.more', { count: toolIds.length - 10 })}
+              </span>
+            )}
+          </div>
+        )}
+        {systemPrompt && (
+          <div className="space-y-1">
+            <div className="text-xs text-slate-500">{t('toolResponse.sections.systemPrompt')}</div>
+            <CodeBlock code={truncateText(systemPrompt, 700)} />
+          </div>
+        )}
+        {changes.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-xs text-slate-500">{t('toolResponse.sections.changes')}</div>
+            <CodeBlock
+              code={changes
+                .slice(0, 8)
+                .map(change => {
+                  const field = change.field || 'field';
+                  if (change.action === 'removed') {
+                    return `${field}: removed (was ${formatChangeValue(change.from)})`;
+                  }
+                  if (change.action === 'updated') {
+                    return `${field}: ${formatChangeValue(change.from)} -> ${formatChangeValue(change.to)}`;
+                  }
+                  return `${field}: ${formatChangeValue(change.to ?? change.from)}`;
+                })
+                .join('\n')}
+            />
+            {changes.length > 8 && (
+              <div className="text-xs text-slate-500">
+                {t('common.more', { count: changes.length - 8 })}
+              </div>
+            )}
+          </div>
+        )}
+      </BaseResponsePreview>
+    );
+  }
+);
 CreateOrUpdateAgentResponse.displayName = 'CreateOrUpdateAgentResponse';
 
 // Used for p1_system_create_or_update_agent with delete=true (operation: 'deleted')
 export const DeleteAgentResponse = memo(({ args, isError }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const agentId = args.agentId as string | undefined;
   return (
     <BaseResponsePreview
-      title={isError ? 'Delete Failed' : 'Agent Deleted'}
+      title={isError ? t('toolResponse.deleteFailed') : t('toolResponse.agentDeleted')}
       isError={isError}
       icon={isError ? <XCircle size={16} /> : <Trash2 size={16} />}
     >
-      <KeyValueGrid rows={[{ label: 'Agent ID', value: agentId, mono: true }]} />
+      <KeyValueGrid
+        rows={[{ label: t('toolResponse.labels.agentId'), value: agentId, mono: true }]}
+      />
     </BaseResponsePreview>
   );
 });
@@ -1258,6 +1315,7 @@ DeleteAgentResponse.displayName = 'DeleteAgentResponse';
 
 // p1_system_preview_agent
 export const PreviewAgentResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{
     success?: boolean;
     agents?: unknown[];
@@ -1271,17 +1329,17 @@ export const PreviewAgentResponse = memo(({ isError, result, _meta }: ToolRespon
   const hasError = output?.success === false || isError;
   return (
     <BaseResponsePreview
-      title={hasError ? 'Preview Failed' : 'Agent Preview Ready'}
+      title={hasError ? t('toolResponse.previewFailed') : t('toolResponse.agentPreviewReady')}
       isError={hasError}
       icon={hasError ? <XCircle size={16} /> : <Eye size={16} />}
     >
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: output?.success },
-          { label: 'Agents', value: agents.length },
-          { label: 'Browser Profiles', value: browserCount },
-          { label: 'Terminal Profiles', value: terminalCount },
-          { label: 'Desktop Profiles', value: desktopAppCount },
+          { label: t('toolResponse.labels.success'), value: output?.success },
+          { label: t('toolResponse.labels.agents'), value: agents.length },
+          { label: t('toolResponse.labels.browserProfiles'), value: browserCount },
+          { label: t('toolResponse.labels.terminalProfiles'), value: terminalCount },
+          { label: t('toolResponse.labels.desktopProfiles'), value: desktopAppCount },
         ]}
       />
       {agents.length > 0 && (
@@ -1290,7 +1348,9 @@ export const PreviewAgentResponse = memo(({ isError, result, _meta }: ToolRespon
             <AgentSummaryCard key={`preview-agent-${index}`} agent={agent} />
           ))}
           {agents.length > 4 && (
-            <div className="text-xs text-slate-500">+{agents.length - 4} more</div>
+            <div className="text-xs text-slate-500">
+              {t('common.more', { count: agents.length - 4 })}
+            </div>
           )}
         </div>
       )}
@@ -1301,6 +1361,7 @@ PreviewAgentResponse.displayName = 'PreviewAgentResponse';
 
 // p1_system_get_agent_versions
 export const GetAgentVersionsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{
     versions?: unknown[];
     currentVersion?: number;
@@ -1312,15 +1373,19 @@ export const GetAgentVersionsResponse = memo(({ isError, result, _meta }: ToolRe
   const hasError = output?.success === false || isError;
   return (
     <BaseResponsePreview
-      title={hasError ? 'Versions Lookup Failed' : `${count} Version${count !== 1 ? 's' : ''}`}
+      title={
+        hasError
+          ? t('toolResponse.versionsLookupFailed')
+          : t('toolResponse.versionsCount', { count })
+      }
       isError={hasError}
       icon={hasError ? <XCircle size={16} /> : <List size={16} />}
     >
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: output?.operation },
-          { label: 'Current', value: output?.currentVersion },
-          { label: 'Count', value: count },
+          { label: t('toolResponse.labels.operation'), value: output?.operation },
+          { label: t('toolResponse.labels.current'), value: output?.currentVersion },
+          { label: t('toolResponse.labels.count'), value: count },
         ]}
       />
       {versions.length > 0 && (
@@ -1337,7 +1402,7 @@ export const GetAgentVersionsResponse = memo(({ isError, result, _meta }: ToolRe
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="text-sm font-semibold text-slate-200">
-                    Version {versionId ?? 'Unknown'}
+                    {t('toolResponse.version', { id: versionId ?? t('toolResponse.unknown') })}
                   </div>
                   {createdAt && (
                     <div className="text-[11px] text-slate-500 font-mono">{createdAt}</div>
@@ -1348,7 +1413,9 @@ export const GetAgentVersionsResponse = memo(({ isError, result, _meta }: ToolRe
             );
           })}
           {versions.length > 8 && (
-            <div className="text-xs text-slate-500">+{versions.length - 8} more</div>
+            <div className="text-xs text-slate-500">
+              {t('toolResponse.moreCount', { count: versions.length - 8 })}
+            </div>
           )}
         </div>
       )}
@@ -1360,6 +1427,7 @@ GetAgentVersionsResponse.displayName = 'GetAgentVersionsResponse';
 // p1_system_get_agent_version
 export const GetAgentVersionResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const output = extractTypedOutput<{
       version?: number;
       agent?: unknown;
@@ -1367,29 +1435,35 @@ export const GetAgentVersionResponse = memo(
       operation?: string;
     }>(result, _meta);
     const versionId =
-      typeof output?.version === 'number'
-        ? output.version
-        : (args.versionId as number | undefined);
+      typeof output?.version === 'number' ? output.version : (args.versionId as number | undefined);
     const agentRecord = toAgentRecord(output?.agent);
     const systemPrompt = agentRecord?.systemPrompt as string | undefined;
     const hasError = output?.success === false || isError;
     return (
       <BaseResponsePreview
-        title={hasError ? 'Version Lookup Failed' : `Version ${versionId ?? 'Unknown'} Retrieved`}
+        title={
+          hasError
+            ? t('toolResponse.versionLookupFailed')
+            : t('toolResponse.versionRetrieved', { id: versionId ?? t('toolResponse.unknown') })
+        }
         isError={hasError}
         icon={hasError ? <XCircle size={16} /> : <Eye size={16} />}
       >
         <KeyValueGrid
           rows={[
-            { label: 'Operation', value: output?.operation },
-            { label: 'Version', value: versionId },
-            { label: 'Agent ID', value: args.agentId as string | undefined, mono: true },
+            { label: t('toolResponse.labels.operation'), value: output?.operation },
+            { label: t('toolResponse.labels.version'), value: versionId },
+            {
+              label: t('toolResponse.labels.agentId'),
+              value: args.agentId as string | undefined,
+              mono: true,
+            },
           ]}
         />
         {agentRecord && <AgentSummaryCard agent={agentRecord} />}
         {systemPrompt && (
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">System Prompt</div>
+            <div className="text-xs text-slate-500">{t('toolResponse.sections.systemPrompt')}</div>
             <CodeBlock code={truncateText(systemPrompt, 800)} />
           </div>
         )}
@@ -1402,6 +1476,7 @@ GetAgentVersionResponse.displayName = 'GetAgentVersionResponse';
 // p1_system_compare_agent_versions
 export const CompareAgentVersionsResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const output = extractTypedOutput<{
       delta?: { added?: unknown; removed?: unknown; changed?: unknown };
       success?: boolean;
@@ -1416,35 +1491,35 @@ export const CompareAgentVersionsResponse = memo(
     const hasError = output?.success === false || isError;
     return (
       <BaseResponsePreview
-        title={hasError ? 'Compare Failed' : 'Versions Compared'}
+        title={hasError ? t('toolResponse.compareFailed') : t('toolResponse.versionsCompared')}
         isError={hasError}
         icon={hasError ? <XCircle size={16} /> : <GitCompare size={16} />}
       >
         <KeyValueGrid
           rows={[
-            { label: 'Operation', value: output?.operation },
-            { label: 'From', value: args.fromVersion as number | undefined },
-            { label: 'To', value: args.toVersion as number | undefined },
-            { label: 'Added', value: countKeys(delta?.added) },
-            { label: 'Removed', value: countKeys(delta?.removed) },
-            { label: 'Changed', value: countKeys(delta?.changed) },
+            { label: t('toolResponse.labels.operation'), value: output?.operation },
+            { label: t('toolResponse.labels.from'), value: args.fromVersion as number | undefined },
+            { label: t('toolResponse.labels.to'), value: args.toVersion as number | undefined },
+            { label: t('toolResponse.labels.added'), value: countKeys(delta?.added) },
+            { label: t('toolResponse.labels.removed'), value: countKeys(delta?.removed) },
+            { label: t('toolResponse.labels.changed'), value: countKeys(delta?.changed) },
           ]}
         />
         {addedJson && (
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">Added</div>
+            <div className="text-xs text-slate-500">{t('toolResponse.labels.added')}</div>
             <CodeBlock code={addedJson} />
           </div>
         )}
         {removedJson && (
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">Removed</div>
+            <div className="text-xs text-slate-500">{t('toolResponse.labels.removed')}</div>
             <CodeBlock code={removedJson} />
           </div>
         )}
         {changedJson && (
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">Changed</div>
+            <div className="text-xs text-slate-500">{t('toolResponse.labels.changed')}</div>
             <CodeBlock code={changedJson} />
           </div>
         )}
@@ -1456,6 +1531,7 @@ CompareAgentVersionsResponse.displayName = 'CompareAgentVersionsResponse';
 
 // p1_system_update_system
 export const UpdateSystemResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = args.action as string | undefined;
   const result = extractTypedOutput<{
     success?: boolean;
@@ -1471,18 +1547,20 @@ export const UpdateSystemResponse = memo(({ args, isError, _meta }: ToolResponse
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <RefreshCw size={16} />}
         <span className="font-medium">
-          {isError ? 'Update Failed' : `${action || 'check'} Complete`}
+          {isError
+            ? t('toolResponse.updateFailed')
+            : t('toolResponse.actionComplete', { action: action || 'check' })}
         </span>
       </div>
       {result?.message && <div className="text-xs text-slate-400">{result.message}</div>}
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: result?.success },
-          { label: 'Action', value: result?.action ?? action },
-          { label: 'Available', value: result?.updateAvailable },
-          { label: 'Current', value: result?.currentVersion },
-          { label: 'Latest', value: result?.availableVersion },
-          { label: 'Downloaded', value: result?.updateDownloaded },
+          { label: t('toolResponse.labels.success'), value: result?.success },
+          { label: t('toolResponse.labels.action'), value: result?.action ?? action },
+          { label: t('toolResponse.labels.available'), value: result?.updateAvailable },
+          { label: t('toolResponse.labels.current'), value: result?.currentVersion },
+          { label: t('toolResponse.labels.latest'), value: result?.availableVersion },
+          { label: t('toolResponse.labels.downloaded'), value: result?.updateDownloaded },
         ]}
       />
     </div>
@@ -1491,84 +1569,81 @@ export const UpdateSystemResponse = memo(({ args, isError, _meta }: ToolResponse
 UpdateSystemResponse.displayName = 'UpdateSystemResponse';
 
 // Browser profile responses
-export const ListBrowserProfilesResponse = memo(
-  ({ isError, result, _meta }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{ profiles?: unknown[]; success?: boolean }>(
-      result,
-      _meta
-    );
-    const profiles = Array.isArray(typedResult?.profiles) ? typedResult?.profiles : [];
-    const count = profiles.length;
-    const hasError = typedResult?.success === false || isError;
-    return (
-      <div className="space-y-3">
-        <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
-          {hasError ? <XCircle size={16} /> : <Globe size={16} />}
-          <span className="font-medium">
-            {hasError ? 'List Failed' : `${count} Profile${count !== 1 ? 's' : ''}`}
-          </span>
-        </div>
-        {profiles.length > 0 && (
-          <div className="space-y-2">
-            {profiles.slice(0, 3).map((profile, index) => {
-              const record = toRecord(profile);
-              if (!record) return null;
-              return (
-                <BrowserProfileCard
-                  key={(record.id as string | undefined) || index}
-                  profile={record}
-                />
-              );
-            })}
-            {count > 3 && <div className="text-xs text-slate-500">+{count - 3} more profiles</div>}
-          </div>
-        )}
+export const ListBrowserProfilesResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
+  const typedResult = extractTypedOutput<{ profiles?: unknown[]; success?: boolean }>(
+    result,
+    _meta
+  );
+  const profiles = Array.isArray(typedResult?.profiles) ? typedResult?.profiles : [];
+  const count = profiles.length;
+  const hasError = typedResult?.success === false || isError;
+  return (
+    <div className="space-y-3">
+      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={16} /> : <Globe size={16} />}
+        <span className="font-medium">
+          {hasError ? t('toolResponse.listFailed') : t('toolResponse.profilesCount', { count })}
+        </span>
       </div>
-    );
-  }
-);
+      {profiles.length > 0 && (
+        <div className="space-y-2">
+          {profiles.slice(0, 3).map((profile, index) => {
+            const record = toRecord(profile);
+            if (!record) return null;
+            return (
+              <BrowserProfileCard
+                key={(record.id as string | undefined) || index}
+                profile={record}
+              />
+            );
+          })}
+          {count > 3 && (
+            <div className="text-xs text-slate-500">
+              {t('toolResponse.moreProfilesCount', { count: count - 3 })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
 ListBrowserProfilesResponse.displayName = 'ListBrowserProfilesResponse';
 
-export const GetBrowserProfileResponse = memo(
-  ({ isError, result, _meta }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{ profile?: unknown; success?: boolean }>(
-      result,
-      _meta
-    );
-    const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
-    const hasError = typedResult?.success === false || isError;
-    return (
-      <div className="space-y-3">
-        <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
-          {hasError ? <XCircle size={16} /> : <Globe size={16} />}
-          <span className="font-medium">{hasError ? 'Get Failed' : 'Profile Retrieved'}</span>
-        </div>
-        {profile && <BrowserProfileCard profile={profile} accent={hasError ? 'rose' : 'blue'} />}
+export const GetBrowserProfileResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
+  const typedResult = extractTypedOutput<{ profile?: unknown; success?: boolean }>(result, _meta);
+  const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
+  const hasError = typedResult?.success === false || isError;
+  return (
+    <div className="space-y-3">
+      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={16} /> : <Globe size={16} />}
+        <span className="font-medium">
+          {hasError ? t('toolResponse.getFailed') : t('toolResponse.profileRetrieved')}
+        </span>
       </div>
-    );
-  }
-);
+      {profile && <BrowserProfileCard profile={profile} accent={hasError ? 'rose' : 'blue'} />}
+    </div>
+  );
+});
 GetBrowserProfileResponse.displayName = 'GetBrowserProfileResponse';
 
 export const CreateOrUpdateBrowserProfileResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       operation?: string;
       profile?: unknown;
     }>(result, _meta);
     const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
-    const profileId =
-      (profile?.id as string | undefined) || (args.profileId as string | undefined);
-    const name =
-      (profile?.name as string | undefined) || (args.name as string | undefined);
+    const profileId = (profile?.id as string | undefined) || (args.profileId as string | undefined);
+    const name = (profile?.name as string | undefined) || (args.name as string | undefined);
     const operation = typedResult?.operation;
     const hasError = typedResult?.success === false || isError;
-    const title = operation === 'created' ? 'Profile Created' : 'Profile Updated';
+    const title =
+      operation === 'created' ? t('toolResponse.profileCreated') : t('toolResponse.profileUpdated');
     return (
       <div className="space-y-3">
         <div
@@ -1576,14 +1651,14 @@ export const CreateOrUpdateBrowserProfileResponse = memo(
         >
           {hasError ? <XCircle size={16} /> : <Globe size={16} />}
           <span className="font-medium">
-            {hasError ? 'Failed' : title}
+            {hasError ? t('common.status.failed') : title}
             {name ? `: ${name}` : ''}
           </span>
         </div>
         <KeyValueGrid
           rows={[
-            { label: 'Operation', value: operation },
-            { label: 'Profile ID', value: profileId, mono: true },
+            { label: t('toolResponse.labels.operation'), value: operation },
+            { label: t('toolResponse.labels.profileId'), value: profileId, mono: true },
           ]}
         />
         {profile && <BrowserProfileCard profile={profile} accent={hasError ? 'rose' : 'emerald'} />}
@@ -1595,13 +1670,14 @@ CreateOrUpdateBrowserProfileResponse.displayName = 'CreateOrUpdateBrowserProfile
 
 export const DeleteBrowserProfileResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{ success?: boolean; operation?: string; profile?: unknown }>(
-      result,
-      _meta
-    );
+    const { t } = useTranslation();
+    const typedResult = extractTypedOutput<{
+      success?: boolean;
+      operation?: string;
+      profile?: unknown;
+    }>(result, _meta);
     const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
-    const profileId =
-      (profile?.id as string | undefined) || (args.profileId as string | undefined);
+    const profileId = (profile?.id as string | undefined) || (args.profileId as string | undefined);
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
@@ -1609,12 +1685,14 @@ export const DeleteBrowserProfileResponse = memo(
           className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {hasError ? <XCircle size={16} /> : <Trash2 size={16} />}
-          <span className="font-medium">{hasError ? 'Delete Failed' : 'Profile Deleted'}</span>
+          <span className="font-medium">
+            {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.profileDeleted')}
+          </span>
         </div>
         <KeyValueGrid
           rows={[
-            { label: 'Operation', value: typedResult?.operation },
-            { label: 'Profile ID', value: profileId, mono: true },
+            { label: t('toolResponse.labels.operation'), value: typedResult?.operation },
+            { label: t('toolResponse.labels.profileId'), value: profileId, mono: true },
           ]}
         />
       </div>
@@ -1625,6 +1703,7 @@ DeleteBrowserProfileResponse.displayName = 'DeleteBrowserProfileResponse';
 
 export const LaunchBrowserProfileResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       session?: unknown;
@@ -1644,18 +1723,20 @@ export const LaunchBrowserProfileResponse = memo(
           className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {hasError ? <XCircle size={16} /> : <Globe size={16} />}
-          <span className="font-medium">{hasError ? 'Launch Failed' : 'Browser Launched'}</span>
+          <span className="font-medium">
+            {hasError ? t('toolResponse.launchFailed') : t('toolResponse.browserLaunched')}
+          </span>
         </div>
         {session && <BrowserSessionCard session={session} />}
         {navigationJson && (
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">Navigation</div>
+            <div className="text-xs text-slate-500">{t('toolResponse.labels.navigation')}</div>
             <CodeBlock code={navigationJson} />
           </div>
         )}
         {securityJson && (
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">Security</div>
+            <div className="text-xs text-slate-500">{t('toolResponse.labels.security')}</div>
             <CodeBlock code={securityJson} />
           </div>
         )}
@@ -1667,6 +1748,7 @@ LaunchBrowserProfileResponse.displayName = 'LaunchBrowserProfileResponse';
 
 export const GetBrowserProfileSessionsResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -1681,7 +1763,7 @@ export const GetBrowserProfileSessionsResponse = memo(
         >
           {hasError ? <XCircle size={16} /> : <Layers size={16} />}
           <span className="font-medium">
-            {hasError ? 'Failed' : `${count} Session${count !== 1 ? 's' : ''}`}
+            {hasError ? t('common.status.failed') : t('toolResponse.sessionsCount', { count })}
           </span>
         </div>
         {sessions.length > 0 && (
@@ -1696,7 +1778,11 @@ export const GetBrowserProfileSessionsResponse = memo(
                 />
               );
             })}
-            {count > 3 && <div className="text-xs text-slate-500">+{count - 3} more sessions</div>}
+            {count > 3 && (
+              <div className="text-xs text-slate-500">
+                {t('toolResponse.moreSessionsCount', { count: count - 3 })}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1707,6 +1793,7 @@ GetBrowserProfileSessionsResponse.displayName = 'GetBrowserProfileSessionsRespon
 
 export const GetBrowserProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{ resources?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -1719,7 +1806,9 @@ export const GetBrowserProfileResourcesResponse = memo(
           className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {hasError ? <XCircle size={16} /> : <Settings size={16} />}
-          <span className="font-medium">{hasError ? 'Failed' : 'Resources Retrieved'}</span>
+          <span className="font-medium">
+            {hasError ? t('common.status.failed') : t('toolResponse.resourcesRetrieved')}
+          </span>
         </div>
         {resources.length > 0 && (
           <div className="space-y-2">
@@ -1735,7 +1824,7 @@ export const GetBrowserProfileResourcesResponse = memo(
             })}
             {resources.length > 3 && (
               <div className="text-xs text-slate-500">
-                +{resources.length - 3} more resources
+                {t('toolResponse.moreResourcesCount', { count: resources.length - 3 })}
               </div>
             )}
           </div>
@@ -1748,6 +1837,7 @@ GetBrowserProfileResourcesResponse.displayName = 'GetBrowserProfileResourcesResp
 
 export const CloseBrowserProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{ closedCount?: number; success?: boolean }>(
       result,
       _meta
@@ -1759,9 +1849,13 @@ export const CloseBrowserProfileResourcesResponse = memo(
           className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-          <span className="font-medium">{hasError ? 'Close Failed' : 'Resources Closed'}</span>
+          <span className="font-medium">
+            {hasError ? t('toolResponse.closeFailed') : t('toolResponse.resourcesClosed')}
+          </span>
         </div>
-        <KeyValueGrid rows={[{ label: 'Closed', value: typedResult?.closedCount }]} />
+        <KeyValueGrid
+          rows={[{ label: t('toolResponse.labels.closed'), value: typedResult?.closedCount }]}
+        />
       </div>
     );
   }
@@ -1771,6 +1865,7 @@ CloseBrowserProfileResourcesResponse.displayName = 'CloseBrowserProfileResources
 // Terminal profile responses
 export const ListTerminalProfilesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{ profiles?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -1785,7 +1880,7 @@ export const ListTerminalProfilesResponse = memo(
         >
           {hasError ? <XCircle size={16} /> : <Terminal size={16} />}
           <span className="font-medium">
-            {hasError ? 'List Failed' : `${count} Profile${count !== 1 ? 's' : ''}`}
+            {hasError ? t('toolResponse.listFailed') : t('toolResponse.profilesCount', { count })}
           </span>
         </div>
         {profiles.length > 0 && (
@@ -1800,7 +1895,11 @@ export const ListTerminalProfilesResponse = memo(
                 />
               );
             })}
-            {count > 3 && <div className="text-xs text-slate-500">+{count - 3} more profiles</div>}
+            {count > 3 && (
+              <div className="text-xs text-slate-500">
+                {t('toolResponse.moreProfilesCount', { count: count - 3 })}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1809,44 +1908,40 @@ export const ListTerminalProfilesResponse = memo(
 );
 ListTerminalProfilesResponse.displayName = 'ListTerminalProfilesResponse';
 
-export const GetTerminalProfileResponse = memo(
-  ({ isError, result, _meta }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{ profile?: unknown; success?: boolean }>(
-      result,
-      _meta
-    );
-    const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
-    const hasError = typedResult?.success === false || isError;
-    return (
-      <div className="space-y-3">
-        <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
-          {hasError ? <XCircle size={16} /> : <Terminal size={16} />}
-          <span className="font-medium">{hasError ? 'Get Failed' : 'Profile Retrieved'}</span>
-        </div>
-        {profile && <TerminalProfileCard profile={profile} accent={hasError ? 'rose' : 'blue'} />}
+export const GetTerminalProfileResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
+  const typedResult = extractTypedOutput<{ profile?: unknown; success?: boolean }>(result, _meta);
+  const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
+  const hasError = typedResult?.success === false || isError;
+  return (
+    <div className="space-y-3">
+      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={16} /> : <Terminal size={16} />}
+        <span className="font-medium">
+          {hasError ? t('toolResponse.getFailed') : t('toolResponse.profileRetrieved')}
+        </span>
       </div>
-    );
-  }
-);
+      {profile && <TerminalProfileCard profile={profile} accent={hasError ? 'rose' : 'blue'} />}
+    </div>
+  );
+});
 GetTerminalProfileResponse.displayName = 'GetTerminalProfileResponse';
 
 export const CreateOrUpdateTerminalProfileResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       operation?: string;
       profile?: unknown;
     }>(result, _meta);
     const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
-    const profileId =
-      (profile?.id as string | undefined) || (args.profileId as string | undefined);
-    const name =
-      (profile?.name as string | undefined) || (args.name as string | undefined);
+    const profileId = (profile?.id as string | undefined) || (args.profileId as string | undefined);
+    const name = (profile?.name as string | undefined) || (args.name as string | undefined);
     const operation = typedResult?.operation;
     const hasError = typedResult?.success === false || isError;
-    const title = operation === 'created' ? 'Profile Created' : 'Profile Updated';
+    const title =
+      operation === 'created' ? t('toolResponse.profileCreated') : t('toolResponse.profileUpdated');
     return (
       <div className="space-y-3">
         <div
@@ -1854,14 +1949,14 @@ export const CreateOrUpdateTerminalProfileResponse = memo(
         >
           {hasError ? <XCircle size={16} /> : <Terminal size={16} />}
           <span className="font-medium">
-            {hasError ? 'Failed' : title}
+            {hasError ? t('common.status.failed') : title}
             {name ? `: ${name}` : ''}
           </span>
         </div>
         <KeyValueGrid
           rows={[
-            { label: 'Operation', value: operation },
-            { label: 'Profile ID', value: profileId, mono: true },
+            { label: t('toolResponse.labels.operation'), value: operation },
+            { label: t('toolResponse.labels.profileId'), value: profileId, mono: true },
           ]}
         />
         {profile && (
@@ -1875,13 +1970,14 @@ CreateOrUpdateTerminalProfileResponse.displayName = 'CreateOrUpdateTerminalProfi
 
 export const DeleteTerminalProfileResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{ success?: boolean; operation?: string; profile?: unknown }>(
-      result,
-      _meta
-    );
+    const { t } = useTranslation();
+    const typedResult = extractTypedOutput<{
+      success?: boolean;
+      operation?: string;
+      profile?: unknown;
+    }>(result, _meta);
     const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
-    const profileId =
-      (profile?.id as string | undefined) || (args.profileId as string | undefined);
+    const profileId = (profile?.id as string | undefined) || (args.profileId as string | undefined);
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
@@ -1889,12 +1985,14 @@ export const DeleteTerminalProfileResponse = memo(
           className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {hasError ? <XCircle size={16} /> : <Trash2 size={16} />}
-          <span className="font-medium">{hasError ? 'Delete Failed' : 'Profile Deleted'}</span>
+          <span className="font-medium">
+            {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.profileDeleted')}
+          </span>
         </div>
         <KeyValueGrid
           rows={[
-            { label: 'Operation', value: typedResult?.operation },
-            { label: 'Profile ID', value: profileId, mono: true },
+            { label: t('toolResponse.labels.operation'), value: typedResult?.operation },
+            { label: t('toolResponse.labels.profileId'), value: profileId, mono: true },
           ]}
         />
       </div>
@@ -1905,6 +2003,7 @@ DeleteTerminalProfileResponse.displayName = 'DeleteTerminalProfileResponse';
 
 export const LaunchTerminalProfileResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       session?: unknown;
@@ -1922,12 +2021,14 @@ export const LaunchTerminalProfileResponse = memo(
           className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {hasError ? <XCircle size={16} /> : <Terminal size={16} />}
-          <span className="font-medium">{hasError ? 'Launch Failed' : 'Terminal Launched'}</span>
+          <span className="font-medium">
+            {hasError ? t('toolResponse.launchFailed') : t('toolResponse.terminalLaunched')}
+          </span>
         </div>
         {session && <TerminalSessionCard session={session} />}
         {securityJson && (
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">Security</div>
+            <div className="text-xs text-slate-500">{t('toolResponse.labels.security')}</div>
             <CodeBlock code={securityJson} />
           </div>
         )}
@@ -1939,6 +2040,7 @@ LaunchTerminalProfileResponse.displayName = 'LaunchTerminalProfileResponse';
 
 export const GetTerminalProfileSessionsResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -1953,7 +2055,7 @@ export const GetTerminalProfileSessionsResponse = memo(
         >
           {hasError ? <XCircle size={16} /> : <Layers size={16} />}
           <span className="font-medium">
-            {hasError ? 'Failed' : `${count} Session${count !== 1 ? 's' : ''}`}
+            {hasError ? t('common.status.failed') : t('toolResponse.sessionsCount', { count })}
           </span>
         </div>
         {sessions.length > 0 && (
@@ -1968,7 +2070,11 @@ export const GetTerminalProfileSessionsResponse = memo(
                 />
               );
             })}
-            {count > 3 && <div className="text-xs text-slate-500">+{count - 3} more sessions</div>}
+            {count > 3 && (
+              <div className="text-xs text-slate-500">
+                {t('toolResponse.moreSessionsCount', { count: count - 3 })}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1979,6 +2085,7 @@ GetTerminalProfileSessionsResponse.displayName = 'GetTerminalProfileSessionsResp
 
 export const GetTerminalProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{ resources?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -1991,7 +2098,9 @@ export const GetTerminalProfileResourcesResponse = memo(
           className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {hasError ? <XCircle size={16} /> : <Settings size={16} />}
-          <span className="font-medium">{hasError ? 'Failed' : 'Resources Retrieved'}</span>
+          <span className="font-medium">
+            {hasError ? t('common.status.failed') : t('toolResponse.resourcesRetrieved')}
+          </span>
         </div>
         {resources.length > 0 && (
           <div className="space-y-2">
@@ -2007,7 +2116,7 @@ export const GetTerminalProfileResourcesResponse = memo(
             })}
             {resources.length > 3 && (
               <div className="text-xs text-slate-500">
-                +{resources.length - 3} more resources
+                {t('toolResponse.moreResourcesCount', { count: resources.length - 3 })}
               </div>
             )}
           </div>
@@ -2020,6 +2129,7 @@ GetTerminalProfileResourcesResponse.displayName = 'GetTerminalProfileResourcesRe
 
 export const CloseTerminalProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{ closedCount?: number; success?: boolean }>(
       result,
       _meta
@@ -2031,9 +2141,13 @@ export const CloseTerminalProfileResourcesResponse = memo(
           className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-          <span className="font-medium">{hasError ? 'Close Failed' : 'Resources Closed'}</span>
+          <span className="font-medium">
+            {hasError ? t('toolResponse.closeFailed') : t('toolResponse.resourcesClosed')}
+          </span>
         </div>
-        <KeyValueGrid rows={[{ label: 'Closed', value: typedResult?.closedCount }]} />
+        <KeyValueGrid
+          rows={[{ label: t('toolResponse.labels.closed'), value: typedResult?.closedCount }]}
+        />
       </div>
     );
   }
@@ -2043,73 +2157,14 @@ CloseTerminalProfileResourcesResponse.displayName = 'CloseTerminalProfileResourc
 // Desktop app profile responses
 export const ListDesktopAppProfilesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{ profiles?: unknown[]; success?: boolean }>(
       result,
       _meta
     );
     const profiles = Array.isArray(typedResult?.profiles) ? typedResult.profiles : [];
-  const count = profiles.length;
+    const count = profiles.length;
     const hasError = typedResult?.success === false || isError;
-  return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Monitor size={16} />}
-        <span className="font-medium">
-          {hasError ? 'List Failed' : `${count} Profile${count !== 1 ? 's' : ''}`}
-        </span>
-      </div>
-      {profiles.length > 0 && (
-        <div className="space-y-2">
-          {profiles.slice(0, 3).map((profile, index) => {
-            const record = toRecord(profile);
-            if (!record) return null;
-            return (
-              <DesktopAppProfileCard
-                key={(record.id as string | undefined) || index}
-                profile={record}
-              />
-            );
-          })}
-          {count > 3 && <div className="text-xs text-slate-500">+{count - 3} more profiles</div>}
-        </div>
-      )}
-    </div>
-  );
-  }
-);
-ListDesktopAppProfilesResponse.displayName = 'ListDesktopAppProfilesResponse';
-
-export const GetDesktopAppProfileResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const typedResult = extractTypedOutput<{ profile?: unknown; success?: boolean }>(result, _meta);
-  const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
-  const hasError = typedResult?.success === false || isError;
-  return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Monitor size={16} />}
-        <span className="font-medium">{hasError ? 'Get Failed' : 'Profile Retrieved'}</span>
-      </div>
-      {profile && <DesktopAppProfileCard profile={profile} accent={hasError ? 'rose' : 'blue'} />}
-    </div>
-  );
-});
-GetDesktopAppProfileResponse.displayName = 'GetDesktopAppProfileResponse';
-
-export const CreateOrUpdateDesktopAppProfileResponse = memo(
-  ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{
-      success?: boolean;
-      operation?: string;
-      profile?: unknown;
-    }>(result, _meta);
-    const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
-    const profileId =
-      (profile?.id as string | undefined) || (args.profileId as string | undefined);
-    const name =
-      (profile?.name as string | undefined) || (args.name as string | undefined);
-    const operation = typedResult?.operation;
-    const hasError = typedResult?.success === false || isError;
-    const title = operation === 'created' ? 'Profile Created' : 'Profile Updated';
     return (
       <div className="space-y-3">
         <div
@@ -2117,14 +2172,87 @@ export const CreateOrUpdateDesktopAppProfileResponse = memo(
         >
           {hasError ? <XCircle size={16} /> : <Monitor size={16} />}
           <span className="font-medium">
-            {hasError ? 'Failed' : title}
+            {hasError ? t('toolResponse.listFailed') : t('toolResponse.profilesCount', { count })}
+          </span>
+        </div>
+        {profiles.length > 0 && (
+          <div className="space-y-2">
+            {profiles.slice(0, 3).map((profile, index) => {
+              const record = toRecord(profile);
+              if (!record) return null;
+              return (
+                <DesktopAppProfileCard
+                  key={(record.id as string | undefined) || index}
+                  profile={record}
+                />
+              );
+            })}
+            {count > 3 && (
+              <div className="text-xs text-slate-500">
+                {t('toolResponse.moreProfilesCount', { count: count - 3 })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+ListDesktopAppProfilesResponse.displayName = 'ListDesktopAppProfilesResponse';
+
+export const GetDesktopAppProfileResponse = memo(
+  ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
+    const typedResult = extractTypedOutput<{ profile?: unknown; success?: boolean }>(result, _meta);
+    const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
+    const hasError = typedResult?.success === false || isError;
+    return (
+      <div className="space-y-3">
+        <div
+          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+        >
+          {hasError ? <XCircle size={16} /> : <Monitor size={16} />}
+          <span className="font-medium">
+            {hasError ? t('toolResponse.getFailed') : t('toolResponse.profileRetrieved')}
+          </span>
+        </div>
+        {profile && <DesktopAppProfileCard profile={profile} accent={hasError ? 'rose' : 'blue'} />}
+      </div>
+    );
+  }
+);
+GetDesktopAppProfileResponse.displayName = 'GetDesktopAppProfileResponse';
+
+export const CreateOrUpdateDesktopAppProfileResponse = memo(
+  ({ args, isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
+    const typedResult = extractTypedOutput<{
+      success?: boolean;
+      operation?: string;
+      profile?: unknown;
+    }>(result, _meta);
+    const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
+    const profileId = (profile?.id as string | undefined) || (args.profileId as string | undefined);
+    const name = (profile?.name as string | undefined) || (args.name as string | undefined);
+    const operation = typedResult?.operation;
+    const hasError = typedResult?.success === false || isError;
+    const title =
+      operation === 'created' ? t('toolResponse.profileCreated') : t('toolResponse.profileUpdated');
+    return (
+      <div className="space-y-3">
+        <div
+          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+        >
+          {hasError ? <XCircle size={16} /> : <Monitor size={16} />}
+          <span className="font-medium">
+            {hasError ? t('common.status.failed') : title}
             {name ? `: ${name}` : ''}
           </span>
         </div>
         <KeyValueGrid
           rows={[
-            { label: 'Operation', value: operation },
-            { label: 'Profile ID', value: profileId, mono: true },
+            { label: t('toolResponse.labels.operation'), value: operation },
+            { label: t('toolResponse.labels.profileId'), value: profileId, mono: true },
           ]}
         />
         {profile && (
@@ -2138,14 +2266,14 @@ CreateOrUpdateDesktopAppProfileResponse.displayName = 'CreateOrUpdateDesktopAppP
 
 export const DeleteDesktopAppProfileResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       operation?: string;
       profile?: unknown;
     }>(result, _meta);
     const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
-    const profileId =
-      (profile?.id as string | undefined) || (args.profileId as string | undefined);
+    const profileId = (profile?.id as string | undefined) || (args.profileId as string | undefined);
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
@@ -2153,12 +2281,14 @@ export const DeleteDesktopAppProfileResponse = memo(
           className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {hasError ? <XCircle size={16} /> : <Trash2 size={16} />}
-          <span className="font-medium">{hasError ? 'Delete Failed' : 'Profile Deleted'}</span>
+          <span className="font-medium">
+            {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.profileDeleted')}
+          </span>
         </div>
         <KeyValueGrid
           rows={[
-            { label: 'Operation', value: typedResult?.operation },
-            { label: 'Profile ID', value: profileId, mono: true },
+            { label: t('toolResponse.labels.operation'), value: typedResult?.operation },
+            { label: t('toolResponse.labels.profileId'), value: profileId, mono: true },
           ]}
         />
       </div>
@@ -2169,6 +2299,7 @@ DeleteDesktopAppProfileResponse.displayName = 'DeleteDesktopAppProfileResponse';
 
 export const GetDesktopAppProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{ resources?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -2177,9 +2308,13 @@ export const GetDesktopAppProfileResourcesResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-3">
-        <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        <div
+          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+        >
           {hasError ? <XCircle size={16} /> : <Settings size={16} />}
-          <span className="font-medium">{hasError ? 'Failed' : 'Resources Retrieved'}</span>
+          <span className="font-medium">
+            {hasError ? t('common.status.failed') : t('toolResponse.resourcesRetrieved')}
+          </span>
         </div>
         {resources.length > 0 && (
           <div className="space-y-2">
@@ -2195,7 +2330,7 @@ export const GetDesktopAppProfileResourcesResponse = memo(
             })}
             {resources.length > 3 && (
               <div className="text-xs text-slate-500">
-                +{resources.length - 3} more resources
+                {t('toolResponse.moreResourcesCount', { count: resources.length - 3 })}
               </div>
             )}
           </div>
@@ -2208,6 +2343,7 @@ GetDesktopAppProfileResourcesResponse.displayName = 'GetDesktopAppProfileResourc
 
 export const CloseDesktopAppProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{
       closedCount?: number;
       closedResources?: string[];
@@ -2217,15 +2353,21 @@ export const CloseDesktopAppProfileResourcesResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
-        <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        <div
+          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+        >
           {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-          <span className="font-medium">{hasError ? 'Close Failed' : 'Resources Closed'}</span>
+          <span className="font-medium">
+            {hasError ? t('toolResponse.closeFailed') : t('toolResponse.resourcesClosed')}
+          </span>
         </div>
-        {typedResult?.message && <div className="text-xs text-slate-400">{typedResult.message}</div>}
+        {typedResult?.message && (
+          <div className="text-xs text-slate-400">{typedResult.message}</div>
+        )}
         <KeyValueGrid
           rows={[
-            { label: 'Closed', value: typedResult?.closedCount },
-            { label: 'Resources', value: typedResult?.closedResources },
+            { label: t('toolResponse.labels.closed'), value: typedResult?.closedCount },
+            { label: t('toolResponse.labels.resources'), value: typedResult?.closedResources },
           ]}
         />
       </div>
@@ -2235,52 +2377,57 @@ export const CloseDesktopAppProfileResourcesResponse = memo(
 CloseDesktopAppProfileResourcesResponse.displayName = 'CloseDesktopAppProfileResourcesResponse';
 
 // Session management responses
-export const ListBrowserSessionsResponse = memo(
-  ({ isError, result, _meta }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
-      result,
-      _meta
-    );
-    const sessions = Array.isArray(typedResult?.sessions) ? typedResult?.sessions : [];
-    const count = sessions.length;
-    const hasError = typedResult?.success === false || isError;
-    return (
-      <div className="space-y-3">
-        <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
-          {hasError ? <XCircle size={16} /> : <Layers size={16} />}
-          <span className="font-medium">
-            {hasError ? 'List Failed' : `${count} Browser Session${count !== 1 ? 's' : ''}`}
-          </span>
-        </div>
-        {sessions.length > 0 && (
-          <div className="space-y-2">
-            {sessions.slice(0, 3).map((session, index) => {
-              const record = toRecord(session);
-              if (!record) return null;
-              return (
-                <BrowserSessionCard
-                  key={(record.sessionId as string | undefined) || index}
-                  session={record}
-                />
-              );
-            })}
-            {count > 3 && <div className="text-xs text-slate-500">+{count - 3} more sessions</div>}
-          </div>
-        )}
+export const ListBrowserSessionsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
+  const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
+    result,
+    _meta
+  );
+  const sessions = Array.isArray(typedResult?.sessions) ? typedResult?.sessions : [];
+  const count = sessions.length;
+  const hasError = typedResult?.success === false || isError;
+  return (
+    <div className="space-y-3">
+      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={16} /> : <Layers size={16} />}
+        <span className="font-medium">
+          {hasError
+            ? t('toolResponse.listFailed')
+            : t('toolResponse.browserSessionsCount', { count })}
+        </span>
       </div>
-    );
-  }
-);
+      {sessions.length > 0 && (
+        <div className="space-y-2">
+          {sessions.slice(0, 3).map((session, index) => {
+            const record = toRecord(session);
+            if (!record) return null;
+            return (
+              <BrowserSessionCard
+                key={(record.sessionId as string | undefined) || index}
+                session={record}
+              />
+            );
+          })}
+          {count > 3 && (
+            <div className="text-xs text-slate-500">
+              {t('toolResponse.moreSessionsCount', { count: count - 3 })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
 ListBrowserSessionsResponse.displayName = 'ListBrowserSessionsResponse';
 
 export const CloseBrowserSessionResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{ success?: boolean; session?: unknown; sessionId?: string }>(
-      result,
-      _meta
-    );
+    const { t } = useTranslation();
+    const typedResult = extractTypedOutput<{
+      success?: boolean;
+      session?: unknown;
+      sessionId?: string;
+    }>(result, _meta);
     const session = toRecord(typedResult?.session);
     const sessionId =
       typedResult?.sessionId ||
@@ -2293,9 +2440,13 @@ export const CloseBrowserSessionResponse = memo(
           className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
           {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-          <span className="font-medium">{hasError ? 'Close Failed' : 'Browser Session Closed'}</span>
+          <span className="font-medium">
+            {hasError ? t('toolResponse.closeFailed') : t('toolResponse.browserSessionClosed')}
+          </span>
         </div>
-        <KeyValueGrid rows={[{ label: 'Session', value: sessionId, mono: true }]} />
+        <KeyValueGrid
+          rows={[{ label: t('toolResponse.labels.session'), value: sessionId, mono: true }]}
+        />
         {session && <BrowserSessionCard session={session} />}
       </div>
     );
@@ -2303,52 +2454,57 @@ export const CloseBrowserSessionResponse = memo(
 );
 CloseBrowserSessionResponse.displayName = 'CloseBrowserSessionResponse';
 
-export const ListDesktopSessionsResponse = memo(
-  ({ isError, result, _meta }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
-      result,
-      _meta
-    );
-    const sessions = Array.isArray(typedResult?.sessions) ? typedResult.sessions : [];
-    const count = sessions.length;
-    const hasError = typedResult?.success === false || isError;
-    return (
-      <div className="space-y-3">
-        <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
-          {hasError ? <XCircle size={16} /> : <Layers size={16} />}
-          <span className="font-medium">
-            {hasError ? 'List Failed' : `${count} Desktop Session${count !== 1 ? 's' : ''}`}
-          </span>
-        </div>
-        {sessions.length > 0 && (
-          <div className="space-y-2">
-            {sessions.slice(0, 3).map((session, index) => {
-              const record = toRecord(session);
-              if (!record) return null;
-              return (
-                <DesktopSessionCard
-                  key={(record.sessionId as string | undefined) || index}
-                  session={record}
-                />
-              );
-            })}
-            {count > 3 && <div className="text-xs text-slate-500">+{count - 3} more sessions</div>}
-          </div>
-        )}
+export const ListDesktopSessionsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
+  const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
+    result,
+    _meta
+  );
+  const sessions = Array.isArray(typedResult?.sessions) ? typedResult.sessions : [];
+  const count = sessions.length;
+  const hasError = typedResult?.success === false || isError;
+  return (
+    <div className="space-y-3">
+      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={16} /> : <Layers size={16} />}
+        <span className="font-medium">
+          {hasError
+            ? t('toolResponse.listFailed')
+            : t('toolResponse.desktopSessionsCount', { count })}
+        </span>
       </div>
-    );
-  }
-);
+      {sessions.length > 0 && (
+        <div className="space-y-2">
+          {sessions.slice(0, 3).map((session, index) => {
+            const record = toRecord(session);
+            if (!record) return null;
+            return (
+              <DesktopSessionCard
+                key={(record.sessionId as string | undefined) || index}
+                session={record}
+              />
+            );
+          })}
+          {count > 3 && (
+            <div className="text-xs text-slate-500">
+              {t('toolResponse.moreSessionsCount', { count: count - 3 })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
 ListDesktopSessionsResponse.displayName = 'ListDesktopSessionsResponse';
 
 export const CloseDesktopSessionResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{ success?: boolean; sessionId?: string; message?: string }>(
-      result,
-      _meta
-    );
+    const { t } = useTranslation();
+    const typedResult = extractTypedOutput<{
+      success?: boolean;
+      sessionId?: string;
+      message?: string;
+    }>(result, _meta);
     const sessionId = typedResult?.sessionId || (args.sessionId as string | undefined);
     const hasError = typedResult?.success === false || isError;
     return (
@@ -2358,11 +2514,15 @@ export const CloseDesktopSessionResponse = memo(
         >
           {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
           <span className="font-medium">
-            {hasError ? 'Close Failed' : 'Desktop Session Closed'}
+            {hasError ? t('toolResponse.closeFailed') : t('toolResponse.desktopSessionClosed')}
           </span>
         </div>
-        {typedResult?.message && <div className="text-xs text-slate-400">{typedResult.message}</div>}
-        <KeyValueGrid rows={[{ label: 'Session', value: sessionId, mono: true }]} />
+        {typedResult?.message && (
+          <div className="text-xs text-slate-400">{typedResult.message}</div>
+        )}
+        <KeyValueGrid
+          rows={[{ label: t('toolResponse.labels.session'), value: sessionId, mono: true }]}
+        />
       </div>
     );
   }
@@ -2371,6 +2531,7 @@ CloseDesktopSessionResponse.displayName = 'CloseDesktopSessionResponse';
 
 export const ListTerminalSessionsResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -2385,7 +2546,9 @@ export const ListTerminalSessionsResponse = memo(
         >
           {hasError ? <XCircle size={16} /> : <Layers size={16} />}
           <span className="font-medium">
-            {hasError ? 'List Failed' : `${count} Terminal Session${count !== 1 ? 's' : ''}`}
+            {hasError
+              ? t('toolResponse.listFailed')
+              : t('toolResponse.terminalSessionsCount', { count })}
           </span>
         </div>
         {sessions.length > 0 && (
@@ -2400,7 +2563,11 @@ export const ListTerminalSessionsResponse = memo(
                 />
               );
             })}
-            {count > 3 && <div className="text-xs text-slate-500">+{count - 3} more sessions</div>}
+            {count > 3 && (
+              <div className="text-xs text-slate-500">
+                {t('toolResponse.moreSessionsCount', { count: count - 3 })}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -2411,10 +2578,12 @@ ListTerminalSessionsResponse.displayName = 'ListTerminalSessionsResponse';
 
 export const CloseTerminalSessionResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const typedResult = extractTypedOutput<{ success?: boolean; session?: unknown; sessionId?: string }>(
-      result,
-      _meta
-    );
+    const { t } = useTranslation();
+    const typedResult = extractTypedOutput<{
+      success?: boolean;
+      session?: unknown;
+      sessionId?: string;
+    }>(result, _meta);
     const session = toRecord(typedResult?.session);
     const sessionId =
       typedResult?.sessionId ||
@@ -2428,10 +2597,12 @@ export const CloseTerminalSessionResponse = memo(
         >
           {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
           <span className="font-medium">
-            {hasError ? 'Close Failed' : 'Terminal Session Closed'}
+            {hasError ? t('toolResponse.closeFailed') : t('toolResponse.terminalSessionClosed')}
           </span>
         </div>
-        <KeyValueGrid rows={[{ label: 'Session', value: sessionId, mono: true }]} />
+        <KeyValueGrid
+          rows={[{ label: t('toolResponse.labels.session'), value: sessionId, mono: true }]}
+        />
         {session && <TerminalSessionCard session={session} />}
       </div>
     );
@@ -2441,6 +2612,7 @@ CloseTerminalSessionResponse.displayName = 'CloseTerminalSessionResponse';
 
 // Publishing responses
 export const CreateApiKeyResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{
     agentId?: string;
     keyId?: string;
@@ -2449,20 +2621,22 @@ export const CreateApiKeyResponse = memo(({ isError, result, _meta }: ToolRespon
     createdAt?: string;
   }>(result, _meta);
   const hasError = isError;
-  const keyLabel = output?.key ? 'Generated (hidden)' : undefined;
+  const keyLabel = output?.key ? t('toolResponse.generatedHidden') : undefined;
   return (
     <div className="space-y-3 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3">
       <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {hasError ? <XCircle size={16} /> : <Key size={16} />}
-        <span className="font-medium">{hasError ? 'Create Failed' : 'API Key Created'}</span>
+        <span className="font-medium">
+          {hasError ? t('toolResponse.createFailed') : t('toolResponse.apiKeyCreated')}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Agent', value: output?.agentId, mono: true },
-          { label: 'Key ID', value: output?.keyId, mono: true },
-          { label: 'Name', value: output?.name },
-          { label: 'Created', value: output?.createdAt, mono: true },
-          { label: 'Key', value: keyLabel },
+          { label: t('toolResponse.labels.agent'), value: output?.agentId, mono: true },
+          { label: t('toolResponse.labels.keyId'), value: output?.keyId, mono: true },
+          { label: t('toolResponse.labels.name'), value: output?.name },
+          { label: t('toolResponse.labels.created'), value: output?.createdAt, mono: true },
+          { label: t('toolResponse.labels.key'), value: keyLabel },
         ]}
       />
     </div>
@@ -2471,6 +2645,7 @@ export const CreateApiKeyResponse = memo(({ isError, result, _meta }: ToolRespon
 CreateApiKeyResponse.displayName = 'CreateApiKeyResponse';
 
 export const PublishPublicChatResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{
     success?: boolean;
     agentId?: string;
@@ -2483,7 +2658,9 @@ export const PublishPublicChatResponse = memo(({ isError, result, _meta }: ToolR
     <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
       <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {hasError ? <XCircle size={16} /> : <Upload size={16} />}
-        <span className="font-medium">{hasError ? 'Publish Failed' : 'Public Chat Published'}</span>
+        <span className="font-medium">
+          {hasError ? t('toolResponse.publishFailed') : t('toolResponse.publicChatPublished')}
+        </span>
       </div>
       {output?.publicChatUrl && (
         <div className="rounded-md border border-emerald-900/40 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
@@ -2492,9 +2669,9 @@ export const PublishPublicChatResponse = memo(({ isError, result, _meta }: ToolR
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Status', value: output?.status },
-          { label: 'Agent', value: output?.agentId, mono: true },
-          { label: 'Tunnel', value: output?.tunnelUrl, mono: true },
+          { label: t('toolResponse.labels.status'), value: output?.status },
+          { label: t('toolResponse.labels.agent'), value: output?.agentId, mono: true },
+          { label: t('toolResponse.labels.tunnel'), value: output?.tunnelUrl, mono: true },
         ]}
       />
     </div>
@@ -2503,6 +2680,7 @@ export const PublishPublicChatResponse = memo(({ isError, result, _meta }: ToolR
 PublishPublicChatResponse.displayName = 'PublishPublicChatResponse';
 
 export const UnpublishPublicChatResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{ success?: boolean; agentId?: string; status?: string }>(
     result,
     _meta
@@ -2513,13 +2691,13 @@ export const UnpublishPublicChatResponse = memo(({ isError, result, _meta }: Too
       <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {hasError ? <XCircle size={16} /> : <Download size={16} />}
         <span className="font-medium">
-          {hasError ? 'Unpublish Failed' : 'Public Chat Unpublished'}
+          {hasError ? t('toolResponse.unpublishFailed') : t('toolResponse.publicChatUnpublished')}
         </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Status', value: output?.status },
-          { label: 'Agent', value: output?.agentId, mono: true },
+          { label: t('toolResponse.labels.status'), value: output?.status },
+          { label: t('toolResponse.labels.agent'), value: output?.agentId, mono: true },
         ]}
       />
     </div>
@@ -2528,6 +2706,7 @@ export const UnpublishPublicChatResponse = memo(({ isError, result, _meta }: Too
 UnpublishPublicChatResponse.displayName = 'UnpublishPublicChatResponse';
 
 export const PublishLocalAgentResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -2542,7 +2721,9 @@ export const PublishLocalAgentResponse = memo(({ isError, result, _meta }: ToolR
     <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
       <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {hasError ? <XCircle size={16} /> : <Link size={16} />}
-        <span className="font-medium">{hasError ? 'Publish Failed' : 'Agent Published'}</span>
+        <span className="font-medium">
+          {hasError ? t('toolResponse.publishFailed') : t('toolResponse.agentPublished')}
+        </span>
       </div>
       {output?.shareUrl && (
         <div className="rounded-md border border-emerald-900/50 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
@@ -2551,11 +2732,11 @@ export const PublishLocalAgentResponse = memo(({ isError, result, _meta }: ToolR
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Status', value: output?.status },
-          { label: 'Agent', value: output?.agentId, mono: true },
-          { label: 'Public ID', value: output?.publicAgentId, mono: true },
-          { label: 'Operation', value: output?.operation },
-          { label: 'Store Page', value: output?.pageUrl, mono: true },
+          { label: t('toolResponse.labels.status'), value: output?.status },
+          { label: t('toolResponse.labels.agent'), value: output?.agentId, mono: true },
+          { label: t('toolResponse.labels.publicId'), value: output?.publicAgentId, mono: true },
+          { label: t('toolResponse.labels.operation'), value: output?.operation },
+          { label: t('toolResponse.labels.storePage'), value: output?.pageUrl, mono: true },
         ]}
       />
     </div>
@@ -2564,6 +2745,7 @@ export const PublishLocalAgentResponse = memo(({ isError, result, _meta }: ToolR
 PublishLocalAgentResponse.displayName = 'PublishLocalAgentResponse';
 
 export const UnpublishLocalAgentResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -2576,14 +2758,16 @@ export const UnpublishLocalAgentResponse = memo(({ isError, result, _meta }: Too
     <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
       <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {hasError ? <XCircle size={16} /> : <Unlink size={16} />}
-        <span className="font-medium">{hasError ? 'Unpublish Failed' : 'Agent Unpublished'}</span>
+        <span className="font-medium">
+          {hasError ? t('toolResponse.unpublishFailed') : t('toolResponse.agentUnpublished')}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Status', value: output?.status },
-          { label: 'Operation', value: output?.operation },
-          { label: 'Agent', value: output?.agentId, mono: true },
-          { label: 'Public ID', value: output?.publicAgentId, mono: true },
+          { label: t('toolResponse.labels.status'), value: output?.status },
+          { label: t('toolResponse.labels.operation'), value: output?.operation },
+          { label: t('toolResponse.labels.agent'), value: output?.agentId, mono: true },
+          { label: t('toolResponse.labels.publicId'), value: output?.publicAgentId, mono: true },
         ]}
       />
     </div>
@@ -2594,6 +2778,7 @@ UnpublishLocalAgentResponse.displayName = 'UnpublishLocalAgentResponse';
 // Tools and MCP responses
 export const CreateOrUpdateToolResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTranslation();
     const output = extractTypedOutput<{
       success?: boolean;
       operation?: string;
@@ -2612,12 +2797,12 @@ export const CreateOrUpdateToolResponse = memo(
     const operation = output?.operation;
     const hasError = output?.success === false || isError;
     const title = hasError
-      ? 'Tool Update Failed'
+      ? t('toolResponse.toolUpdateFailed')
       : operation === 'cloned'
-        ? 'Tool Cloned'
+        ? t('toolResponse.toolCloned')
         : operation === 'updated'
-          ? 'Tool Updated'
-          : 'Tool Created';
+          ? t('toolResponse.toolUpdated')
+          : t('toolResponse.toolCreated');
     const script = extractToolScript(args as Record<string, unknown>);
     const stdout = typeof output?.stdout === 'string' ? output.stdout : undefined;
     const stderr = typeof output?.stderr === 'string' ? output.stderr : undefined;
@@ -2627,40 +2812,42 @@ export const CreateOrUpdateToolResponse = memo(
         : undefined;
     return (
       <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-        <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        <div
+          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+        >
           {hasError ? <XCircle size={16} /> : <Wrench size={16} />}
           <span className="font-medium">{title}</span>
         </div>
         <KeyValueGrid
           rows={[
-            { label: 'Success', value: output?.success },
-            { label: 'Operation', value: operation },
-            { label: 'Tool ID', value: output?.toolId, mono: true },
-            { label: 'Path', value: output?.toolPath, mono: true },
-            { label: 'Entry', value: output?.entryPoint, mono: true },
-            { label: 'Commit', value: output?.commitId, mono: true },
-            { label: 'Script', value: output?.scriptIncluded },
-            { label: 'Template', value: output?.templateUsed },
-            { label: 'Cloned From', value: output?.clonedFrom, mono: true },
-            { label: 'Exit Code', value: output?.exitCode },
-            { label: 'Duration', value: executionTime },
+            { label: t('toolResponse.labels.success'), value: output?.success },
+            { label: t('toolResponse.labels.operation'), value: operation },
+            { label: t('toolResponse.labels.toolId'), value: output?.toolId, mono: true },
+            { label: t('toolResponse.labels.path'), value: output?.toolPath, mono: true },
+            { label: t('toolResponse.labels.entry'), value: output?.entryPoint, mono: true },
+            { label: t('toolResponse.labels.commit'), value: output?.commitId, mono: true },
+            { label: t('toolResponse.labels.script'), value: output?.scriptIncluded },
+            { label: t('toolResponse.labels.template'), value: output?.templateUsed },
+            { label: t('toolResponse.labels.clonedFrom'), value: output?.clonedFrom, mono: true },
+            { label: t('toolResponse.labels.exitCode'), value: output?.exitCode },
+            { label: t('toolResponse.labels.duration'), value: executionTime },
           ]}
         />
         {script && (
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">Script</div>
+            <div className="text-xs text-slate-500">{t('toolResponse.script')}</div>
             <CodeBlock code={script} />
           </div>
         )}
         {stdout && (
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">Stdout</div>
+            <div className="text-xs text-slate-500">{t('toolResponse.stdout')}</div>
             <CodeBlock code={stdout} />
           </div>
         )}
         {stderr && (
           <div className="space-y-1">
-            <div className="text-xs text-slate-500">Stderr</div>
+            <div className="text-xs text-slate-500">{t('toolResponse.stderr')}</div>
             <CodeBlock code={stderr} />
           </div>
         )}
@@ -2672,6 +2859,7 @@ CreateOrUpdateToolResponse.displayName = 'CreateOrUpdateToolResponse';
 
 // p1_tool (action=test)
 export const TestToolResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const toolId = args.toolId as string | undefined;
   const output = extractTypedOutput<{
     success?: boolean;
@@ -2700,32 +2888,34 @@ export const TestToolResponse = memo(({ args, isError, result, _meta }: ToolResp
     <div className="space-y-3 rounded-lg border border-amber-900/40 bg-amber-950/20 p-3">
       <div className={`flex items-center gap-2 ${didFail ? 'text-rose-300' : 'text-emerald-300'}`}>
         {didFail ? <XCircle size={16} /> : <TestTube size={16} />}
-        <span className="font-medium">{didFail ? 'Tool Test Failed' : 'Tool Test Passed'}</span>
+        <span className="font-medium">
+          {didFail ? t('toolResponse.toolTestFailed') : t('toolResponse.toolTestPassed')}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: output?.success },
-          { label: 'Tool ID', value: effectiveToolId, mono: true },
-          { label: 'Operation', value: output?.operation },
-          { label: 'Tool Path', value: output?.toolPath, mono: true },
-          { label: 'Entry', value: output?.entryPoint, mono: true },
-          { label: 'Commit', value: output?.commitId, mono: true },
-          { label: 'Script', value: output?.scriptIncluded },
-          { label: 'Template', value: output?.templateUsed },
-          { label: 'Cloned From', value: output?.clonedFrom, mono: true },
-          { label: 'Exit Code', value: output?.exitCode },
-          { label: 'Duration', value: executionTime },
+          { label: t('toolResponse.labels.success'), value: output?.success },
+          { label: t('toolResponse.labels.toolId'), value: effectiveToolId, mono: true },
+          { label: t('toolResponse.labels.operation'), value: output?.operation },
+          { label: t('toolResponse.labels.toolPath'), value: output?.toolPath, mono: true },
+          { label: t('toolResponse.labels.entry'), value: output?.entryPoint, mono: true },
+          { label: t('toolResponse.labels.commit'), value: output?.commitId, mono: true },
+          { label: t('toolResponse.labels.script'), value: output?.scriptIncluded },
+          { label: t('toolResponse.labels.template'), value: output?.templateUsed },
+          { label: t('toolResponse.labels.clonedFrom'), value: output?.clonedFrom, mono: true },
+          { label: t('toolResponse.labels.exitCode'), value: output?.exitCode },
+          { label: t('toolResponse.labels.duration'), value: executionTime },
         ]}
       />
       {stdout && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Stdout</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.stdout')}</div>
           <CodeBlock code={stdout} />
         </div>
       )}
       {stderr && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">Stderr</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.stderr')}</div>
           <CodeBlock code={stderr} />
         </div>
       )}
@@ -2735,6 +2925,7 @@ export const TestToolResponse = memo(({ args, isError, result, _meta }: ToolResp
 TestToolResponse.displayName = 'TestToolResponse';
 
 export const TestAgentResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const agentId = args.agentId as string | undefined;
   const output = extractTypedOutput<{
     sessionId?: string;
@@ -2749,22 +2940,22 @@ export const TestAgentResponse = memo(({ args, isError, result, _meta }: ToolRes
   const hasError = output?.success === false || isError;
   return (
     <BaseResponsePreview
-      title={hasError ? 'Agent Test Failed' : 'Agent Test Complete'}
+      title={hasError ? t('toolResponse.agentTestFailed') : t('toolResponse.agentTestComplete')}
       isError={hasError}
       icon={hasError ? <XCircle size={16} /> : <TestTube size={16} />}
     >
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: output?.operation },
-          { label: 'Agent ID', value: agentId, mono: true },
-          { label: 'Session', value: output?.sessionId, mono: true },
-          { label: 'Provider', value: output?.provider },
-          { label: 'Success', value: output?.success },
+          { label: t('toolResponse.labels.operation'), value: output?.operation },
+          { label: t('toolResponse.labels.agentId'), value: agentId, mono: true },
+          { label: t('toolResponse.labels.session'), value: output?.sessionId, mono: true },
+          { label: t('toolResponse.labels.provider'), value: output?.provider },
+          { label: t('toolResponse.labels.success'), value: output?.success },
         ]}
       />
       {promptsTested.length > 0 && (
         <div className="space-y-2">
-          <div className="text-xs text-slate-500">Prompts tested</div>
+          <div className="text-xs text-slate-500">{t('toolResponse.promptsTested')}</div>
           <CodeBlock
             code={promptsTested
               .slice(0, 6)
@@ -2772,7 +2963,9 @@ export const TestAgentResponse = memo(({ args, isError, result, _meta }: ToolRes
               .join('\n')}
           />
           {promptsTested.length > 6 && (
-            <div className="text-xs text-slate-500">+{promptsTested.length - 6} more</div>
+            <div className="text-xs text-slate-500">
+              {t('toolResponse.moreCount', { count: promptsTested.length - 6 })}
+            </div>
           )}
         </div>
       )}
@@ -2782,11 +2975,14 @@ export const TestAgentResponse = memo(({ args, isError, result, _meta }: ToolRes
 TestAgentResponse.displayName = 'TestAgentResponse';
 
 export const ViewSessionResponse = memo(({ isError }: ToolResponseProps) => {
+  const { t } = useTranslation();
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Eye size={16} />}
-        <span className="font-medium">{isError ? 'View Failed' : 'Session Retrieved'}</span>
+        <span className="font-medium">
+          {isError ? t('toolResponse.viewFailed') : t('toolResponse.sessionRetrieved')}
+        </span>
       </div>
     </div>
   );
@@ -2794,6 +2990,7 @@ export const ViewSessionResponse = memo(({ isError }: ToolResponseProps) => {
 ViewSessionResponse.displayName = 'ViewSessionResponse';
 
 export const IntegrateWithMcpResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const name = args.name as string | undefined;
   const result = extractTypedOutput<{ tools?: unknown[] }>(_meta?.result, _meta);
   const toolCount = Array.isArray(result?.tools) ? result.tools.length : 0;
@@ -2802,12 +2999,14 @@ export const IntegrateWithMcpResponse = memo(({ args, isError, _meta }: ToolResp
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Server size={16} />}
         <span className="font-medium">
-          {isError ? 'Integration Failed' : `MCP Integrated: ${name || ''}`}
+          {isError
+            ? t('toolResponse.integrationFailed')
+            : t('toolResponse.mcpIntegrated', { name: name || '' })}
         </span>
       </div>
       {toolCount > 0 && (
         <div className="text-xs text-slate-400">
-          {toolCount} tool{toolCount !== 1 ? 's' : ''} available
+          {t('toolResponse.toolsAvailable', { count: toolCount })}
         </div>
       )}
     </div>
@@ -2816,6 +3015,7 @@ export const IntegrateWithMcpResponse = memo(({ args, isError, _meta }: ToolResp
 IntegrateWithMcpResponse.displayName = 'IntegrateWithMcpResponse';
 
 export const SearchMcpServersResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{ servers?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.servers) ? result.servers.length : 0;
   return (
@@ -2823,7 +3023,7 @@ export const SearchMcpServersResponse = memo(({ isError, _meta }: ToolResponsePr
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Search size={16} />}
         <span className="font-medium">
-          {isError ? 'Search Failed' : `${count} MCP Server${count !== 1 ? 's' : ''} Found`}
+          {isError ? t('toolResponse.searchFailed') : t('toolResponse.mcpServersFound', { count })}
         </span>
       </div>
     </div>
@@ -2833,6 +3033,7 @@ SearchMcpServersResponse.displayName = 'SearchMcpServersResponse';
 
 // Evaluation responses
 export const GetEvaluationResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{ evaluations?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.evaluations) ? result.evaluations.length : 0;
   return (
@@ -2840,7 +3041,7 @@ export const GetEvaluationResponse = memo(({ isError, _meta }: ToolResponseProps
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <ClipboardCheck size={16} />}
         <span className="font-medium">
-          {isError ? 'Failed' : `${count} Evaluation${count !== 1 ? 's' : ''}`}
+          {isError ? t('common.status.failed') : t('toolResponse.evaluationsCount', { count })}
         </span>
       </div>
     </div>
@@ -2849,6 +3050,7 @@ export const GetEvaluationResponse = memo(({ isError, _meta }: ToolResponseProps
 GetEvaluationResponse.displayName = 'GetEvaluationResponse';
 
 export const ClearEvaluationResponse = memo(({ args, isError }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const evaluationIds = args.evaluationIds as string[] | undefined;
   const count = Array.isArray(evaluationIds) ? evaluationIds.length : 0;
   return (
@@ -2856,7 +3058,9 @@ export const ClearEvaluationResponse = memo(({ args, isError }: ToolResponseProp
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <ClipboardCheck size={16} />}
         <span className="font-medium">
-          {isError ? 'Clear Failed' : `${count} Evaluation${count !== 1 ? 's' : ''} Cleared`}
+          {isError
+            ? t('toolResponse.clearFailed')
+            : t('toolResponse.evaluationsCleared', { count })}
         </span>
       </div>
     </div>
@@ -2867,35 +3071,36 @@ ClearEvaluationResponse.displayName = 'ClearEvaluationResponse';
 // Task management responses
 export const CreateOrUpdateTaskResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-  const output = extractTypedOutput<{
-    success?: boolean;
-    operation?: string;
-    task?: unknown;
-    taskId?: string;
-    clonedFrom?: string;
-  }>(result, _meta);
-  const task = output?.task ? toTaskRecord(output.task) : null;
-  const taskId =
-    (output?.taskId as string | undefined) ||
-    (typeof args.taskId === 'string' ? args.taskId : undefined);
-  const clonedFrom =
-    (output?.clonedFrom as string | undefined) ||
-    (typeof args.cloneFrom === 'string' ? args.cloneFrom : undefined);
-  const name =
-    (task && typeof task.name === 'string' ? task.name : undefined) ||
-    (typeof args.name === 'string' ? args.name : undefined);
-  const operation = output?.operation;
-  const hasError = output?.success === false || isError;
-  const headline =
-    operation === 'cloned'
-      ? 'Task Cloned'
-      : operation === 'updated'
-        ? 'Task Updated'
-        : operation === 'created'
-          ? 'Task Created'
-          : hasError
-            ? 'Task Failed'
-            : 'Task Updated';
+    const { t } = useTranslation();
+    const output = extractTypedOutput<{
+      success?: boolean;
+      operation?: string;
+      task?: unknown;
+      taskId?: string;
+      clonedFrom?: string;
+    }>(result, _meta);
+    const task = output?.task ? toTaskRecord(output.task) : null;
+    const taskId =
+      (output?.taskId as string | undefined) ||
+      (typeof args.taskId === 'string' ? args.taskId : undefined);
+    const clonedFrom =
+      (output?.clonedFrom as string | undefined) ||
+      (typeof args.cloneFrom === 'string' ? args.cloneFrom : undefined);
+    const name =
+      (task && typeof task.name === 'string' ? task.name : undefined) ||
+      (typeof args.name === 'string' ? args.name : undefined);
+    const operation = output?.operation;
+    const hasError = output?.success === false || isError;
+    const headline =
+      operation === 'cloned'
+        ? t('toolResponse.taskCloned')
+        : operation === 'updated'
+          ? t('toolResponse.taskUpdated')
+          : operation === 'created'
+            ? t('toolResponse.taskCreated')
+            : hasError
+              ? t('toolResponse.taskFailed')
+              : t('toolResponse.taskUpdated');
     return (
       <div className="space-y-3">
         <div
@@ -2909,9 +3114,9 @@ export const CreateOrUpdateTaskResponse = memo(
         </div>
         <KeyValueGrid
           rows={[
-            { label: 'Operation', value: operation },
-            { label: 'Task ID', value: taskId, mono: true },
-            { label: 'Cloned From', value: clonedFrom, mono: true },
+            { label: t('toolResponse.labels.operation'), value: operation },
+            { label: t('toolResponse.labels.taskId'), value: taskId, mono: true },
+            { label: t('toolResponse.labels.clonedFrom'), value: clonedFrom, mono: true },
           ]}
         />
         {task && <TaskCard task={task} accent={hasError ? 'rose' : 'emerald'} />}
@@ -2922,18 +3127,17 @@ export const CreateOrUpdateTaskResponse = memo(
 CreateOrUpdateTaskResponse.displayName = 'CreateOrUpdateTaskResponse';
 
 export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const typedResult = extractTypedOutput<{ tasks?: unknown[]; success?: boolean }>(result, _meta);
   const tasks = Array.isArray(typedResult?.tasks) ? typedResult?.tasks : [];
   const count = tasks.length;
   const hasError = typedResult?.success === false || isError;
   return (
     <div className="space-y-3">
-      <div
-        className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {hasError ? <XCircle size={16} /> : <List size={16} />}
         <span className="font-medium">
-          {hasError ? 'List Failed' : `${count} Task${count !== 1 ? 's' : ''}`}
+          {hasError ? t('toolResponse.listFailed') : t('toolResponse.tasksCount', { count })}
         </span>
       </div>
       {tasks.length > 0 && (
@@ -2941,9 +3145,13 @@ export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseP
           {tasks.slice(0, 3).map((task, index) => {
             const record = toTaskRecord(task);
             if (!record) return null;
-            return <TaskCard key={record.id as string | undefined || index} task={record} />;
+            return <TaskCard key={(record.id as string | undefined) || index} task={record} />;
           })}
-          {count > 3 && <div className="text-xs text-slate-500">+{count - 3} more tasks</div>}
+          {count > 3 && (
+            <div className="text-xs text-slate-500">
+              {t('toolResponse.moreTasksCount', { count: count - 3 })}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -2952,19 +3160,20 @@ export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseP
 ListTasksResponse.displayName = 'ListTasksResponse';
 
 export const ViewTaskResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const typedResult = extractTypedOutput<{ task?: unknown; success?: boolean }>(result, _meta);
   const task = typedResult?.task ? toTaskRecord(typedResult.task) : null;
-  const name = (task && typeof task.name === 'string' ? task.name : undefined) ||
-    (args.taskId as string);
+  const name =
+    (task && typeof task.name === 'string' ? task.name : undefined) || (args.taskId as string);
   const hasError = typedResult?.success === false || isError;
   return (
     <div className="space-y-3">
-      <div
-        className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {hasError ? <XCircle size={16} /> : <Eye size={16} />}
         <span className="font-medium">
-          {hasError ? 'View Failed' : `Task: ${name || 'Unknown'}`}
+          {hasError
+            ? t('toolResponse.viewFailed')
+            : t('toolResponse.taskName', { name: name || t('common.unknown') })}
         </span>
       </div>
       {task && <TaskCard task={task} accent={hasError ? 'rose' : 'blue'} />}
@@ -2974,6 +3183,7 @@ export const ViewTaskResponse = memo(({ args, isError, result, _meta }: ToolResp
 ViewTaskResponse.displayName = 'ViewTaskResponse';
 
 export const DeleteTaskResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const output = extractTypedOutput<{ success?: boolean; taskId?: string; operation?: string }>(
     result,
     _meta
@@ -2987,12 +3197,14 @@ export const DeleteTaskResponse = memo(({ args, isError, result, _meta }: ToolRe
     <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
       <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {hasError ? <XCircle size={16} /> : <Trash2 size={16} />}
-        <span className="font-medium">{hasError ? 'Delete Failed' : 'Task Deleted'}</span>
+        <span className="font-medium">
+          {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.taskDeleted')}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Operation', value: operation },
-          { label: 'Task ID', value: taskId, mono: true },
+          { label: t('toolResponse.labels.operation'), value: operation },
+          { label: t('toolResponse.labels.taskId'), value: taskId, mono: true },
         ]}
       />
     </div>

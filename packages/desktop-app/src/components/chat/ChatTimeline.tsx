@@ -1356,7 +1356,7 @@ const MessageItem = memo(
     // Extract tool reason from latest tool's arguments for placeholder text
     const latestTool = assistantToolPlaceholder ? tools[tools.length - 1] : null;
     const latestToolReason = latestTool?.arguments
-      ? (latestTool.arguments as Record<string, unknown>)?.reason ||
+      ? (latestTool.arguments as Record<string, unknown>)?.x_aglit_tool_reason ||
         (latestTool.arguments as Record<string, unknown>)?.toolReason
       : null;
     const assistantToolPlaceholderText = (() => {
@@ -1443,7 +1443,7 @@ const MessageItem = memo(
           const isUserSource = toolMeta?.source === 'user' || toolMeta?.isUserAction === true;
           const isUserResult = resultMeta?.source === 'user';
           const isUserInitiatedArg = toolArgs?.__userInitiated === true;
-          const isUserTypedReason = toolArgs?.reason === 'User typed in terminal';
+          const isUserTypedReason = toolArgs?.x_aglit_tool_reason === 'User typed in terminal';
 
           if (isUserSource || isUserResult || isUserInitiatedArg || isUserTypedReason) {
             return false;

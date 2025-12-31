@@ -21,6 +21,8 @@ p1_system:
     - update: Check for, download, or install desktop app updates
     - expand_live_stream: Expand a live stream to full screen view
     - collapse_live_stream: Collapse the currently expanded live stream
+    - play_audio: Play an audio file (e.g., voice debug recordings)
+    - play_video: Play a video file (copies to session folder for remote playback)
   inputSchema:
     type: object
     oneOf:
@@ -172,6 +174,66 @@ p1_system:
           stream_id:
             type: string
             description: Optional stream ID to collapse (if not provided, collapses any currently expanded stream)
+      # Play audio action
+      - type: object
+        additionalProperties: false
+        required: [action, path]
+        properties:
+          action:
+            type: string
+            const: play_audio
+          path:
+            type: string
+            description: |
+              Path to the audio file to play. Can be:
+              - Absolute path (e.g., ~/.aglit-ai-dev/logs/voice-debug/voice-123.wav)
+              - Session-relative path (copied to session folder for remote playback)
+          start_time:
+            type: number
+            description: Start time in seconds (default 0)
+            minimum: 0
+          end_time:
+            type: number
+            description: End time in seconds (if not provided, plays to the end)
+            minimum: 0
+          duration:
+            type: number
+            description: Duration in seconds to play (alternative to end_time)
+            minimum: 0
+          copy_to_session:
+            type: boolean
+            default: false
+            description: If true, copy the file to the session folder and return the session asset URI for remote chat compatibility
+      # Play video action
+      - type: object
+        additionalProperties: false
+        required: [action, path]
+        properties:
+          action:
+            type: string
+            const: play_video
+          path:
+            type: string
+            description: |
+              Path to the video file to play. Can be:
+              - Absolute path (e.g., ~/Videos/demo.mp4)
+              - Session-relative path (copied to session folder for remote playback)
+          start_time:
+            type: number
+            description: Start time in seconds (default 0)
+            minimum: 0
+          end_time:
+            type: number
+            description: End time in seconds (if not provided, plays to the end)
+            minimum: 0
+          duration:
+            type: number
+            description: Duration in seconds to play (alternative to end_time)
+            minimum: 0
+          copy_to_session:
+            type: boolean
+            default: true
+            description: If true (default), copy the file to the session folder and return the session asset URI for remote chat compatibility
     discriminator:
       propertyName: action
   outputSchema:
@@ -287,6 +349,48 @@ p1_system:
           stream_id:
             type: string
             description: The stream ID that was collapsed (if any)
+          message:
+            type: string
+            description: Status message
+        required: [action, success]
+      # Play audio action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: play_audio
+          success:
+            type: boolean
+          path:
+            type: string
+            description: The path to the audio file that was played
+          sessionAssetUri:
+            type: string
+            description: Session asset URI if file was copied to session folder (for remote playback)
+          duration:
+            type: number
+            description: Duration of the audio in seconds (if available)
+          message:
+            type: string
+            description: Status message
+        required: [action, success]
+      # Play video action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: play_video
+          success:
+            type: boolean
+          path:
+            type: string
+            description: The path to the video file that was played
+          sessionAssetUri:
+            type: string
+            description: Session asset URI if file was copied to session folder (for remote playback)
+          duration:
+            type: number
+            description: Duration of the video in seconds (if available)
           message:
             type: string
             description: Status message

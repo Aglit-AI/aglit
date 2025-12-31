@@ -1,16 +1,18 @@
 // Additional terminal response components - inline for efficiency
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { CheckCircle2, Eye, XCircle } from 'lucide-react';
 
-import { ToolResponseProps, extractTypedOutput } from '../../shared';
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 export { OpenTerminalResponse } from './OpenTerminalResponse';
 export { TerminalTypeResponse } from './TerminalTypeResponse';
 
 // p1_terminal (action=close)
 export const CloseTerminalResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     windowId?: string;
@@ -31,24 +33,26 @@ export const CloseTerminalResponse = memo(({ isError, _meta }: ToolResponseProps
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">{isError ? 'Close Failed' : 'Terminal Closed'}</span>
+        <span className="font-medium">
+          {isError ? t('toolResponse.closeFailed') : t('toolResponse.terminalClosed')}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: result?.success },
-          { label: 'Window', value: result?.windowId, mono: true },
-          { label: 'Session', value: result?.sessionId, mono: true },
-          { label: 'Shell', value: result?.shell },
-          { label: 'CWD', value: result?.workingDirectory, mono: true },
-          { label: 'Mode', value: result?.executionMode },
-          { label: 'Output', value: result?.output, mono: true },
-          { label: 'Exit', value: result?.exitCode },
-          { label: 'Content', value: result?.content, mono: true },
-          { label: 'Rows', value: result?.rows },
-          { label: 'Cols', value: result?.cols },
-          { label: 'Status', value: result?.processStatus },
-          { label: 'Running', value: result?.isProcessRunning },
-          { label: 'Sessions', value: result?.sessions },
+          { label: t('toolResponse.labels.success'), value: result?.success },
+          { label: t('toolResponse.labels.window'), value: result?.windowId, mono: true },
+          { label: t('toolResponse.labels.session'), value: result?.sessionId, mono: true },
+          { label: t('toolResponse.labels.shell'), value: result?.shell },
+          { label: t('toolResponse.labels.cwd'), value: result?.workingDirectory, mono: true },
+          { label: t('toolResponse.labels.mode'), value: result?.executionMode },
+          { label: t('toolResponse.labels.output'), value: result?.output, mono: true },
+          { label: t('toolResponse.labels.exit'), value: result?.exitCode },
+          { label: t('toolResponse.labels.content'), value: result?.content, mono: true },
+          { label: t('toolResponse.labels.rows'), value: result?.rows },
+          { label: t('toolResponse.labels.cols'), value: result?.cols },
+          { label: t('toolResponse.labels.status'), value: result?.processStatus },
+          { label: t('toolResponse.labels.running'), value: result?.isProcessRunning },
+          { label: t('toolResponse.labels.sessions'), value: result?.sessions },
         ]}
       />
     </div>
@@ -58,6 +62,7 @@ CloseTerminalResponse.displayName = 'CloseTerminalResponse';
 
 // p1_terminal (action=list)
 export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const listSessions = !args.windowId;
   const result = extractTypedOutput<{
     success?: boolean;
@@ -75,8 +80,9 @@ export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponse
     isProcessRunning?: boolean;
     sessions?: unknown[];
   }>(_meta?.result, _meta);
-  const sessionCount =
-    Array.isArray(result?.sessions) ? result.sessions.length : (_meta?.sessionCount as number) ?? 0;
+  const sessionCount = Array.isArray(result?.sessions)
+    ? result.sessions.length
+    : ((_meta?.sessionCount as number) ?? 0);
   const outputPreview =
     result?.output ??
     (typeof _meta?.terminal === 'object'
@@ -89,34 +95,34 @@ export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponse
         {isError ? <XCircle size={16} /> : <Eye size={16} />}
         <span className="font-medium">
           {isError
-            ? 'List Failed'
+            ? t('toolResponse.listFailed')
             : listSessions
-              ? `${sessionCount} Session${sessionCount !== 1 ? 's' : ''}`
-              : 'Terminal Snapshot'}
+              ? t('toolResponse.sessionCount', { count: sessionCount })
+              : t('toolResponse.terminalSnapshot')}
         </span>
       </div>
       {hasOutput && (
         <pre className="px-3 py-2 rounded bg-slate-900 border border-slate-700/60 text-xs text-slate-300 font-mono overflow-x-auto max-h-[200px]">
           {(outputPreview?.length || 0) > 1000
-          ? outputPreview?.slice(0, 1000) + '\n...'
-          : outputPreview}
+            ? outputPreview?.slice(0, 1000) + '\n...'
+            : outputPreview}
         </pre>
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: result?.success },
-          { label: 'Window', value: result?.windowId, mono: true },
-          { label: 'Session', value: result?.sessionId, mono: true },
-          { label: 'Shell', value: result?.shell },
-          { label: 'CWD', value: result?.workingDirectory, mono: true },
-          { label: 'Mode', value: result?.executionMode },
-          { label: 'Exit', value: result?.exitCode },
-          { label: 'Content', value: result?.content, mono: true },
-          { label: 'Rows', value: result?.rows },
-          { label: 'Cols', value: result?.cols },
-          { label: 'Status', value: result?.processStatus },
-          { label: 'Running', value: result?.isProcessRunning },
-          { label: 'Sessions', value: result?.sessions },
+          { label: t('toolResponse.labels.success'), value: result?.success },
+          { label: t('toolResponse.labels.window'), value: result?.windowId, mono: true },
+          { label: t('toolResponse.labels.session'), value: result?.sessionId, mono: true },
+          { label: t('toolResponse.labels.shell'), value: result?.shell },
+          { label: t('toolResponse.labels.cwd'), value: result?.workingDirectory, mono: true },
+          { label: t('toolResponse.labels.mode'), value: result?.executionMode },
+          { label: t('toolResponse.labels.exit'), value: result?.exitCode },
+          { label: t('toolResponse.labels.content'), value: result?.content, mono: true },
+          { label: t('toolResponse.labels.rows'), value: result?.rows },
+          { label: t('toolResponse.labels.cols'), value: result?.cols },
+          { label: t('toolResponse.labels.status'), value: result?.processStatus },
+          { label: t('toolResponse.labels.running'), value: result?.isProcessRunning },
+          { label: t('toolResponse.labels.sessions'), value: result?.sessions },
         ]}
       />
     </div>

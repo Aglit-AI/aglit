@@ -2,6 +2,7 @@
  * Desktop tool response components - macOS desktop automation
  */
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
   AppWindow,
@@ -26,8 +27,8 @@ import {
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
-import { ToolResponseProps, extractTypedOutput } from '../../shared';
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 interface CapturedFrame {
   path?: string;
@@ -47,19 +48,20 @@ function getFramePath(meta?: Record<string, unknown>, preferBefore = false): str
 
 // p1_desktop_view
 export const DesktopViewResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Monitor size={16} />}
-        <span className="font-medium">Desktop View</span>
+        <span className="font-medium">{t('toolResponse.desktopView')}</span>
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
-            alt="Desktop view"
+            alt={t('toolResponse.desktopView')}
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
           />
         </div>
@@ -71,6 +73,7 @@ DesktopViewResponse.displayName = 'DesktopViewResponse';
 
 // p1_desktop_click
 export const DesktopClickResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const x = args.x as number | undefined;
   const y = args.y as number | undefined;
   const framePath = getFramePath(_meta, true); // prefer beforeFrame to show where clicked
@@ -80,14 +83,16 @@ export const DesktopClickResponse = memo(({ args, isError, _meta }: ToolResponse
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <MousePointer size={16} />}
         <span className="font-medium">
-          Clicked{x !== undefined && y !== undefined ? ` at (${x}, ${y})` : ''}
+          {x !== undefined && y !== undefined
+            ? t('toolResponse.clickedAt', { x, y })
+            : t('toolResponse.clicked')}
         </span>
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
-            alt="Click location"
+            alt={t('toolResponse.clickLocation')}
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
           />
         </div>
@@ -99,22 +104,26 @@ DesktopClickResponse.displayName = 'DesktopClickResponse';
 
 // p1_desktop_type
 export const DesktopTypeResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const text = args.text as string | undefined;
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
+  const displayText = text ? `"${text.slice(0, 30)}${text.length > 30 ? '...' : ''}"` : '';
   return (
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-amber-300'}`}>
         {isError ? <XCircle size={16} /> : <Type size={16} />}
         <span className="font-medium">
-          Typed {text ? `"${text.slice(0, 30)}${text.length > 30 ? '...' : ''}"` : ''}
+          {displayText
+            ? t('toolResponse.typedText', { text: displayText })
+            : t('toolResponse.typed')}
         </span>
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
-            alt="Typing result"
+            alt={t('toolResponse.typingResult')}
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
           />
         </div>
@@ -126,6 +135,7 @@ DesktopTypeResponse.displayName = 'DesktopTypeResponse';
 
 // p1_desktop_scroll
 export const DesktopScrollResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const direction = args.direction as string | undefined;
   const framePath = getFramePath(_meta, true); // prefer beforeFrame to show scroll start
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
@@ -133,13 +143,17 @@ export const DesktopScrollResponse = memo(({ args, isError, _meta }: ToolRespons
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <ArrowDownUp size={16} />}
-        <span className="font-medium">Scrolled {direction || ''}</span>
+        <span className="font-medium">
+          {direction
+            ? t('toolResponse.scrolledDirection', { direction })
+            : t('toolResponse.scrolled')}
+        </span>
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
-            alt="Scroll location"
+            alt={t('toolResponse.scrollLocation')}
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
           />
         </div>
@@ -151,6 +165,7 @@ DesktopScrollResponse.displayName = 'DesktopScrollResponse';
 
 // p1_desktop_open
 export const DesktopOpenResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const appId = args.appId as string | undefined;
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
@@ -159,14 +174,16 @@ export const DesktopOpenResponse = memo(({ args, isError, _meta }: ToolResponseP
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <AppWindow size={16} />}
         <span className="font-medium">
-          {isError ? 'Failed to open' : 'Opened'} {appId || 'App'}
+          {isError
+            ? t('toolResponse.failedToOpen', { app: appId || t('toolResponse.app') })
+            : t('toolResponse.opened', { app: appId || t('toolResponse.app') })}
         </span>
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
-            alt="App opened"
+            alt={t('toolResponse.appOpened')}
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
           />
         </div>
@@ -178,13 +195,16 @@ DesktopOpenResponse.displayName = 'DesktopOpenResponse';
 
 // p1_desktop_close
 export const DesktopCloseResponse = memo(({ args, isError }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const appId = args.appId as string | undefined;
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
         <span className="font-medium">
-          {isError ? 'Failed to close' : 'Closed'} {appId || 'App'}
+          {isError
+            ? t('toolResponse.failedToClose', { app: appId || t('toolResponse.app') })
+            : t('toolResponse.closed', { app: appId || t('toolResponse.app') })}
         </span>
       </div>
     </div>
@@ -194,19 +214,22 @@ DesktopCloseResponse.displayName = 'DesktopCloseResponse';
 
 // p1_desktop_screenshot
 export const DesktopScreenshotResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Camera size={16} />}
-        <span className="font-medium">{isError ? 'Screenshot Failed' : 'Screenshot Captured'}</span>
+        <span className="font-medium">
+          {isError ? t('toolResponse.screenshotFailed') : t('toolResponse.screenshotCaptured')}
+        </span>
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
-            alt="Screenshot"
+            alt={t('toolResponse.screenshot')}
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
           />
         </div>
@@ -218,6 +241,7 @@ DesktopScreenshotResponse.displayName = 'DesktopScreenshotResponse';
 
 // p1_desktop_drag
 export const DesktopDragResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const startX = (args.startX || args.start_x) as number | undefined;
   const startY = (args.startY || args.start_y) as number | undefined;
   const endX = (args.endX || args.end_x) as number | undefined;
@@ -229,14 +253,14 @@ export const DesktopDragResponse = memo(({ args, isError, _meta }: ToolResponseP
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Move size={16} />}
         <span className="font-medium">
-          Dragged from ({startX}, {startY}) to ({endX}, {endY})
+          {t('toolResponse.dragged', { startX, startY, endX, endY })}
         </span>
       </div>
       {frameUrl && (
         <div className="rounded-lg overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
-            alt="Drag result"
+            alt={t('toolResponse.dragResult')}
             className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
           />
         </div>
@@ -248,13 +272,16 @@ DesktopDragResponse.displayName = 'DesktopDragResponse';
 
 // p1_desktop_focus_window
 export const DesktopFocusWindowResponse = memo(({ args, isError }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const appId = args.appId as string | undefined;
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Focus size={16} />}
         <span className="font-medium">
-          {isError ? 'Failed to focus' : 'Focused'} {appId || 'Window'}
+          {isError
+            ? t('toolResponse.failedToFocus', { target: appId || t('toolResponse.window') })
+            : t('toolResponse.focused', { target: appId || t('toolResponse.window') })}
         </span>
       </div>
     </div>
@@ -264,12 +291,13 @@ DesktopFocusWindowResponse.displayName = 'DesktopFocusWindowResponse';
 
 // p1_desktop_get_cursor_position
 export const DesktopGetCursorPositionResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{ x?: number; y?: number }>(_meta?.result, _meta);
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Crosshair size={16} />}
-        <span className="font-medium">Cursor Position</span>
+        <span className="font-medium">{t('toolResponse.cursorPosition')}</span>
       </div>
       {result?.x !== undefined && result?.y !== undefined && (
         <div className="text-sm text-slate-400">
@@ -283,6 +311,7 @@ DesktopGetCursorPositionResponse.displayName = 'DesktopGetCursorPositionResponse
 
 // p1_desktop_move_cursor
 export const DesktopMoveCursorResponse = memo(({ args, isError }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const x = args.x as number | undefined;
   const y = args.y as number | undefined;
   return (
@@ -290,7 +319,9 @@ export const DesktopMoveCursorResponse = memo(({ args, isError }: ToolResponsePr
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Move3D size={16} />}
         <span className="font-medium">
-          Cursor Moved{x !== undefined && y !== undefined ? ` to (${x}, ${y})` : ''}
+          {x !== undefined && y !== undefined
+            ? t('toolResponse.cursorMovedTo', { x, y })
+            : t('toolResponse.cursorMoved')}
         </span>
       </div>
     </div>
@@ -300,15 +331,14 @@ DesktopMoveCursorResponse.displayName = 'DesktopMoveCursorResponse';
 
 // p1_desktop_get_displays
 export const DesktopGetDisplaysResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{ displays?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.displays) ? result.displays.length : 0;
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Layout size={16} />}
-        <span className="font-medium">
-          {count} Display{count !== 1 ? 's' : ''}
-        </span>
+        <span className="font-medium">{t('toolResponse.displayCount', { count })}</span>
       </div>
     </div>
   );
@@ -317,15 +347,14 @@ DesktopGetDisplaysResponse.displayName = 'DesktopGetDisplaysResponse';
 
 // p1_desktop_list_open_applications
 export const DesktopListOpenApplicationsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const result = extractTypedOutput<{ applications?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.applications) ? result.applications.length : 0;
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <List size={16} />}
-        <span className="font-medium">
-          {count} Open App{count !== 1 ? 's' : ''}
-        </span>
+        <span className="font-medium">{t('toolResponse.openAppCount', { count })}</span>
       </div>
     </div>
   );
@@ -334,6 +363,7 @@ DesktopListOpenApplicationsResponse.displayName = 'DesktopListOpenApplicationsRe
 
 // p1_desktop_menu_structure
 export const DesktopMenuStructureResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const appId = args.appId as string | undefined;
   const result = extractTypedOutput<{ menus?: unknown[] }>(_meta?.result, _meta);
   const menuCount = Array.isArray(result?.menus) ? result.menus.length : 0;
@@ -341,11 +371,15 @@ export const DesktopMenuStructureResponse = memo(({ args, isError, _meta }: Tool
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Menu size={16} />}
-        <span className="font-medium">Menu Structure {appId ? `for ${appId}` : ''}</span>
+        <span className="font-medium">
+          {appId
+            ? t('toolResponse.menuStructureFor', { app: appId })
+            : t('toolResponse.menuStructure')}
+        </span>
       </div>
       {menuCount > 0 && (
         <div className="text-xs text-slate-500">
-          {menuCount} menu item{menuCount !== 1 ? 's' : ''}
+          {t('toolResponse.menuItemCount', { count: menuCount })}
         </div>
       )}
     </div>
@@ -355,12 +389,13 @@ DesktopMenuStructureResponse.displayName = 'DesktopMenuStructureResponse';
 
 // p1_desktop_select_menu
 export const DesktopSelectMenuResponse = memo(({ args, isError }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const menuPath = args.menuPath as string[] | undefined;
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Menu size={16} />}
-        <span className="font-medium">Menu Selected</span>
+        <span className="font-medium">{t('toolResponse.menuSelected')}</span>
       </div>
       {menuPath && menuPath.length > 0 && (
         <div className="text-xs text-slate-400">{menuPath.join(' → ')}</div>
@@ -372,13 +407,20 @@ DesktopSelectMenuResponse.displayName = 'DesktopSelectMenuResponse';
 
 // p1_desktop_set_bounds
 export const DesktopSetBoundsResponse = memo(({ args, isError }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const appId = args.appId as string | undefined;
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <Square size={16} />}
         <span className="font-medium">
-          Window Bounds {isError ? 'Failed' : 'Set'} {appId ? `for ${appId}` : ''}
+          {isError
+            ? appId
+              ? t('toolResponse.windowBoundsFailedFor', { app: appId })
+              : t('toolResponse.windowBoundsFailed')
+            : appId
+              ? t('toolResponse.windowBoundsSetFor', { app: appId })
+              : t('toolResponse.windowBoundsSet')}
         </span>
       </div>
     </div>
@@ -388,14 +430,21 @@ DesktopSetBoundsResponse.displayName = 'DesktopSetBoundsResponse';
 
 // p1_desktop_start_recording
 export const DesktopStartRecordingResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const sessionId = _meta?.sessionId as string | undefined;
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-rose-400'}`}>
         {isError ? <XCircle size={16} /> : <Video size={16} />}
-        <span className="font-medium">{isError ? 'Recording Failed' : 'Recording Started'}</span>
+        <span className="font-medium">
+          {isError ? t('toolResponse.recordingFailed') : t('toolResponse.recordingStarted')}
+        </span>
       </div>
-      {sessionId && <div className="text-xs text-slate-500">Session: {sessionId}</div>}
+      {sessionId && (
+        <div className="text-xs text-slate-500">
+          {t('toolResponse.session')}: {sessionId}
+        </div>
+      )}
     </div>
   );
 });
@@ -403,13 +452,14 @@ DesktopStartRecordingResponse.displayName = 'DesktopStartRecordingResponse';
 
 // p1_desktop_stop_recording
 export const DesktopStopRecordingResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const filePath = _meta?.filePath as string | undefined;
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         {isError ? <XCircle size={16} /> : <VideoOff size={16} />}
         <span className="font-medium">
-          {isError ? 'Stop Recording Failed' : 'Recording Stopped'}
+          {isError ? t('toolResponse.stopRecordingFailed') : t('toolResponse.recordingStopped')}
         </span>
       </div>
       {filePath && <div className="text-xs text-slate-400 break-all">{filePath}</div>}
@@ -420,6 +470,7 @@ DesktopStopRecordingResponse.displayName = 'DesktopStopRecordingResponse';
 
 // p1_desktop (action=open/close/focus/list) - legacy app actions
 export const DesktopAppResponse = memo((props: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = props.args.action as string | undefined;
   if (action === 'open') {
     return <DesktopOpenResponse {...props} />;
@@ -445,16 +496,16 @@ export const DesktopAppResponse = memo((props: ToolResponseProps) => {
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
         <AppWindow size={16} />
-        <span className="font-medium">Desktop App</span>
+        <span className="font-medium">{t('toolResponse.desktopApp')}</span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: result?.success },
-          { label: 'Operation', value: result?.operation },
-          { label: 'App', value: result?.app },
-          { label: 'Apps', value: result?.apps },
-          { label: 'Count', value: result?.count },
-          { label: 'Focused', value: result?.focusedWindowId },
+          { label: t('toolResponse.labels.success'), value: result?.success },
+          { label: t('toolResponse.labels.operation'), value: result?.operation },
+          { label: t('toolResponse.labels.app'), value: result?.app },
+          { label: t('toolResponse.labels.apps'), value: result?.apps },
+          { label: t('toolResponse.labels.count'), value: result?.count },
+          { label: t('toolResponse.labels.focused'), value: result?.focusedWindowId },
         ]}
       />
     </div>
@@ -464,6 +515,7 @@ DesktopAppResponse.displayName = 'DesktopAppResponse';
 
 // p1_desktop (action=view/screenshot/update_bounds/close/get_menu/select_menu/etc) - window actions
 export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = props.args.action as string | undefined;
   if (action === 'view') {
     return <DesktopViewResponse {...props} />;
@@ -510,22 +562,22 @@ export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
         <Layout size={16} />
-        <span className="font-medium">Desktop Window</span>
+        <span className="font-medium">{t('toolResponse.desktopWindow')}</span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: result?.success },
-          { label: 'Operation', value: result?.operation },
-          { label: 'Windows', value: result?.windows },
-          { label: 'Window', value: result?.window },
-          { label: 'Screenshot', value: result?.screenshotPath, mono: true },
-          { label: 'Bounds', value: result?.bounds },
-          { label: 'Menus', value: result?.menus },
-          { label: 'Displays', value: result?.displays },
-          { label: 'Primary', value: result?.primaryDisplay },
-          { label: 'Recording', value: result?.recordingId, mono: true },
-          { label: 'File', value: result?.filePath, mono: true },
-          { label: 'Duration', value: result?.duration },
+          { label: t('toolResponse.labels.success'), value: result?.success },
+          { label: t('toolResponse.labels.operation'), value: result?.operation },
+          { label: t('toolResponse.labels.windows'), value: result?.windows },
+          { label: t('toolResponse.labels.window'), value: result?.window },
+          { label: t('toolResponse.labels.screenshot'), value: result?.screenshotPath, mono: true },
+          { label: t('toolResponse.labels.bounds'), value: result?.bounds },
+          { label: t('toolResponse.labels.menus'), value: result?.menus },
+          { label: t('toolResponse.labels.displays'), value: result?.displays },
+          { label: t('toolResponse.labels.primary'), value: result?.primaryDisplay },
+          { label: t('toolResponse.labels.recording'), value: result?.recordingId, mono: true },
+          { label: t('toolResponse.labels.file'), value: result?.filePath, mono: true },
+          { label: t('toolResponse.labels.duration'), value: result?.duration },
         ]}
       />
     </div>
@@ -535,6 +587,7 @@ DesktopWindowResponse.displayName = 'DesktopWindowResponse';
 
 // p1_desktop (action=click/type/scroll/drag/move_cursor/etc) - input actions
 export const DesktopInputResponse = memo((props: ToolResponseProps) => {
+  const { t } = useTranslation();
   const action = props.args.action as string | undefined;
   if (action === 'click') {
     return <DesktopClickResponse {...props} />;
@@ -568,18 +621,18 @@ export const DesktopInputResponse = memo((props: ToolResponseProps) => {
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-slate-300">
         <Move3D size={16} />
-        <span className="font-medium">Desktop Input</span>
+        <span className="font-medium">{t('toolResponse.desktopInput')}</span>
       </div>
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: result?.success },
-          { label: 'Operation', value: result?.operation },
-          { label: 'X', value: result?.x },
-          { label: 'Y', value: result?.y },
-          { label: 'Typed', value: result?.typed },
-          { label: 'Direction', value: result?.direction },
-          { label: 'Amount', value: result?.amount },
-          { label: 'Screenshot', value: result?.screenshotPath, mono: true },
+          { label: t('toolResponse.labels.success'), value: result?.success },
+          { label: t('toolResponse.labels.operation'), value: result?.operation },
+          { label: t('toolResponse.labels.x'), value: result?.x },
+          { label: t('toolResponse.labels.y'), value: result?.y },
+          { label: t('toolResponse.labels.typed'), value: result?.typed },
+          { label: t('toolResponse.labels.direction'), value: result?.direction },
+          { label: t('toolResponse.labels.amount'), value: result?.amount },
+          { label: t('toolResponse.labels.screenshot'), value: result?.screenshotPath, mono: true },
         ]}
       />
     </div>

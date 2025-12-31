@@ -19,16 +19,16 @@ describe('toolReason utilities', () => {
 
   it('walks common reason keys in records', () => {
     // Known keys should produce a reason string.
-    expect(extractReasonFromRecord({ reason: 'because' })).toBe('because');
-    expect(extractReasonFromRecord({ reason: 'UI: demo' })).toBe('UI: demo');
+    expect(extractReasonFromRecord({ x_aglit_tool_reason: 'because' })).toBe('because');
+    expect(extractReasonFromRecord({ x_aglit_tool_reason: 'UI: demo' })).toBe('UI: demo');
   });
 
   it('resolves tool reason across execution sources', () => {
     // Execution data should surface the first available reason.
     const execution = {
-      arguments: { reason: 'from args' },
-      metadata: { reason: 'from metadata' },
-      result: { _meta: { reason: 'from result' } },
+      arguments: { x_aglit_tool_reason: 'from args' },
+      metadata: { x_aglit_tool_reason: 'from metadata' },
+      result: { _meta: { x_aglit_tool_reason: 'from result' } },
     } as any;
     expect(resolveToolReason(execution)).toBe('from args');
   });

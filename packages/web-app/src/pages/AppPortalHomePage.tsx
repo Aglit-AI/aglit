@@ -63,7 +63,7 @@ import {
   fetchRemoteSessionJson,
   isRemoteSessionSetupRequiredError,
 } from '../utils/remoteSessionApi';
-import { clearEncryptionKey } from '../utils/requestEncryption';
+import { clearEncryptionKey, hasEncryptionKey } from '../utils/requestEncryption';
 import {
   BUILDER_AGENT_IDS,
   ROOT_AGENT_CONTEXT_IDS,
@@ -135,6 +135,7 @@ const PROVIDER_ICONS: Record<Provider, string> = {
   gemini: '/google.png',
   qwen: '/qwen.png',
   mock: '/logo.png',
+  custom: '/logo.png',
 };
 
 type IconComponent = ComponentType<{ className?: string }>;
@@ -209,7 +210,6 @@ export function AppPortalHomePage() {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [signingInProvider, setSigningInProvider] = useState<'google' | 'apple' | null>(null);
   const oauthProcessingRef = useRef(false);
-  const encryptionRepairAttemptedRef = useRef(false);
 
   // Subscribe to active sessions stream for real-time status
   const { sessions: activeSessions } = useActiveSessionsStream({
@@ -727,38 +727,54 @@ export function AppPortalHomePage() {
       const detail = (event as CustomEvent)?.detail || {};
       const reason = detail.reason as string | undefined;
 
-      // For transient errors, try refreshing agents/chats first before clearing keys
-      // This may succeed if the issue was a one-time decryption failure
-      if (!encryptionRepairAttemptedRef.current && reason === 'no_encryption_key') {
-        console.log('[AppPortalHomePage] Attempting session repair before clearing keys');
-        encryptionRepairAttemptedRef.current = true;
-        // Try refreshing data - if session is still valid, this should succeed
-        loadAgents()
-          .then(() => {
-            console.log('[AppPortalHomePage] Session repair succeeded');
-            encryptionRepairAttemptedRef.current = false;
-          })
-          .catch(() => {
-            console.warn('[AppPortalHomePage] Session repair failed, clearing keys');
-            clearRemoteSession();
-            void clearEncryptionKey().catch(err => {
-              console.warn('[AppPortalHomePage] Failed to clear encryption key:', err);
-            });
-            setShowAnywhereAccessDialog(true);
-            encryptionRepairAttemptedRef.current = false;
-          });
+      // For encryption key errors, check if the key actually exists in IndexedDB
+      // This avoids false positives from transient errors and properly detects missing keys
+      if (reason === 'no_encryption_key') {
+        void hasEncryptionKey().then(keyExists => {
+          if (keyExists) {
+            // Key exists in IndexedDB - this was a transient error, ignore
+            console.log(
+              '[AppPortalHomePage] Encryption key exists in IndexedDB, ignoring transient error'
+            );
+            return;
+          }
+
+          // Key is actually missing - need to re-authenticate
+          console.warn('[AppPortalHomePage] Encryption key missing from IndexedDB, showing setup');
+          clearRemoteSession();
+          setShowAnywhereAccessDialog(true);
+        });
         return;
       }
 
-      // For other reasons or after repair attempt, clear keys and show setup
-      console.log(
-        '[AppPortalHomePage] Remote session auth required - clearing keys and showing setup'
-      );
-      clearRemoteSession();
-      void clearEncryptionKey().catch(err => {
-        console.warn('[AppPortalHomePage] Failed to clear encryption key:', err);
-      });
-      setShowAnywhereAccessDialog(true);
+      // For explicit auth-related reasons (not encryption key issues), clear keys and show setup
+      // Known auth reasons that require re-authentication
+      const authReasons = new Set([
+        'challenge_required',
+        'signing_key_missing',
+        'signature_required',
+        'invalid_session',
+        'missing_session',
+        'encryption_required',
+      ]);
+
+      if (reason && authReasons.has(reason)) {
+        console.log(
+          '[AppPortalHomePage] Remote session auth required - clearing keys and showing setup:',
+          reason
+        );
+        clearRemoteSession();
+        void clearEncryptionKey().catch(err => {
+          console.warn('[AppPortalHomePage] Failed to clear encryption key:', err);
+        });
+        setShowAnywhereAccessDialog(true);
+      } else {
+        // Unknown or missing reason - log but don't clear to be safe
+        console.warn(
+          '[AppPortalHomePage] remoteSessionAuthRequired event with unknown reason, ignoring:',
+          reason
+        );
+      }
     };
 
     window.addEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired);
@@ -1483,7 +1499,9 @@ export function AppPortalHomePage() {
                 <div className="space-y-3 rounded-2xl border border-slate-700/60 bg-slate-900/70 p-4">
                   <div className="flex items-center gap-2">
                     <Settings className="h-4 w-4 text-sky-400" />
-                    <h3 className="text-sm font-semibold text-slate-100">{t('webApp.providerApi')}</h3>
+                    <h3 className="text-sm font-semibold text-slate-100">
+                      {t('webApp.providerApi')}
+                    </h3>
                     {providerSettingsLoading && (
                       <span className="text-xs text-slate-500">{t('common.status.loading')}</span>
                     )}
@@ -1504,7 +1522,9 @@ export function AppPortalHomePage() {
 
                   {/* Chat Provider Dropdown */}
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-slate-300">{t('webApp.provider')}</label>
+                    <label className="text-xs font-medium text-slate-300">
+                      {t('webApp.provider')}
+                    </label>
                     <div className="relative">
                       <button
                         type="button"
@@ -1557,7 +1577,9 @@ export function AppPortalHomePage() {
 
                   {/* Chat Model Dropdown */}
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-slate-300">{t('webApp.model')}</label>
+                    <label className="text-xs font-medium text-slate-300">
+                      {t('webApp.model')}
+                    </label>
                     <div className="relative">
                       <button
                         type="button"
@@ -1599,7 +1621,9 @@ export function AppPortalHomePage() {
 
                   {/* Vision Provider Dropdown */}
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-slate-300">{t('webApp.provider')}</label>
+                    <label className="text-xs font-medium text-slate-300">
+                      {t('webApp.provider')}
+                    </label>
                     <div className="relative">
                       <button
                         type="button"
@@ -1652,7 +1676,9 @@ export function AppPortalHomePage() {
 
                   {/* Vision Model Dropdown */}
                   <div className="space-y-2">
-                    <label className="text-xs font-medium text-slate-300">{t('webApp.model')}</label>
+                    <label className="text-xs font-medium text-slate-300">
+                      {t('webApp.model')}
+                    </label>
                     <div className="relative">
                       <button
                         type="button"

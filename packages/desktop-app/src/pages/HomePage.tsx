@@ -292,7 +292,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           const result = await executeTool({
             toolName: 'p1_agent',
             args: { action: 'statuses' },
-            reason: 'UI: Load agent statuses',
+            x_aglit_tool_reason: 'UI: Load agent statuses',
           });
           if (!result.success || !result.data) {
             throw new Error(result.error || 'Failed to load agent statuses');
@@ -319,7 +319,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   const result = await executeTool({
                     toolName: 'p1_agent',
                     args: { action: 'status', agentId: agent.id },
-                    reason: `UI: Load agent status ${agent.id}`,
+                    x_aglit_tool_reason: `UI: Load agent status ${agent.id}`,
                   });
                   if (!result.success || !result.data) {
                     throw new Error(result.error || 'Failed to load agent status');

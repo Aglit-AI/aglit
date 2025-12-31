@@ -1,4 +1,7 @@
+/// <reference types="jest" />
 /**
+ * tool-approval-race-condition.test.ts
+ *
  * Tests for the duplicate tool execution race condition fix.
  *
  * The bug was:
@@ -102,7 +105,7 @@ describe('Tool Approval Race Condition Prevention', () => {
 
       // Set up resolver that unregisters on resolution
       let pollerExecutedTool = false;
-      await new Promise<void>((resolve) => {
+      await new Promise<void>(resolve => {
         approvalResolvers.set(toolExecutionId, {
           resolve: () => {
             // Simulate the poller receiving the resolution and executing

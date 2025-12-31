@@ -254,12 +254,7 @@ export function CustomEndpointConfig({
           </h3>
           <p className="text-xs text-slate-400 mt-1">{getCapabilityDescription(capability)}</p>
         </div>
-        {state.isConnected && (
-          <span className="flex items-center gap-1 px-2 py-1 rounded-full bg-green-500/10 border border-green-500/30 text-green-400 text-xs">
-            <Check size={12} />
-            Connected
-          </span>
-        )}
+        {state.isConnected && <Check size={16} className="text-green-400" />}
       </div>
 
       {/* Endpoint URL */}
@@ -389,15 +384,6 @@ export function CustomEndpointConfig({
         <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm flex items-start gap-2">
           <X size={16} className="flex-shrink-0 mt-0.5" />
           <span>{state.error}</span>
-        </div>
-      )}
-
-      {/* Provider info */}
-      {state.providerName && state.isConnected && (
-        <div className="p-3 bg-purple-500/10 border border-purple-500/30 rounded-lg">
-          <p className="text-sm text-purple-300">
-            Connected to <span className="font-semibold">{state.providerName}</span>
-          </p>
         </div>
       )}
 

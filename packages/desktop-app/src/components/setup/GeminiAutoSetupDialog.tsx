@@ -1,16 +1,19 @@
+import { typedApi } from '@/api/desktop-api';
 import { Dialog } from '@/components/Dialog';
 import { useStandaloneTerminalStream } from '@/components/terminal/useStandaloneTerminalStream';
-import { typedApi } from '@/api/desktop-api';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
-import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
-import { useCallback, useEffect, useState } from 'react';
 import {
   getDefaultModelForProvider,
   getDefaultVisionModelForProvider,
 } from '@/utils/providerSettings';
 import { ProviderSetupStatus } from '@/utils/setupChecks';
+import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
+
+import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { Loader2 } from 'lucide-react';
+
 interface GeminiAutoSetupDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -22,6 +25,7 @@ export function GeminiAutoSetupDialog({
   onClose,
   onTerminalFinished,
 }: GeminiAutoSetupDialogProps) {
+  const { t } = useTranslation();
   usePerformanceMonitor('GeminiAutoSetupDialog');
   useWhyDidYouUpdate('GeminiAutoSetupDialog', { isOpen });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -230,7 +234,7 @@ export function GeminiAutoSetupDialog({
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title="Quick start with Gemini"
+      title={t('dialogs.geminiSetup.title')}
       description="We're launching the Gemini CLI in the background. In the CLI window, click the subscription prompt to start Google OAuth, finish in your browser, then come back here. After setup, we'll prime the model with a sample request to make your first message faster. You can change chat and vision models anytime in Settings → System."
       maxWidth="3xl"
     >

@@ -1,4 +1,5 @@
 import { memo, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { AlertTriangle, X } from 'lucide-react';
 
@@ -15,6 +16,8 @@ const ErrorToast = memo(function ErrorToast({
   autoClose = true,
   duration = 5000,
 }: ErrorToastProps) {
+  const { t } = useTranslation();
+
   useEffect(() => {
     if (autoClose) {
       const timer = setTimeout(() => {
@@ -30,7 +33,7 @@ const ErrorToast = memo(function ErrorToast({
         <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-500 flex-shrink-0 mt-0.5" />
         <div className="flex-1 min-w-0">
           <p className="text-sm text-gray-700 dark:text-gray-300 break-words font-medium">
-            Console Error
+            {t('chat.consoleError')}
           </p>
           <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 break-words font-mono">
             {message}

@@ -1,9 +1,10 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { CheckCircle2, Clock } from 'lucide-react';
 
-import { ToolResponseProps, extractTypedOutput } from '../../shared';
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Actual tool output format from wait-tool.ts */
 interface WaitToolOutput {
@@ -15,22 +16,22 @@ interface WaitToolOutput {
 
 /** Response preview for p1_system_wait - shows how long the agent waited */
 export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   const typedResult = extractTypedOutput<WaitToolOutput>(undefined, _meta);
-  const result = extractTypedOutput<{ success?: boolean; waited?: number }>(
-    _meta?.result,
-    _meta
-  );
+  const result = extractTypedOutput<{ success?: boolean; waited?: number }>(_meta?.result, _meta);
   const success = !isError && typedResult !== null;
 
   const actualSeconds = typedResult?.actualSeconds ?? (args.seconds as number) ?? 5;
-  const reason = typedResult?.reason || (args.reason as string | undefined);
+  const reason = typedResult?.reason || (args.x_aglit_tool_reason as string | undefined);
 
   return (
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
         {success ? <CheckCircle2 size={16} /> : <Clock size={16} />}
         <span className="font-medium">
-          {success ? `Waited ${actualSeconds.toFixed(2)}s` : 'Wait failed'}
+          {success
+            ? t('toolResponse.waited', { seconds: actualSeconds.toFixed(2) })
+            : t('toolResponse.waitFailed')}
         </span>
       </div>
       {reason && (
@@ -40,8 +41,8 @@ export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
       )}
       <KeyValueGrid
         rows={[
-          { label: 'Success', value: result?.success ?? success },
-          { label: 'Waited', value: result?.waited ?? actualSeconds },
+          { label: t('toolResponse.labels.success'), value: result?.success ?? success },
+          { label: t('toolResponse.labels.waited'), value: result?.waited ?? actualSeconds },
         ]}
       />
     </div>

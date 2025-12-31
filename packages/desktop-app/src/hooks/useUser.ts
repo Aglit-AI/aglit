@@ -38,7 +38,7 @@ export function useAllTools() {
       const response = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'list' },
-        reason: 'UI: Load all tools',
+        x_aglit_tool_reason: 'UI: Load all tools',
       });
       const rawTools = response.data?.tools ?? [];
       // API should provide id already, but fallback to name if needed for backwards compatibility
@@ -60,7 +60,7 @@ export function useAllTools() {
         const response = await executeTool({
           toolName: 'p1_tool',
           args: { action: 'list' },
-          reason: 'UI: Load available tools',
+          x_aglit_tool_reason: 'UI: Load available tools',
         });
         const available = (response.data?.tools ?? []).map(normalizeToolObject);
         const unavailable = (response.data?.unavailableTools ?? []).map(normalizeToolObject);

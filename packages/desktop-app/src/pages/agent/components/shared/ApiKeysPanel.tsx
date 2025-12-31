@@ -65,7 +65,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
         const result = await executeTool({
           toolName: 'p1_agent',
           args: { action: 'list_api_keys', agentId: agent.id },
-          reason: `UI: List API keys for ${agent.id}`,
+          x_aglit_tool_reason: `UI: List API keys for ${agent.id}`,
         });
         if (!result.success || !result.data?.apiKeys) {
           throw new Error(result.error || 'Failed to load API keys');
@@ -109,7 +109,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'delete_api_key', agentId: agent.id, apiKeyId: keyId },
-        reason: `UI: Delete API key ${keyId}`,
+        x_aglit_tool_reason: `UI: Delete API key ${keyId}`,
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete API key');
@@ -261,9 +261,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1">
-                      <h5 className="text-sm font-medium text-slate-100 truncate">
-                        {apiKey.name}
-                      </h5>
+                      <h5 className="text-sm font-medium text-slate-100 truncate">{apiKey.name}</h5>
                       {keyTruncated && (
                         <span className="text-xs bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded">
                           Hidden

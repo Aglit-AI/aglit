@@ -4,7 +4,6 @@ import ReactDOM from 'react-dom';
 import { ChevronDown, ChevronUp, RefreshCw, X } from 'lucide-react';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
-
 import type { ToolOutput } from '../../../hooks/useToolsAPI';
 
 // Extract the 'metrics' variant from the discriminated union
@@ -53,7 +52,7 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
       const response = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'metrics' as const },
-        reason: 'UI: Load tool metrics',
+        x_aglit_tool_reason: 'UI: Load tool metrics',
       });
       const data = response.data as { metrics?: ToolMetricRow[] } | undefined;
       setMetrics(data?.metrics ?? []);
@@ -116,7 +115,10 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
   }
 
   return ReactDOM.createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+      onClick={onClose}
+    >
       <div
         className="w-[900px] max-w-full rounded-2xl border border-slate-800 bg-slate-950/90 text-slate-100 shadow-2xl"
         onClick={event => event.stopPropagation()}
@@ -159,9 +161,7 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
                   <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-400">
                     Provider
                   </th>
-                  <th className="px-4 py-3 text-right">
-                    {renderSortButton('volume', 'Volume')}
-                  </th>
+                  <th className="px-4 py-3 text-right">{renderSortButton('volume', 'Volume')}</th>
                   <th className="px-4 py-3 text-right">
                     {renderSortButton('errorCount', 'Errors')}
                   </th>

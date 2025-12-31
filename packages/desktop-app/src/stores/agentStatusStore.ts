@@ -55,9 +55,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
     const { statuses } = get();
     const statusList = Object.values(statuses);
     return statusList.some(
-      status =>
-        status.remoteMcpEnabled === true ||
-        status.remotePublicChatEnabled === true
+      status => status.remoteMcpEnabled === true || status.remotePublicChatEnabled === true
     );
   },
 
@@ -96,7 +94,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'status', agentId },
-        reason: `UI: Get agent status ${agentId}`,
+        x_aglit_tool_reason: `UI: Get agent status ${agentId}`,
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load agent status');
@@ -125,7 +123,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'statuses' },
-        reason: 'UI: Get agent statuses',
+        x_aglit_tool_reason: 'UI: Get agent statuses',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load agent statuses');
@@ -159,7 +157,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
           const result = await executeTool({
             toolName: 'p1_agent',
             args: { action: 'status', agentId },
-            reason: `UI: Get agent status ${agentId}`,
+            x_aglit_tool_reason: `UI: Get agent status ${agentId}`,
           });
           if (!result.success || !result.data) {
             throw new Error(result.error || 'Failed to load agent status');

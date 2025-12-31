@@ -48,7 +48,7 @@ const TagList = ({ items }: { items: string[] }) => {
 // p1_app_execute_applescript
 export const ExecuteApplescriptRequest = memo(({ args }: ToolRequestProps) => {
   const script = args.script as string;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3">
       <BaseRequestPreview
@@ -65,7 +65,7 @@ ExecuteApplescriptRequest.displayName = 'ExecuteApplescriptRequest';
 // p1_app_calendar
 export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const eventTitle = (args.eventTitle || args.title) as string | undefined;
   const dateRange = formatDateRange(args.startDate as string, args.endDate as string);
   const location = args.location as string | undefined;
@@ -120,18 +120,15 @@ CalendarRequest.displayName = 'CalendarRequest';
 // p1_app_reminders
 export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const title = args.title as string | undefined;
   const query = args.query as string | undefined;
   const dueDate = args.dueDate as string | undefined;
   const notes = args.notes as string | undefined;
   const priority = args.priority as string | undefined;
-  const showCompleted =
-    typeof args.showCompleted === 'boolean' ? args.showCompleted : undefined;
+  const showCompleted = typeof args.showCompleted === 'boolean' ? args.showCompleted : undefined;
   const limit =
-    typeof args.limit === 'number' && Number.isFinite(args.limit)
-      ? `${args.limit}`
-      : undefined;
+    typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   return (
     <div className="space-y-3">
       <BaseRequestPreview
@@ -194,16 +191,14 @@ RemindersRequest.displayName = 'RemindersRequest';
 // p1_app_notes
 export const NotesRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const folder = args.folder as string | undefined;
   const title = args.title as string | undefined;
   const content = args.content as string | undefined;
   const noteName = args.note_name as string | undefined;
   const query = args.query as string | undefined;
   const limit =
-    typeof args.limit === 'number' && Number.isFinite(args.limit)
-      ? `${args.limit}`
-      : undefined;
+    typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   return (
     <div className="space-y-3">
       <BaseRequestPreview
@@ -251,16 +246,14 @@ NotesRequest.displayName = 'NotesRequest';
 // p1_app_mail
 export const MailRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const to = formatList(args.to as string[] | string | undefined);
   const cc = formatList(args.cc as string[] | string | undefined);
   const bcc = formatList(args.bcc as string[] | string | undefined);
   const body = args.body as string | undefined;
   const mailboxName = args.mailboxName as string | undefined;
   const limit =
-    typeof args.limit === 'number' && Number.isFinite(args.limit)
-      ? `${args.limit}`
-      : undefined;
+    typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   return (
     <div className="space-y-3">
       <BaseRequestPreview
@@ -311,12 +304,10 @@ MailRequest.displayName = 'MailRequest';
 // p1_app_messages
 export const MessagesRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const message = args.message as string | undefined;
   const limit =
-    typeof args.limit === 'number' && Number.isFinite(args.limit)
-      ? `${args.limit}`
-      : undefined;
+    typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   return (
     <div className="space-y-3">
       <BaseRequestPreview
@@ -352,7 +343,7 @@ MessagesRequest.displayName = 'MessagesRequest';
 // p1_app_contacts
 export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const searchQuery = args.searchQuery as string | undefined;
   const firstName = args.firstName as string | undefined;
   const lastName = args.lastName as string | undefined;
@@ -408,11 +399,9 @@ ContactsRequest.displayName = 'ContactsRequest';
 // p1_app_photos
 export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const limit =
-    typeof args.limit === 'number' && Number.isFinite(args.limit)
-      ? `${args.limit}`
-      : undefined;
+    typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   const exportPath = args.exportPath as string | undefined;
   return (
     <div className="space-y-3">
@@ -427,13 +416,9 @@ export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
             {args.albumName ? (args.albumName as string) : 'All Photos'}
           </div>
           <div className="flex flex-wrap gap-2 text-[11px] text-slate-300">
-            {limit && (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5">Limit: {limit}</span>
-            )}
+            {limit && <span className="rounded-full bg-slate-800 px-2 py-0.5">Limit: {limit}</span>}
             {exportPath && (
-              <span className="rounded-full bg-pink-500/10 px-2 py-0.5 text-pink-200">
-                Export
-              </span>
+              <span className="rounded-full bg-pink-500/10 px-2 py-0.5 text-pink-200">Export</span>
             )}
           </div>
         </div>
@@ -461,7 +446,7 @@ PhotosRequest.displayName = 'PhotosRequest';
 // p1_app_maps (LEGACY - no schema exists, kept for reference)
 export const MapsRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string;
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   const startAddress = args.startAddress as string | undefined;
   const endAddress = args.endAddress as string | undefined;
   const transportType = args.transportType as string | undefined;
@@ -516,7 +501,7 @@ MapsRequest.displayName = 'MapsRequest';
 
 // p1_app_make_call
 export const MakeCallRequest = memo(({ args }: ToolRequestProps) => {
-  const reason = args.reason as string | undefined;
+  const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <BaseRequestPreview
       icon={<Phone size={14} className="text-green-400" />}

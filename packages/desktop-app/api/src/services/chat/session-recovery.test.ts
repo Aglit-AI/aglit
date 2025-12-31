@@ -1,4 +1,7 @@
+/// <reference types="jest" />
 /**
+ * session-recovery.test.ts
+ *
  * Integration tests for session recovery mechanism in ChatOrchestratorService.
  *
  * Tests verify:
@@ -11,18 +14,18 @@
 import 'reflect-metadata';
 
 import {
-    clearFinalizedFlag,
-    clearUserCancelledFlag,
-    getAndIncrementRestartAttempts,
-    isSessionActive,
-    markSessionAsFinalized,
-    markSessionAsUserCancelled,
-    registerProviderInvocation,
-    shouldRestartForFinalization,
-    unregisterProviderInvocation,
-    wasSessionFinalized,
-    wasSessionUserCancelled,
-} from '../services/chat/chat-orchestrator-service';
+  clearFinalizedFlag,
+  clearUserCancelledFlag,
+  getAndIncrementRestartAttempts,
+  isSessionActive,
+  markSessionAsFinalized,
+  markSessionAsUserCancelled,
+  registerProviderInvocation,
+  shouldRestartForFinalization,
+  unregisterProviderInvocation,
+  wasSessionFinalized,
+  wasSessionUserCancelled,
+} from './chat-orchestrator-service';
 
 describe('Session Recovery Mechanism', () => {
   const testSessionId = 'test-session-' + Date.now();

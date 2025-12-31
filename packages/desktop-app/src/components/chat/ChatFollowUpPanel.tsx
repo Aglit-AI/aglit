@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type {
   LiveStream,
@@ -19,6 +20,7 @@ import type {
   SessionTodoProof,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
+import type { TFunction } from 'i18next';
 import {
   CheckCircle2,
   Circle,
@@ -77,26 +79,30 @@ const renderStatusIcon = (status: SessionTodoItem['status']): ReactNode => {
   }
 };
 
-const getStatusLabel = (status: SessionTodoItem['status'], item?: SessionTodoItem) => {
+const getStatusLabel = (
+  status: SessionTodoItem['status'],
+  t: TFunction,
+  item?: SessionTodoItem
+) => {
   switch (status) {
     case 'completed':
-      return 'Done';
+      return t('chat.todoStatus.done');
     case 'cancelled': {
       const cancelledType = item?.cancelledType;
-      if (cancelledType === 'not_possible') return 'Not Possible';
-      if (cancelledType === 'no_longer_needed') return 'No Longer Needed';
-      if (cancelledType === 'user_cancelled') return 'Cancelled';
-      if (cancelledType === 'blocked') return 'Blocked';
-      if (cancelledType === 'error') return 'Error';
-      return 'Cancelled';
+      if (cancelledType === 'not_possible') return t('chat.todoStatus.notPossible');
+      if (cancelledType === 'no_longer_needed') return t('chat.todoStatus.noLongerNeeded');
+      if (cancelledType === 'user_cancelled') return t('chat.todoStatus.cancelled');
+      if (cancelledType === 'blocked') return t('chat.todoStatus.blocked');
+      if (cancelledType === 'error') return t('chat.todoStatus.error');
+      return t('chat.todoStatus.cancelled');
     }
     case 'in_progress':
-      return 'In Progress';
+      return t('chat.todoStatus.inProgress');
     case 'processing':
-      return 'Processing';
+      return t('chat.todoStatus.processing');
     case 'pending':
     default:
-      return 'Pending';
+      return t('chat.todoStatus.pending');
   }
 };
 
@@ -122,6 +128,7 @@ const TodoItemCard = memo(function TodoItemCard({
   onCancelTodo,
   onViewStream,
 }: TodoItemProps) {
+  const { t } = useTranslation();
   const hasFormattedProof = proofExecution ? hasFormattedView(proofExecution) : false;
   const streamId = proofStream?.streamId ?? null;
 
@@ -162,7 +169,7 @@ const TodoItemCard = memo(function TodoItemCard({
             </p>
             {item.status === 'cancelled' && (item.cancelledReason || item.reasonNotPossible) && (
               <p className="mt-1.5 text-xs text-rose-300/80 italic">
-                Reason: {item.cancelledReason || item.reasonNotPossible}
+                {t('chat.reason')} {item.cancelledReason || item.reasonNotPossible}
               </p>
             )}
             <div className="mt-2 flex items-center gap-3 text-[11px]">
@@ -171,9 +178,9 @@ const TodoItemCard = memo(function TodoItemCard({
                   type="button"
                   onClick={() => onViewToolExecution(item.proof!.id)}
                   className="inline-flex items-center rounded-full px-2 py-0.5 font-medium bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 transition-colors cursor-pointer"
-                  title="View tool execution details"
+                  title={t('chat.viewToolDetails')}
                 >
-                  {getStatusLabel(item.status, item)}
+                  {getStatusLabel(item.status, t, item)}
                 </button>
               ) : (
                 <span
@@ -187,7 +194,7 @@ const TodoItemCard = memo(function TodoItemCard({
                           : 'bg-slate-500/20 text-slate-300'
                   }`}
                 >
-                  {getStatusLabel(item.status, item)}
+                  {getStatusLabel(item.status, t, item)}
                 </span>
               )}
               {item.createdAt && (
@@ -202,8 +209,8 @@ const TodoItemCard = memo(function TodoItemCard({
               type="button"
               onClick={() => onCancelTodo(item.id)}
               className="flex-shrink-0 rounded-full p-1.5 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
-              aria-label="Cancel task"
-              title="Cancel task"
+              aria-label={t('chat.cancelTask')}
+              title={t('chat.cancelTask')}
             >
               <X size={14} />
             </button>
@@ -239,7 +246,7 @@ const TodoItemCard = memo(function TodoItemCard({
                   className="flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 transition-colors"
                 >
                   <ExternalLink size={12} />
-                  View live stream
+                  {t('chat.viewLiveStream')}
                 </button>
               </div>
             )}
@@ -301,6 +308,8 @@ interface ChatFollowUpPanelProps {
   onQueueClick?: () => void | Promise<void>;
   /** Callback when user clicks the + button to enqueue current message */
   onEnqueueClick?: () => void | Promise<void>;
+  /** Callback when user clicks send during active session to queue pending message */
+  onQueuePendingMessage?: () => void | Promise<void>;
   queueDisabled?: boolean;
   queueing?: boolean;
   queuedMessages?: SessionTodoItem[];
@@ -354,6 +363,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   onSuggestionClick,
   onQueueClick,
   onEnqueueClick,
+  onQueuePendingMessage,
   queueDisabled,
   queueing = false,
   queuedMessages,
@@ -369,6 +379,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   queueDialogSignal,
   onViewStream,
 }: ChatFollowUpPanelProps) {
+  const { t } = useTranslation();
   // Subscribe to live stream store for real-time updates during active sessions
   const storeStreams = useLiveStreamStore(state => (sessionId ? state.streams[sessionId] : null));
 
@@ -694,7 +705,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
       {onProviderChange && currentProvider && (
         <div className="flex flex-col gap-2">
           <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
-            Provider
+            {t('chat.provider')}
           </span>
           <div className="flex gap-2 flex-wrap">
             {providerOptions.map(option => (
@@ -721,13 +732,14 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
         {showUnsafeWarning && (
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
             <p className="text-xs text-amber-200/90">
-              Please confirm that you are okay with sending this data to{' '}
-              {currentProvider === 'claude'
-                ? 'Anthropic'
-                : currentProvider === 'gemini'
-                  ? 'Google'
-                  : 'OpenAI'}{' '}
-              before sending.
+              {t('chat.confirmDataWarning', {
+                provider:
+                  currentProvider === 'claude'
+                    ? 'Anthropic'
+                    : currentProvider === 'gemini'
+                      ? 'Google'
+                      : 'OpenAI',
+              })}
             </p>
           </div>
         )}
@@ -745,8 +757,8 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                     : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
                 }`}
                 type="button"
-                aria-label="Attach content"
-                title="Attach content"
+                aria-label={t('chat.attachContent')}
+                title={t('chat.attachContent')}
               >
                 <Paperclip size={14} />
                 {hasAttachment ? (
@@ -763,7 +775,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
                   >
                     <Upload size={16} className="text-sky-300" />
-                    Upload File
+                    {t('chat.uploadFile')}
                   </button>
                   <button
                     type="button"
@@ -771,7 +783,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                     className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
                   >
                     <Monitor size={16} className="text-sky-300" />
-                    Capture App
+                    {t('chat.captureApp')}
                   </button>
                 </div>
               )}
@@ -812,8 +824,8 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                 disabled={queueDisabled || !followUpMessage?.trim()}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
                 type="button"
-                aria-label="Add to queue"
-                title="Add message to queue"
+                aria-label={t('chat.addToQueue')}
+                title={t('chat.addMessageToQueue')}
               >
                 <Plus size={14} />
               </button>
@@ -828,8 +840,8 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                   : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
               }`}
               type="button"
-              aria-label="View checklist"
-              title="View checklist"
+              aria-label={t('chat.viewChecklist')}
+              title={t('chat.viewChecklist')}
             >
               {queueing ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -844,14 +856,28 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
             </button>
             {/* Stop button or Send button */}
             {onAbort ? (
-              <button
-                onClick={onAbort}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
-                type="button"
-                aria-label="Terminate request"
-              >
-                <span className="h-2.5 w-2.5 rounded-sm bg-white" />
-              </button>
+              <>
+                {/* Show send button to queue message when user types during active session */}
+                {isSessionActive && followUpMessage?.trim() && onQueuePendingMessage && (
+                  <button
+                    onClick={onQueuePendingMessage}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow"
+                    type="button"
+                    aria-label={t('chat.queueMessage')}
+                    title="Queue message for AI"
+                  >
+                    <Send size={14} />
+                  </button>
+                )}
+                <button
+                  onClick={onAbort}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+                  type="button"
+                  aria-label={t('chat.terminateRequest')}
+                >
+                  <span className="h-2.5 w-2.5 rounded-sm bg-white" />
+                </button>
+              </>
             ) : (
               <button
                 onClick={onSendClick}
@@ -862,7 +888,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                     : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
                 }`}
                 type="button"
-                aria-label="Send follow-up"
+                aria-label={t('chat.sendFollowUp')}
               >
                 <Send size={14} />
               </button>
@@ -896,8 +922,8 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
                 onClick={onAttachmentRemove}
                 type="button"
                 className="rounded-full p-1 text-sky-200/80 transition-colors hover:bg-sky-500/20 hover:text-white"
-                aria-label="Remove attachment"
-                title="Remove attachment"
+                aria-label={t('chat.removeAttachment')}
+                title={t('chat.removeAttachment')}
               >
                 <X size={12} />
               </button>
@@ -909,14 +935,11 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
       <Dialog
         isOpen={queueDialogOpen}
         onClose={() => setQueueDialogOpen(false)}
-        title="Session Todo List"
+        title={t('chat.sessionTodoList')}
         maxWidth="3xl"
         zIndex={100002}
       >
-        <p className="text-sm text-slate-200/80">
-          Tasks to complete before the session can be finalized. Completed items show proof of
-          completion.
-        </p>
+        <p className="text-sm text-slate-200/80">{t('chat.todoListDescription')}</p>
         {hasQueuedMessages ? (
           <div className="mt-4 overflow-hidden rounded-xl border border-slate-700/70 bg-slate-900/60">
             {/* Scrollable task list */}
@@ -947,15 +970,19 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
             {/* Summary footer - uses memoized todoSummary */}
             <div className="border-t border-slate-700/50 bg-slate-800/30 px-4 py-2.5 text-xs text-slate-400">
               <span>
-                {todoSummary.total} total • {todoSummary.resolved} resolved ({todoSummary.completed}{' '}
-                done, {todoSummary.cancelled} cancelled) •{' '}
-                {todoSummary.pending + todoSummary.inProgress} remaining
+                {t('chat.todoSummary', {
+                  total: todoSummary.total,
+                  resolved: todoSummary.resolved,
+                  completed: todoSummary.completed,
+                  cancelled: todoSummary.cancelled,
+                  remaining: todoSummary.pending + todoSummary.inProgress,
+                })}
               </span>
             </div>
           </div>
         ) : (
           <div className="mt-6 rounded-xl border border-slate-700/60 bg-slate-900/80 px-4 py-6 text-center text-sm text-slate-300/80">
-            No tasks yet. The agent will add tasks here as it works through your request.
+            {t('chat.noTasksYet')}
           </div>
         )}
       </Dialog>

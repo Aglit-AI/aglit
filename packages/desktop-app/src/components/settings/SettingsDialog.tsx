@@ -643,20 +643,20 @@ export const SettingsDialog = memo(function SettingsDialog({
           </div>
 
           {/* Settings Tabs */}
-          <div className="flex border-b border-blue-400/30 overflow-x-auto">
+          <div className="flex border-b border-slate-600/50">
             {[
-              { id: 'account' as const, label: t('common.nav.profile') },
-              { id: 'preferences' as const, label: t('settings.preferences') },
+              { id: 'account' as const, label: 'Account' },
               { id: 'ai' as const, label: 'AI Providers' },
+              { id: 'preferences' as const, label: 'Preferences' },
               { id: 'system' as const, label: 'System' },
             ].map(tab => (
               <button
                 key={tab.id}
                 onClick={() => setSettingsTab(tab.id)}
-                className={`px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap border-b-2 -mb-[1px] ${
+                className={`flex-1 px-4 py-2.5 text-sm font-medium transition-colors whitespace-nowrap border-b-2 -mb-[1px] ${
                   settingsTab === tab.id
-                    ? 'text-blue-100 border-blue-400'
-                    : 'text-blue-100/50 border-transparent hover:text-blue-100/80 hover:border-blue-400/30'
+                    ? 'text-white border-blue-500'
+                    : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-500'
                 }`}
               >
                 {tab.label}
@@ -696,7 +696,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     ) : user ? (
                       <div className="flex items-center gap-1.5 text-xs text-emerald-400">
                         <CheckCircle size={14} />
-                        <span>Active</span>
+                        <span>{t('common.status.active')}</span>
                       </div>
                     ) : null}
                   </div>
@@ -1051,7 +1051,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <p className="text-[11px] text-slate-400 truncate">
                         {isElectron
                           ? updateStatus.updateDownloaded
-                            ? 'Ready to install'
+                            ? t('setup.readyToInstall')
                             : updateStatus.isDownloading
                               ? 'Downloading...'
                               : updateStatus.isChecking
@@ -1067,7 +1067,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     updateStatus.updateDownloaded ? (
                       <div className="flex items-center justify-center gap-1.5 text-xs text-green-400">
                         <CheckCircle size={14} />
-                        <span>Ready to install</span>
+                        <span>{t('setup.readyToInstall')}</span>
                       </div>
                     ) : (
                       <button

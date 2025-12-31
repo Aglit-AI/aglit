@@ -14,13 +14,9 @@ import {
   AgentVersionHistory,
   CallToolResult,
   ALWAYS_ENABLED_TOOL_IDS,
-  INTRO_PHRASE_ASSET_SUBDIR,
-  INTRO_PHRASE_SESSION_ID,
-  buildIntroPhraseAssetRelativePath,
   getToolSchema,
   isFinalizationTool,
   JSONRPCResponse,
-  normalizeIntroPhraseText,
   SessionSecuritySnapshot,
   VersionChange,
   DEFAULT_NEW_AGENT_AVATAR_ID,
@@ -43,7 +39,6 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { SessionManager } from '../core/session-manager';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import { AvatarTool } from '../tool/first-party-providers/system/tools/avatar-tool';
 import {
   PendingApprovalEntry,
   ToolApprovalService,
@@ -356,7 +351,6 @@ export class AgentManagementService {
   >();
   // Cache to track sessions that have been initialized this process - avoids redundant file I/O
   private initializedSessions: Set<string> = new Set();
-  private introAvatarTool = new AvatarTool();
   private userInformationService?: UserInformationService;
   private pushNotificationService?: PushNotificationService;
   private liveStreamControllerService: LiveStreamControllerService | null;
@@ -546,82 +540,8 @@ export class AgentManagementService {
     verboseLog(
       `✅ [AgentManagement] Initialization complete. DefaultAgentService.getAllAgents(): ${DefaultAgentService.getAllAgents().length}, userCreatedAgents: ${this.userCreatedAgents.size}`
     );
-    void this.queueIntroductionPhraseAudioGenerationForRoot();
-  }
-
-  private async queueIntroductionPhraseAudioGenerationForRoot(): Promise<void> {
-    try {
-      const rootAgent = await this.getAgent('root-agent');
-      if (rootAgent) {
-        this.queueIntroductionPhraseAudioGeneration(rootAgent);
-      }
-    } catch (error) {
-      console.warn('⚠️ [AgentManagement] Failed to queue root intro phrase audio:', error);
-    }
-  }
-
-  private queueIntroductionPhraseAudioGeneration(agent: AgentConfig): void {
-    if (!agent?.id) {
-      return;
-    }
-
-    // Collect both intro phrases and filler phrases for pre-generation
-    const introPhrases = Array.isArray(agent.introductionPhrases)
-      ? agent.introductionPhrases
-          .map(phrase => (typeof phrase === 'string' ? normalizeIntroPhraseText(phrase) : ''))
-          .filter(Boolean)
-      : [];
-
-    const fillerPhrases = Array.isArray(agent.fillerPhrases)
-      ? agent.fillerPhrases
-          .map(phrase => (typeof phrase === 'string' ? normalizeIntroPhraseText(phrase) : ''))
-          .filter(Boolean)
-      : [];
-
-    // Combine and dedupe all phrases
-    const phrases = [...new Set([...introPhrases, ...fillerPhrases])];
-
-    if (phrases.length === 0) {
-      return;
-    }
-
-    console.log(
-      `🎤 [AgentManagement] Queuing ${introPhrases.length} intro + ${fillerPhrases.length} filler phrases for ${agent.id}`
-    );
-
-    const agentId = agent.id;
-    const sessionId = INTRO_PHRASE_SESSION_ID;
-    const sessionPath = this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId],
-      { ensureDirectory: true }
-    );
-
-    // Include voice ID in cache path so different voices have different cache files
-    const voiceId = agent.providerSettings?.ttsVoice;
-
-    const tasks = phrases.map((phrase, index) => {
-      const relativePath = buildIntroPhraseAssetRelativePath(phrase, voiceId);
-      const outputPath = path.join(sessionPath, relativePath);
-      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-      const context = {
-        id: `phrase-precache-${Date.now()}-${index}`,
-        agentId,
-        sessionId,
-      };
-      return this.introAvatarTool.execute(
-        {
-          action: 'speak',
-          text: phrase,
-          language: 'en',
-          output_path: outputPath,
-        },
-        context
-      );
-    });
-
-    void Promise.allSettled(tasks).catch(error => {
-      console.warn('⚠️ [AgentManagement] Phrase audio pre-generation failed:', error);
-    });
+    // Removed: TTS pre-generation on startup was causing 15+ second delays
+    // TTS is now generated on-demand when the avatar speaks (1-2s per phrase)
   }
 
   private async ensureDefaultAgentVersionsUpToDate(): Promise<void> {
@@ -1849,8 +1769,6 @@ export class AgentManagementService {
     // Persist to storage
     await this.saveAgentsToDisk();
 
-    this.queueIntroductionPhraseAudioGeneration(newAgent);
-
     return newAgent;
   }
 
@@ -1989,8 +1907,6 @@ export class AgentManagementService {
       updates: Object.keys(updates),
       newVersion,
     });
-
-    this.queueIntroductionPhraseAudioGeneration(updatedAgent);
 
     return updatedAgent;
   }
@@ -2421,10 +2337,10 @@ export class AgentManagementService {
           id: req.body.id || null,
           error: {
             code: -32602,
-            message: `reason is required when running tools for this agent${hint}`,
+            message: `x_aglit_tool_reason is required when running tools for this agent${hint}`,
             data: {
               instructions:
-                'Include a short justification in `reason` every time you call a tool (for example: "grabbing current page HTML", "clicking submit button").',
+                'Include a short justification in `x_aglit_tool_reason` every time you call a tool (for example: "grabbing current page HTML", "clicking submit button").',
             },
           },
         };
@@ -2432,7 +2348,7 @@ export class AgentManagementService {
         return;
       }
       if (normalizedToolReason) {
-        args.reason = normalizedToolReason;
+        args.x_aglit_tool_reason = normalizedToolReason;
       }
 
       // Check if desktop approval flow is enabled (opt-in, defaults to false for SDK/API)
@@ -3721,7 +3637,7 @@ export class AgentManagementService {
     }
 
     const instruction =
-      'When calling any tool, include `reason` with a brief justification (e.g., "checking current page state", "clicking submit button").';
+      'When calling any tool, include `x_aglit_tool_reason` with a brief justification (e.g., "checking current page state", "clicking submit button").';
 
     if (typeof agent.systemPrompt === 'string' && agent.systemPrompt.includes('reason')) {
       return agent;
@@ -5527,8 +5443,7 @@ export class AgentManagementService {
       return null;
     }
     const candidateKeys = [
-      'reason',
-      'reason',
+      'x_aglit_tool_reason',
       'justification',
       'description',
       'note',

@@ -49,6 +49,7 @@ import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
 import { CodexAdapter } from '../provider/adapters/codex-adapter';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
+import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
 import { ProviderProcessManagerService } from '../provider/provider-process-manager-service';
 import { ToolExecutionStreamingInterceptor } from '../tool/tool-execution-streaming-interceptor';
@@ -1689,6 +1690,7 @@ export class ChatOrchestratorService {
   private readonly geminiAdapter: GeminiAdapter;
   private readonly qwenAdapter: QwenAdapter;
   private readonly mockAdapter: MockAdapter;
+  private readonly ollamaAdapter: OllamaAdapter;
   private cachedMcpStandalonePath: string | null = null;
   private pendingMcpEnsure: Promise<string> | null = null;
 
@@ -1705,6 +1707,7 @@ export class ChatOrchestratorService {
     this.geminiAdapter = new GeminiAdapter();
     this.qwenAdapter = new QwenAdapter();
     this.mockAdapter = new MockAdapter();
+    this.ollamaAdapter = new OllamaAdapter();
   }
 
   private getProviderAdapter(provider: ProviderIdentifier): ProviderAdapter {
@@ -1719,6 +1722,8 @@ export class ChatOrchestratorService {
         return this.qwenAdapter;
       case 'mock':
         return this.mockAdapter;
+      case 'custom':
+        return this.ollamaAdapter;
       default:
         throw new Error(`Unsupported provider: ${provider}`);
     }

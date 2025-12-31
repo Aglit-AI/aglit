@@ -18,13 +18,13 @@ const normalizeReason = (reason: string): string | null => {
 export const TERMINAL_SESSION_TOOL_ID = 'p1_terminal';
 
 /**
- * Extract reason from tool args, checking both `reason` and `reason`
+ * Extract reason from tool args, checking `x_aglit_tool_reason`
  */
 export function extractReasonFromArgs(
   args: Record<string, unknown>,
   defaultReason = 'Terminal action'
 ): string {
-  const candidates = [args?.reason, args?.reason];
+  const candidates = [args?.x_aglit_tool_reason];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
       return candidate.trim();

@@ -1,7 +1,10 @@
-import { memo, useEffect, useState, useCallback } from 'react';
-import { Dialog } from '../Dialog';
+import { memo, useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { AppWindow, Camera, ChevronDown, Loader2, Monitor, RefreshCw } from 'lucide-react';
+
 import { typedApi } from '../../api/desktop-api';
-import { Loader2, Monitor, AppWindow, RefreshCw, Camera, ChevronDown } from 'lucide-react';
+import { Dialog } from '../Dialog';
 
 interface WindowInfo {
   id: string;
@@ -48,6 +51,7 @@ export const AppPickerDialog = memo(function AppPickerDialog({
   onClose,
   onScreenshotCaptured,
 }: AppPickerDialogProps) {
+  const { t } = useTranslation();
   const [applications, setApplications] = useState<ApplicationInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,11 +73,11 @@ export const AppPickerDialog = memo(function AppPickerDialog({
       }
     } catch (err) {
       console.error('Failed to fetch applications:', err);
-      setError('Failed to fetch running applications');
+      setError(t('chat.failedToFetchApps'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (isOpen) {
@@ -90,15 +94,20 @@ export const AppPickerDialog = memo(function AppPickerDialog({
         windowId: window.id,
       });
 
-      if (response.success && (response as { success?: boolean; screenshot?: CapturedScreenshot }).screenshot) {
-        onScreenshotCaptured((response as { success?: boolean; screenshot?: CapturedScreenshot }).screenshot!);
+      if (
+        response.success &&
+        (response as { success?: boolean; screenshot?: CapturedScreenshot }).screenshot
+      ) {
+        onScreenshotCaptured(
+          (response as { success?: boolean; screenshot?: CapturedScreenshot }).screenshot!
+        );
         onClose();
       } else {
-        setError('Failed to capture screenshot');
+        setError(t('chat.failedToCapture'));
       }
     } catch (err) {
       console.error('Failed to capture window:', err);
-      setError('Failed to capture window screenshot');
+      setError(t('chat.failedToCaptureWindow'));
     } finally {
       setCapturing(null);
     }
@@ -109,17 +118,10 @@ export const AppPickerDialog = memo(function AppPickerDialog({
   };
 
   return (
-    <Dialog
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Capture App Screenshot"
-      maxWidth="lg"
-    >
+    <Dialog isOpen={isOpen} onClose={onClose} title={t('chat.captureAppScreenshot')} maxWidth="lg">
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <p className="text-sm text-slate-300/80">
-            Select an application window to capture and attach to your message.
-          </p>
+          <p className="text-sm text-slate-300/80">{t('chat.selectApplicationWindow')}</p>
           <button
             type="button"
             onClick={fetchApplications}
@@ -127,7 +129,7 @@ export const AppPickerDialog = memo(function AppPickerDialog({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600/60 bg-slate-800/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700/80 disabled:opacity-50"
           >
             <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
-            Refresh
+            {t('common.action.refresh')}
           </button>
         </div>
 
@@ -144,7 +146,7 @@ export const AppPickerDialog = memo(function AppPickerDialog({
         ) : applications.length === 0 ? (
           <div className="rounded-lg border border-slate-700/60 bg-slate-800/40 px-4 py-8 text-center text-sm text-slate-400">
             <Monitor className="mx-auto mb-3 h-8 w-8 opacity-50" />
-            <p>No visible application windows found.</p>
+            <p>{t('chat.noVisibleWindowsFound')}</p>
           </div>
         ) : (
           <div className="max-h-[400px] space-y-2 overflow-y-auto pr-1">
@@ -164,28 +166,22 @@ export const AppPickerDialog = memo(function AppPickerDialog({
                     {/* App icon */}
                     <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-700/60 overflow-hidden flex-shrink-0">
                       {app.icon ? (
-                        <img
-                          src={app.icon}
-                          alt={app.name}
-                          className="h-8 w-8 object-contain"
-                        />
+                        <img src={app.icon} alt={app.name} className="h-8 w-8 object-contain" />
                       ) : (
                         <AppWindow size={16} className="text-sky-300" />
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-medium text-slate-100 truncate">
-                          {app.name}
-                        </span>
+                        <span className="font-medium text-slate-100 truncate">{app.name}</span>
                         {app.frontmost && (
                           <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-medium text-sky-300 uppercase tracking-wider">
-                            Active
+                            {t('common.status.active')}
                           </span>
                         )}
                       </div>
                       <p className="text-xs text-slate-400 truncate">
-                        {app.windows.length} window{app.windows.length !== 1 ? 's' : ''}
+                        {t('chat.windowCount', { count: app.windows.length })}
                       </p>
                     </div>
 
@@ -206,14 +202,14 @@ export const AppPickerDialog = memo(function AppPickerDialog({
                         >
                           <div className="flex-1 min-w-0">
                             <p className="text-sm text-slate-200 truncate">
-                              {window.title || 'Untitled Window'}
+                              {window.title || t('chat.untitledWindow')}
                             </p>
                             <p className="text-xs text-slate-500">
                               {window.bounds
                                 ? `${window.bounds.width}x${window.bounds.height}`
-                                : 'Unknown size'}
+                                : t('chat.unknownSize')}
                               {window.isFrontmost && (
-                                <span className="ml-2 text-sky-400">Frontmost</span>
+                                <span className="ml-2 text-sky-400">{t('chat.frontmost')}</span>
                               )}
                             </p>
                           </div>
@@ -231,7 +227,7 @@ export const AppPickerDialog = memo(function AppPickerDialog({
                             ) : (
                               <Camera size={12} />
                             )}
-                            Capture
+                            {t('common.action.capture')}
                           </button>
                         </div>
                       ))}

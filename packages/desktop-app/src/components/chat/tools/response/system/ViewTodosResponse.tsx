@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { ListChecks } from 'lucide-react';
 
@@ -32,6 +33,7 @@ interface ViewTodosToolOutput {
 
 /** Response preview for p1_system_view_todos - shows the current todo list snapshot */
 export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)
   const typedResult = extractTypedOutput<ViewTodosToolOutput>(result, _meta);
   const summary = typedResult?.summary;
@@ -47,17 +49,17 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
     <div className="space-y-3">
       <div className="flex items-center gap-2 text-emerald-300">
         <ListChecks size={16} />
-        <span className="font-medium">Todo List</span>
+        <span className="font-medium">{t('toolResponse.todoList')}</span>
         {summary && (
           <span className="text-xs text-slate-400 ml-auto">
-            {summary.completed}/{summary.total} done
+            {t('toolResponse.todoProgress', { completed: summary.completed, total: summary.total })}
           </span>
         )}
       </div>
       {todos.length > 0 ? (
         <TodoListSnapshot todos={todos} />
       ) : (
-        <div className="text-sm text-slate-400 italic">No todos</div>
+        <div className="text-sm text-slate-400 italic">{t('toolResponse.noTodos')}</div>
       )}
     </div>
   );

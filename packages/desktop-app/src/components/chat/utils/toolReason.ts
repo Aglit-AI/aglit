@@ -1,6 +1,6 @@
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 
-const TOOL_REASON_KEYS = ['reason', 'toolReason', 'reason', 'description', 'note'];
+const TOOL_REASON_KEYS = ['x_aglit_tool_reason', 'toolReason', 'description', 'note'];
 
 export const extractReasonString = (value: unknown): string | null => {
   if (!value) {

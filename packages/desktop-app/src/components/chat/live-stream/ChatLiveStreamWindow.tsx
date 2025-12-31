@@ -1,8 +1,10 @@
+import { executeTool } from '@/hooks/useToolsAPI';
+
 import { type CSSProperties, memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { type SessionConversation } from '@aglit-ai/types';
 
-import { executeTool } from '@/hooks/useToolsAPI';
+import { ChatDialog } from '../dialog/ChatDialog';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamWindowBaseProps } from './live-stream-props';
 import {
@@ -11,7 +13,6 @@ import {
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
 } from './live-stream-props';
-import { ChatDialog } from '../dialog/ChatDialog';
 
 type ChatLiveStreamWindowProps = LiveStreamWindowBaseProps;
 
@@ -82,7 +83,7 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
           sessionId: resolvedSessionId,
           agentId,
         },
-        reason: 'UI: Fetch chat conversation for live stream window',
+        x_aglit_tool_reason: 'UI: Fetch chat conversation for live stream window',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to load chat transcript.');

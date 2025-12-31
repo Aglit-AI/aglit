@@ -22,7 +22,7 @@ async function runAppExample() {
         arguments: {
           action: 'add',
           items: ['sdk example: verify system todo tool'],
-          reason: 'SDK examples: add a todo',
+          x_aglit_tool_reason: 'SDK examples: add a todo',
         },
       },
       context: { sessionId, agentId },
@@ -39,7 +39,7 @@ async function runAppExample() {
         name: 'p1_todo',
         arguments: {
           action: 'view',
-          reason: 'SDK example: view todos',
+          x_aglit_tool_reason: 'SDK example: view todos',
         },
       },
       context: { sessionId, agentId },

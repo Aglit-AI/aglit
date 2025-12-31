@@ -77,7 +77,8 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       const appName = typeof args.appName === 'string' ? args.appName.trim() : undefined;
       const windowTitle =
         typeof args.windowTitle === 'string' ? args.windowTitle.trim() : undefined;
-      const reason = typeof args.reason === 'string' ? args.reason.trim() : undefined;
+      const reason =
+        typeof args.x_aglit_tool_reason === 'string' ? args.x_aglit_tool_reason.trim() : undefined;
 
       const targetWindow = await this.findTargetWindow({
         appId,

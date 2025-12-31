@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { ListChecks } from 'lucide-react';
 
@@ -20,6 +21,7 @@ interface AddTodosToolOutput {
 
 /** Response preview for p1_system_add_todos - shows the added todos */
 export const AddTodosResponse = memo(({ result, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)
   const typedResult = extractTypedOutput<AddTodosToolOutput>(result, _meta);
   const success = !isError && typedResult !== null;
@@ -39,12 +41,12 @@ export const AddTodosResponse = memo(({ result, isError, _meta }: ToolResponsePr
         <ListChecks size={16} />
         <span className="font-medium">
           {success
-            ? `Added ${addedCount} todo${addedCount !== 1 ? 's' : ''}`
-            : 'Failed to add todos'}
+            ? t('toolResponse.addedTodos', { count: addedCount })
+            : t('toolResponse.failedToAddTodos')}
         </span>
         {summary && (
           <span className="text-xs text-slate-400 ml-auto">
-            {summary.completed}/{summary.total} done
+            {t('toolResponse.todoProgress', { completed: summary.completed, total: summary.total })}
           </span>
         )}
       </div>

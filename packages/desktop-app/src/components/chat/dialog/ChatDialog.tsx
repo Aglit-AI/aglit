@@ -153,7 +153,7 @@ const isUserInitiatedTool = (execution: ToolExecutionRecord | undefined | null):
     return true;
   }
   // Check for "User typed in terminal" reason
-  if (args?.reason === 'User typed in terminal') {
+  if (args?.x_aglit_tool_reason === 'User typed in terminal') {
     return true;
   }
   return false;
@@ -1398,9 +1398,8 @@ function buildTimelineItems(
 }
 
 const TOOL_REASON_KEYS_FOR_LATEST_MESSAGE = [
-  'reason',
+  'x_aglit_tool_reason',
   'toolReason',
-  'reason',
   'description',
   'note',
 ] as const;
@@ -1611,6 +1610,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     hydratingSession,
     reconnectSession,
     handleQueueMessage,
+    handleQueuePendingMessage,
     queuedMessages,
     queuedPendingCount,
     queueing,
@@ -2244,7 +2244,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const fillerTimerRef = useRef<number | null>(null);
   const fillerCooldownRef = useRef<number>(0);
   const fillerActiveRef = useRef<boolean>(false);
-  const fillerWarmupKeyRef = useRef<string | null>(null);
   const lastFillerIndexRef = useRef<number>(-1);
   const autoSpeakQueueRef = useRef<string[]>([]);
   const autoSpeakBufferRef = useRef<string>('');
@@ -2361,7 +2360,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           use_cached: true,
           generate_audio_only: true,
         },
-        reason: 'UI: Auto speak streaming response',
+        x_aglit_tool_reason: 'UI: Auto speak streaming response',
         agentId,
       });
       if (!result.success || !result.data) {
@@ -2549,7 +2548,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (isUiTool) {
         return false;
       }
-      const reason = execution.arguments?.reason;
+      const reason = execution.arguments?.x_aglit_tool_reason;
       if (typeof reason === 'string' && reason.trim().startsWith('UI:')) {
         return false;
       }
@@ -2560,6 +2559,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     for (const execution of executions) {
       if (!execution?.id || playedSpeakAudioRef.current.has(execution.id)) {
+        continue;
+      }
+      // Skip UI-initiated speaks - they're handled by AvatarModeContainer's speech queue
+      const reason = execution.arguments?.x_aglit_tool_reason;
+      if (typeof reason === 'string' && reason.trim().startsWith('UI:')) {
         continue;
       }
       const audioInfo = resolveSpeakAudioFromExecution(execution);
@@ -2611,7 +2615,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       // Check for tool with reason argument
-      const reason = execution.arguments?.reason;
+      const reason = execution.arguments?.x_aglit_tool_reason;
       if (typeof reason === 'string' && reason.trim()) {
         setHideInputInAvatarMode(false);
         return;
@@ -2688,7 +2692,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         voiceMode: isAvatarMode,
       },
       agentId,
-      reason: 'UI: Update voice mode',
+      x_aglit_tool_reason: 'UI: Update voice mode',
     }).catch(error => {
       console.warn('⚠️ [ChatDialog] Error persisting voice mode:', error);
     });
@@ -2771,31 +2775,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [currentSession?.toolExecutions]
   );
 
-  useEffect(() => {
-    if (!isAvatarMode || !agentId || fillerPhrases.length === 0) {
-      return;
-    }
-    const warmupKey = `${agentId}:${fillerLanguage}:${ttsVoice ?? 'default'}`;
-    if (fillerWarmupKeyRef.current === warmupKey) {
-      return;
-    }
-    fillerWarmupKeyRef.current = warmupKey;
-    fillerPhrases.forEach(phrase => {
-      void executeTool({
-        toolName: 'p1_avatar',
-        args: {
-          action: 'speak',
-          text: phrase,
-          language: fillerLanguage,
-          voice: ttsVoice,
-          use_cached: true,
-          generate_audio_only: true,
-        },
-        reason: 'UI: Voice filler cache warmup',
-        agentId,
-      });
-    });
-  }, [agentId, fillerLanguage, fillerPhrases, isAvatarMode, ttsVoice]);
+  // Removed: Filler phrase pre-caching was causing 10+ API calls at startup
+  // TTS is now generated on-demand (takes ~0.5s per phrase after warmup)
 
   useEffect(() => {
     console.log(`🎯 [Filler] isTTSPlaying changed to: ${isTTSPlaying}`);
@@ -2866,7 +2847,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           voice: ttsVoice,
           use_cached: true,
         },
-        reason: 'UI: Voice filler playback',
+        x_aglit_tool_reason: 'UI: Voice filler playback',
         agentId,
       }).then(result => {
         const execTime = Date.now() - triggerTime;
@@ -3573,7 +3554,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'get', agentId: targetAgentId },
-        reason: `UI: Get agent ${targetAgentId}`,
+        x_aglit_tool_reason: `UI: Get agent ${targetAgentId}`,
       });
       const agentData = result.data?.agent;
       if (!result.success || !agentData?.id) {
@@ -3604,7 +3585,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       await executeTool({
         toolName: 'p1_system',
         args: { action: 'stop_session', sessionId: targetSessionId },
-        reason: 'UI: Stop chat session',
+        x_aglit_tool_reason: 'UI: Stop chat session',
         agentId: agentIdentifier ?? undefined,
       }).catch(error => {
         console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);
@@ -3702,7 +3683,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           toolName: 'p1_chat',
           args: { action: 'rename', sessionId: targetSessionId, agentId, title: trimmedTitle },
           agentId,
-          reason: 'UI: Rename chat session',
+          x_aglit_tool_reason: 'UI: Rename chat session',
         });
         if (!result.success) {
           throw new Error(result.error || 'Failed to rename chat');
@@ -3742,7 +3723,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             autoApproveTools: enabled,
           },
           agentId,
-          reason: 'UI: Update agent mode',
+          x_aglit_tool_reason: 'UI: Update agent mode',
         });
         if (!result.success) {
           throw new Error(result.error || 'Failed to update agent mode');
@@ -3790,7 +3771,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         toolName: 'p1_chat',
         args: { action: 'delete', sessionId: targetSessionId, agentId },
         agentId,
-        reason: 'UI: Delete chat session',
+        x_aglit_tool_reason: 'UI: Delete chat session',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete chat');
@@ -4849,6 +4830,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             onSuggestionClick={handleFollowUpSuggestionClick}
             onQueueClick={handleQueue}
             onEnqueueClick={handleQueue}
+            onQueuePendingMessage={handleQueuePendingMessage}
             queueDisabled={queueDisabled}
             queueing={queueing}
             queuedMessages={queuedMessages}
@@ -5337,7 +5319,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const approvalToolReason = (() => {
     const args = effectivePendingApproval?.tool?.arguments;
     if (!args || typeof args !== 'object') return null;
-    const reasonKeys = ['reason', 'toolReason', 'reason'];
+    const reasonKeys = ['x_aglit_tool_reason', 'toolReason'];
     for (const key of reasonKeys) {
       const value = (args as Record<string, unknown>)[key];
       if (typeof value === 'string' && value.trim().length > 0) {

@@ -1,41 +1,46 @@
 import { Dialog } from '@/components/Dialog';
 import { GradientButton } from '@/components/GradientButton';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
-import { useTranslation } from '@/i18n';
-import { useToastStore } from '@/hooks/useToast';
-import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
-import {
-  CustomEndpointConfig,
-  createCustomEndpointState,
-  type CustomEndpointState,
-} from './CustomEndpointConfig';
-import modelSpiDoc from '@/content/models/model-spi.md?raw';
 import avatarsDoc from '@/content/models/avatars.md?raw';
+import modelSpiDoc from '@/content/models/model-spi.md?raw';
+import { useToastStore } from '@/hooks/useToast';
+import { useTranslation } from '@/i18n';
+import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
+import { getAssetPath } from '@/utils/assets';
 
-import { useCallback, useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AVATAR_MODELS,
   type AvatarModelInfo,
+  type EndpointCapability,
+  type RegisteredEndpoint,
   type STTModelInfo,
   STT_MODELS,
   type TTSModelInfo,
   TTS_MODELS,
-  type RegisteredEndpoint,
-  type EndpointCapability,
 } from '@aglit-ai/types';
+import { VRM, VRMLoaderPlugin } from '@pixiv/three-vrm';
 import {
+  BookOpen,
   Check,
+  ExternalLink,
+  Globe,
   Loader2,
   Mic,
-  Speaker,
-  User,
-  Globe,
-  BookOpen,
-  ExternalLink,
   Plus,
+  Speaker,
   Trash2,
+  User,
 } from 'lucide-react';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+import {
+  CustomEndpointConfig,
+  type CustomEndpointState,
+  createCustomEndpointState,
+} from './CustomEndpointConfig';
 
 interface VoiceProviderSetupDialogProps {
   isOpen: boolean;
@@ -94,9 +99,13 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
   );
   const [isAddingSTTEndpoint, setIsAddingSTTEndpoint] = useState(false);
 
-  // Avatar state
+  // Avatar state - only show male/female avatars (filter out aglit and mini)
+  const availableAvatarModels = useMemo(
+    () => AVATAR_MODELS.filter(m => m.id === 'avatar-sample-a' || m.id === 'avatar-sample-c'),
+    []
+  );
   const [selectedAvatarModel, setSelectedAvatarModel] = useState<string>(
-    providerSettings.avatarModel ?? 'aglit'
+    providerSettings.avatarModel ?? 'avatar-sample-a'
   );
 
   // Filter endpoints by capability
@@ -131,7 +140,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
       setCustomSTTConfig(createCustomEndpointState());
 
       // Avatar state
-      setSelectedAvatarModel(providerSettings.avatarModel ?? 'aglit');
+      setSelectedAvatarModel(providerSettings.avatarModel ?? 'avatar-sample-a');
     }
   }, [isOpen, providerSettings]);
 
@@ -170,16 +179,19 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
   );
 
   // Remove a registered endpoint
-  const handleRemoveEndpoint = useCallback((endpointId: string) => {
-    setRegisteredEndpoints(prev => prev.filter(ep => ep.id !== endpointId));
-    // Clear selection if removing currently selected endpoint
-    if (selectedTTSEndpointId === endpointId) {
-      setSelectedTTSEndpointId(null);
-    }
-    if (selectedSTTEndpointId === endpointId) {
-      setSelectedSTTEndpointId(null);
-    }
-  }, [selectedTTSEndpointId, selectedSTTEndpointId]);
+  const handleRemoveEndpoint = useCallback(
+    (endpointId: string) => {
+      setRegisteredEndpoints(prev => prev.filter(ep => ep.id !== endpointId));
+      // Clear selection if removing currently selected endpoint
+      if (selectedTTSEndpointId === endpointId) {
+        setSelectedTTSEndpointId(null);
+      }
+      if (selectedSTTEndpointId === endpointId) {
+        setSelectedSTTEndpointId(null);
+      }
+    },
+    [selectedTTSEndpointId, selectedSTTEndpointId]
+  );
 
   const handleSave = useCallback(async () => {
     setIsSaving(true);
@@ -328,10 +340,15 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
   ];
 
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} title="Voice & Avatar Settings" className="max-w-2xl">
+    <Dialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title={t('dialogs.voiceSetup.title')}
+      className="max-w-2xl"
+    >
       <div className="flex flex-col gap-6">
         {/* Tab navigation */}
-        <div className="flex gap-2 border-b border-slate-700 pb-2">
+        <div className="flex border-b border-slate-700">
           {tabs.map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -340,17 +357,17 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={`
-                  flex items-center gap-2 px-4 py-2 rounded-t-lg text-sm font-medium
-                  transition-colors
+                  flex-1 flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-medium
+                  transition-colors border-b-2 -mb-[1px]
                   ${
                     isActive
-                      ? 'bg-slate-700 text-white border-b-2 border-blue-500'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                      ? 'text-white border-blue-500 bg-slate-800/50'
+                      : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-600'
                   }
                 `}
               >
                 <Icon size={16} />
-                {tab.label}
+                <span className="whitespace-nowrap">{tab.label}</span>
               </button>
             );
           })}
@@ -399,7 +416,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
 
           {activeTab === 'avatar' && (
             <AvatarSettings
-              models={AVATAR_MODELS}
+              models={availableAvatarModels}
               selectedModel={selectedAvatarModel}
               onSelectModel={setSelectedAvatarModel}
             />
@@ -442,7 +459,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
       <Dialog
         isOpen={showModelSpiDocs}
         onClose={() => setShowModelSpiDocs(false)}
-        title="Custom Endpoint Documentation (Model SPI)"
+        title={t('dialogs.voiceSetup.customEndpointDocs')}
         maxWidth="4xl"
       >
         <div className="max-h-[70vh] overflow-y-auto px-4 pb-6 sm:px-6">
@@ -454,7 +471,7 @@ export function VoiceProviderSetupDialog({ isOpen, onClose }: VoiceProviderSetup
       <Dialog
         isOpen={showAvatarDocs}
         onClose={() => setShowAvatarDocs(false)}
-        title="VRM Avatars & Scenes Documentation"
+        title={t('dialogs.voiceSetup.avatarDocs')}
         maxWidth="4xl"
       >
         <div className="max-h-[70vh] overflow-y-auto px-4 pb-6 sm:px-6">
@@ -549,6 +566,7 @@ function TTSSettings({
   customConfig,
   onCustomConfigChange,
 }: TTSSettingsProps) {
+  const { t } = useTranslation();
   return (
     <div className="space-y-6">
       <ModeToggle
@@ -649,7 +667,7 @@ function TTSSettings({
                           onRemoveEndpoint(endpoint.id);
                         }}
                         className="p-1.5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 rounded transition-colors"
-                        title="Remove endpoint"
+                        title={t('dialogs.voiceSetup.removeEndpoint')}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -728,6 +746,7 @@ function STTSettings({
   customConfig,
   onCustomConfigChange,
 }: STTSettingsProps) {
+  const { t } = useTranslation();
   return (
     <div className="space-y-6">
       <ModeToggle
@@ -741,8 +760,7 @@ function STTSettings({
         <div>
           <h3 className="text-sm font-medium text-slate-300 mb-3">Speech Recognition Model</h3>
           <p className="text-xs text-slate-500 mb-4">
-            Whisper is a local speech recognition model. Larger models are more accurate but
-            slower.
+            Whisper is a local speech recognition model. Larger models are more accurate but slower.
           </p>
           <div className="grid grid-cols-2 gap-3">
             {models.map(model => (
@@ -809,7 +827,7 @@ function STTSettings({
                           onRemoveEndpoint(endpoint.id);
                         }}
                         className="p-1.5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 rounded transition-colors"
-                        title="Remove endpoint"
+                        title={t('dialogs.voiceSetup.removeEndpoint')}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -855,6 +873,141 @@ function STTSettings({
   );
 }
 
+// VRM Avatar Preview Component
+interface VRMAvatarPreviewProps {
+  modelPath: string;
+}
+
+function VRMAvatarPreview({ modelPath }: VRMAvatarPreviewProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const vrmRef = useRef<VRM | null>(null);
+  const animationIdRef = useRef<number | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    // Initialize Three.js scene
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1e293b); // slate-800
+    sceneRef.current = scene;
+
+    const camera = new THREE.PerspectiveCamera(
+      30,
+      container.clientWidth / container.clientHeight,
+      0.1,
+      100
+    );
+    camera.position.set(0, 1.2, 2.5);
+    camera.lookAt(0, 1, 0);
+    cameraRef.current = camera;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
+
+    // Lighting
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    directionalLight.position.set(2, 3, 2);
+    scene.add(directionalLight);
+
+    const fillLight = new THREE.DirectionalLight(0x88ccff, 0.3);
+    fillLight.position.set(-2, 1, -1);
+    scene.add(fillLight);
+
+    // Animation loop
+    const animate = () => {
+      animationIdRef.current = requestAnimationFrame(animate);
+      if (vrmRef.current) {
+        vrmRef.current.update(0.016);
+      }
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    // Cleanup
+    return () => {
+      if (animationIdRef.current) {
+        cancelAnimationFrame(animationIdRef.current);
+      }
+      if (rendererRef.current && container) {
+        container.removeChild(rendererRef.current.domElement);
+        rendererRef.current.dispose();
+      }
+      if (vrmRef.current) {
+        const vrm = vrmRef.current;
+        vrm.scene.traverse(obj => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry?.dispose();
+            if (Array.isArray(obj.material)) {
+              obj.material.forEach(m => m.dispose());
+            } else {
+              obj.material?.dispose();
+            }
+          }
+        });
+      }
+    };
+  }, []);
+
+  // Load VRM model when path changes
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+
+    setIsLoading(true);
+
+    // Remove old VRM
+    if (vrmRef.current) {
+      scene.remove(vrmRef.current.scene);
+      vrmRef.current = null;
+    }
+
+    const loader = new GLTFLoader();
+    loader.register(parser => new VRMLoaderPlugin(parser));
+
+    const fullPath = getAssetPath(modelPath);
+    loader.load(
+      fullPath,
+      gltf => {
+        const vrm = gltf.userData.vrm as VRM;
+        if (vrm) {
+          vrm.scene.rotation.y = Math.PI; // Face camera
+          scene.add(vrm.scene);
+          vrmRef.current = vrm;
+        }
+        setIsLoading(false);
+      },
+      undefined,
+      error => {
+        console.error('Failed to load VRM:', error);
+        setIsLoading(false);
+      }
+    );
+  }, [modelPath]);
+
+  return (
+    <div className="relative w-full h-full rounded-xl overflow-hidden bg-slate-800">
+      <div ref={containerRef} className="w-full h-full" />
+      {isLoading && (
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-800/80">
+          <Loader2 size={24} className="animate-spin text-blue-400" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Avatar Settings Component
 interface AvatarSettingsProps {
   models: AvatarModelInfo[];
@@ -863,84 +1016,85 @@ interface AvatarSettingsProps {
 }
 
 function AvatarSettings({ models, selectedModel, onSelectModel }: AvatarSettingsProps) {
+  // Display names for a cleaner UI
+  const getDisplayName = (id: string) => {
+    if (id === 'avatar-sample-a') return 'Female';
+    if (id === 'avatar-sample-c') return 'Male';
+    return id;
+  };
+
+  const selectedModelInfo = models.find(m => m.id === selectedModel);
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="text-sm font-medium text-slate-300 mb-3">Avatar Model</h3>
-        <p className="text-xs text-slate-500 mb-4">
-          Select a VRM avatar model for voice interactions with lip-sync and expressions.
-        </p>
-        <div className="grid grid-cols-2 gap-4">
-          {models.map(model => (
-            <button
-              key={model.id}
-              onClick={() => onSelectModel(model.id)}
-              className={`
-                p-4 rounded-lg border text-left transition-all
-                ${
-                  selectedModel === model.id
-                    ? 'border-blue-500 bg-blue-500/10'
-                    : 'border-slate-700 hover:border-slate-600 bg-slate-800/50'
-                }
-              `}
-            >
-              <div className="flex items-center gap-3">
-                {/* Avatar preview placeholder */}
-                <div className="w-12 h-12 rounded-lg bg-slate-700 flex items-center justify-center">
-                  <User size={24} className="text-slate-400" />
-                </div>
-                <div className="flex-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-white">{model.name}</span>
-                    {selectedModel === model.id && <Check size={16} className="text-blue-500" />}
+    <div className="flex gap-6">
+      {/* Left side - Selection */}
+      <div className="flex-1 space-y-4">
+        <div>
+          <h3 className="text-sm font-medium text-slate-300 mb-2">Avatar Model</h3>
+          <p className="text-xs text-slate-500 mb-4">Select a VRM avatar for voice interactions.</p>
+          <div className="space-y-2">
+            {models.map(model => (
+              <button
+                key={model.id}
+                onClick={() => onSelectModel(model.id)}
+                className={`
+                  w-full p-3 rounded-xl border text-left transition-all
+                  ${
+                    selectedModel === model.id
+                      ? 'border-blue-500 bg-blue-500/10'
+                      : 'border-slate-700 hover:border-slate-600 bg-slate-800/50'
+                  }
+                `}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-full bg-slate-700 flex items-center justify-center">
+                      <User size={20} className="text-slate-400" />
+                    </div>
+                    <div>
+                      <span className="font-medium text-white">{getDisplayName(model.id)}</span>
+                      <p className="text-xs text-slate-500">Casual style</p>
+                    </div>
                   </div>
-                  <p className="text-xs text-slate-500">{model.path}</p>
+                  {selectedModel === model.id && <Check size={16} className="text-blue-500" />}
                 </div>
-              </div>
-            </button>
-          ))}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Custom Avatars Info */}
+        <div className="rounded-xl border border-slate-700 bg-slate-800/30 p-3">
+          <p className="text-xs text-slate-400 mb-2">Add custom VRM avatars:</p>
+          <div className="flex flex-wrap gap-1.5">
+            <a
+              href="https://hub.vroid.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium text-slate-300 hover:text-white bg-slate-700/50 hover:bg-slate-700 rounded transition-colors"
+            >
+              VRoid Hub
+              <ExternalLink size={10} />
+            </a>
+            <a
+              href="https://booth.pm/en/browse/3D%20Models"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium text-slate-300 hover:text-white bg-slate-700/50 hover:bg-slate-700 rounded transition-colors"
+            >
+              BOOTH
+              <ExternalLink size={10} />
+            </a>
+          </div>
         </div>
       </div>
 
-      {/* Find VRM Avatars Info */}
-      <div className="rounded-xl border border-purple-500/20 bg-purple-500/5 p-4">
-        <h4 className="text-sm font-medium text-slate-200 mb-2">Finding VRM Avatars</h4>
-        <p className="text-xs text-slate-400 mb-3">
-          VRM is a standard 3D avatar format. Find free avatars or create your own:
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <a
-            href="https://hub.vroid.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-purple-300 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 rounded-lg transition-colors"
-          >
-            VRoid Hub
-            <ExternalLink size={12} />
-          </a>
-          <a
-            href="https://booth.pm/en/browse/3D%20Models"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-purple-300 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 rounded-lg transition-colors"
-          >
-            BOOTH
-            <ExternalLink size={12} />
-          </a>
-          <a
-            href="https://vroid.com/studio"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-purple-300 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 rounded-lg transition-colors"
-          >
-            VRoid Studio (Create)
-            <ExternalLink size={12} />
-          </a>
+      {/* Right side - Preview */}
+      <div className="w-48 flex flex-col">
+        <h3 className="text-sm font-medium text-slate-300 mb-2">Preview</h3>
+        <div className="flex-1 min-h-[200px]">
+          {selectedModelInfo && <VRMAvatarPreview modelPath={selectedModelInfo.path} />}
         </div>
-        <p className="text-[11px] text-slate-500 mt-3">
-          Place VRM files in <code className="text-purple-400">~/.aglit-ai/models/</code> and see
-          documentation for registration steps.
-        </p>
       </div>
     </div>
   );

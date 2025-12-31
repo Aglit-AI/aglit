@@ -1069,21 +1069,21 @@ const generateToolClient = (allTools) => {
         Array.isArray(toolDef.inputSchema.anyOf) ||
         Array.isArray(toolDef.inputSchema.allOf));
 
-    // Function signature: (args?, reason, options?)
+    // Function signature: (args?, x_aglit_tool_reason, options?)
     const params = hasInput
-      ? `args: ${inputType}, reason: string, options?: ToolExecutionMetaOptions`
-      : `reason: string, options?: ToolExecutionMetaOptions`;
+      ? `args: ${inputType}, x_aglit_tool_reason: string, options?: ToolExecutionMetaOptions`
+      : `x_aglit_tool_reason: string, options?: ToolExecutionMetaOptions`;
 
     toolEntries.push(`  /**
    * ${toolDef.displayName || toolId}
-   * @param ${hasInput ? 'args - Tool arguments\n   * @param ' : ''}reason - Required reason for this tool execution
+   * @param ${hasInput ? 'args - Tool arguments\n   * @param ' : ''}x_aglit_tool_reason - Required reason for this tool execution
    * @param options - Additional execution options (agentId, sessionId, etc.)
    */
   ${toolId}: (${params}): Promise<ToolExecutionResult<${outputType}>> =>
     executeTool({
       toolName: '${toolId}',
       ${hasInput ? 'args,' : ''}
-      reason,
+      x_aglit_tool_reason,
       ...options,
     }),`);
   }

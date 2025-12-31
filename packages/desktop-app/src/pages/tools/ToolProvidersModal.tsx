@@ -3,10 +3,7 @@ import ReactDOM from 'react-dom';
 
 import { GradientButton } from '../../components/GradientButton';
 import { executeTool } from '../../hooks/useToolsAPI';
-import type {
-  ApiToolProvider,
-  ApiToolProviderStatusSummary,
-} from '../../types/api';
+import type { ApiToolProvider, ApiToolProviderStatusSummary } from '../../types/api';
 
 interface ToolProvidersModalProps {
   isOpen: boolean;
@@ -58,7 +55,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       const response = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'mcp_list' as const } as any,
-        reason: 'UI: Load MCP providers',
+        x_aglit_tool_reason: 'UI: Load MCP providers',
       });
 
       const data = response.data as { providers?: ApiToolProvider[] } | undefined;
@@ -91,7 +88,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       const response = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'mcp_status_summary' as const } as any,
-        reason: 'UI: Load MCP provider status summary',
+        x_aglit_tool_reason: 'UI: Load MCP provider status summary',
       });
 
       const data = response.data as { summary?: ApiToolProviderStatusSummary } | undefined;
@@ -214,7 +211,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       const response = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'mcp_create' as const, ...payload } as any,
-        reason: 'UI: Add MCP provider',
+        x_aglit_tool_reason: 'UI: Add MCP provider',
       });
 
       if (response.success) {
@@ -256,7 +253,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       await executeTool({
         toolName: 'p1_tool',
         args: { action: 'mcp_delete' as const, providerId } as any,
-        reason: 'UI: Remove MCP provider',
+        x_aglit_tool_reason: 'UI: Remove MCP provider',
       });
 
       await loadProviders();
@@ -274,7 +271,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       const response = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'mcp_oauth' as const, providerId } as any,
-        reason: 'UI: Start MCP provider OAuth',
+        x_aglit_tool_reason: 'UI: Start MCP provider OAuth',
       });
 
       const data = response.data as { authUrl?: string } | undefined;
@@ -294,7 +291,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       await executeTool({
         toolName: 'p1_tool',
         args: { action: 'mcp_status' as const, providerId } as any,
-        reason: 'UI: Test MCP provider status',
+        x_aglit_tool_reason: 'UI: Test MCP provider status',
       });
 
       await loadProviders();
@@ -313,7 +310,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       await executeTool({
         toolName: 'p1_tool',
         args: { action: 'mcp_reconnect' as const, providerId } as any,
-        reason: 'UI: Reconnect MCP provider',
+        x_aglit_tool_reason: 'UI: Reconnect MCP provider',
       });
 
       await loadProviders();
@@ -362,7 +359,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
               <span className="text-slate-400">Total: {status.total}</span>
               <span className="text-emerald-400">Connected: {status.connected}</span>
               <span className="text-slate-400">Disconnected: {status.disconnected}</span>
-              {(status.errors ?? 0) > 0 && <span className="text-red-400">Errors: {status.errors}</span>}
+              {(status.errors ?? 0) > 0 && (
+                <span className="text-red-400">Errors: {status.errors}</span>
+              )}
             </div>
           )}
 

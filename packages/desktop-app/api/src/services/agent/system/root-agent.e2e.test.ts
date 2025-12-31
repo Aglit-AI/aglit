@@ -22,9 +22,7 @@ interface ToolExecutionResult {
   sessionId?: string;
 }
 
-const HERO_PHRASES = ROOT_AGENT_EXAMPLE_PHRASES.filter(phrase =>
-  phrase.tags?.includes('hero')
-);
+const HERO_PHRASES = ROOT_AGENT_EXAMPLE_PHRASES.filter(phrase => phrase.tags?.includes('hero'));
 
 jest.setTimeout(180000);
 
@@ -49,40 +47,34 @@ describe('Root Agent hero example phrases', () => {
   HERO_PHRASES.forEach((heroPhrase, index) => {
     const title = truncatePhrase(heroPhrase.phrase);
 
-    it(
-      `[Hero ${index + 1}] ${title}`,
-      async () => {
-        if (!serverAvailable) {
-          console.log(`⏭️ Skipping hero flow "${title}" - server unavailable`);
-          return;
-        }
+    it(`[Hero ${index + 1}] ${title}`, async () => {
+      if (!serverAvailable) {
+        console.log(`⏭️ Skipping hero flow "${title}" - server unavailable`);
+        return;
+      }
 
-        const result = await executeToolAPI(
-          'p1_chat',
-          {
-            initial_text: heroPhrase.phrase,
-            enable_agent_mode: true,
-            context: `Hero example phrase ${index + 1} (${title})`,
-            reason: `Hero flow: ${title}`,
-            __userInitiated: true,
-          },
-          ROOT_AGENT_ID
-        );
+      const result = await executeToolAPI(
+        'p1_chat',
+        {
+          initial_text: heroPhrase.phrase,
+          enable_agent_mode: true,
+          context: `Hero example phrase ${index + 1} (${title})`,
+          x_aglit_tool_reason: `Hero flow: ${title}`,
+          __userInitiated: true,
+        },
+        ROOT_AGENT_ID
+      );
 
-        if (!result.success) {
-          console.log(
-            `❌ Hero flow "${title}" failed: ${result.error ?? result.response}`
-          );
-        }
+      if (!result.success) {
+        console.log(`❌ Hero flow "${title}" failed: ${result.error ?? result.response}`);
+      }
 
-        expect(result.success).toBe(true);
-        const returnedSessionId =
-          (result.rawResult?._meta?.sessionId as string | undefined) || result.sessionId;
-        expect(returnedSessionId).toBeTruthy();
-        console.log(`   🧠 Session for "${title}" => ${returnedSessionId}`);
-      },
-      180000
-    );
+      expect(result.success).toBe(true);
+      const returnedSessionId =
+        (result.rawResult?._meta?.sessionId as string | undefined) || result.sessionId;
+      expect(returnedSessionId).toBeTruthy();
+      console.log(`   🧠 Session for "${title}" => ${returnedSessionId}`);
+    }, 180000);
   });
 });
 

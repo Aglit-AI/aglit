@@ -50,7 +50,8 @@ export class WaitTool extends BaseTool {
       seconds = DEFAULT_WAIT_SECONDS;
     }
 
-    const reason = typeof args.reason === 'string' ? args.reason.trim() : undefined;
+    const reason =
+      typeof args.x_aglit_tool_reason === 'string' ? args.x_aglit_tool_reason.trim() : undefined;
 
     const startTime = Date.now();
 

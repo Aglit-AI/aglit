@@ -24,7 +24,7 @@ export type CreateChatInput = {
   enableAgentMode?: boolean;
   attachments?: CreateChatAttachment[];
   sessionId?: string;
-  reason?: string;
+  x_aglit_tool_reason?: string;
 };
 
 export async function createChat(params: CreateChatInput): Promise<{
@@ -51,7 +51,7 @@ export async function createChat(params: CreateChatInput): Promise<{
           context: params.context,
           enable_agent_mode: params.enableAgentMode ?? false,
           attachments: params.attachments,
-          reason: params.reason ?? 'SDK: createChat',
+          x_aglit_tool_reason: params.x_aglit_tool_reason ?? 'SDK: createChat',
         },
       },
       context: { sessionId: sessionIdForLogs, agentId: params.executorAgentId },

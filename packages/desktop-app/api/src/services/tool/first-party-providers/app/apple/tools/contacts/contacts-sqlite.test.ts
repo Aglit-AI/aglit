@@ -1,3 +1,10 @@
+/// <reference types="jest" />
+/**
+ * contacts-sqlite.test.ts
+ *
+ * Unit tests for contacts SQLite database access.
+ */
+
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -8,7 +15,7 @@ import {
   listContacts,
   searchContacts,
   setContactsDatabasePathOverride,
-} from '../contacts-sqlite';
+} from './contacts-sqlite';
 
 const CONTACT_1_ID = 1;
 const CONTACT_2_ID = 2;

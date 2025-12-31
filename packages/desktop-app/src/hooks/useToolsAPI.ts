@@ -60,14 +60,14 @@ export interface ToolExecutionMetaOptions {
  */
 export interface ExecuteToolOptions<
   TToolId extends TypedToolId = TypedToolId,
-  TArgs extends ToolInput<TToolId> = ToolInput<TToolId>
+  TArgs extends ToolInput<TToolId> = ToolInput<TToolId>,
 > extends ToolExecutionMetaOptions {
   /** The tool ID to execute */
   toolName: TToolId;
   /** Arguments to pass to the tool (strongly typed based on tool ID) */
   args?: TArgs;
-  /** Required reason for the tool execution (passed as reason) */
-  reason: string;
+  /** Required reason for the tool execution */
+  x_aglit_tool_reason: string;
 }
 
 /**
@@ -130,7 +130,7 @@ interface ToolExecutionResponse<T = unknown> {
  * // Type-safe tool execution - output type is inferred from tool name
  * const result = await executeTool({
  *   toolName: 'p1_system_list_browser_profiles',
- *   reason: 'UI: List browser profiles',
+ *   x_aglit_tool_reason: 'UI: List browser profiles',
  * });
  *
  * if (result.success && result.data) {
@@ -142,7 +142,7 @@ interface ToolExecutionResponse<T = unknown> {
  */
 export async function executeTool<
   TToolId extends TypedToolId,
-  TArgs extends ToolInput<TToolId> = ToolInput<TToolId>
+  TArgs extends ToolInput<TToolId> = ToolInput<TToolId>,
 >(
   options: ExecuteToolOptions<TToolId, TArgs>
 ): Promise<ToolExecutionResult<InferToolOutput<TToolId, TArgs>>> {
@@ -152,7 +152,7 @@ export async function executeTool<
     agentId: _providedAgentId, // Intentionally ignored in remote mode for security
     userHidden = true,
     sessionId,
-    reason,
+    x_aglit_tool_reason,
     userInitiated = true, // Default to true for UI-initiated calls
     source = 'user', // Default to 'user' for UI-initiated calls
     terminalSessionId,
@@ -177,7 +177,7 @@ export async function executeTool<
   const agentId =
     isRemoteChatMode && resolvedAgentId
       ? resolvedAgentId
-      : (_providedAgentId?.trim() || 'root-agent');
+      : _providedAgentId?.trim() || 'root-agent';
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -191,7 +191,7 @@ export async function executeTool<
       name: toolName,
       arguments: {
         ...((args as Record<string, unknown>) || {}),
-        reason: reason,
+        x_aglit_tool_reason,
         __userInitiated: userInitiated,
       },
     },

@@ -8,7 +8,16 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
+import {
+  clearAnimationCache,
+  getCachedAnimation,
+  preloadAnimation,
+  setCachedAnimation,
+} from './animationCache';
 import type { MotionFrame, SceneState } from './useAvatarController';
+
+// Re-export animation cache functions for external use
+export { preloadAnimation, getCachedAnimation, clearAnimationCache };
 
 type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
 type AvatarAnimation =
@@ -86,10 +95,16 @@ const vrmLoadPromises = new Map<string, Promise<CachedVRM | null>>();
 
 /**
  * Preload a VRM model into cache. Call this early (e.g., on app start) to
- * make avatar mode instant.
+ * make avatar mode instant. Also preloads the greeting animation in parallel.
  */
 export async function preloadVRM(modelPath: string): Promise<boolean> {
+  // Start loading animations in parallel (don't await)
+  const greetingPromise = preloadAnimation('greeting');
+  const idlePromise = preloadAnimation('idle');
+
   if (vrmCache.has(modelPath)) {
+    // VRM already cached, just wait for animations
+    await Promise.all([greetingPromise, idlePromise]);
     return true;
   }
 
@@ -97,6 +112,7 @@ export async function preloadVRM(modelPath: string): Promise<boolean> {
   const existingPromise = vrmLoadPromises.get(modelPath);
   if (existingPromise) {
     const result = await existingPromise;
+    await Promise.all([greetingPromise, idlePromise]);
     return result !== null;
   }
 
@@ -130,6 +146,10 @@ export async function preloadVRM(modelPath: string): Promise<boolean> {
   vrmLoadPromises.set(modelPath, loadPromise);
   const result = await loadPromise;
   vrmLoadPromises.delete(modelPath);
+
+  // Wait for animations too
+  await Promise.all([greetingPromise, idlePromise]);
+
   return result !== null;
 }
 
@@ -549,6 +569,7 @@ export const VRMAvatar = memo(function VRMAvatar({
   // Handle successful VRM load (shared between desktop and mobile paths)
   const handleVRMLoaded = useCallback(
     (gltf: any) => {
+      console.log('[VRMAvatar] handleVRMLoaded called');
       // Get VRM from userData (set by VRMLoaderPlugin)
       const vrm = gltf.userData.vrm as VRM | undefined;
       if (!vrm) {
@@ -558,10 +579,12 @@ export const VRMAvatar = memo(function VRMAvatar({
         onError?.(new Error('VRM not found in gltf'));
         return;
       }
+      console.log('[VRMAvatar] VRM found, starting deferred setup');
 
       // Defer heavy operations to avoid blocking UI
       // Use setTimeout to yield to the main thread between operations
       setTimeout(() => {
+        console.log('[VRMAvatar] Step 1: Adding to scene');
         // Remove old model if exists
         if (vrmRef.current) {
           sceneRef.current?.remove(vrmRef.current.scene);
@@ -577,10 +600,12 @@ export const VRMAvatar = memo(function VRMAvatar({
         vrmRef.current = vrm;
 
         setTimeout(() => {
+          console.log('[VRMAvatar] Step 2: Hiding accessories');
           // Hide bunny ears and accessories (deferred)
           hideBunnyEars(vrm.scene);
 
           setTimeout(() => {
+            console.log('[VRMAvatar] Step 3: Applying pose and camera');
             // Apply idle pose to get out of T-pose (deferred)
             applyIdlePose(vrm);
             hasAppliedIdlePoseRef.current = true;
@@ -633,33 +658,45 @@ export const VRMAvatar = memo(function VRMAvatar({
               controlsRef.current.update();
             }
 
+            console.log('[VRMAvatar] Step 4: Camera setup complete');
             isLoadingRef.current = false;
             setIsVRMLoaded(true);
 
-            // Preload greeting animation FBX before signaling ready
-            const greetingUrl = getAnimationUrl('greeting');
-            if (greetingUrl && !loadedAnimationsRef.current.has('greeting')) {
-              if (!fbxLoaderRef.current) {
-                fbxLoaderRef.current = new FBXLoader();
-              }
-              fbxLoaderRef.current.load(
-                greetingUrl,
-                fbx => {
-                  const clip = loadMixamoAnimation(fbx, vrm);
-                  if (clip) {
-                    loadedAnimationsRef.current.set('greeting', clip);
-                  }
-                  onLoad?.();
-                },
-                undefined,
-                () => {
-                  // Even if greeting fails, still call onLoad
-                  onLoad?.();
-                }
-              );
+            // Check if greeting animation is already in global cache
+            const cachedGreeting = getCachedAnimation('greeting');
+            if (cachedGreeting) {
+              // Use cached animation directly
+              loadedAnimationsRef.current.set('greeting', cachedGreeting);
             } else {
-              onLoad?.();
+              // Start loading greeting animation in background (don't block onLoad)
+              const greetingUrl = getAnimationUrl('greeting');
+              if (greetingUrl) {
+                if (!fbxLoaderRef.current) {
+                  fbxLoaderRef.current = new FBXLoader();
+                }
+                // Load asynchronously - don't block avatar display
+                fbxLoaderRef.current.load(
+                  greetingUrl,
+                  fbx => {
+                    const clip = loadMixamoAnimation(fbx, vrm);
+                    if (clip) {
+                      loadedAnimationsRef.current.set('greeting', clip);
+                      // Also add to global cache for next time
+                      setCachedAnimation('greeting', clip);
+                    }
+                  },
+                  undefined,
+                  () => {
+                    // Animation load failed - will use procedural animation
+                  }
+                );
+              }
             }
+
+            // Call onLoad immediately - don't wait for animation
+            console.timeEnd('[VRMAvatar] Total load time');
+            console.log('[VRMAvatar] Calling onLoad - avatar ready');
+            onLoad?.();
           }, 0);
         }, 0);
       }, 0);
@@ -677,6 +714,7 @@ export const VRMAvatar = memo(function VRMAvatar({
     }
     // If model is already loaded, still notify parent (they may have remounted)
     if (currentModelPathRef.current === modelPath && vrmRef.current) {
+      console.log('[VRMAvatar] Model already loaded, calling onLoad');
       onLoad?.();
       return;
     }
@@ -685,18 +723,21 @@ export const VRMAvatar = memo(function VRMAvatar({
       return;
     }
 
+    console.time('[VRMAvatar] Total load time');
     isLoadingRef.current = true;
     currentModelPathRef.current = modelPath;
 
     // Check cache first - instant load if available
     const cached = getCachedVRM(modelPath);
     if (cached) {
+      console.log('[VRMAvatar] Using cached VRM');
       onProgress?.(100);
       // Clone the VRM scene so we don't share state between instances
       // But reuse the same VRM instance for now (cloning VRM is complex)
       handleVRMLoaded(cached.gltf);
       return;
     }
+    console.log('[VRMAvatar] Loading VRM from network:', modelPath);
 
     // Apply mobile blob URL patches (once, globally)
     applyMobilePatchesOnce();
@@ -987,8 +1028,16 @@ export const VRMAvatar = memo(function VRMAvatar({
       return;
     }
 
-    // Check if animation is already cached
-    const cachedClip = loadedAnimationsRef.current.get(animation);
+    // Check if animation is already cached (component-level first, then global)
+    let cachedClip = loadedAnimationsRef.current.get(animation);
+    if (!cachedClip) {
+      // Check global animation cache
+      const globalCached = getCachedAnimation(animation);
+      if (globalCached) {
+        loadedAnimationsRef.current.set(animation, globalCached);
+        cachedClip = globalCached;
+      }
+    }
     if (cachedClip) {
       playAnimationClip(vrm, cachedClip);
       return;
@@ -1005,6 +1054,8 @@ export const VRMAvatar = memo(function VRMAvatar({
         const clip = loadMixamoAnimation(fbx, vrm);
         if (clip) {
           loadedAnimationsRef.current.set(animation, clip);
+          // Also add to global cache for next time
+          setCachedAnimation(animation, clip);
           playAnimationClip(vrm, clip);
         }
       },

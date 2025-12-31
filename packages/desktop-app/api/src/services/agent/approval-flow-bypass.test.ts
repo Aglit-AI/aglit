@@ -1,4 +1,7 @@
+/// <reference types="jest" />
 /**
+ * approval-flow-bypass.test.ts
+ *
  * Tests for the approval flow refactor.
  *
  * The architecture:
@@ -136,11 +139,7 @@ describe('MCP Stdio Server Flag Parsing', () => {
     });
 
     it('should parse agent-id correctly alongside the flag', () => {
-      const result = parseArgs([
-        '--agent-id',
-        'my-custom-agent',
-        '--use-desktop-approvals',
-      ]);
+      const result = parseArgs(['--agent-id', 'my-custom-agent', '--use-desktop-approvals']);
       expect(result.agentId).toBe('my-custom-agent');
       expect(result.useDesktopApprovals).toBe(true);
     });
