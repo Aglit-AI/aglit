@@ -405,7 +405,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return undefined;
   }
 
-  async getToolPreview(_toolName: string, _args: Record<string, any>): Promise<Record<string, any> | null> {
+  async getToolPreview(
+    _toolName: string,
+    _args: Record<string, any>
+  ): Promise<Record<string, any> | null> {
     // Local/custom tools don't support preview metadata
     return null;
   }
@@ -1077,7 +1080,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       return undefined;
     })();
 
+    // Start with existing tool fields, then incoming tool fields, then override with validated fields
+    // This preserves extra fields like autoExecute, author, tags, etc.
     const tool: StoredToolDefinition = {
+      ...(existing?.tool || {}),
+      ...incomingTool,
+      // Override with validated/normalized values
       id: existing?.tool.id || incomingTool.id || '',
       name,
       normalizedName,
@@ -1086,12 +1094,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       inputSchema: ensureObjectSchema(rawInputSchema),
       outputSchema: ensureObjectSchema(rawOutputSchema),
       type,
+      // Preserve desktopAppleBundleId
+      ...(desktopAppleBundleId ? { desktopAppleBundleId } : {}),
     };
-
-    // Add desktopAppleBundleId if provided
-    if (desktopAppleBundleId) {
-      tool.desktopAppleBundleId = desktopAppleBundleId;
-    }
 
     const security: { browserProfileId?: string; terminalProfileId?: string } = {};
     if (browserProfileId) {

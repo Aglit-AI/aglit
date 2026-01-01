@@ -249,8 +249,10 @@ export class ToolTool extends BaseAgentBuilderTool {
 
     if (this.userToolsService) {
       try {
+        // Pass through all tool fields from args, preserving any extra fields for future extensibility
+        const { action: _, script: _s, useTemplate: _t, cloneFrom: _c, ...toolFields } = args;
         await this.userToolsService.saveCustomTool('default-user', {
-          tool: { id: creation.toolId, name, description, categories, inputSchema, outputSchema },
+          tool: { ...toolFields, id: creation.toolId },
         });
       } catch (error) {
         console.error(`[ToolTool] Failed to persist tool:`, error);
@@ -507,16 +509,44 @@ export class ToolTool extends BaseAgentBuilderTool {
       fs.chmodSync(destMainSh, 0o755);
     }
 
+    // Preserve any extra fields from source metadata that weren't explicitly handled
+    // This ensures fields like author, tags, permissions, etc. are carried over
+    const destMetadataPath = path.join(creation.toolPath, 'metadata.json');
+    if (fs.existsSync(destMetadataPath)) {
+      try {
+        const newMetadata = JSON.parse(fs.readFileSync(destMetadataPath, 'utf-8'));
+        // Fields that are already set by writeToolFiles or need to be overridden for the clone
+        const managedFields = [
+          'name',
+          'description',
+          'categories',
+          'inputSchema',
+          'outputSchema',
+          'sessionId',
+          'storagePath',
+          'entryPoint',
+          'template',
+        ];
+        // Copy extra fields from source that aren't managed
+        for (const [key, value] of Object.entries(mergedConfig)) {
+          if (!managedFields.includes(key) && value !== undefined) {
+            newMetadata[key] = value;
+          }
+        }
+        fs.writeFileSync(destMetadataPath, JSON.stringify(newMetadata, null, 2), 'utf-8');
+      } catch {
+        // Ignore metadata merge errors - the tool is still created
+      }
+    }
+
     if (this.userToolsService) {
       try {
+        // Pass full mergedConfig to preserve all fields, override id with new tool id
+        const { action: _, ...toolFields } = mergedConfig;
         await this.userToolsService.saveCustomTool('default-user', {
           tool: {
+            ...toolFields,
             id: creation.toolId,
-            name: mergedConfig.name,
-            description: mergedConfig.description,
-            categories: mergedConfig.categories,
-            inputSchema: mergedConfig.inputSchema,
-            outputSchema: mergedConfig.outputSchema,
           },
         });
       } catch {}

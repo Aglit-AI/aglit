@@ -336,6 +336,13 @@ const updateConversationLogEntry = (
   }
 };
 
+/**
+ * Fields in providerSettings that should ALWAYS come from packaged defaults for root-agent.
+ * These are not user-customizable and will be reset on app updates.
+ * Add new packaged-only fields here to ensure they're preserved during agent updates.
+ */
+const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = ['avatarModel', 'ttsVoice', 'ttsSpeed'] as const;
+
 @singleton()
 export class AgentManagementService {
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
@@ -777,16 +784,19 @@ export class AgentManagementService {
         toolTimeoutSeconds: storedRootAgent.toolTimeoutSeconds,
       };
 
-      // Merge providerSettings: use new defaults, but preserve user customizations
-      // For system agents, always use packaged avatar/voice - don't preserve old values
-      const storedProviderSettings = { ...(storedRootAgent.providerSettings || {}) };
-      // Remove avatar/voice from stored settings so packaged defaults take precedence
-      delete storedProviderSettings.avatarModel;
-      delete storedProviderSettings.ttsVoice;
-      const mergedProviderSettings = {
-        ...(defaultRootAgent.providerSettings || {}),
-        ...storedProviderSettings,
-      };
+      // Merge providerSettings: preserve user customizations, but use packaged defaults for specific fields
+      const storedProviderSettings = storedRootAgent.providerSettings || {};
+      const defaultProviderSettings = defaultRootAgent.providerSettings || {};
+
+      // Start with stored user settings, then override with packaged-only fields
+      const mergedProviderSettings: Record<string, unknown> = { ...storedProviderSettings };
+      for (const field of ROOT_AGENT_PACKAGED_PROVIDER_FIELDS) {
+        if (field in defaultProviderSettings) {
+          mergedProviderSettings[field] = (defaultProviderSettings as Record<string, unknown>)[
+            field
+          ];
+        }
+      }
 
       // Merge: use new defaults but preserve user overrides
       const mergedAgent: AgentConfig = {
@@ -807,11 +817,16 @@ export class AgentManagementService {
   private async saveAgentsToDisk(): Promise<void> {
     try {
       // Convert Map to array for storage - include system agents with overrides
-      const agentsArray = Array.from(this.userCreatedAgents.values()).map(agent => ({
-        ...agent,
-        toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
-        assets: this.normalizeAgentAssets(agent.assets),
-      }));
+      // Save the complete agent object as-is to avoid any field extraction issues
+      const agentsArray = Array.from(this.userCreatedAgents.values()).map(agent => {
+        // Only normalize empty fields, don't strip any data
+        const normalized = { ...agent };
+        if (!normalized.toolIdToAgentSpecificToolContext) {
+          normalized.toolIdToAgentSpecificToolContext = {};
+        }
+        normalized.assets = this.normalizeAgentAssets(agent.assets);
+        return normalized;
+      });
 
       // Save to storage
       await this.storageManager.put('agents', 'list', agentsArray);
@@ -1884,14 +1899,35 @@ export class AgentManagementService {
         : (existingAgent.toolIds as ToolId[] | undefined)
     );
 
-    // For root-agent, strip out any disallowed fields from existingAgent to prevent
-    // them from persisting across updates (fixes bug where providerSettings was preserved)
+    // For root-agent, use packaged defaults for specific providerSettings fields (voice, avatar, etc.)
+    // This ensures agent updates (like remote access changes) don't lose user customizations
     let baseAgent = existingAgent;
     if (this.isRootAgent(agentId)) {
-      const disallowedFields = ['providerSettings', 'provider', 'model'];
-      baseAgent = Object.fromEntries(
-        Object.entries(existingAgent).filter(([key]) => !disallowedFields.includes(key))
-      ) as AgentConfig;
+      const defaultRootAgent = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
+      if (defaultRootAgent) {
+        const existingProviderSettings = existingAgent.providerSettings || {};
+        const defaultProviderSettings = defaultRootAgent.providerSettings || {};
+
+        // Start with existing user settings, then override with packaged-only fields
+        const mergedProviderSettings = {
+          ...existingProviderSettings, // Preserve all user customizations
+        };
+
+        // Apply packaged defaults for fields that shouldn't be user-overridden
+        for (const field of ROOT_AGENT_PACKAGED_PROVIDER_FIELDS) {
+          if (field in defaultProviderSettings) {
+            (mergedProviderSettings as Record<string, unknown>)[field] = (
+              defaultProviderSettings as Record<string, unknown>
+            )[field];
+          }
+        }
+
+        baseAgent = {
+          ...existingAgent,
+          version: defaultRootAgent.version, // Always use packaged version
+          providerSettings: mergedProviderSettings,
+        };
+      }
     }
 
     const updatedAgent: AgentConfig = {

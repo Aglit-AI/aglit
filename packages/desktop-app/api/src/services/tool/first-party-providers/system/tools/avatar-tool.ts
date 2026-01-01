@@ -48,12 +48,7 @@ import { resolveSessionDirectories } from '../../../utils/session-desktop-artifa
 import { PathManager } from '../../../../../utils/path-manager';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
-import {
-  AVATAR_MODELS,
-  getAvatarModel,
-  getDefaultVoiceForAvatar,
-  DEFAULT_NEW_AGENT_VOICE_ID,
-} from '@aglit-ai/types';
+import { AVATAR_MODELS, getAvatarModel, DEFAULT_NEW_AGENT_VOICE_ID } from '@aglit-ai/types';
 
 /** Get the sessions directory path for an agent */
 function getAgentSessionsPath(agentId: string): string {
@@ -297,7 +292,6 @@ export class AvatarTool extends BaseTool {
           name: avatar.name,
           description: avatar.description,
           path: avatar.path,
-          defaultVoice: avatar.defaultVoice,
           category: avatar.category,
           isDefault: avatar.isDefault,
         }));
@@ -514,37 +508,22 @@ export class AvatarTool extends BaseTool {
           resultData.animation = animation;
           break;
         case 'speak': {
-          console.log(`[AvatarTool] speak action called:`, {
-            text: text?.substring(0, 50),
-            use_cached,
-            agentId: context?.agentId,
-            reason: args.x_aglit_tool_reason,
-          });
-          // Get agent's TTS settings first (needed for cache lookup with voice ID)
+          // Get agent's TTS settings (SSOT for voice config)
           let voice: string | undefined = explicitVoice;
           let agentSpeed: number | undefined;
 
-          // If explicit voice not provided and avatarId is provided, use that avatar's default voice
-          if (!voice && avatarId) {
-            const avatarInfo = getAvatarModel(avatarId);
-            if (avatarInfo?.defaultVoice) {
-              voice = avatarInfo.defaultVoice;
-              console.log(`[AvatarTool] Using avatar "${avatarId}" voice: ${voice}`);
-            }
-          }
-
-          // Fall back to agent's configured voice if no explicit voice and no avatarId
-          if (!voice && context?.agentId) {
+          // Agent config is the single source of truth for voice settings
+          if (context?.agentId) {
             try {
               const agentService = container.resolve(AgentManagementService);
               const agent = await agentService.getAgent(context.agentId);
-              voice = agent?.providerSettings?.ttsVoice;
               const configuredSpeed = agent?.providerSettings?.ttsSpeed;
               if (typeof configuredSpeed === 'number' && Number.isFinite(configuredSpeed)) {
                 agentSpeed = configuredSpeed;
               }
-              if (voice) {
-                console.log(`[AvatarTool] Using agent "${context.agentId}" voice: ${voice}`);
+              // Use agent's voice if no explicit voice provided
+              if (!voice && agent?.providerSettings?.ttsVoice) {
+                voice = agent.providerSettings.ttsVoice;
               }
             } catch (err) {
               console.warn('[AvatarTool] Failed to get agent TTS settings:', err);
@@ -561,10 +540,6 @@ export class AvatarTool extends BaseTool {
               INTRO_PHRASE_ASSET_SUBDIR,
               cachedFilename
             );
-
-            console.log(`[AvatarTool] Cache check: voice="${voice}", filename="${cachedFilename}"`);
-            console.log(`[AvatarTool] Cache path: ${cachedFilePath}`);
-            console.log(`[AvatarTool] Cache exists: ${fs.existsSync(cachedFilePath)}`);
 
             if (fs.existsSync(cachedFilePath)) {
               const audioPath = `/session-assets/${encodeURIComponent(
@@ -1077,8 +1052,8 @@ export class AvatarTool extends BaseTool {
         console.log(`[AvatarTool] Switched to avatar: ${avatarInfo.id}`);
       }
 
-      // Get avatar's default voice
-      const voice = avatarInfo.defaultVoice || DEFAULT_NEW_AGENT_VOICE_ID;
+      // Use default voice for testing (agent config is SSOT for actual usage)
+      const voice = DEFAULT_NEW_AGENT_VOICE_ID;
 
       // Check if language is supported
       if (!isLanguageSupported(language)) {
@@ -1156,7 +1131,6 @@ export class AvatarTool extends BaseTool {
             name: avatarInfo.name,
             description: avatarInfo.description,
             path: avatarInfo.path,
-            defaultVoice: avatarInfo.defaultVoice,
             category: avatarInfo.category,
           },
           audioPath,
