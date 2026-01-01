@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 
+import { crossWindowSync } from './crossWindowSync';
+
 type Theme = 'light' | 'dark';
 
 interface ThemeState {
@@ -20,17 +22,27 @@ const applyTheme = (theme: Theme) => {
   }
 };
 
-export const useThemeStore = create<ThemeState>((set, get) => ({
-  theme: 'dark',
-  setTheme: theme => {
-    applyTheme(theme);
-    set({ theme });
-  },
-  toggleTheme: () => {
-    const nextTheme: Theme = get().theme === 'dark' ? 'light' : 'dark';
-    applyTheme(nextTheme);
-    set({ theme: nextTheme });
-  },
-}));
+export const useThemeStore = create<ThemeState>()(
+  crossWindowSync<ThemeState>('theme-store', {
+    include: ['theme'],
+  })((set, get) => ({
+    theme: 'dark',
+    setTheme: theme => {
+      applyTheme(theme);
+      set({ theme });
+    },
+    toggleTheme: () => {
+      const nextTheme: Theme = get().theme === 'dark' ? 'light' : 'dark';
+      applyTheme(nextTheme);
+      set({ theme: nextTheme });
+    },
+  }))
+);
 
+// Apply theme on initial load
 applyTheme(useThemeStore.getState().theme);
+
+// Also apply theme when receiving sync from other windows
+useThemeStore.subscribe(state => {
+  applyTheme(state.theme);
+});

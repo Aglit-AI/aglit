@@ -1676,6 +1676,9 @@ export function AgentsPage() {
   const [launchSessionMode, setLaunchSessionMode] = useState<ChatDialogMode>('chat');
   const [launchChatDialogKey, setLaunchChatDialogKey] = useState(0);
   const [launchSessionProviderArgs, _setLaunchSessionProviderArgs] = useState<string[]>([]);
+  const [launchSessionTagFilter, setLaunchSessionTagFilter] = useState<string | string[] | null>(
+    null
+  );
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [systemDefaultProvider, setSystemDefaultProvider] = useState<Provider>('claude');
@@ -1702,6 +1705,7 @@ export function AgentsPage() {
     setLaunchSessionInitialMessage('');
     setLaunchSessionAutoLaunch(false);
     setLaunchSessionMode('chat');
+    setLaunchSessionTagFilter(null);
   }, []);
 
   const handleLaunchAutoLaunchComplete = useCallback(() => {
@@ -2862,11 +2866,14 @@ export function AgentsPage() {
 
       const starterMessage = phraseObject?.phrase || '';
       const shouldAutoLaunch = Boolean(starterMessage);
+      // Extract tags from example phrase for filtering other phrases
+      const phraseTags = phraseObject?.tags ?? null;
 
       setLaunchSessionAgentId(agentId);
       setLaunchSessionInitialMessage(starterMessage);
       setLaunchSessionAutoLaunch(shouldAutoLaunch);
       setLaunchSessionMode(mode);
+      setLaunchSessionTagFilter(phraseTags);
       setLaunchChatDialogKey(prev => prev + 1);
 
       try {
@@ -3458,6 +3465,7 @@ export function AgentsPage() {
           onAutoLaunchComplete={handleLaunchAutoLaunchComplete}
           mode={launchSessionMode}
           providerArgs={launchSessionProviderArgs}
+          examplePhraseTagFilter={launchSessionTagFilter}
         />
       )}
 

@@ -452,29 +452,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         session = await waitForActivation();
       }
 
-      if (!session) {
-        console.log(`⚠️ [SSE] Session inactive, sending stop: ${sessionId}`);
-        safeWrite(
-          `data: ${JSON.stringify({
-            type: 'session_stop',
-            sessionId,
-            reason: 'completed',
-            message: 'Session has completed',
-            timestamp: new Date().toISOString(),
-          })}\n\n`
-        );
-        res.end();
-        return;
-      }
-
-      // Note: BaseRouter already sets SSE headers for streaming: true endpoints
-      const targetStreamId = session.streamId;
-
-      console.log(`✅ [SSE] Connected: ${sessionId}, streamId: ${targetStreamId}`);
-
       // Track consecutive write failures
       let consecutiveWriteFailures = 0;
       const MAX_CONSECUTIVE_FAILURES = 3;
+      let clientDisconnected = false;
+      let currentStreamId: string | null = session?.streamId ?? null;
+      let globalEventHandler: GlobalSessionEventSubscriber | null = null;
 
       const sessionEventSubscriber = (event: Record<string, unknown>) => {
         if (res.writableEnded) {
@@ -504,52 +487,151 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         }
       };
 
-      // Subscribe to the session's stream
-      const subscribed = addSubscriber(targetStreamId, sessionEventSubscriber);
-      if (!subscribed) {
-        verboseLog(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${targetStreamId}`);
-        safeWrite(
-          `data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to session events' })}\n\n`
-        );
-        res.end();
-        return;
-      }
-
-      console.log(`✅ [SSE] Subscribed: streamId=${targetStreamId}, session=${sessionId}`);
-
-      // Send acknowledgment
-      sessionEventSubscriber({ type: 'connected', sessionId, streamId: targetStreamId });
-
-      // Send initial live stream snapshot so UI can hydrate immediately without polling.
-      const resolvedAgentId =
-        (typeof session.agentId === 'string' && session.agentId.trim().length > 0
-          ? session.agentId.trim()
-          : resolveAgentIdForSession(sessionId, undefined, storageManager)) || undefined;
-      if (resolvedAgentId && liveStreamStateService) {
-        try {
-          const snapshots = liveStreamStateService.loadStateWithFrames(resolvedAgentId, sessionId);
-          if (snapshots && Object.keys(snapshots).length > 0) {
-            const ids = Object.values(snapshots).map(
-              s => `${s.streamId}(${s.frames?.length ?? 0})`
-            );
-            console.log(`🖼️ [SSE] live_stream_snapshot ${sessionId}: ${ids.join(', ')}`);
-            sessionEventSubscriber({
-              type: 'live_stream_snapshot',
-              sessionId,
-              agentId: resolvedAgentId,
-              snapshots,
-            });
-          }
-        } catch (snapshotError) {
-          console.warn(
-            `⚠️ [SessionEventsStream] Failed to load initial live stream snapshot for ${sessionId}:`,
-            snapshotError
-          );
+      function handleDisconnect() {
+        if (clientDisconnected) return;
+        clientDisconnected = true;
+        clearInterval(keepAliveInterval);
+        if (currentStreamId) {
+          removeSubscriber(currentStreamId, sessionEventSubscriber);
+        }
+        if (globalEventHandler) {
+          unsubscribeFromGlobalSessionEvents(globalEventHandler);
         }
       }
 
+      // If no active invocation, check if the session exists on disk (idle session)
+      if (!session) {
+        const agentIdForSession = resolveAgentIdForSession(sessionId, undefined, storageManager);
+
+        if (!agentIdForSession) {
+          // Session doesn't exist at all - send stop
+          console.log(`⚠️ [SSE] Session not found, sending stop: ${sessionId}`);
+          safeWrite(
+            `data: ${JSON.stringify({
+              type: 'session_stop',
+              sessionId,
+              reason: 'completed',
+              message: 'Session not found',
+              timestamp: new Date().toISOString(),
+            })}\n\n`
+          );
+          res.end();
+          return;
+        }
+
+        // Session exists on disk but is idle (no active invocation)
+        // Keep SSE connection open and listen for when it becomes active
+        console.log(`⏸️ [SSE] Session ${sessionId} is idle, waiting for activity...`);
+
+        // Send connected event for idle session
+        sessionEventSubscriber({
+          type: 'connected',
+          sessionId,
+          status: 'idle',
+          message: 'Session is idle, waiting for activity',
+        });
+
+        // Subscribe to global events to forward events for this session
+        // and to detect when it becomes active
+        globalEventHandler = (
+          eventSessionId: string,
+          _agentId: string | undefined,
+          event: Record<string, unknown>
+        ) => {
+          if (eventSessionId !== sessionId || res.writableEnded) return;
+
+          // Forward the event to the client
+          sessionEventSubscriber(event);
+
+          // If this session becomes active, try to subscribe to its stream
+          if (!currentStreamId) {
+            const activeSession = findActiveSession();
+            if (activeSession) {
+              currentStreamId = activeSession.streamId;
+              const subscribed = addSubscriber(currentStreamId, sessionEventSubscriber);
+              if (subscribed) {
+                console.log(
+                  `✅ [SSE] Session ${sessionId} became active, subscribed to stream: ${currentStreamId}`
+                );
+              }
+            }
+          }
+        };
+
+        subscribeToGlobalSessionEvents(globalEventHandler);
+      } else {
+        // Active session found - subscribe to its stream
+        currentStreamId = session.streamId;
+
+        console.log(`✅ [SSE] Connected: ${sessionId}, streamId: ${currentStreamId}`);
+
+        const subscribed = addSubscriber(currentStreamId, sessionEventSubscriber);
+        if (!subscribed) {
+          verboseLog(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${currentStreamId}`);
+          safeWrite(
+            `data: ${JSON.stringify({
+              type: 'error',
+              error: 'Failed to subscribe to session events',
+            })}\n\n`
+          );
+          res.end();
+          return;
+        }
+
+        console.log(`✅ [SSE] Subscribed: streamId=${currentStreamId}, session=${sessionId}`);
+
+        // Send acknowledgment
+        sessionEventSubscriber({ type: 'connected', sessionId, streamId: currentStreamId });
+
+        // Send initial live stream snapshot so UI can hydrate immediately without polling.
+        const resolvedAgentId =
+          (typeof session.agentId === 'string' && session.agentId.trim().length > 0
+            ? session.agentId.trim()
+            : resolveAgentIdForSession(sessionId, undefined, storageManager)) || undefined;
+        if (resolvedAgentId && liveStreamStateService) {
+          try {
+            const snapshots = liveStreamStateService.loadStateWithFrames(
+              resolvedAgentId,
+              sessionId
+            );
+            if (snapshots && Object.keys(snapshots).length > 0) {
+              const ids = Object.values(snapshots).map(
+                s => `${s.streamId}(${s.frames?.length ?? 0})`
+              );
+              console.log(`🖼️ [SSE] live_stream_snapshot ${sessionId}: ${ids.join(', ')}`);
+              sessionEventSubscriber({
+                type: 'live_stream_snapshot',
+                sessionId,
+                agentId: resolvedAgentId,
+                snapshots,
+              });
+            }
+          } catch (snapshotError) {
+            console.warn(
+              `⚠️ [SessionEventsStream] Failed to load initial live stream snapshot for ${sessionId}:`,
+              snapshotError
+            );
+          }
+        }
+
+        // Also subscribe to global events to catch session_stop events
+        globalEventHandler = (
+          eventSessionId: string,
+          _agentId: string | undefined,
+          event: Record<string, unknown>
+        ) => {
+          if (eventSessionId !== sessionId || res.writableEnded) return;
+
+          // Only forward session_stop/session_finalized from global events
+          // (other events come through the stream subscription)
+          if (event.type === 'session_stop' || event.type === 'session_finalized') {
+            sessionEventSubscriber(event);
+          }
+        };
+        subscribeToGlobalSessionEvents(globalEventHandler);
+      }
+
       // Keep-alive mechanism to prevent Cloudflare 100-second timeout (30s interval)
-      let clientDisconnected = false;
       const keepAliveInterval: ReturnType<typeof setInterval> = setInterval(() => {
         if (res.writableEnded) return clearInterval(keepAliveInterval);
         if (!safeWrite(': keep-alive\n\n')) {
@@ -558,12 +640,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         }
       }, 30000);
 
-      function handleDisconnect() {
-        if (clientDisconnected) return;
-        clientDisconnected = true;
-        clearInterval(keepAliveInterval);
-        removeSubscriber(targetStreamId, sessionEventSubscriber);
-      }
       req.on('close', handleDisconnect);
       req.on('aborted', handleDisconnect);
       res.on('close', handleDisconnect);

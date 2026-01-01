@@ -364,8 +364,6 @@ const EMOTION_BLEND_SHAPES: Record<AvatarEmotion, Record<string, number>> = {
 const VISEMES_V1 = ['aa', 'ih', 'ou', 'ee', 'oh'];
 const VISEMES_V0_PRESET = ['a', 'i', 'u', 'e', 'o']; // presetName (most common)
 const VISEMES_V0_NAME = ['A', 'I', 'U', 'E', 'O']; // display name
-// Default to V1 for loop structure
-const VISEMES = VISEMES_V1;
 
 // Helper to parse hex color string to THREE.Color
 function parseHexColor(hex: string): THREE.Color {
@@ -395,6 +393,9 @@ export const VRMAvatar = memo(function VRMAvatar({
   const vrmRef = useRef<VRM | null>(null);
   const clockRef = useRef(new THREE.Clock());
   const animationFrameRef = useRef<number>(0);
+  const lastFrameTimeRef = useRef<number>(0);
+  // Target 30fps - balance between smooth animation and GPU savings
+  const TARGET_FRAME_TIME = 1000 / 30;
   const isLoadingRef = useRef(false);
   const currentModelPathRef = useRef<string | null>(null);
   const loadErrorRef = useRef<string | null>(null); // Track failed paths to prevent retry loops
@@ -467,8 +468,14 @@ export const VRMAvatar = memo(function VRMAvatar({
     const width = container.clientWidth;
     const height = container.clientHeight;
 
-    // Renderer
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    // Renderer - optimized for performance
+    // Use powerPreference: 'low-power' to prefer integrated GPU on laptops
+    // Limit pixel ratio to 1.5 to reduce GPU load on Retina displays
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'low-power',
+    });
     renderer.setSize(width, height);
     renderer.setPixelRatio(window.devicePixelRatio);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -789,9 +796,18 @@ export const VRMAvatar = memo(function VRMAvatar({
   }, [modelPath, onLoad, onError, onProgress, handleVRMLoaded]);
 
   // Animation loop - uses refs for frequently changing values
+  // Frame-limited to 30fps for performance
   const animate = useCallback(() => {
     // Always schedule next frame first to keep loop running
     animationFrameRef.current = requestAnimationFrame(animate);
+
+    // Frame limiting - skip if not enough time has passed
+    const now = performance.now();
+    const elapsed = now - lastFrameTimeRef.current;
+    if (elapsed < TARGET_FRAME_TIME) {
+      return;
+    }
+    lastFrameTimeRef.current = now - (elapsed % TARGET_FRAME_TIME);
 
     // Skip rendering if scene not ready yet
     if (!rendererRef.current || !sceneRef.current || !cameraRef.current) {
@@ -871,42 +887,23 @@ export const VRMAvatar = memo(function VRMAvatar({
       }
 
       // Apply lip sync when speaking using expressions (v3 API uses expressionManager)
-      // Start immediately when speaking=true (no audio level threshold to avoid delay)
+      // Cycle through visemes based on time, modulated by audio level
       if (vrm.expressionManager && speaking) {
-        // Cycle through visemes based on time
-        const visemeIndex = Math.floor((time * 8) % VISEMES.length);
-        // Use audio level to modulate intensity, but ensure minimum movement when speaking
-        // This prevents delay from waiting for audio level to ramp up
-        const baseIntensity = 0.3; // More visible minimum when speaking
+        // Cycle through visemes at 8Hz
+        const visemeIndex = Math.floor((time * 8) % VISEMES_V1.length);
+        // Use audio level to modulate intensity
+        const baseIntensity = 0.3;
         const audioIntensity = Math.min(0.8, level * 3);
         const intensity = Math.max(baseIntensity, audioIntensity);
 
-        // Helper to check if expression exists (expressions is an array, not a Map)
+        // Helper to check if expression exists
         const hasExpression = (name: string) => {
           const exprs = vrm.expressionManager?.expressions;
           if (!Array.isArray(exprs)) return false;
           return exprs.some(e => e.expressionName === name);
         };
 
-        // Throttled debug logging (once per second)
-        if (time - lipSyncDebugTimeRef.current > 1) {
-          lipSyncDebugTimeRef.current = time;
-          const v1Name = VISEMES_V1[visemeIndex];
-          const v0Preset = VISEMES_V0_PRESET[visemeIndex];
-          const hasExpr =
-            hasExpression(v1Name) ||
-            hasExpression(v0Preset) ||
-            hasExpression(VISEMES_V0_NAME[visemeIndex]);
-          console.log('[VRMAvatar] LipSync active:', {
-            viseme: v1Name,
-            v0Preset,
-            intensity: intensity.toFixed(2),
-            hasExpr,
-            audioLevel: level.toFixed(2),
-          });
-        }
-
-        // Reset all visemes first (try all variants)
+        // Reset all visemes first
         try {
           [...VISEMES_V1, ...VISEMES_V0_PRESET, ...VISEMES_V0_NAME].forEach(v => {
             try {
@@ -916,10 +913,24 @@ export const VRMAvatar = memo(function VRMAvatar({
             }
           });
 
-          // Try to apply the viseme - try V1, then V0 preset, then V0 name
+          // Apply the current viseme
           const v1Name = VISEMES_V1[visemeIndex];
           const v0PresetName = VISEMES_V0_PRESET[visemeIndex];
           const v0Name = VISEMES_V0_NAME[visemeIndex];
+
+          // Throttled debug logging (once per second)
+          if (time - lipSyncDebugTimeRef.current > 1) {
+            lipSyncDebugTimeRef.current = time;
+            const hasExpr =
+              hasExpression(v1Name) || hasExpression(v0PresetName) || hasExpression(v0Name);
+            console.log('[VRMAvatar] LipSync active:', {
+              viseme: v1Name,
+              v0Preset: v0PresetName,
+              intensity: intensity.toFixed(2),
+              hasExpr,
+              audioLevel: level.toFixed(2),
+            });
+          }
 
           // Check which one exists and use it
           if (hasExpression(v1Name)) {

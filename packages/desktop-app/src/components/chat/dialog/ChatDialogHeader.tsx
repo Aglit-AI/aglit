@@ -1,9 +1,9 @@
 import { memo } from 'react';
 
-import { Bot, MoreVertical } from 'lucide-react';
+import { Bot, Maximize2, MoreVertical } from 'lucide-react';
 
-import { GradientButton } from '../../GradientButton';
 import { DocsButton } from '../../DocsButton';
+import { GradientButton } from '../../GradientButton';
 import type { ChatAgentSummary } from './types';
 
 type ChatDialogHeaderProps = {
@@ -19,6 +19,7 @@ type ChatDialogHeaderProps = {
   onBack?: (() => void) | null;
   chatTitle?: string;
   onOpenSettings?: () => void;
+  onExpand?: () => void;
 };
 
 export const ChatDialogHeader = memo(function ChatDialogHeader({
@@ -34,6 +35,7 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
   onBack,
   chatTitle,
   onOpenSettings,
+  onExpand,
 }: ChatDialogHeaderProps) {
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
@@ -56,7 +58,9 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
 
   const headerHeightClass = isPublicChat ? 'flex items-center' : '';
   // Add safe area padding for phone island/notch on public chat
-  const safeAreaClass = isPublicChat ? 'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)]' : '';
+  const safeAreaClass = isPublicChat
+    ? 'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)]'
+    : '';
 
   return (
     <header
@@ -108,6 +112,17 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
                     {agentDisplayName}
                   </span>
                 )}
+                {onExpand ? (
+                  <button
+                    type="button"
+                    onClick={onExpand}
+                    className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                    title="Pop out to overlay"
+                    aria-label="Pop out to overlay"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
                 {showSettingsButton ? (
                   <button
                     type="button"
@@ -132,9 +147,7 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
 
         {showDocsButton || showPublishButton ? (
           <div className="flex items-center gap-2">
-            {showDocsButton ? (
-              <DocsButton onClick={onDocsClick} variant="header" />
-            ) : null}
+            {showDocsButton ? <DocsButton onClick={onDocsClick} variant="header" /> : null}
             {showPublishButton ? (
               <GradientButton
                 onClick={onPublish}

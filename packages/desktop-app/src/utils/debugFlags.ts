@@ -16,6 +16,7 @@ const resolveEnvFlag = (key: string): string | undefined => {
 };
 
 export const ENABLE_SESSION_DEBUG_LOGS = resolveEnvFlag('VITE_SESSION_DEBUG_LOGS') === '1';
+export const ENABLE_VOICE_SERVER_LOOP = resolveEnvFlag('VITE_VOICE_SERVER_LOOP') !== '0';
 
 export const sessionDebugLog = (...args: unknown[]): void => {
   if (!ENABLE_SESSION_DEBUG_LOGS) {

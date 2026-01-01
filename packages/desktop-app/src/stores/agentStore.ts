@@ -10,6 +10,7 @@ import {
 import { create } from 'zustand';
 
 import { executeTool } from '../hooks/useToolsAPI';
+import { crossWindowSync } from './crossWindowSync';
 import { ensureAgentName } from '../utils/agentName';
 import type { ApiAgent, ApiKey } from '../types/api';
 
@@ -342,202 +343,207 @@ const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
   };
 };
 
-export const useAgentStore = create<AgentState>((set, get) => ({
-  agents: [], // Will be loaded from backend REST API
-  currentAgentId: null, // Will be set after loading agents
-  upsertAgentFromConfig: (agentConfig: ApiAgent) => {
-    set(state => {
-      const updatedAgent = mapAgentConfigToAgent(agentConfig);
-      const existingIndex = state.agents.findIndex(agent => agent.id === updatedAgent.id);
-      if (existingIndex >= 0) {
-        const nextAgents = [...state.agents];
-        nextAgents[existingIndex] = {
-          ...nextAgents[existingIndex],
-          ...updatedAgent,
+export const useAgentStore = create<AgentState>()(
+  crossWindowSync<AgentState>('agent-store', {
+    // Only sync the agents array, not actions or currentAgentId (UI state)
+    include: ['agents'],
+  })((set, get) => ({
+    agents: [], // Will be loaded from backend REST API
+    currentAgentId: null, // Will be set after loading agents
+    upsertAgentFromConfig: (agentConfig: ApiAgent) => {
+      set(state => {
+        const updatedAgent = mapAgentConfigToAgent(agentConfig);
+        const existingIndex = state.agents.findIndex(agent => agent.id === updatedAgent.id);
+        if (existingIndex >= 0) {
+          const nextAgents = [...state.agents];
+          nextAgents[existingIndex] = {
+            ...nextAgents[existingIndex],
+            ...updatedAgent,
+          };
+          return { agents: nextAgents };
+        }
+
+        return {
+          agents: [updatedAgent, ...state.agents],
         };
-        return { agents: nextAgents };
+      });
+    },
+    createAgent: (name?: string, scope: AgentScope = 'local') => {
+      const id =
+        typeof crypto !== 'undefined' && (crypto as any).randomUUID
+          ? (crypto as any).randomUUID()
+          : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const agentName = ensureAgentName(name);
+      const agent: Agent = {
+        id,
+        name: agentName,
+        toolIds: [],
+        toolIdToAgentSpecificToolContext: {},
+        examplePhrases: [],
+        introductionPhrases: [],
+        fillerPhrases: [],
+        assets: [],
+        scope,
+      };
+      set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
+      return agent;
+    },
+    deleteAgent: async (id: string) => {
+      // Persist deletion to backend (IPC or REST depending on environment)
+      const result = await executeTool({
+        toolName: 'p1_agent',
+        args: { action: 'delete', agentId: id },
+        x_aglit_tool_reason: 'UI: Delete agent',
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to delete agent');
       }
 
-      return {
-        agents: [updatedAgent, ...state.agents],
-      };
-    });
-  },
-  createAgent: (name?: string, scope: AgentScope = 'local') => {
-    const id =
-      typeof crypto !== 'undefined' && (crypto as any).randomUUID
-        ? (crypto as any).randomUUID()
-        : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    const agentName = ensureAgentName(name);
-    const agent: Agent = {
-      id,
-      name: agentName,
-      toolIds: [],
-      toolIdToAgentSpecificToolContext: {},
-      examplePhrases: [],
-      introductionPhrases: [],
-      fillerPhrases: [],
-      assets: [],
-      scope,
-    };
-    set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
-    return agent;
-  },
-  deleteAgent: async (id: string) => {
-    // Persist deletion to backend (IPC or REST depending on environment)
-    const result = await executeTool({
-      toolName: 'p1_agent',
-      args: { action: 'delete', agentId: id },
-      x_aglit_tool_reason: 'UI: Delete agent',
-    });
-    if (!result.success) {
-      throw new Error(result.error || 'Failed to delete agent');
-    }
-
-    // If backend deletion succeeded, update local state
-    set(state => ({
-      agents: state.agents.filter(a => a.id !== id),
-      currentAgentId: state.currentAgentId === id ? null : state.currentAgentId,
-    }));
-  },
-  renameAgent: (id: string, name: string) => {
-    set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, name } : a)) }));
-  },
-  setCurrentAgent: (id: string | null) => set({ currentAgentId: id }),
-  setAgentTools: (id: string, toolIds: string[]) => {
-    set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, toolIds } : a)) }));
-  },
-  setAgentToolContext: (id: string, toolId: string, context: Partial<AgentToolContext>) => {
-    set(state => ({
-      agents: state.agents.map(a =>
-        a.id === id
-          ? {
-              ...a,
-              toolIdToAgentSpecificToolContext: {
-                ...a.toolIdToAgentSpecificToolContext,
-                [toolId]: {
-                  ...(a.toolIdToAgentSpecificToolContext?.[toolId] ?? {}),
-                  ...context,
+      // If backend deletion succeeded, update local state
+      set(state => ({
+        agents: state.agents.filter(a => a.id !== id),
+        currentAgentId: state.currentAgentId === id ? null : state.currentAgentId,
+      }));
+    },
+    renameAgent: (id: string, name: string) => {
+      set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, name } : a)) }));
+    },
+    setCurrentAgent: (id: string | null) => set({ currentAgentId: id }),
+    setAgentTools: (id: string, toolIds: string[]) => {
+      set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, toolIds } : a)) }));
+    },
+    setAgentToolContext: (id: string, toolId: string, context: Partial<AgentToolContext>) => {
+      set(state => ({
+        agents: state.agents.map(a =>
+          a.id === id
+            ? {
+                ...a,
+                toolIdToAgentSpecificToolContext: {
+                  ...a.toolIdToAgentSpecificToolContext,
+                  [toolId]: {
+                    ...(a.toolIdToAgentSpecificToolContext?.[toolId] ?? {}),
+                    ...context,
+                  },
                 },
-              },
-            }
-          : a
-      ),
-    }));
-  },
-  setAgentSystemPrompt: (id: string, systemPrompt: string) => {
-    set(state => ({
-      agents: state.agents.map(a => (a.id === id ? { ...a, systemPrompt } : a)),
-    }));
-  },
-  setAgentDescription: (id: string, systemPrompt: string) => {
-    set(state => ({
-      agents: state.agents.map(a => (a.id === id ? { ...a, systemPrompt } : a)),
-    }));
-  },
-  setAgentShortDescription: (id: string, shortDescription: string) => {
-    set(state => ({
-      agents: state.agents.map(a => (a.id === id ? { ...a, shortDescription } : a)),
-    }));
-  },
-  setAgentSuccessCriteria: (id: string, successCriteria: string) => {
-    set(state => ({
-      agents: state.agents.map(a => (a.id === id ? { ...a, successCriteria } : a)),
-    }));
-  },
-  setAgentFailureCriteria: (id: string, failureCriteria: string) => {
-    set(state => ({
-      agents: state.agents.map(a => (a.id === id ? { ...a, failureCriteria } : a)),
-    }));
-  },
-  setAgentScope: (id: string, scope: AgentScope) => {
-    set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, scope } : a)) }));
-  },
-  setAgentPicture: (id: string, picture: string) => {
-    set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, picture } : a)) }));
-  },
-  setAgentCategories: (id: string, categories: string[]) => {
-    set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, categories } : a)) }));
-  },
-  setAgentExamplePhrases: (id: string, examplePhrases: AgentExamplePhrase[]) => {
-    const normalized = normalizeExamplePhrases(examplePhrases);
-    set(state => ({
-      agents: state.agents.map(a => (a.id === id ? { ...a, examplePhrases: normalized } : a)),
-    }));
-  },
-  setAgentStartDirectory: (id: string, startDirectory?: string) => {
-    set(state => ({
-      agents: state.agents.map(a => (a.id === id ? { ...a, startDirectory } : a)),
-    }));
-  },
-  setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => {
-    set(state => ({
-      agents: state.agents.map(a => (a.id === id ? { ...a, securityConfig } : a)),
-    }));
-  },
-  setAgentRemoteAccess: (
-    id: string,
-    enabled: boolean,
-    domain?: string,
-    publicKey?: string,
-    publicUrl?: string | null
-  ) => {
-    set(state => ({
-      agents: state.agents.map(a =>
-        a.id === id
-          ? {
-              ...a,
-              remoteAccessEnabled: enabled,
-              remotePublicChatDomain: enabled ? domain : undefined,
-              remotePublicChatUrl: enabled ? (publicUrl ?? null) : null,
-              remoteAccessPublicKey: enabled ? publicKey : undefined,
-            }
-          : a
-      ),
-    }));
-  },
-  setAgentAssets: (id: string, assets: AgentAsset[]) => {
-    const normalized = normalizeAgentAssets(assets);
-    set(state => ({
-      agents: state.agents.map(a => (a.id === id ? { ...a, assets: normalized } : a)),
-    }));
-  },
-  // Filter methods
-  getAgentsByScope: (scope: AgentScope) => {
-    return get().agents.filter(agent => (agent.scope || 'local') === scope);
-  },
-  getLocalAgents: () => {
-    return get().agents.filter(agent => (agent.scope || 'local') === 'local');
-  },
-  getPersonalAgents: () => {
-    return get().agents.filter(agent => agent.scope === 'personal');
-  },
-  getTeamAgents: () => {
-    return get().agents.filter(agent => agent.scope === 'team');
-  },
-  getOrganizationAgents: () => {
-    return get().agents.filter(agent => agent.scope === 'organization');
-  },
-  refreshAgents: async () => {
-    if (isRemoteChatEnv()) {
-      return;
-    }
-    const backendAgents = await loadAgentsFromBackend();
-    if (backendAgents.length > 0) {
-      // Replace with backend list and ensure uniqueness by id
-      const seen = new Set<string>();
-      const uniqueAgents = backendAgents.filter(a =>
-        seen.has(a.id) ? false : (seen.add(a.id), true)
-      );
-      set(state => {
-        const currentId =
-          state.currentAgentId && uniqueAgents.some(agent => agent.id === state.currentAgentId)
-            ? state.currentAgentId
-            : (uniqueAgents[0]?.id ?? null);
-        return { agents: uniqueAgents, currentAgentId: currentId };
-      });
-    }
-  },
-}));
+              }
+            : a
+        ),
+      }));
+    },
+    setAgentSystemPrompt: (id: string, systemPrompt: string) => {
+      set(state => ({
+        agents: state.agents.map(a => (a.id === id ? { ...a, systemPrompt } : a)),
+      }));
+    },
+    setAgentDescription: (id: string, systemPrompt: string) => {
+      set(state => ({
+        agents: state.agents.map(a => (a.id === id ? { ...a, systemPrompt } : a)),
+      }));
+    },
+    setAgentShortDescription: (id: string, shortDescription: string) => {
+      set(state => ({
+        agents: state.agents.map(a => (a.id === id ? { ...a, shortDescription } : a)),
+      }));
+    },
+    setAgentSuccessCriteria: (id: string, successCriteria: string) => {
+      set(state => ({
+        agents: state.agents.map(a => (a.id === id ? { ...a, successCriteria } : a)),
+      }));
+    },
+    setAgentFailureCriteria: (id: string, failureCriteria: string) => {
+      set(state => ({
+        agents: state.agents.map(a => (a.id === id ? { ...a, failureCriteria } : a)),
+      }));
+    },
+    setAgentScope: (id: string, scope: AgentScope) => {
+      set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, scope } : a)) }));
+    },
+    setAgentPicture: (id: string, picture: string) => {
+      set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, picture } : a)) }));
+    },
+    setAgentCategories: (id: string, categories: string[]) => {
+      set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, categories } : a)) }));
+    },
+    setAgentExamplePhrases: (id: string, examplePhrases: AgentExamplePhrase[]) => {
+      const normalized = normalizeExamplePhrases(examplePhrases);
+      set(state => ({
+        agents: state.agents.map(a => (a.id === id ? { ...a, examplePhrases: normalized } : a)),
+      }));
+    },
+    setAgentStartDirectory: (id: string, startDirectory?: string) => {
+      set(state => ({
+        agents: state.agents.map(a => (a.id === id ? { ...a, startDirectory } : a)),
+      }));
+    },
+    setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => {
+      set(state => ({
+        agents: state.agents.map(a => (a.id === id ? { ...a, securityConfig } : a)),
+      }));
+    },
+    setAgentRemoteAccess: (
+      id: string,
+      enabled: boolean,
+      domain?: string,
+      publicKey?: string,
+      publicUrl?: string | null
+    ) => {
+      set(state => ({
+        agents: state.agents.map(a =>
+          a.id === id
+            ? {
+                ...a,
+                remoteAccessEnabled: enabled,
+                remotePublicChatDomain: enabled ? domain : undefined,
+                remotePublicChatUrl: enabled ? (publicUrl ?? null) : null,
+                remoteAccessPublicKey: enabled ? publicKey : undefined,
+              }
+            : a
+        ),
+      }));
+    },
+    setAgentAssets: (id: string, assets: AgentAsset[]) => {
+      const normalized = normalizeAgentAssets(assets);
+      set(state => ({
+        agents: state.agents.map(a => (a.id === id ? { ...a, assets: normalized } : a)),
+      }));
+    },
+    // Filter methods
+    getAgentsByScope: (scope: AgentScope) => {
+      return get().agents.filter(agent => (agent.scope || 'local') === scope);
+    },
+    getLocalAgents: () => {
+      return get().agents.filter(agent => (agent.scope || 'local') === 'local');
+    },
+    getPersonalAgents: () => {
+      return get().agents.filter(agent => agent.scope === 'personal');
+    },
+    getTeamAgents: () => {
+      return get().agents.filter(agent => agent.scope === 'team');
+    },
+    getOrganizationAgents: () => {
+      return get().agents.filter(agent => agent.scope === 'organization');
+    },
+    refreshAgents: async () => {
+      if (isRemoteChatEnv()) {
+        return;
+      }
+      const backendAgents = await loadAgentsFromBackend();
+      if (backendAgents.length > 0) {
+        // Replace with backend list and ensure uniqueness by id
+        const seen = new Set<string>();
+        const uniqueAgents = backendAgents.filter(a =>
+          seen.has(a.id) ? false : (seen.add(a.id), true)
+        );
+        set(state => {
+          const currentId =
+            state.currentAgentId && uniqueAgents.some(agent => agent.id === state.currentAgentId)
+              ? state.currentAgentId
+              : (uniqueAgents[0]?.id ?? null);
+          return { agents: uniqueAgents, currentAgentId: currentId };
+        });
+      }
+    },
+  }))
+);
 
 initializeAgents(updater => useAgentStore.setState(updater));

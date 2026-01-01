@@ -1,13 +1,12 @@
 /**
- * Minimal CSS for overlay windows.
- * Includes Tailwind but forces transparent background.
+ * Overlay Window CSS
+ * Imports the main stylesheet and overrides for transparent background.
  */
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* Import all styles from main app */
+@import './index.css';
 
-/* Override Tailwind base background for transparent overlay windows */
+/* Override background for transparent overlay windows */
 html,
 body,
 #root {
@@ -22,4 +21,33 @@ body,
 
 .no-drag {
   -webkit-app-region: no-drag;
+}
+
+/* Stream dock compact text sizing */
+.stream-dock-container {
+  font-size: 10px;
+}
+
+.stream-dock-container .text-xs {
+  font-size: 9px;
+  line-height: 1.2;
+}
+
+.stream-dock-container .text-sm {
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.stream-dock-container .text-\[10px\] {
+  font-size: 8px;
+}
+
+.stream-dock-container .text-\[11px\] {
+  font-size: 9px;
+}
+
+/* Hide header/footer in stream dock for maximum preview space */
+.stream-dock-item [class*='LiveStreamWindowHeader'],
+.stream-dock-item [class*='LiveStreamWindowFooter'] {
+  display: none;
 }

@@ -168,6 +168,14 @@ class MoonshineServer {
   }
 
   private async _start(): Promise<void> {
+    // Kill any orphaned moonshine_server.py processes from previous runs
+    try {
+      const { execSync } = require('child_process');
+      execSync('pkill -f "moonshine_server.py" 2>/dev/null || true', { stdio: 'ignore' });
+    } catch {
+      // Ignore errors - no orphans to kill
+    }
+
     // Ensure Python environment is ready
     await ensurePythonEnvironment();
 
@@ -341,6 +349,43 @@ class MoonshineServer {
         reject(new Error(`Failed to send request: ${e.message}`));
       }
     });
+  }
+
+  /**
+   * Transcribe with streaming callbacks - uses persistent server for speed,
+   * emits segments via callbacks for compatibility with streaming API.
+   */
+  async transcribeStreaming(
+    audioPath: string,
+    model: string = 'base',
+    language?: string,
+    handlers?: {
+      onInfo?: (info: { language?: string; duration?: number }) => void;
+      onSegment?: (segment: { start: number; end: number; text: string }) => void;
+      onDone?: () => void;
+    }
+  ): Promise<MoonshineResponse> {
+    const response = await this.transcribe(audioPath, model, language);
+
+    if (!response.error && handlers) {
+      // Emit info
+      handlers.onInfo?.({
+        language: response.language,
+        duration: response.duration,
+      });
+
+      // Emit segments
+      if (response.segments) {
+        for (const segment of response.segments) {
+          handlers.onSegment?.(segment);
+        }
+      }
+
+      // Signal done
+      handlers.onDone?.();
+    }
+
+    return response;
   }
 
   async ping(): Promise<boolean> {
@@ -1182,10 +1227,46 @@ export async function transcribeAudioStreaming(
   }
 ): Promise<WhisperInvocationResult<null>> {
   console.log(
-    `🎤 [WhisperBridge] transcribeAudioStreaming called with path: ${audioPath}, options:`,
+    `🎤 [STTBridge] transcribeAudioStreaming (persistent) path: ${audioPath}, options:`,
     options
   );
 
+  // Use persistent Moonshine server for fast transcription with streaming callbacks
+  if (USE_PERSISTENT_SERVER) {
+    try {
+      const server = getMoonshineServer();
+      const response = await server.transcribeStreaming(
+        audioPath,
+        options.model || 'base',
+        options.language,
+        {
+          onInfo: info => {
+            handlers.onInfo?.({
+              language: info.language,
+              duration: info.duration,
+            });
+          },
+          onSegment: segment => {
+            handlers.onSegment?.(segment);
+          },
+          onDone: handlers.onDone,
+        }
+      );
+
+      if (response.error) {
+        console.error(`❌ [STTBridge] Streaming error: ${response.error}`);
+        return { error: response.error };
+      }
+
+      return { data: null };
+    } catch (error: any) {
+      console.error(`❌ [STTBridge] Streaming failed: ${error.message}`);
+      // Fall through to legacy spawned process
+    }
+  }
+
+  // Fallback: spawn a new Python process (slower)
+  console.log(`🎤 [STTBridge] Falling back to spawned process for streaming`);
   const args = [audioPath, '--streaming'];
   if (options.model) {
     args.push('--model', options.model);
@@ -1217,7 +1298,7 @@ export async function transcribeAudioStreaming(
       } else if (payload.type === 'done') {
         handlers.onDone?.();
       } else if (payload.type === 'error') {
-        console.error(`❌ [WhisperBridge] Error:`, payload.message);
+        console.error(`❌ [STTBridge] Streaming error:`, payload.message);
       }
     },
   });

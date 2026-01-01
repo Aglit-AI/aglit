@@ -90,12 +90,16 @@ interface UseAudioRecorderOptions {
   sampleRate?: number;
   /** Language for STT (default: 'en') */
   language?: string;
+  /** Specific audio input device ID to use */
+  deviceId?: string;
   /** Enable debug logging */
   debug?: boolean;
   /** Whether TTS is currently playing (pause capture to avoid echo) */
   isTTSPlaying?: boolean;
-  /** Enable continuous listening mode (filters noise/background speech) */
-  continuousListening?: boolean;
+  /** Enable intent classification for ASR correction and noise filtering (avatar mode) */
+  enableIntentClassification?: boolean;
+  /** Enable server-side LLM loop (avoid client round-trip) */
+  serverLoop?: boolean;
   /** Callback when user speech is transcribed */
   onTranscription?: (text: string, speakers?: SpeakerSegment[]) => void;
   /** Callback when partial transcription is received */
@@ -134,7 +138,7 @@ const AUDIO_WORKLET_CODE = `
 class PCMProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.bufferSize = 4096;
+    this.bufferSize = 2048;
     this.buffer = new Float32Array(this.bufferSize);
     this.bufferIndex = 0;
   }
@@ -190,9 +194,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     agentName,
     sampleRate = 16000,
     language = 'en',
+    deviceId: requestedDeviceId,
     debug = false,
     isTTSPlaying = false,
-    continuousListening = false,
+    enableIntentClassification = false,
+    serverLoop = false,
     onTranscription,
     onPartialTranscription,
     onTranscriptionFiltered,
@@ -226,6 +232,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const BARGE_IN_GRACE_PERIOD_MS = 800;
   // Track if E2E encryption is enabled for this session
   const e2eEnabledRef = useRef<boolean>(false);
+  // Auto-reconnect state
+  const shouldReconnectRef = useRef<boolean>(false);
+  const reconnectAttemptsRef = useRef<number>(0);
+  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const MAX_RECONNECT_ATTEMPTS = 5;
+  const RECONNECT_DELAY_MS = 1000;
 
   // Sync TTS playing state to ref
   useEffect(() => {
@@ -254,11 +266,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         agentName,
         language,
         sampleRate,
-        continuousListening,
+        enableIntentClassification,
+        serverLoop,
         introViaClient: true,
       })
     );
-  }, [sessionId, agentId, agentName, language, sampleRate, continuousListening]);
+  }, [sessionId, agentId, agentName, language, sampleRate, enableIntentClassification, serverLoop]);
 
   // Log helper
   const log = useCallback(
@@ -314,6 +327,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     if (workletBlobUrlRef.current) {
       URL.revokeObjectURL(workletBlobUrlRef.current);
       workletBlobUrlRef.current = null;
+    }
+
+    // Clear reconnect timeout
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = null;
     }
 
     analyserRef.current = null;
@@ -468,6 +487,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
               onLLMResponse?.(msg.text);
             }
             break;
+          case 'llm_chunk':
+            if (msg.text) {
+              const chunkText = msg.text;
+              setLlmResponse(prev => (prev ? `${prev}${chunkText}` : chunkText));
+            }
+            break;
 
           case 'tts_start':
             // Don't change recording state - stay in recording mode
@@ -603,10 +628,44 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       log('Starting voice recording...');
 
       // 1. Get microphone permission
+      // Use user-selected device if provided, otherwise auto-detect
+      let preferredDeviceId: string | undefined = requestedDeviceId;
+
+      if (!preferredDeviceId) {
+        // Auto-detect: find a real microphone (avoid virtual devices)
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const audioInputs = devices.filter(d => d.kind === 'audioinput');
+          log(`Found ${audioInputs.length} audio input devices`);
+
+          // Filter out virtual audio devices that might capture noise instead of voice
+          const virtualDevicePatterns = /virtual|sync|loopback|blackhole|aggregate|soundflower/i;
+          const realMics = audioInputs.filter(d => !virtualDevicePatterns.test(d.label));
+
+          // Prefer built-in microphone or first real mic
+          const builtInMic = realMics.find(d => /macbook|built-in|internal/i.test(d.label));
+          const selectedDevice = builtInMic || realMics[0];
+
+          if (selectedDevice) {
+            preferredDeviceId = selectedDevice.deviceId;
+            log(
+              `Auto-selected microphone: "${selectedDevice.label}" (avoiding ${audioInputs.length - realMics.length} virtual devices)`
+            );
+          } else if (audioInputs.length > 0) {
+            log(`Warning: Only virtual audio devices found, using default`);
+          }
+        } catch (enumError) {
+          log(`Could not enumerate devices: ${enumError}`);
+        }
+      } else {
+        log(`Using user-selected microphone: ${preferredDeviceId.substring(0, 8)}...`);
+      }
+
       // Note: Disable browser audio processing - it can be too aggressive and filter out speech
       // We handle noise/silence detection on the backend instead
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
+          deviceId: preferredDeviceId ? { exact: preferredDeviceId } : undefined,
           channelCount: 1,
           sampleRate,
           echoCancellation: false,
@@ -616,7 +675,17 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       });
 
       mediaStreamRef.current = stream;
-      log('Got microphone access');
+
+      // Log which audio device is being used
+      const audioTrack = stream.getAudioTracks()[0];
+      if (audioTrack) {
+        const settings = audioTrack.getSettings();
+        log(
+          `Got microphone access - Device: "${audioTrack.label}", ID: ${settings.deviceId?.substring(0, 8)}..., Sample Rate: ${settings.sampleRate}Hz`
+        );
+      } else {
+        log('Got microphone access - No audio track info available');
+      }
 
       // 2. Set up AudioContext and AudioWorklet
       const audioContext = new AudioContext({ sampleRate });
@@ -701,7 +770,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           agentName,
           language,
           sampleRate,
-          continuousListening,
+          enableIntentClassification,
+          serverLoop,
           introViaClient: true,
         })
       );
@@ -775,6 +845,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
           // Start audio level visualization
           updateAudioLevel();
+          shouldReconnectRef.current = true;
+          reconnectAttemptsRef.current = 0;
           setRecordingState('recording');
           log('Audio pipeline ready');
         } catch (workletError) {
@@ -793,7 +865,46 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
       ws.onclose = () => {
         log('WebSocket closed');
-        if (recordingState !== 'idle' && recordingState !== 'error') {
+
+        // Attempt to reconnect if we should stay connected
+        if (shouldReconnectRef.current && reconnectAttemptsRef.current < MAX_RECONNECT_ATTEMPTS) {
+          reconnectAttemptsRef.current++;
+          log(`Attempting reconnect ${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS}...`);
+
+          reconnectTimeoutRef.current = setTimeout(() => {
+            if (shouldReconnectRef.current) {
+              // Re-establish WebSocket connection
+              const reconnectWs = new WebSocket(getWebSocketUrl());
+              wsRef.current = reconnectWs;
+
+              reconnectWs.onopen = () => {
+                log('Reconnected successfully');
+                reconnectAttemptsRef.current = 0;
+                reconnectWs.send(
+                  JSON.stringify({
+                    type: 'config',
+                    sessionId,
+                    agentId,
+                    agentName,
+                    language,
+                    sampleRate,
+                    enableIntentClassification,
+                    serverLoop,
+                  })
+                );
+                setRecordingState('recording');
+              };
+
+              reconnectWs.onmessage = event => handleWebSocketMessage(event);
+              reconnectWs.onerror = () => {
+                log('Reconnect failed');
+                setError('WebSocket reconnection failed');
+                setRecordingState('error');
+              };
+              reconnectWs.onclose = ws.onclose; // Reuse same handler for retry chain
+            }
+          }, RECONNECT_DELAY_MS);
+        } else if (recordingState !== 'idle' && recordingState !== 'error') {
           setRecordingState('idle');
         }
       };
@@ -832,7 +943,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     (audioContext: AudioContext, source: MediaStreamAudioSourceNode, ws: WebSocket) => {
       log('Using ScriptProcessorNode fallback');
 
-      const bufferSize = 4096;
+      const bufferSize = 2048;
       const scriptNode = audioContext.createScriptProcessor(bufferSize, 1, 1);
 
       scriptNode.onaudioprocess = e => {
@@ -897,6 +1008,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const stopRecording = useCallback(async (): Promise<null> => {
     try {
       log('Stopping recording...');
+      shouldReconnectRef.current = false; // Disable auto-reconnect on intentional stop
 
       // Send stop message to server
       if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -922,6 +1034,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   // Cancel recording (no processing)
   const cancelRecording = useCallback(() => {
     log('Canceling recording...');
+    shouldReconnectRef.current = false; // Disable auto-reconnect on cancel
     cleanup();
     setRecordingState('idle');
     setError(null);

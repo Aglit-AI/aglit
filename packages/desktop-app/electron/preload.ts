@@ -237,11 +237,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Avatar Overlay Mode API
   avatarMode: {
-    enable: (agentId: string, sessionId?: string | null, mode?: 'chat' | 'speak') =>
+    enable: (
+      agentId: string,
+      sessionId?: string | null,
+      mode?: 'chat' | 'speak',
+      initialData?: {
+        agentName?: string;
+        introductionPhrases?: string[];
+        examplePhrases?: string[];
+      }
+    ) =>
       ipcRenderer.invoke('avatar-mode:enable', {
         agentId,
         sessionId: sessionId ?? null,
         mode: mode ?? 'speak',
+        agentName: initialData?.agentName,
+        introductionPhrases: initialData?.introductionPhrases,
+        examplePhrases: initialData?.examplePhrases,
       }),
     updateSession: (agentId: string, sessionId: string) =>
       ipcRenderer.invoke('avatar-mode:update-session', { agentId, sessionId }),
@@ -288,9 +300,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onUserMessage: (
       callback: (data: { sessionId?: string | null; agentId?: string; message: string }) => void
     ) => {
-      ipcRenderer.on('avatar-overlay:user-message', (_event, data) => callback(data));
+      ipcRenderer.on('session-overlay:user-message', (_event, data) => callback(data));
       return () => {
-        ipcRenderer.removeAllListeners('avatar-overlay:user-message');
+        ipcRenderer.removeAllListeners('session-overlay:user-message');
       };
     },
     onVoiceCommand: (
@@ -300,15 +312,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
         command: 'start' | 'stop';
       }) => void
     ) => {
-      ipcRenderer.on('avatar-overlay:voice-command', (_event, data) => callback(data));
+      ipcRenderer.on('session-overlay:voice-command', (_event, data) => callback(data));
       return () => {
-        ipcRenderer.removeAllListeners('avatar-overlay:voice-command');
+        ipcRenderer.removeAllListeners('session-overlay:voice-command');
       };
     },
     onOverlayClosed: (callback: (data: { sessionId: string | null; agentId: string }) => void) => {
-      ipcRenderer.on('avatar-overlay:closed', (_event, data) => callback(data));
+      ipcRenderer.on('session-overlay:closed', (_event, data) => callback(data));
       return () => {
-        ipcRenderer.removeAllListeners('avatar-overlay:closed');
+        ipcRenderer.removeAllListeners('session-overlay:closed');
       };
     },
     onToolAction: (
@@ -322,9 +334,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
         targetSessionId: string;
       }) => void
     ) => {
-      ipcRenderer.on('avatar-overlay:tool-action', (_event, data) => callback(data));
+      ipcRenderer.on('session-overlay:tool-action', (_event, data) => callback(data));
       return () => {
-        ipcRenderer.removeAllListeners('avatar-overlay:tool-action');
+        ipcRenderer.removeAllListeners('session-overlay:tool-action');
       };
     },
   },

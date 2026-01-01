@@ -1,0 +1,1725 @@
+/**
+ * Avatar Overlay Module
+ *
+ * Manages multiple floating avatar overlay windows that appear on top of all applications.
+ * Features:
+ * - Multiple windows: One per session, keyed by sessionId
+ * - Focus tracking: Only the focused window receives microphone input
+ * - Dynamic resize: Windows can expand/contract for dialog panels
+ */
+
+import { BrowserWindow, ipcMain, screen, app } from 'electron';
+import * as path from 'path';
+
+// Mode for the overlay window (chat = text only, speak = avatar mode)
+type OverlayMode = 'chat' | 'speak';
+
+// State for a single avatar overlay window
+interface AvatarWindowState {
+  window: BrowserWindow;
+  agentId: string;
+  sessionId: string | null; // null when session not yet created
+  windowKey: string; // stable key for the window (agentId-based when no sessionId)
+  position: { x: number; y: number };
+  size: { width: number; height: number };
+  mode: OverlayMode;
+  streamDockWindow?: BrowserWindow | null; // Companion window for live streams (right side)
+  dialogPanelWindow?: BrowserWindow | null; // Companion window for expanded dialogs (left side)
+}
+
+// Global state for all overlay windows
+interface SessionOverlayManagerState {
+  windows: Map<string, AvatarWindowState>; // keyed by windowKey
+  focusedWindowKey: string | null; // which window has focus (gets mic input)
+  nextWindowOffset: number; // offset for cascading new windows
+  preloadedWindows: BrowserWindow[]; // pool of preloaded windows for instant opening
+  preloadPromise: Promise<void> | null; // tracks preloading state
+}
+
+const state: SessionOverlayManagerState = {
+  windows: new Map(),
+  focusedWindowKey: null,
+  nextWindowOffset: 0,
+  preloadedWindows: [],
+  preloadPromise: null,
+};
+
+// Target pool size - keep this many windows preloaded
+// Each window uses ~50MB. Pool of 3 enables instant opening.
+const PRELOAD_POOL_SIZE = 3;
+
+// Note: Dialog panels are now per-window (stored in AvatarWindowState.dialogPanelWindow)
+
+// Window dimensions
+const AVATAR_WINDOW_WIDTH = 320;
+const AVATAR_WINDOW_HEIGHT = 480;
+const CHAT_WINDOW_HEIGHT = 600; // Taller for chat mode
+const AVATAR_WINDOW_MARGIN = 80; // Large margin to avoid taskbar/dock and ensure visibility
+const WINDOW_CASCADE_OFFSET = 30; // Offset each new window by this amount
+
+// Expanded width when dialog panel is visible
+const AVATAR_WINDOW_EXPANDED_WIDTH = 460;
+
+// Stream dock window dimensions (vertical stack on LEFT of main overlay)
+const STREAM_DOCK_WIDTH = 240; // Width to match preview aspect ratio (16:9 at ~135px height)
+const STREAM_DOCK_GAP = 8; // Gap between stream dock and main overlay
+
+// Dialog panel dimensions (appears to the LEFT of stream dock, or LEFT of main if no streams)
+const DIALOG_PANEL_WIDTH = 480; // Wide enough for expanded live streams
+const DIALOG_PANEL_GAP = 8; // Gap between panels
+
+/**
+ * Get the preload script path for avatar overlay
+ */
+function getPreloadPath(): string {
+  return path.join(__dirname, 'preload-session-overlay.js');
+}
+
+/**
+ * Get the HTML path for avatar overlay
+ */
+function getAvatarHtmlPath(): string {
+  const isDev = !app.isPackaged;
+  if (isDev) {
+    return path.join(__dirname, '..', 'session-overlay.html');
+  }
+  return path.join(__dirname, '..', 'session-overlay.html');
+}
+
+/**
+ * Calculate position for a new avatar window (bottom right corner)
+ * Stream dock appears to the LEFT of main, dialog panel further LEFT
+ */
+function getNextWindowPosition(): { x: number; y: number } {
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { width, height } = primaryDisplay.workAreaSize;
+  const { x: workAreaX, y: workAreaY } = primaryDisplay.workArea;
+
+  // Position main window at the right edge with small margin
+  const rightMargin = 20;
+  const baseX = workAreaX + width - AVATAR_WINDOW_WIDTH - rightMargin;
+  // Position window so bottom edge is close to screen bottom
+  const bottomMargin = 10;
+  const baseY = workAreaY + height - AVATAR_WINDOW_HEIGHT - bottomMargin;
+
+  // Cascade windows diagonally
+  const offset = state.nextWindowOffset * WINDOW_CASCADE_OFFSET;
+  state.nextWindowOffset = (state.nextWindowOffset + 1) % 5; // Reset after 5 windows
+
+  return {
+    x: baseX - offset,
+    y: baseY - offset,
+  };
+}
+
+// Counter for generating unique pending window keys
+let pendingWindowCounter = 0;
+
+/**
+ * Generate a window key from agentId and optional sessionId
+ * For pending windows (no sessionId), generates a unique key to allow multiple windows per agent
+ */
+function generateWindowKey(agentId: string, sessionId: string | null): string {
+  if (sessionId) {
+    return sessionId;
+  }
+  // Generate unique key for pending windows to allow multiple windows per agent
+  pendingWindowCounter++;
+  return `pending:${agentId}:${pendingWindowCounter}`;
+}
+
+/**
+ * Create an avatar overlay window for a session
+ */
+function createAvatarWindow(
+  windowKey: string,
+  agentId: string,
+  position?: { x: number; y: number }
+): BrowserWindow {
+  const pos = position ?? getNextWindowPosition();
+
+  const avatarWindow = new BrowserWindow({
+    width: AVATAR_WINDOW_WIDTH,
+    height: AVATAR_WINDOW_HEIGHT,
+    x: pos.x,
+    y: pos.y,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webSecurity: true,
+    },
+  });
+
+  avatarWindow.setAlwaysOnTop(true, 'floating');
+
+  // Track focus changes for microphone routing
+  avatarWindow.on('focus', () => {
+    state.focusedWindowKey = windowKey;
+    console.log(`[SessionOverlay] Window focused: ${windowKey}`);
+  });
+
+  avatarWindow.on('blur', () => {
+    // Only clear if this window was the focused one
+    if (state.focusedWindowKey === windowKey) {
+      // Don't immediately clear - another overlay might be getting focus
+      setTimeout(() => {
+        // Check if any overlay window is now focused
+        let anyFocused = false;
+        for (const [key, ws] of state.windows) {
+          if (!ws.window.isDestroyed() && ws.window.isFocused()) {
+            state.focusedWindowKey = key;
+            anyFocused = true;
+            break;
+          }
+        }
+        if (!anyFocused) {
+          state.focusedWindowKey = null;
+        }
+      }, 100);
+    }
+  });
+
+  // Track position changes
+  avatarWindow.on('moved', () => {
+    const windowState = state.windows.get(windowKey);
+    if (windowState) {
+      const [x, y] = avatarWindow.getPosition();
+      windowState.position = { x, y };
+    }
+  });
+
+  // Clean up on close
+  avatarWindow.on('closed', () => {
+    state.windows.delete(windowKey);
+    if (state.focusedWindowKey === windowKey) {
+      state.focusedWindowKey = null;
+    }
+    console.log(`[SessionOverlay] Window closed: ${windowKey}`);
+  });
+
+  return avatarWindow;
+}
+
+/**
+ * Preload overlay windows in the background for instant opening
+ * Maintains a pool of PRELOAD_POOL_SIZE windows ready to use
+ */
+export async function preloadOverlayWindow(): Promise<void> {
+  // Clean up any destroyed windows from the pool
+  state.preloadedWindows = state.preloadedWindows.filter(w => !w.isDestroyed());
+
+  // Don't preload if pool is full or already preloading
+  if (state.preloadedWindows.length >= PRELOAD_POOL_SIZE || state.preloadPromise) {
+    return;
+  }
+
+  const needed = PRELOAD_POOL_SIZE - state.preloadedWindows.length;
+  console.log(`[SessionOverlay] Preloading ${needed} overlay window(s)...`);
+
+  state.preloadPromise = (async () => {
+    try {
+      for (let i = 0; i < needed; i++) {
+        const startTime = Date.now();
+        const pos = getNextWindowPosition();
+        const preloadWindow = new BrowserWindow({
+          width: AVATAR_WINDOW_WIDTH,
+          height: AVATAR_WINDOW_HEIGHT,
+          x: pos.x,
+          y: pos.y,
+          frame: false,
+          transparent: true,
+          backgroundColor: '#00000000',
+          alwaysOnTop: true,
+          skipTaskbar: true,
+          resizable: false,
+          hasShadow: false,
+          show: false, // Hidden until needed
+          webPreferences: {
+            preload: getPreloadPath(),
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: false,
+            webSecurity: true,
+          },
+        });
+
+        // Load content - loadURL/loadFile already waits for initial load
+        const isDev = !app.isPackaged;
+        if (isDev) {
+          const devServerUrl =
+            process.env.VITE_DEV_SERVER_URL ||
+            `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
+          await preloadWindow.loadURL(`${devServerUrl}/session-overlay.html`);
+        } else {
+          await preloadWindow.loadFile(getAvatarHtmlPath());
+        }
+        // No need to wait for did-finish-load - loadURL/loadFile handles it
+
+        // Check if window was destroyed while loading
+        if (preloadWindow.isDestroyed()) {
+          continue;
+        }
+
+        // Forward console messages from overlay to main process logs
+        preloadWindow.webContents.on(
+          'console-message',
+          (_event, level, message, line, sourceId) => {
+            const prefix = `[Renderer:session-overlay]`;
+            // Only log warnings and errors, or debug messages
+            if (level >= 1 || message.includes('[') || message.includes('🎤')) {
+              console.log(`${prefix} ${message} (${sourceId}:${line})`);
+            }
+          }
+        );
+
+        // Don't set zoom here - it will be set based on mode when window is activated
+        state.preloadedWindows.push(preloadWindow);
+        console.log(
+          `[SessionOverlay] Preloaded window ${state.preloadedWindows.length}/${PRELOAD_POOL_SIZE} in ${Date.now() - startTime}ms`
+        );
+      }
+    } catch (error) {
+      console.error('[SessionOverlay] Preload failed:', error);
+    } finally {
+      state.preloadPromise = null;
+    }
+  })();
+
+  await state.preloadPromise;
+}
+
+/**
+ * Enable avatar overlay for a session (sessionId is optional - can be set later)
+ */
+export async function enableSessionOverlay(
+  mainWindow: BrowserWindow,
+  agentId: string,
+  sessionId: string | null = null,
+  mode: OverlayMode = 'speak',
+  agentName?: string,
+  introductionPhrases?: string[],
+  examplePhrases?: string[]
+): Promise<{ success: boolean; error?: string; windowKey: string }> {
+  try {
+    const windowKey = generateWindowKey(agentId, sessionId);
+
+    // Check if window already exists for this key
+    const existing = state.windows.get(windowKey);
+    if (existing && !existing.window.isDestroyed()) {
+      existing.window.focus();
+      return { success: true, windowKey };
+    }
+
+    // Also check for pending window if sessionId provided (might need to update key)
+    // Find first pending window for this agent that doesn't have a session yet
+    if (sessionId) {
+      for (const [pendingKey, ws] of state.windows) {
+        if (ws.agentId === agentId && !ws.sessionId && !ws.window.isDestroyed()) {
+          // Update the existing pending window with the session ID
+          ws.sessionId = sessionId;
+          ws.windowKey = windowKey;
+          state.windows.delete(pendingKey);
+          state.windows.set(windowKey, ws);
+          if (state.focusedWindowKey === pendingKey) {
+            state.focusedWindowKey = windowKey;
+          }
+          // Notify the overlay of the session ID
+          ws.window.webContents.send('session-overlay:session-updated', { sessionId });
+          ws.window.focus();
+          console.log(`[SessionOverlay] Updated pending window with session: ${sessionId}`);
+          return { success: true, windowKey };
+        }
+      }
+    }
+
+    let avatarWindow: BrowserWindow;
+    let needsLoading = true;
+
+    // Clean up destroyed windows from pool
+    state.preloadedWindows = state.preloadedWindows.filter(w => !w.isDestroyed());
+
+    // If preload is in progress and pool is empty, wait for it (up to 3s)
+    if (state.preloadedWindows.length === 0 && state.preloadPromise) {
+      console.log('[SessionOverlay] Preload in progress, waiting...');
+      const waitStart = Date.now();
+      try {
+        await Promise.race([
+          state.preloadPromise,
+          new Promise((_, reject) => setTimeout(() => reject(new Error('wait timeout')), 3000)),
+        ]);
+        console.log(`[SessionOverlay] Preload wait completed in ${Date.now() - waitStart}ms`);
+        // Re-filter after wait
+        state.preloadedWindows = state.preloadedWindows.filter(w => !w.isDestroyed());
+      } catch {
+        console.log(`[SessionOverlay] Preload wait timed out after ${Date.now() - waitStart}ms`);
+      }
+    }
+
+    // Use preloaded window from pool if available (much faster)
+    if (state.preloadedWindows.length > 0) {
+      console.log(
+        `[SessionOverlay] Using preloaded window (${state.preloadedWindows.length} in pool)`
+      );
+      avatarWindow = state.preloadedWindows.shift()!;
+      needsLoading = false;
+
+      // Immediately start refilling the pool - don't wait for window setup
+      void preloadOverlayWindow();
+
+      // Set up event handlers that were skipped during preload
+      avatarWindow.on('focus', () => {
+        state.focusedWindowKey = windowKey;
+        console.log(`[SessionOverlay] Window focused: ${windowKey}`);
+      });
+
+      avatarWindow.on('blur', () => {
+        if (state.focusedWindowKey === windowKey) {
+          setTimeout(() => {
+            let anyFocused = false;
+            for (const [key, ws] of state.windows) {
+              if (!ws.window.isDestroyed() && ws.window.isFocused()) {
+                state.focusedWindowKey = key;
+                anyFocused = true;
+                break;
+              }
+            }
+            if (!anyFocused) {
+              state.focusedWindowKey = null;
+            }
+          }, 100);
+        }
+      });
+
+      avatarWindow.on('moved', () => {
+        const windowState = state.windows.get(windowKey);
+        if (windowState) {
+          const [wx, wy] = avatarWindow.getPosition();
+          windowState.position = { x: wx, y: wy };
+        }
+      });
+
+      avatarWindow.on('closed', () => {
+        state.windows.delete(windowKey);
+        if (state.focusedWindowKey === windowKey) {
+          state.focusedWindowKey = null;
+        }
+        console.log(`[SessionOverlay] Window closed: ${windowKey}`);
+      });
+
+      avatarWindow.setAlwaysOnTop(true, 'floating');
+    } else {
+      // Create new window (slower path)
+      avatarWindow = createAvatarWindow(windowKey, agentId);
+    }
+
+    // Store window state
+    const [x, y] = avatarWindow.getPosition();
+    const [width, height] = avatarWindow.getSize();
+    state.windows.set(windowKey, {
+      window: avatarWindow,
+      agentId,
+      sessionId,
+      windowKey,
+      position: { x, y },
+      size: { width, height },
+      mode,
+    });
+
+    // Load content only if not using preloaded window
+    if (needsLoading) {
+      const htmlPath = getAvatarHtmlPath();
+      const isDev = !app.isPackaged;
+
+      if (isDev) {
+        const devServerUrl =
+          process.env.VITE_DEV_SERVER_URL ||
+          `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
+        await avatarWindow.loadURL(`${devServerUrl}/session-overlay.html`);
+      } else {
+        await avatarWindow.loadFile(htmlPath);
+      }
+
+      // Wait for the page to fully load before sending init
+      await new Promise<void>(resolve => {
+        if (avatarWindow.webContents.isLoading()) {
+          avatarWindow.webContents.once('did-finish-load', () => resolve());
+        } else {
+          resolve();
+        }
+      });
+    }
+
+    // Send initial state to the overlay immediately (no delay needed)
+    avatarWindow.webContents.send('session-overlay:init', {
+      agentId,
+      sessionId, // may be null
+      mode,
+      agentName, // may be undefined, will be resolved from store or fetched
+      introductionPhrases,
+      examplePhrases,
+    });
+
+    // Show the window (needed for preloaded windows that start hidden)
+    if (!avatarWindow.isVisible()) {
+      avatarWindow.show();
+    }
+
+    // Focus the new window
+    avatarWindow.focus();
+    state.focusedWindowKey = windowKey;
+
+    console.log(
+      `[SessionOverlay] Window created: ${windowKey} (sessionId: ${sessionId ?? 'pending'})`
+    );
+
+    // Ensure pool is being refilled (for non-pool window creation path)
+    // Note: Already triggered earlier for pool path, but preload is idempotent
+    void preloadOverlayWindow();
+
+    return { success: true, windowKey };
+  } catch (error) {
+    console.error('[SessionOverlay] Failed to enable avatar overlay:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error',
+      windowKey: '',
+    };
+  }
+}
+
+/**
+ * Update session ID for a pending overlay window
+ */
+export function updateOverlaySession(agentId: string, sessionId: string): { success: boolean } {
+  const pendingKey = generateWindowKey(agentId, null);
+  const windowState = state.windows.get(pendingKey);
+
+  if (!windowState || windowState.window.isDestroyed()) {
+    // Maybe it was already updated or window doesn't exist
+    return { success: false };
+  }
+
+  // Update the window state
+  const newKey = generateWindowKey(agentId, sessionId);
+  windowState.sessionId = sessionId;
+  windowState.windowKey = newKey;
+
+  // Re-key the window in the map
+  state.windows.delete(pendingKey);
+  state.windows.set(newKey, windowState);
+
+  // Update focused window key if needed
+  if (state.focusedWindowKey === pendingKey) {
+    state.focusedWindowKey = newKey;
+  }
+
+  // Notify the overlay window
+  windowState.window.webContents.send('session-overlay:session-updated', { sessionId });
+
+  console.log(`[SessionOverlay] Session updated: ${pendingKey} -> ${newKey}`);
+  return { success: true };
+}
+
+/**
+ * Disable avatar overlay for a specific session or by window key
+ * @param skipRestore - If true, don't send 'session-overlay:closed' event (X button behavior)
+ */
+export async function disableSessionOverlay(
+  mainWindow: BrowserWindow,
+  sessionIdOrKey?: string,
+  options: { skipRestore?: boolean } = {}
+): Promise<{ success: boolean }> {
+  try {
+    const closedInfo: { sessionId: string | null; agentId: string }[] = [];
+
+    if (sessionIdOrKey) {
+      // Try to find by exact key first
+      let windowState = state.windows.get(sessionIdOrKey);
+
+      // If not found, try to find by sessionId in window state
+      if (!windowState) {
+        for (const [_key, ws] of state.windows) {
+          if (ws.sessionId === sessionIdOrKey) {
+            windowState = ws;
+            break;
+          }
+        }
+      }
+
+      if (windowState && !windowState.window.isDestroyed()) {
+        windowState.window.close();
+        closedInfo.push({ sessionId: windowState.sessionId, agentId: windowState.agentId });
+      }
+      state.windows.delete(windowState?.windowKey ?? sessionIdOrKey);
+      if (state.focusedWindowKey === (windowState?.windowKey ?? sessionIdOrKey)) {
+        state.focusedWindowKey = null;
+      }
+    } else {
+      // Close all windows
+      for (const [_key, ws] of state.windows) {
+        if (!ws.window.isDestroyed()) {
+          ws.window.close();
+        }
+        closedInfo.push({ sessionId: ws.sessionId, agentId: ws.agentId });
+      }
+      state.windows.clear();
+      state.focusedWindowKey = null;
+    }
+
+    // Notify main window that overlays were closed (so it can restore dialog)
+    // Skip if skipRestore is true (X button closes without restoring main dialog)
+    if (!options.skipRestore && !mainWindow.isDestroyed() && closedInfo.length > 0) {
+      for (const info of closedInfo) {
+        mainWindow.webContents.send('session-overlay:closed', {
+          sessionId: info.sessionId,
+          agentId: info.agentId,
+        });
+      }
+    }
+
+    return { success: true };
+  } catch (error) {
+    console.error('[SessionOverlay] Failed to disable avatar overlay:', error);
+    return { success: false };
+  }
+}
+
+/**
+ * Find window state by sessionId or windowKey
+ */
+function findWindowState(sessionIdOrKey: string): AvatarWindowState | undefined {
+  // Try direct key lookup first
+  const windowState = state.windows.get(sessionIdOrKey);
+  if (windowState) return windowState;
+
+  // Try to find by sessionId in window state
+  for (const [_key, ws] of state.windows) {
+    if (ws.sessionId === sessionIdOrKey) {
+      return ws;
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Find window state by agentId (first match)
+ */
+function findWindowStateByAgent(agentId: string): AvatarWindowState | undefined {
+  for (const [_key, ws] of state.windows) {
+    if (ws.agentId === agentId && !ws.window.isDestroyed()) {
+      return ws;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Resize an overlay window (for dialog panel expansion)
+ * Pass -1 for width or height to keep current value
+ */
+export function resizeOverlayWindow(
+  sessionIdOrKey: string,
+  width: number,
+  height: number
+): { success: boolean } {
+  const windowState = findWindowState(sessionIdOrKey);
+  if (!windowState || windowState.window.isDestroyed()) {
+    return { success: false };
+  }
+
+  const win = windowState.window;
+  const [currentX, currentY] = win.getPosition();
+  const currentBounds = win.getBounds();
+
+  // Use current values if -1 is passed
+  const newWidth = width === -1 ? currentBounds.width : width;
+  const newHeight = height === -1 ? currentBounds.height : height;
+
+  // When expanding width, shift window left to keep right edge in place
+  const widthDelta = newWidth - currentBounds.width;
+  const newX = currentX - widthDelta;
+
+  win.setBounds({
+    x: newX,
+    y: currentY,
+    width: newWidth,
+    height: newHeight,
+  });
+
+  windowState.size = { width: newWidth, height: newHeight };
+  windowState.position.x = newX;
+
+  return { success: true };
+}
+
+/**
+ * Get HTML path for stream dock
+ */
+function getStreamDockHtmlPath(): string {
+  const isDev = !app.isPackaged;
+  if (isDev) {
+    return path.join(__dirname, '..', 'stream-dock.html');
+  }
+  return path.join(__dirname, '..', 'stream-dock.html');
+}
+
+/**
+ * Create or show the stream dock window for an overlay
+ * Positions itself vertically on the left of the main overlay window
+ */
+export function showStreamDock(
+  sessionIdOrKey: string,
+  streams: Array<{ streamId: string; type: string; title?: string }>,
+  streamData?: Record<string, unknown>
+): { success: boolean } {
+  const windowState = findWindowState(sessionIdOrKey);
+  if (!windowState || windowState.window.isDestroyed()) {
+    console.log('[SessionOverlay] showStreamDock: main window not found');
+    return { success: false };
+  }
+
+  const mainWindow = windowState.window;
+  const [mainX, mainY] = mainWindow.getPosition();
+  const mainBounds = mainWindow.getBounds();
+
+  // Calculate position to the LEFT of the main window (vertical stack)
+  const dockX = mainX - STREAM_DOCK_WIDTH - STREAM_DOCK_GAP;
+  const dockHeight = mainBounds.height;
+
+  // If stream dock already exists, update it
+  if (windowState.streamDockWindow && !windowState.streamDockWindow.isDestroyed()) {
+    windowState.streamDockWindow.setBounds({
+      x: dockX,
+      y: mainY,
+      width: STREAM_DOCK_WIDTH,
+      height: dockHeight,
+    });
+    windowState.streamDockWindow.webContents.send('stream-dock:update', { streams, streamData });
+    windowState.streamDockWindow.show();
+    console.log('[SessionOverlay] Updated stream dock:', { streams: streams.length });
+    return { success: true };
+  }
+
+  // Create new stream dock window (non-focusable to prevent stealing focus)
+  const streamDock = new BrowserWindow({
+    width: STREAM_DOCK_WIDTH,
+    height: dockHeight,
+    x: dockX,
+    y: mainY,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    focusable: true, // Enable focus for drag support (header uses -webkit-app-region: drag)
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webSecurity: true,
+    },
+  });
+
+  streamDock.setAlwaysOnTop(true, 'floating');
+
+  // Flag to prevent circular updates during synchronized dragging
+  let isDraggingFromDock = false;
+
+  // Track main window movement to keep dock aligned (LEFT of main window)
+  const mainMoveHandler = () => {
+    if (streamDock.isDestroyed() || isDraggingFromDock) return;
+    const [newX, newY] = mainWindow.getPosition();
+    const newBounds = mainWindow.getBounds();
+    streamDock.setBounds({
+      x: newX - STREAM_DOCK_WIDTH - STREAM_DOCK_GAP,
+      y: newY,
+      width: STREAM_DOCK_WIDTH,
+      height: newBounds.height,
+    });
+  };
+
+  // Track stream dock movement to keep main window aligned (when dragging from dock)
+  const dockMoveHandler = () => {
+    if (mainWindow.isDestroyed()) return;
+    isDraggingFromDock = true;
+    const [dockX, dockY] = streamDock.getPosition();
+    const mainBounds = mainWindow.getBounds();
+    // Move main window to the RIGHT of where dock is now
+    mainWindow.setPosition(dockX + STREAM_DOCK_WIDTH + STREAM_DOCK_GAP, dockY);
+    // Reset flag after a short delay to allow the main's move handler to run
+    setTimeout(() => {
+      isDraggingFromDock = false;
+    }, 50);
+  };
+
+  mainWindow.on('moved', mainMoveHandler);
+  mainWindow.on('resize', mainMoveHandler);
+  streamDock.on('moved', dockMoveHandler);
+
+  // Clean up when dock or main window closes
+  streamDock.on('closed', () => {
+    mainWindow.removeListener('moved', mainMoveHandler);
+    mainWindow.removeListener('resize', mainMoveHandler);
+    if (windowState) {
+      windowState.streamDockWindow = null;
+    }
+    console.log('[SessionOverlay] Stream dock closed');
+  });
+
+  mainWindow.on('closed', () => {
+    if (!streamDock.isDestroyed()) {
+      streamDock.close();
+    }
+  });
+
+  // Load the stream dock HTML
+  const isDev = !app.isPackaged;
+  if (isDev) {
+    const devServerUrl =
+      process.env.VITE_DEV_SERVER_URL ||
+      `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
+    void streamDock.loadURL(`${devServerUrl}/stream-dock.html`);
+  } else {
+    void streamDock.loadFile(getStreamDockHtmlPath());
+  }
+
+  // Send initial streams once loaded
+  streamDock.webContents.on('did-finish-load', () => {
+    streamDock.webContents.send('stream-dock:init', {
+      sessionId: windowState.sessionId,
+      agentId: windowState.agentId,
+      streams,
+      streamData,
+    });
+  });
+
+  windowState.streamDockWindow = streamDock;
+  console.log('[SessionOverlay] Created stream dock:', {
+    streams: streams.length,
+    x: dockX,
+    y: mainY,
+  });
+
+  return { success: true };
+}
+
+/**
+ * Hide the stream dock window for an overlay
+ */
+export function hideStreamDock(sessionIdOrKey: string): { success: boolean } {
+  const windowState = findWindowState(sessionIdOrKey);
+  if (!windowState) {
+    return { success: true };
+  }
+
+  if (windowState.streamDockWindow && !windowState.streamDockWindow.isDestroyed()) {
+    windowState.streamDockWindow.hide();
+    console.log('[SessionOverlay] Hidden stream dock');
+  }
+
+  return { success: true };
+}
+
+/**
+ * Close the stream dock window for an overlay
+ */
+export function closeStreamDock(sessionIdOrKey: string): { success: boolean } {
+  const windowState = findWindowState(sessionIdOrKey);
+  if (!windowState) {
+    return { success: true };
+  }
+
+  if (windowState.streamDockWindow && !windowState.streamDockWindow.isDestroyed()) {
+    windowState.streamDockWindow.close();
+    windowState.streamDockWindow = null;
+    console.log('[SessionOverlay] Closed stream dock');
+  }
+
+  return { success: true };
+}
+
+/**
+ * Get HTML path for dialog panel
+ */
+function getDialogPanelHtmlPath(): string {
+  const isDev = !app.isPackaged;
+  if (isDev) {
+    return path.join(__dirname, '..', 'dialog-overlay.html');
+  }
+  return path.join(__dirname, '..', 'dialog-overlay.html');
+}
+
+/**
+ * Show the dialog panel for an overlay window
+ * Positions itself on the LEFT side of the main overlay window
+ */
+export function showDialogOverlay(
+  sourceWindowKey: string,
+  dialogType: string,
+  dialogProps?: Record<string, unknown>
+): { success: boolean } {
+  const windowState = findWindowState(sourceWindowKey);
+  if (!windowState || windowState.window.isDestroyed()) {
+    console.log('[SessionOverlay] showDialogOverlay: main window not found');
+    return { success: false };
+  }
+
+  const mainWindow = windowState.window;
+  const [mainX, mainY] = mainWindow.getPosition();
+  const mainBounds = mainWindow.getBounds();
+
+  // Calculate position to the LEFT of stream dock (if exists) or LEFT of main window
+  // Layout: [Dialog Panel] [Stream Dock] [Main Window]
+  const hasStreamDock = windowState.streamDockWindow && !windowState.streamDockWindow.isDestroyed();
+  const leftEdge = hasStreamDock
+    ? mainX - STREAM_DOCK_WIDTH - STREAM_DOCK_GAP // Left of stream dock
+    : mainX; // Left of main window
+  const panelX = leftEdge - DIALOG_PANEL_WIDTH - DIALOG_PANEL_GAP;
+  const panelHeight = mainBounds.height;
+
+  // If dialog panel already exists, update it
+  if (windowState.dialogPanelWindow && !windowState.dialogPanelWindow.isDestroyed()) {
+    windowState.dialogPanelWindow.setBounds({
+      x: panelX,
+      y: mainY,
+      width: DIALOG_PANEL_WIDTH,
+      height: panelHeight,
+    });
+    windowState.dialogPanelWindow.webContents.send('dialog-overlay:show', {
+      sourceWindowKey,
+      dialogType,
+      dialogProps,
+    });
+    windowState.dialogPanelWindow.show();
+    console.log(`[SessionOverlay] Updated dialog panel: ${dialogType}`);
+    return { success: true };
+  }
+
+  // Create new dialog panel window
+  const dialogPanel = new BrowserWindow({
+    width: DIALOG_PANEL_WIDTH,
+    height: panelHeight,
+    x: panelX,
+    y: mainY,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webSecurity: true,
+    },
+  });
+
+  dialogPanel.setAlwaysOnTop(true, 'floating');
+
+  // Flag to prevent circular updates during synchronized dragging
+  let isDraggingFromPanel = false;
+
+  // Track main window movement to keep panel aligned
+  // Layout: [Dialog Panel] [Stream Dock] [Main Window]
+  const mainMoveHandler = () => {
+    if (dialogPanel.isDestroyed() || isDraggingFromPanel) return;
+    const [newX, newY] = mainWindow.getPosition();
+    const newBounds = mainWindow.getBounds();
+    // Position to left of stream dock (if exists) or left of main window
+    const dockActive = windowState.streamDockWindow && !windowState.streamDockWindow.isDestroyed();
+    const leftEdge = dockActive ? newX - STREAM_DOCK_WIDTH - STREAM_DOCK_GAP : newX;
+    dialogPanel.setBounds({
+      x: leftEdge - DIALOG_PANEL_WIDTH - DIALOG_PANEL_GAP,
+      y: newY,
+      width: DIALOG_PANEL_WIDTH,
+      height: newBounds.height,
+    });
+  };
+
+  // Track dialog panel movement to keep main window aligned (when dragging from panel)
+  const panelMoveHandler = () => {
+    if (mainWindow.isDestroyed()) return;
+    isDraggingFromPanel = true;
+    const [panelX, panelY] = dialogPanel.getPosition();
+    // Calculate where main window should be based on panel position
+    // Layout: [Dialog Panel] [Stream Dock?] [Main Window]
+    const dockActive = windowState.streamDockWindow && !windowState.streamDockWindow.isDestroyed();
+    const mainX = dockActive
+      ? panelX + DIALOG_PANEL_WIDTH + DIALOG_PANEL_GAP + STREAM_DOCK_WIDTH + STREAM_DOCK_GAP
+      : panelX + DIALOG_PANEL_WIDTH + DIALOG_PANEL_GAP;
+    mainWindow.setPosition(mainX, panelY);
+    // Reset flag after a short delay
+    setTimeout(() => {
+      isDraggingFromPanel = false;
+    }, 50);
+  };
+
+  mainWindow.on('moved', mainMoveHandler);
+  mainWindow.on('resize', mainMoveHandler);
+  dialogPanel.on('moved', panelMoveHandler);
+
+  // Clean up when panel or main window closes
+  dialogPanel.on('closed', () => {
+    mainWindow.removeListener('moved', mainMoveHandler);
+    mainWindow.removeListener('resize', mainMoveHandler);
+    if (windowState) {
+      windowState.dialogPanelWindow = null;
+    }
+    console.log('[SessionOverlay] Dialog panel closed');
+  });
+
+  mainWindow.on('closed', () => {
+    if (!dialogPanel.isDestroyed()) {
+      dialogPanel.close();
+    }
+  });
+
+  // Load the dialog panel HTML
+  const isDev = !app.isPackaged;
+  if (isDev) {
+    const devServerUrl =
+      process.env.VITE_DEV_SERVER_URL ||
+      `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
+    void dialogPanel.loadURL(`${devServerUrl}/dialog-overlay.html`);
+  } else {
+    void dialogPanel.loadFile(getDialogPanelHtmlPath());
+  }
+
+  // Send dialog info once loaded
+  dialogPanel.webContents.on('did-finish-load', () => {
+    dialogPanel.webContents.send('dialog-overlay:show', {
+      sourceWindowKey,
+      dialogType,
+      dialogProps,
+    });
+  });
+
+  windowState.dialogPanelWindow = dialogPanel;
+  console.log(`[SessionOverlay] Created dialog panel: ${dialogType} at x=${panelX}`);
+
+  return { success: true };
+}
+
+/**
+ * Hide the dialog panel for an overlay window
+ */
+export function hideDialogOverlay(sessionIdOrKey?: string): { success: boolean } {
+  // If key provided, hide that specific panel
+  if (sessionIdOrKey) {
+    const windowState = findWindowState(sessionIdOrKey);
+    if (windowState?.dialogPanelWindow && !windowState.dialogPanelWindow.isDestroyed()) {
+      windowState.dialogPanelWindow.hide();
+      windowState.dialogPanelWindow.webContents.send('dialog-overlay:hide');
+      console.log('[SessionOverlay] Hidden dialog panel');
+    }
+    return { success: true };
+  }
+
+  // Otherwise hide all dialog panels
+  for (const [_key, ws] of state.windows) {
+    if (ws.dialogPanelWindow && !ws.dialogPanelWindow.isDestroyed()) {
+      ws.dialogPanelWindow.hide();
+      ws.dialogPanelWindow.webContents.send('dialog-overlay:hide');
+    }
+  }
+  console.log('[SessionOverlay] Hidden all dialog panels');
+  return { success: true };
+}
+
+/**
+ * Close the dialog panel for an overlay window
+ */
+export function closeDialogPanel(sessionIdOrKey: string): { success: boolean } {
+  const windowState = findWindowState(sessionIdOrKey);
+  if (!windowState) {
+    return { success: true };
+  }
+
+  if (windowState.dialogPanelWindow && !windowState.dialogPanelWindow.isDestroyed()) {
+    windowState.dialogPanelWindow.close();
+    windowState.dialogPanelWindow = null;
+    console.log('[SessionOverlay] Closed dialog panel');
+  }
+
+  return { success: true };
+}
+
+/**
+ * Forward a session event to the appropriate overlay window
+ */
+export function forwardSessionEventToOverlay(
+  sessionIdOrKey: string,
+  eventType: string,
+  payload: unknown
+): void {
+  const windowState = findWindowState(sessionIdOrKey);
+  if (!windowState || windowState.window.isDestroyed()) {
+    return;
+  }
+
+  windowState.window.webContents.send('session-overlay:session-event', {
+    type: eventType,
+    payload,
+  });
+}
+
+/**
+ * Forward a session event to overlay by agentId (for pending windows)
+ */
+export function forwardSessionEventByAgentId(
+  agentId: string,
+  eventType: string,
+  payload: unknown
+): void {
+  // Try pending window first
+  const pendingKey = generateWindowKey(agentId, null);
+  let windowState = state.windows.get(pendingKey);
+
+  // If not found, search by agentId
+  if (!windowState) {
+    for (const [_key, ws] of state.windows) {
+      if (ws.agentId === agentId) {
+        windowState = ws;
+        break;
+      }
+    }
+  }
+
+  if (!windowState || windowState.window.isDestroyed()) {
+    return;
+  }
+
+  windowState.window.webContents.send('session-overlay:session-event', {
+    type: eventType,
+    payload,
+  });
+}
+
+/**
+ * Get state for a specific overlay or all overlays
+ */
+export function getSessionOverlayState(sessionIdOrKey?: string): {
+  isActive: boolean;
+  agentId: string | null;
+  sessionId: string | null;
+  mode?: 'chat' | 'speak';
+  position: { x: number; y: number };
+  isFocused: boolean;
+  windowCount: number;
+} {
+  if (sessionIdOrKey) {
+    const windowState = findWindowState(sessionIdOrKey);
+    if (windowState) {
+      return {
+        isActive: true,
+        agentId: windowState.agentId,
+        sessionId: windowState.sessionId,
+        mode: windowState.mode,
+        position: windowState.position,
+        isFocused: state.focusedWindowKey === windowState.windowKey,
+        windowCount: state.windows.size,
+      };
+    }
+  }
+
+  // Return general state - find focused window's info
+  let focusedAgentId: string | null = null;
+  let focusedSessionId: string | null = null;
+  let focusedMode: 'chat' | 'speak' | undefined;
+  if (state.focusedWindowKey) {
+    const focused = state.windows.get(state.focusedWindowKey);
+    if (focused) {
+      focusedAgentId = focused.agentId;
+      focusedSessionId = focused.sessionId;
+      focusedMode = focused.mode;
+    }
+  }
+
+  return {
+    isActive: state.windows.size > 0,
+    agentId: focusedAgentId,
+    sessionId: focusedSessionId,
+    mode: focusedMode,
+    position: { x: -1, y: -1 },
+    isFocused: false,
+    windowCount: state.windows.size,
+  };
+}
+
+/**
+ * Check if a session's overlay window is focused (for mic routing)
+ */
+export function isOverlayFocused(sessionIdOrKey: string): boolean {
+  const windowState = findWindowState(sessionIdOrKey);
+  return windowState ? state.focusedWindowKey === windowState.windowKey : false;
+}
+
+/**
+ * Get the currently focused session ID (may be null if pending)
+ */
+export function getFocusedSessionId(): string | null {
+  if (!state.focusedWindowKey) return null;
+  const focused = state.windows.get(state.focusedWindowKey);
+  return focused?.sessionId ?? null;
+}
+
+/**
+ * Get the currently focused agent ID
+ */
+export function getFocusedAgentId(): string | null {
+  if (!state.focusedWindowKey) return null;
+  const focused = state.windows.get(state.focusedWindowKey);
+  return focused?.agentId ?? null;
+}
+
+/**
+ * Get the currently focused window key
+ */
+export function getFocusedWindowKey(): string | null {
+  return state.focusedWindowKey;
+}
+
+/**
+ * Helper to find sender window state
+ * Checks both main overlay windows and companion windows (stream dock, dialog panel)
+ */
+function findSenderWindowState(sender: Electron.WebContents): AvatarWindowState | null {
+  for (const [_key, ws] of state.windows) {
+    // Check main window
+    if (!ws.window.isDestroyed() && ws.window.webContents === sender) {
+      return ws;
+    }
+    // Check stream dock companion window
+    if (
+      ws.streamDockWindow &&
+      !ws.streamDockWindow.isDestroyed() &&
+      ws.streamDockWindow.webContents === sender
+    ) {
+      return ws;
+    }
+    // Check dialog panel companion window
+    if (
+      ws.dialogPanelWindow &&
+      !ws.dialogPanelWindow.isDestroyed() &&
+      ws.dialogPanelWindow.webContents === sender
+    ) {
+      return ws;
+    }
+  }
+  return null;
+}
+
+/**
+ * Setup IPC handlers for avatar overlay
+ */
+export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
+  // Clean up any existing preloaded windows (prevents duplicates on HMR reload)
+  if (state.preloadedWindows.length > 0) {
+    console.log(
+      `[SessionOverlay] Cleaning up ${state.preloadedWindows.length} preloaded windows (HMR reload)`
+    );
+    state.preloadedWindows.forEach(w => {
+      if (!w.isDestroyed()) {
+        w.close();
+      }
+    });
+    state.preloadedWindows = [];
+  }
+
+  // Remove existing handlers to prevent duplicates on HMR
+  const handlersToRemove = [
+    'avatar-mode:enable',
+    'avatar-mode:disable',
+    'avatar-mode:get-state',
+    'avatar-mode:send-audio-data',
+    'avatar-mode:set-tts-state',
+    'avatar-mode:preload',
+    'dialog-overlay:show',
+    'dialog-overlay:hide',
+    'session-overlay:start-drag',
+    'session-overlay:update-streams',
+    'stream-dock:hide',
+    'stream-dock:close',
+    'session-overlay:is-focused',
+    'session-overlay:toggle-fullscreen',
+  ];
+  handlersToRemove.forEach(channel => ipcMain.removeHandler(channel));
+
+  // Remove existing listeners
+  const listenersToRemove = [
+    'session-overlay:resize',
+    'session-overlay:exit',
+    'session-overlay:minimize',
+    'session-overlay:start-voice',
+    'session-overlay:stop-voice',
+    'session-overlay:session-created',
+    'session-overlay:agent-speech',
+    'session-overlay:forward-to-main',
+  ];
+  listenersToRemove.forEach(channel => ipcMain.removeAllListeners(channel));
+
+  // Enable avatar overlay mode (sessionId is now optional)
+  ipcMain.handle(
+    'avatar-mode:enable',
+    async (
+      _event,
+      {
+        agentId,
+        sessionId,
+        mode,
+        agentName,
+        introductionPhrases,
+        examplePhrases,
+      }: {
+        agentId: string;
+        sessionId?: string | null;
+        mode?: 'chat' | 'speak';
+        agentName?: string;
+        introductionPhrases?: string[];
+        examplePhrases?: string[];
+      }
+    ) => {
+      try {
+        // Pass all initial data to enableSessionOverlay - it will be included in init event
+        const result = await enableSessionOverlay(
+          mainWindow,
+          agentId,
+          sessionId ?? null,
+          mode ?? 'speak',
+          agentName,
+          introductionPhrases,
+          examplePhrases
+        );
+
+        return result;
+      } catch (error) {
+        console.error('[SessionOverlay] IPC avatar-mode:enable error:', error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Unknown error',
+          windowKey: '',
+        };
+      }
+    }
+  );
+
+  // Update session ID for a pending overlay window
+  ipcMain.handle(
+    'avatar-mode:update-session',
+    (_event, { agentId, sessionId }: { agentId: string; sessionId: string }) => {
+      try {
+        return updateOverlaySession(agentId, sessionId);
+      } catch (error) {
+        console.error('[SessionOverlay] IPC avatar-mode:update-session error:', error);
+        return { success: false };
+      }
+    }
+  );
+
+  // Send agent info to overlay window
+  ipcMain.handle(
+    'avatar-mode:send-agent-info',
+    (
+      _event,
+      {
+        agentId,
+        name,
+        introductionPhrases,
+        examplePhrases,
+      }: {
+        agentId: string;
+        name: string;
+        introductionPhrases?: string[];
+        examplePhrases?: string[];
+      }
+    ) => {
+      try {
+        // Find overlay window for this agent
+        const windowState = findWindowStateByAgent(agentId);
+        if (!windowState || windowState.window.isDestroyed()) {
+          return { success: false };
+        }
+
+        // Send agent info event to the overlay
+        windowState.window.webContents.send('session-overlay:session-event', {
+          type: 'agent_info',
+          payload: { name, introductionPhrases, examplePhrases },
+        });
+
+        console.log('[SessionOverlay] Sent agent info:', { agentId, name });
+        return { success: true };
+      } catch (error) {
+        console.error('[SessionOverlay] IPC avatar-mode:send-agent-info error:', error);
+        return { success: false };
+      }
+    }
+  );
+
+  // Disable avatar overlay mode (specific session/key or all)
+  ipcMain.handle('avatar-mode:disable', async (_event, sessionIdOrKey?: string) => {
+    try {
+      return await disableSessionOverlay(mainWindow, sessionIdOrKey);
+    } catch (error) {
+      console.error('[SessionOverlay] IPC avatar-mode:disable error:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  });
+
+  // Get avatar overlay state - identify calling window if no sessionId provided
+  ipcMain.handle('avatar-mode:get-state', (_event, sessionIdOrKey?: string) => {
+    try {
+      // If no sessionIdOrKey, try to find the window that called this
+      if (!sessionIdOrKey) {
+        const sender = findSenderWindowState(_event.sender);
+        if (sender) {
+          sessionIdOrKey = sender.windowKey;
+        }
+      }
+      return getSessionOverlayState(sessionIdOrKey);
+    } catch (error) {
+      console.error('[SessionOverlay] IPC avatar-mode:get-state error:', error);
+      return { enabled: false };
+    }
+  });
+
+  // Resize overlay window (accepts sessionId, windowKey, or finds from sender)
+  ipcMain.handle(
+    'session-overlay:resize',
+    (
+      _event,
+      { sessionId, width, height }: { sessionId?: string; width: number; height: number }
+    ) => {
+      try {
+        // If no sessionId, find from sender
+        let key = sessionId;
+        if (!key) {
+          const sender = findSenderWindowState(_event.sender);
+          key = sender?.windowKey;
+          console.log('[SessionOverlay] Resize: found sender window key:', key);
+        }
+        if (!key) {
+          console.log('[SessionOverlay] Resize: no key found, cannot resize');
+          return { success: false };
+        }
+        console.log(`[SessionOverlay] Resize: ${key} to ${width}x${height}`);
+        const result = resizeOverlayWindow(key, width, height);
+        console.log('[SessionOverlay] Resize result:', result);
+        return result;
+      } catch (error) {
+        console.error('[SessionOverlay] IPC session-overlay:resize error:', error);
+        return { success: false };
+      }
+    }
+  );
+
+  // Show dialog overlay (full-screen transparent window for dialogs)
+  ipcMain.handle(
+    'dialog-overlay:show',
+    (
+      _event,
+      { dialogType, dialogProps }: { dialogType: string; dialogProps?: Record<string, unknown> }
+    ) => {
+      try {
+        const sender = findSenderWindowState(_event.sender);
+        const sourceKey = sender?.windowKey ?? 'unknown';
+        return showDialogOverlay(sourceKey, dialogType, dialogProps);
+      } catch (error) {
+        console.error('[SessionOverlay] IPC dialog-overlay:show error:', error);
+        return { success: false };
+      }
+    }
+  );
+
+  // Hide dialog overlay
+  ipcMain.handle('dialog-overlay:hide', _event => {
+    try {
+      const sender = findSenderWindowState(_event.sender);
+      return hideDialogOverlay(sender?.windowKey);
+    } catch (error) {
+      console.error('[SessionOverlay] IPC dialog-overlay:hide error:', error);
+      return { success: false };
+    }
+  });
+
+  // Start dragging the overlay (moves main window, companion windows follow via move handlers)
+  ipcMain.handle('session-overlay:start-drag', _event => {
+    try {
+      const sender = findSenderWindowState(_event.sender);
+      if (sender?.window && !sender.window.isDestroyed()) {
+        // Focus and start native window drag on the main window
+        sender.window.focus();
+        // Use native window dragging - this starts the OS drag loop
+        // The companion windows will follow via their 'moved' event handlers
+        if (process.platform === 'darwin') {
+          // On macOS, we can use performWindowDragWithEvent but that requires NSEvent
+          // Instead, just focus the main window - user can then drag from its title area
+          // For now, we'll simulate this by making the window movable
+          sender.window.setMovable(true);
+        }
+        console.log('[SessionOverlay] Started window drag for:', sender.windowKey);
+      }
+    } catch (error) {
+      console.error('[SessionOverlay] IPC session-overlay:start-drag error:', error);
+    }
+  });
+
+  // Show stream dock (floating window on LEFT of overlay)
+  ipcMain.handle(
+    'stream-dock:show',
+    (
+      _event,
+      {
+        streams,
+        streamData,
+      }: {
+        streams: Array<{ streamId: string; type: string; title?: string }>;
+        streamData?: Record<string, unknown>;
+      }
+    ) => {
+      try {
+        const sender = findSenderWindowState(_event.sender);
+        if (!sender) {
+          console.log('[SessionOverlay] stream-dock:show - no sender window found');
+          return { success: false };
+        }
+        return showStreamDock(sender.windowKey, streams, streamData);
+      } catch (error) {
+        console.error('[SessionOverlay] IPC stream-dock:show error:', error);
+        return { success: false };
+      }
+    }
+  );
+
+  // Hide stream dock
+  ipcMain.handle('stream-dock:hide', _event => {
+    try {
+      const sender = findSenderWindowState(_event.sender);
+      if (!sender) {
+        return { success: true };
+      }
+      return hideStreamDock(sender.windowKey);
+    } catch (error) {
+      console.error('[SessionOverlay] IPC stream-dock:hide error:', error);
+      return { success: false };
+    }
+  });
+
+  // Close stream dock
+  ipcMain.handle('stream-dock:close', _event => {
+    try {
+      const sender = findSenderWindowState(_event.sender);
+      if (!sender) {
+        return { success: true };
+      }
+      return closeStreamDock(sender.windowKey);
+    } catch (error) {
+      console.error('[SessionOverlay] IPC stream-dock:close error:', error);
+      return { success: false };
+    }
+  });
+
+  // Check if overlay is focused (for mic routing)
+  ipcMain.handle('session-overlay:is-focused', (_event, sessionIdOrKey?: string) => {
+    try {
+      if (!sessionIdOrKey) {
+        const sender = findSenderWindowState(_event.sender);
+        if (sender) {
+          return { focused: state.focusedWindowKey === sender.windowKey };
+        }
+      }
+      return { focused: isOverlayFocused(sessionIdOrKey ?? '') };
+    } catch (error) {
+      console.error('[SessionOverlay] IPC session-overlay:is-focused error:', error);
+      return { focused: false };
+    }
+  });
+
+  // Forward user message from overlay to main window
+  // Now includes agentId for pending sessions
+  ipcMain.on(
+    'session-overlay:send-message',
+    (
+      _event,
+      { sessionId, agentId, message }: { sessionId?: string; agentId?: string; message: string }
+    ) => {
+      if (!mainWindow.isDestroyed()) {
+        // Find sender window to get agentId if not provided
+        const sender = findSenderWindowState(_event.sender);
+        mainWindow.webContents.send('session-overlay:user-message', {
+          sessionId: sessionId ?? sender?.sessionId,
+          agentId: agentId ?? sender?.agentId,
+          message,
+        });
+      }
+    }
+  );
+
+  // Handle exit request from overlay (close specific window)
+  // This is for the X button - just closes the overlay without transferring to main app
+  ipcMain.on('session-overlay:exit', (_event, sessionIdOrKey?: string) => {
+    // Get key from the sender window if not provided
+    if (!sessionIdOrKey) {
+      const sender = findSenderWindowState(_event.sender);
+      sessionIdOrKey = sender?.windowKey;
+    }
+    if (sessionIdOrKey) {
+      // Just close the overlay - do NOT restore dialog in main app
+      // Pass skipRestore=true to prevent main window from restoring the dialog
+      void disableSessionOverlay(mainWindow, sessionIdOrKey, { skipRestore: true });
+    }
+  });
+
+  // Handle minimize request from overlay (hide to dock)
+  ipcMain.on('session-overlay:minimize', _event => {
+    const sender = findSenderWindowState(_event.sender);
+    if (sender && !sender.window.isDestroyed()) {
+      sender.window.minimize();
+    }
+  });
+
+  // Handle voice input start request from overlay
+  ipcMain.on('session-overlay:start-voice', _event => {
+    const sender = findSenderWindowState(_event.sender);
+    if (!mainWindow.isDestroyed() && sender) {
+      mainWindow.webContents.send('session-overlay:voice-command', {
+        sessionId: sender.sessionId,
+        agentId: sender.agentId,
+        command: 'start',
+      });
+    }
+  });
+
+  // Handle voice input stop request from overlay
+  ipcMain.on('session-overlay:stop-voice', _event => {
+    const sender = findSenderWindowState(_event.sender);
+    if (!mainWindow.isDestroyed() && sender) {
+      mainWindow.webContents.send('session-overlay:voice-command', {
+        sessionId: sender.sessionId,
+        agentId: sender.agentId,
+        command: 'stop',
+      });
+    }
+  });
+
+  // Handle toggle fullscreen (minimize overlay back to in-app dialog)
+  ipcMain.handle('session-overlay:toggle-fullscreen', async _event => {
+    try {
+      const sender = findSenderWindowState(_event.sender);
+      if (sender) {
+        await disableSessionOverlay(mainWindow, sender.windowKey);
+        // Focus the main window after closing the overlay
+        if (!mainWindow.isDestroyed()) {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('[SessionOverlay] IPC session-overlay:toggle-fullscreen error:', error);
+      return false;
+    }
+  });
+
+  // Handle tool approval from overlay
+  ipcMain.on(
+    'session-overlay:approve-tool',
+    (
+      _event,
+      {
+        toolExecutionId,
+        tool,
+        targetSessionId,
+      }: { toolExecutionId: string; tool: unknown; targetSessionId: string }
+    ) => {
+      const sender = findSenderWindowState(_event.sender);
+      if (!mainWindow.isDestroyed() && sender) {
+        mainWindow.webContents.send('session-overlay:tool-action', {
+          sessionId: sender.sessionId,
+          agentId: sender.agentId,
+          action: 'approve',
+          toolExecutionId,
+          tool,
+          targetSessionId,
+        });
+      }
+    }
+  );
+
+  // Handle tool rejection from overlay
+  ipcMain.on(
+    'session-overlay:reject-tool',
+    (
+      _event,
+      {
+        toolExecutionId,
+        reason,
+        targetSessionId,
+      }: { toolExecutionId: string; reason?: string; targetSessionId: string }
+    ) => {
+      const sender = findSenderWindowState(_event.sender);
+      if (!mainWindow.isDestroyed() && sender) {
+        mainWindow.webContents.send('session-overlay:tool-action', {
+          sessionId: sender.sessionId,
+          agentId: sender.agentId,
+          action: 'reject',
+          toolExecutionId,
+          reason,
+          targetSessionId,
+        });
+      }
+    }
+  );
+
+  // Forward session events from main window to overlay (by sessionId or agentId)
+  ipcMain.on(
+    'avatar-mode:forward-event',
+    (
+      _event,
+      {
+        sessionId,
+        agentId,
+        eventType,
+        payload,
+      }: { sessionId?: string; agentId?: string; eventType: string; payload: unknown }
+    ) => {
+      if (sessionId) {
+        forwardSessionEventToOverlay(sessionId, eventType, payload);
+      } else if (agentId) {
+        forwardSessionEventByAgentId(agentId, eventType, payload);
+      }
+    }
+  );
+
+  // Preload overlay window handler
+  ipcMain.handle('avatar-mode:preload', async () => {
+    try {
+      await preloadOverlayWindow();
+      return { success: true };
+    } catch (error) {
+      console.error('[SessionOverlay] IPC avatar-mode:preload error:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  });
+
+  console.log('[SessionOverlay] IPC handlers registered (multi-window support with lazy sessions)');
+
+  // Start preloading immediately for fast first open
+  void preloadOverlayWindow();
+}

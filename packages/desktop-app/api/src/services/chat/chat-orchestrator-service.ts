@@ -1511,6 +1511,7 @@ export interface InvokeSessionOptions {
   isRecoverySession?: boolean;
   isSubInvocation?: boolean;
   voiceMode?: boolean;
+  streamId?: string;
   imageAttachment?: {
     path: string;
     mimeType: string;
@@ -1538,6 +1539,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     isRecoverySession = false,
     isSubInvocation = false,
     voiceMode = false,
+    streamId,
     imageAttachment,
   } = options;
 
@@ -1556,6 +1558,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           provider,
           query,
           sessionId,
+          streamId,
           model,
           suppressUserMessageLog,
           recordUserMessage,

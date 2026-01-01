@@ -8,11 +8,11 @@ import {
   getAllToolIds,
 } from '@aglit-ai/types';
 import { SESSION_ASSET_SCHEME } from '../../../config/app-scheme';
-import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from './osworld-benchmark-prompts';
+import { OSWORLD_BENCHMARK_PROMPTS } from './osworld-benchmark-prompts';
 
 // Re-export for external access
-export { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from './osworld-benchmark-prompts';
 export * from './osworld-benchmark-prompts';
+export { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from './osworld-benchmark-prompts';
 
 const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
@@ -244,17 +244,17 @@ const COMBINED_SYSTEM_PROMPT = BASE_SYSTEM_PROMPT;
 export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      'Download Blender if needed. Create a printable bottle cap with Aglit in the center. Make the bottle cap blue and the logo white. Open the blend file in Blender and zoom to full screen using bpy in Python.',
+      'Download Blender if needed. Create a printable bottle cap with Aglit in the center. Open the blend file in Blender and zoom to full screen using bpy in Python.',
     tags: ['hero'],
   },
   {
     phrase:
-      'Go through Reddit and find the 5 best bikes out there. Then go to Amazon to find the prices for the bikes. After that, make me a table with the prices, number of rating, number of stars, and a picture of the bike.',
+      'Find the 5 best bikes according to Reddit. Then go to Amazon to find the prices for the bikes. Make me a table with the prices, # of rating, # of stars, and a picture of the bike.',
     tags: ['hero'],
   },
   {
     phrase:
-      'I want you to make a EDM style song about Aglit AI emphasizing how you can have your computer do anything, anytime, anywhere. After that, I want you to create a video of the future with computers and EDM style effects. Finally, combine them together and play it for me.',
+      'I want you to make a EDM song about computers. Then create a video of computers. Finally, combine them together and play it for me.',
     tags: ['hero'],
   },
   {
@@ -521,9 +521,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 ];
 
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
-  "Hello, I'm Aglit. I can help you do anything your computer can do and even build more AI for specialized tasks and routines.",
-  "Hi, I'm Aglit. I can handle anything your computer can do and even build specialized AI agents and routines for you.",
-  "Hey, I'm Aglit. I can do whatever your computer can do and even create new AI for focused tasks and routines.",
+  "Hello, I'm Aglit. I can help you use your computer and even build AI for specialized tasks and routines.",
 ];
 
 /**

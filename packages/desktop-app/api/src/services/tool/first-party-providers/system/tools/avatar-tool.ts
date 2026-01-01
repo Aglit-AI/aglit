@@ -34,6 +34,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import {
   speak,
+  speakStreaming,
   playAudioFile,
   getVoiceForLanguage,
   isLanguageSupported,
@@ -49,6 +50,7 @@ import { PathManager } from '../../../../../utils/path-manager';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { AVATAR_MODELS, getAvatarModel, DEFAULT_NEW_AGENT_VOICE_ID } from '@aglit-ai/types';
+import { voiceWebSocketService } from '../../../../voice/voice-websocket-service';
 
 /** Get the sessions directory path for an agent */
 function getAgentSessionsPath(agentId: string): string {
@@ -601,6 +603,11 @@ export class AvatarTool extends BaseTool {
 
           // Check for custom TTS provider
           let ttsResult: { path?: string; error?: string; durationMs?: number } | null = null;
+          let streamed = false;
+          const voiceSessionId = context?.sessionId;
+          const canStreamTTS =
+            !output_path &&
+            Boolean(voiceSessionId && voiceWebSocketService.hasVoiceSession(voiceSessionId));
 
           // Get custom TTS settings from agent first, then fall back to system settings
           try {
@@ -664,22 +671,50 @@ export class AvatarTool extends BaseTool {
               speed: ttsSpeed,
               outputPath,
             });
-            const kokoroResult = await speak({
-              text: text!,
-              voice: ttsVoice,
-              lang: ttsLang,
-              speed: ttsSpeed,
-              outputPath,
-            });
-
-            if (kokoroResult.error) {
-              console.error('[AvatarTool] ❌ Kokoro TTS error:', kokoroResult.error);
-              return this.createErrorResult(kokoroResult.error, { windowId: 'system' });
+            if (canStreamTTS && voiceSessionId) {
+              const started = voiceWebSocketService.startTTSStream(voiceSessionId, 'wav');
+              if (started) {
+                const streamResult = await speakStreaming(
+                  {
+                    text: text!,
+                    voice: ttsVoice,
+                    lang: ttsLang,
+                    speed: ttsSpeed,
+                  },
+                  {
+                    onChunk: chunk => {
+                      voiceWebSocketService.sendTTSChunk(voiceSessionId, chunk);
+                    },
+                  }
+                );
+                voiceWebSocketService.endTTSStream(voiceSessionId, 'wav');
+                if (!streamResult.error) {
+                  streamed = true;
+                  ttsResult = { path: 'streamed', durationMs: undefined };
+                } else {
+                  console.error('[AvatarTool] ❌ Kokoro streaming error:', streamResult.error);
+                }
+              }
             }
-            ttsResult = { path: kokoroResult.outputPath };
+
+            if (!ttsResult) {
+              const kokoroResult = await speak({
+                text: text!,
+                voice: ttsVoice,
+                lang: ttsLang,
+                speed: ttsSpeed,
+                outputPath,
+              });
+
+              if (kokoroResult.error) {
+                console.error('[AvatarTool] ❌ Kokoro TTS error:', kokoroResult.error);
+                return this.createErrorResult(kokoroResult.error, { windowId: 'system' });
+              }
+              ttsResult = { path: kokoroResult.outputPath };
+            }
           }
 
-          if (!ttsResult?.path) {
+          if (!ttsResult?.path && !streamed) {
             console.error('[AvatarTool] ❌ TTS failed to produce audio file');
             return this.createErrorResult('TTS failed to produce audio file', {
               windowId: 'system',
@@ -690,7 +725,13 @@ export class AvatarTool extends BaseTool {
           const preview = text && text.length > 100 ? text.slice(0, 100) + '...' : text;
           message = `Avatar speaking: "${preview}"`;
           resultData.text = text;
-          resultData.audioPath = audioPath;
+          if (!streamed) {
+            resultData.audioPath = audioPath;
+          } else {
+            resultData.audioPath = 'streamed';
+            resultData.streamed = true;
+            resultData.playedLocally = true;
+          }
           // Include follow-up suggestions if provided
           if (suggestions && Array.isArray(suggestions) && suggestions.length > 0) {
             const validSuggestions = suggestions

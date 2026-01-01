@@ -2438,11 +2438,7 @@ export function useChatDialogController({
         return;
       }
 
-      const attempts = hydrationRetryAttemptsRef.current[targetSessionId] ?? 0;
-      const shouldDelay = force || attempts === 0;
-      if (shouldDelay) {
-        await new Promise(resolve => setTimeout(resolve, force ? 400 : 600));
-      }
+      // Note: No delay on initial load - only retry delay for 404 cases
 
       // Mark as inflight
       hydrationInflightRef.current[targetSessionId] = true;
@@ -2703,8 +2699,16 @@ export function useChatDialogController({
       if (!wasOpen) {
         // Force refresh SSE manager to ensure latest session status is shown
         sseSubscriptionManager.forceRefresh();
-        hydratedSessionsRef.current.delete(targetSessionId);
-        void hydrateSession(targetSessionId, { force: true });
+
+        // Skip hydration if initialSession already has messages - use it directly
+        // This avoids slow tool execution when opening recent chats from sidebar
+        const hasInitialMessages = (initialSession?.messages?.length ?? 0) > 0;
+        if (hasInitialMessages && initialSession?.id === targetSessionId) {
+          hydratedSessionsRef.current.add(targetSessionId);
+        } else {
+          hydratedSessionsRef.current.delete(targetSessionId);
+          void hydrateSession(targetSessionId, { force: true });
+        }
       } else if (!hydratedSessionsRef.current.has(targetSessionId)) {
         void hydrateSession(targetSessionId);
       }
@@ -2714,7 +2718,14 @@ export function useChatDialogController({
     if (!isOpen && wasOpen && targetSessionId) {
       hydratedSessionsRef.current.delete(targetSessionId);
     }
-  }, [hydrateSession, initialSession?.id, isOpen, sessionId, storeSessionKey]);
+  }, [
+    hydrateSession,
+    initialSession?.id,
+    initialSession?.messages?.length,
+    isOpen,
+    sessionId,
+    storeSessionKey,
+  ]);
 
   useEffect(() => {
     const wasOpen = streamHydrationOpenRef.current;
@@ -2732,11 +2743,21 @@ export function useChatDialogController({
       return;
     }
 
-    void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
+    // Skip hydration if initialSession already has live stream snapshots
+    // Snapshots will be applied via applySnapshotsToLiveStreamStore in another useEffect
+    const hasInitialSnapshots =
+      initialSession?.liveStreamSnapshots &&
+      Object.keys(initialSession.liveStreamSnapshots).length > 0 &&
+      initialSession.id === targetSessionId;
+
+    if (!hasInitialSnapshots) {
+      void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
+    }
   }, [
     agentId,
     hydrateSessionLiveStreams,
     initialSession?.id,
+    initialSession?.liveStreamSnapshots,
     isOpen,
     resolvedAgent?.id,
     sessionId,
@@ -4016,6 +4037,19 @@ export function useChatDialogController({
           };
           sessionIdRef.current = resolvedSessionId;
           setSessionId(resolvedSessionId);
+
+          // Immediately subscribe to SSE events for the new session
+          // Don't wait for useEffect - ensures events flow for windowed mode
+          if (!sessionEventsManager.isSubscribed(resolvedSessionId)) {
+            sessionEventsManager.subscribeToSession(resolvedSessionId, agentId).catch(error => {
+              console.warn('[handleStream] Failed to subscribe to new session events', {
+                sessionId: resolvedSessionId,
+                agentId,
+                error,
+              });
+            });
+          }
+
           if (!sourceSession) {
             sourceSession = {
               id: resolvedSessionId,

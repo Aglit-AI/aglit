@@ -179,8 +179,10 @@ export default defineConfig(async ({ mode }) => {
         // Multiple entry points for main app and overlay windows
         input: {
           main: path.resolve(__dirname, 'index.html'),
-          'avatar-overlay': path.resolve(__dirname, 'avatar-overlay.html'),
+          'session-overlay': path.resolve(__dirname, 'session-overlay.html'),
+          'dialog-overlay': path.resolve(__dirname, 'dialog-overlay.html'),
           'screen-overlay': path.resolve(__dirname, 'screen-overlay.html'),
+          'stream-dock': path.resolve(__dirname, 'stream-dock.html'),
         },
         output: {
           // Obfuscate chunk names in production

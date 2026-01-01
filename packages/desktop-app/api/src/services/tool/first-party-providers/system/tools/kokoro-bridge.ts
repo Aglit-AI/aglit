@@ -114,6 +114,14 @@ class KokoroServer {
   }
 
   private async _start(): Promise<void> {
+    // Kill any orphaned kokoro_server.py processes from previous runs
+    try {
+      const { execSync } = require('child_process');
+      execSync('pkill -f "kokoro_server.py" 2>/dev/null || true', { stdio: 'ignore' });
+    } catch {
+      // Ignore errors - no orphans to kill
+    }
+
     // Ensure Python environment is ready
     await ensureKokoroEnvironment();
 
@@ -1101,11 +1109,76 @@ export async function speakStreaming(
   }
 ): Promise<{ error?: string }> {
   try {
-    await ensureKokoroEnvironment();
-
     const { text: rawText, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
     const text = preprocessText(rawText);
     const voice = options.voice || DEFAULT_VOICE;
+    const desiredChunkMs = handlers.chunkMs ?? 160;
+
+    // Use persistent server for faster TTS (avoids 5+ second cold start)
+    if (USE_PERSISTENT_TTS_SERVER) {
+      try {
+        const server = getKokoroServer();
+        const tempPath = path.join(os.tmpdir(), `kokoro-stream-${Date.now()}-${randomUUID()}.wav`);
+        const startTime = Date.now();
+
+        const response = await server.synthesize(text, tempPath, voice, speed, lang);
+
+        if (response.error) {
+          console.warn(`⚠️ [speakStreaming] Server error: ${response.error}`);
+          // Fall through to legacy method
+        } else {
+          const elapsed = Date.now() - startTime;
+          console.log(`🔊 [speakStreaming] TTS synthesis: ${elapsed}ms`);
+
+          // Read the WAV file and stream in chunks
+          const wavData = fs.readFileSync(tempPath);
+          const wavInfo = parseWavInfo(wavData);
+
+          if (wavInfo) {
+            const bytesPerMs =
+              (wavInfo.sampleRate * wavInfo.numChannels * (wavInfo.bitsPerSample / 8)) / 1000;
+            const chunkSize = Math.max(1, Math.floor(bytesPerMs * desiredChunkMs));
+            let audioBuffer = wavData.subarray(wavInfo.dataOffset);
+
+            // Stream chunks
+            while (audioBuffer.length >= chunkSize) {
+              const slice = audioBuffer.subarray(0, chunkSize);
+              audioBuffer = audioBuffer.subarray(chunkSize);
+              const header = buildWavHeader(
+                slice.length,
+                wavInfo.sampleRate,
+                wavInfo.numChannels,
+                wavInfo.bitsPerSample
+              );
+              handlers.onChunk(Buffer.concat([header, slice]));
+            }
+
+            // Send remaining audio
+            if (audioBuffer.length > 0) {
+              const header = buildWavHeader(
+                audioBuffer.length,
+                wavInfo.sampleRate,
+                wavInfo.numChannels,
+                wavInfo.bitsPerSample
+              );
+              handlers.onChunk(Buffer.concat([header, audioBuffer]));
+            }
+          }
+
+          // Cleanup temp file
+          fs.unlink(tempPath, () => {});
+
+          handlers.onDone?.();
+          return {};
+        }
+      } catch (error: any) {
+        console.warn(`⚠️ [speakStreaming] Server error, falling back: ${error.message}`);
+        // Fall through to legacy method
+      }
+    }
+
+    // Legacy method: spawn a new Python process (slow cold start)
+    await ensureKokoroEnvironment();
 
     const modelPath = path.join(getModelDir(), 'kokoro-v1.0.onnx');
     const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
@@ -1170,7 +1243,6 @@ for i in range(0, len(data), chunk_size):
     let audioBuffer = Buffer.alloc(0);
     let wavInfo: WavInfo | null = null;
     let chunkSize = 0;
-    const desiredChunkMs = handlers.chunkMs ?? 160;
 
     const flushChunks = () => {
       if (!wavInfo || chunkSize === 0) {

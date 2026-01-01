@@ -12,6 +12,7 @@ import {
   BackHandler,
   Dimensions,
   Easing,
+  FlatList,
   Image,
   InteractionManager,
   Modal,
@@ -5814,6 +5815,15 @@ true;
     totalChatPages,
   ]);
 
+  // Infinite scroll handler for chat list
+  const handleChatListEndReached = useCallback(() => {
+    if (!hasMoreChatsAvailable || chatFetchInFlightRef.current || isLoadingMoreChats) {
+      return;
+    }
+    const nextLimit = chatFetchLimit + CHAT_FETCH_STEP;
+    void loadChats(nextLimit, { incremental: true });
+  }, [hasMoreChatsAvailable, chatFetchLimit, isLoadingMoreChats, loadChats]);
+
   const handlePrivacyPress = useCallback(() => {
     setInfoModal({
       title: 'Privacy Policy',
@@ -5887,255 +5897,256 @@ true;
               </TouchableOpacity>
             </View>
           </View>
-          <ScrollView
-            contentContainerStyle={styles.drawerContent}
-            showsVerticalScrollIndicator={false}
-          >
-            <View style={styles.drawerSection}>
-              <View style={styles.drawerSectionHeaderRow}>
-                <View style={styles.drawerSectionHeader}>
-                  {displayedChatTotal > 0 && !showSearchResults ? (
-                    <Text style={styles.drawerSectionSubtitle}>
-                      {displayedChatTotal} conversations
-                    </Text>
-                  ) : null}
-                </View>
-              </View>
-
-              <View style={styles.searchContainer}>
-                <View style={styles.searchInputWrapper}>
-                  <Search size={16} color="#64748b" style={styles.searchIcon} />
-                  <TextInput
-                    style={styles.searchInput}
-                    placeholder="Search conversations..."
-                    placeholderTextColor="#64748b"
-                    value={searchQuery}
-                    onChangeText={handleSearchChange}
-                    returnKeyType="search"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                  />
-                  {searchQuery ? (
-                    <TouchableOpacity onPress={clearSearch} style={styles.searchClearButton}>
-                      <X size={16} color="#64748b" />
-                    </TouchableOpacity>
-                  ) : null}
-                  {isSearching ? (
-                    <ActivityIndicator size="small" color="#64748b" style={styles.searchSpinner} />
-                  ) : null}
-                </View>
-              </View>
-
-              {showSearchResults ? (
-                searchResults.length > 0 ? (
-                  <View style={styles.menuItems}>
-                    <Text style={styles.searchResultsLabel}>
-                      {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} for "
-                      {searchQuery}"
-                    </Text>
-                    {searchResults.map(result => (
-                      <TouchableOpacity
-                        key={`search-${result.sessionId}`}
-                        style={styles.menuItem}
-                        onPress={() => {
-                          const summary: ConversationSummary = {
-                            id: result.sessionId,
-                            agentId: result.agentId,
-                            agentName: result.agentId,
-                            title: result.title,
-                            lastActivity: result.lastActivity,
-                            messageCount: 0,
-                            preview: stripPastedTags(result.snippet.replace(/<\/?mark>/g, '')),
-                            toolExecutionCount: 0,
-                            hasErrors: false,
-                          };
-                          openConversationChat(summary);
-                          clearSearch();
-                        }}
-                      >
-                        <View style={styles.menuItemIcon}>
-                          <Search size={18} color="#38bdf8" strokeWidth={2.2} />
-                        </View>
-                        <View style={styles.menuItemContent}>
-                          <Text style={styles.menuItemTitle}>{result.title}</Text>
-                          <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                            {stripPastedTags(result.snippet.replace(/<\/?mark>/g, ''))}
-                          </Text>
-                          <View style={styles.menuItemMetaRow}>
-                            <Text style={styles.menuItemMeta}>
-                              {result.agentId} •{' '}
-                              {formatRelativeTime(
-                                result.lastActivity instanceof Date
-                                  ? result.lastActivity.toISOString()
-                                  : result.lastActivity
-                              )}
-                            </Text>
-                          </View>
-                        </View>
-                        <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
-                      </TouchableOpacity>
-                    ))}
+          {/* Use FlatList for chat list to enable infinite scroll, ScrollView for other states */}
+          {!showSearchResults && !chatsLoading && !chatsError && chats.length > 0 ? (
+            <FlatList
+              data={chats}
+              keyExtractor={item => `${item.agentId}:${item.id}`}
+              contentContainerStyle={styles.drawerContent}
+              showsVerticalScrollIndicator={false}
+              onEndReached={handleChatListEndReached}
+              onEndReachedThreshold={0.3}
+              ListHeaderComponent={
+                <View style={styles.drawerSection}>
+                  <View style={styles.drawerSectionHeaderRow}>
+                    <View style={styles.drawerSectionHeader}>
+                      {displayedChatTotal > 0 ? (
+                        <Text style={styles.drawerSectionSubtitle}>
+                          {displayedChatTotal} conversations
+                        </Text>
+                      ) : null}
+                    </View>
                   </View>
-                ) : !isSearching ? (
-                  <View style={styles.menuEmpty}>
-                    <Search size={24} color="#64748b" />
-                    <Text style={styles.menuEmptyTitle}>{t('common.empty.noResults')}</Text>
-                    <Text style={styles.menuEmptyBody}>No conversations match "{searchQuery}"</Text>
+                  <View style={styles.searchContainer}>
+                    <View style={styles.searchInputWrapper}>
+                      <Search size={16} color="#64748b" style={styles.searchIcon} />
+                      <TextInput
+                        style={styles.searchInput}
+                        placeholder="Search conversations..."
+                        placeholderTextColor="#64748b"
+                        value={searchQuery}
+                        onChangeText={handleSearchChange}
+                        returnKeyType="search"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                      />
+                      {searchQuery ? (
+                        <TouchableOpacity onPress={clearSearch} style={styles.searchClearButton}>
+                          <X size={16} color="#64748b" />
+                        </TouchableOpacity>
+                      ) : null}
+                      {isSearching ? (
+                        <ActivityIndicator
+                          size="small"
+                          color="#64748b"
+                          style={styles.searchSpinner}
+                        />
+                      ) : null}
+                    </View>
+                  </View>
+                </View>
+              }
+              ListFooterComponent={
+                isLoadingMoreChats ? (
+                  <View style={styles.infiniteScrollLoader}>
+                    <ActivityIndicator size="small" color="#38bdf8" />
                   </View>
                 ) : null
-              ) : chatsLoading ? (
-                <View style={styles.menuLoader}>
-                  <ActivityIndicator size="small" color="#38bdf8" />
-                  <Text style={styles.menuLoaderLabel}>{t('mobile.loadingChats')}</Text>
-                </View>
-              ) : chatsError ? (
-                <TouchableOpacity
-                  style={styles.menuError}
-                  onPress={() => {
-                    if (
-                      chatsError === DEVICE_SETUP_REQUIRED ||
-                      chatsError === DESKTOP_UNREACHABLE ||
-                      chatsError === CONNECTION_LOST
-                    ) {
-                      setShowAnywhereAccessDialog(true);
-                    }
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
-                    <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
-                      {chatsError === CONNECTION_LOST
-                        ? 'Connection lost — tap to reconnect'
-                        : chatsError === DEVICE_SETUP_REQUIRED || chatsError === DESKTOP_UNREACHABLE
-                          ? 'Desktop app unavailable — tap to set up Anywhere Access'
-                          : chatsError}
-                    </Text>
+              }
+              renderItem={({ item: conversation }) => {
+                const sseSession = activeSessions.get(conversation.id);
+                const isPaused = conversation.status === 'paused' || sseSession?.hasPendingApproval;
+                const isActive =
+                  conversation.status === 'active' || sseSession?.status === 'active';
+                return (
+                  <TouchableOpacity
+                    style={styles.menuItem}
+                    onPress={() => openConversationChat(conversation)}
+                  >
+                    <View style={styles.menuItemIcon}>
+                      {isPaused ? (
+                        <AlertTriangle size={18} color="#fbbf24" strokeWidth={2.2} />
+                      ) : isActive ? (
+                        <View style={styles.activeIndicator}>
+                          <View style={[styles.activeDot, styles.activeDot1]} />
+                          <View style={[styles.activeDot, styles.activeDot2]} />
+                          <View style={[styles.activeDot, styles.activeDot3]} />
+                        </View>
+                      ) : (
+                        <MessageSquare size={18} color="#38bdf8" strokeWidth={2.2} />
+                      )}
+                    </View>
+                    <View style={styles.menuItemContent}>
+                      <Text style={styles.menuItemTitle}>
+                        {conversation.title || conversation.agentName || 'Untitled chat'}
+                      </Text>
+                      {conversation.preview ? (
+                        <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                          {stripPastedTags(conversation.preview)}
+                        </Text>
+                      ) : null}
+                      <View style={styles.menuItemMetaRow}>
+                        <Text style={styles.menuItemMeta}>
+                          {conversation.agentName} •{' '}
+                          {formatRelativeTime(
+                            conversation.lastActivity instanceof Date
+                              ? conversation.lastActivity.toISOString()
+                              : conversation.lastActivity
+                          )}
+                        </Text>
+                        {isPaused && <Text style={styles.pendingLabel}>Pending</Text>}
+                        {isActive && !isPaused && <Text style={styles.runningLabel}>Running</Text>}
+                        {conversation.hasErrors && <Text style={styles.errorLabel}>Errors</Text>}
+                      </View>
+                    </View>
+                    <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
+                  </TouchableOpacity>
+                );
+              }}
+            />
+          ) : (
+            <ScrollView
+              contentContainerStyle={styles.drawerContent}
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={styles.drawerSection}>
+                <View style={styles.drawerSectionHeaderRow}>
+                  <View style={styles.drawerSectionHeader}>
+                    {displayedChatTotal > 0 && !showSearchResults ? (
+                      <Text style={styles.drawerSectionSubtitle}>
+                        {displayedChatTotal} conversations
+                      </Text>
+                    ) : null}
                   </View>
-                </TouchableOpacity>
-              ) : paginatedChats.length === 0 ? (
-                <View style={styles.menuEmpty}>
-                  <Text style={styles.menuEmptyTitle}>{t('mobile.noConversationsYet')}</Text>
-                  <Text style={styles.menuEmptyBody}>{t('mobile.startConversation')}</Text>
                 </View>
-              ) : (
-                <>
-                  <View style={styles.menuItems}>
-                    {paginatedChats.map(conversation => {
-                      // Use SSE active sessions as SSOT for real-time state
-                      const sseSession = activeSessions.get(conversation.id);
-                      const isPaused =
-                        conversation.status === 'paused' || sseSession?.hasPendingApproval;
-                      const isActive =
-                        conversation.status === 'active' || sseSession?.status === 'active';
-                      return (
+
+                <View style={styles.searchContainer}>
+                  <View style={styles.searchInputWrapper}>
+                    <Search size={16} color="#64748b" style={styles.searchIcon} />
+                    <TextInput
+                      style={styles.searchInput}
+                      placeholder="Search conversations..."
+                      placeholderTextColor="#64748b"
+                      value={searchQuery}
+                      onChangeText={handleSearchChange}
+                      returnKeyType="search"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                    {searchQuery ? (
+                      <TouchableOpacity onPress={clearSearch} style={styles.searchClearButton}>
+                        <X size={16} color="#64748b" />
+                      </TouchableOpacity>
+                    ) : null}
+                    {isSearching ? (
+                      <ActivityIndicator
+                        size="small"
+                        color="#64748b"
+                        style={styles.searchSpinner}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+
+                {showSearchResults ? (
+                  searchResults.length > 0 ? (
+                    <View style={styles.menuItems}>
+                      <Text style={styles.searchResultsLabel}>
+                        {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} for "
+                        {searchQuery}"
+                      </Text>
+                      {searchResults.map(result => (
                         <TouchableOpacity
-                          key={`${conversation.agentId}:${conversation.id}`}
+                          key={`search-${result.sessionId}`}
                           style={styles.menuItem}
-                          onPress={() => openConversationChat(conversation)}
+                          onPress={() => {
+                            const summary: ConversationSummary = {
+                              id: result.sessionId,
+                              agentId: result.agentId,
+                              agentName: result.agentId,
+                              title: result.title,
+                              lastActivity: result.lastActivity,
+                              messageCount: 0,
+                              preview: stripPastedTags(result.snippet.replace(/<\/?mark>/g, '')),
+                              toolExecutionCount: 0,
+                              hasErrors: false,
+                            };
+                            openConversationChat(summary);
+                            clearSearch();
+                          }}
                         >
                           <View style={styles.menuItemIcon}>
-                            {isPaused ? (
-                              <AlertTriangle size={18} color="#fbbf24" strokeWidth={2.2} />
-                            ) : isActive ? (
-                              <View style={styles.activeIndicator}>
-                                <View style={[styles.activeDot, styles.activeDot1]} />
-                                <View style={[styles.activeDot, styles.activeDot2]} />
-                                <View style={[styles.activeDot, styles.activeDot3]} />
-                              </View>
-                            ) : (
-                              <MessageSquare size={18} color="#38bdf8" strokeWidth={2.2} />
-                            )}
+                            <Search size={18} color="#38bdf8" strokeWidth={2.2} />
                           </View>
                           <View style={styles.menuItemContent}>
-                            <Text style={styles.menuItemTitle}>
-                              {conversation.title || conversation.agentName || 'Untitled chat'}
-                            </Text>
+                            <Text style={styles.menuItemTitle}>{result.title}</Text>
                             <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                              {stripPastedTags(conversation.preview || '') ||
-                                'Continue the conversation from any device.'}
+                              {stripPastedTags(result.snippet.replace(/<\/?mark>/g, ''))}
                             </Text>
                             <View style={styles.menuItemMetaRow}>
                               <Text style={styles.menuItemMeta}>
-                                {conversation.agentName} •{' '}
+                                {result.agentId} •{' '}
                                 {formatRelativeTime(
-                                  conversation.lastActivity instanceof Date
-                                    ? conversation.lastActivity.toISOString()
-                                    : conversation.lastActivity
+                                  result.lastActivity instanceof Date
+                                    ? result.lastActivity.toISOString()
+                                    : result.lastActivity
                                 )}
                               </Text>
-                              {isPaused && <Text style={styles.pendingLabel}>Pending</Text>}
-                              {isActive && !isPaused && (
-                                <Text style={styles.runningLabel}>Running</Text>
-                              )}
-                              {conversation.hasErrors && (
-                                <Text style={styles.errorLabel}>Errors</Text>
-                              )}
                             </View>
                           </View>
                           <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
                         </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                  <View style={styles.drawerPagination}>
-                    <View style={styles.drawerPaginationRow}>
-                      <Text style={styles.drawerPaginationLabel}>
-                        Showing {chatRangeStart}-{chatRangeEnd} of {displayedChatTotal} chats
-                      </Text>
-                      <View style={styles.drawerPaginationControls}>
-                        <TouchableOpacity
-                          onPress={handleChatPagePrev}
-                          disabled={isOnFirstChatPage}
-                          style={[
-                            styles.drawerPaginationButton,
-                            isOnFirstChatPage && styles.drawerPaginationButtonDisabled,
-                          ]}
-                          accessibilityRole="button"
-                          accessibilityLabel="Previous chats page"
-                        >
-                          <Text
-                            style={[
-                              styles.drawerPaginationButtonLabel,
-                              isOnFirstChatPage && styles.drawerPaginationButtonLabelDisabled,
-                            ]}
-                          >
-                            Prev
-                          </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={handleChatPageNext}
-                          disabled={isOnLastChatPage || isLoadingMoreChats}
-                          style={[
-                            styles.drawerPaginationButton,
-                            (isOnLastChatPage || isLoadingMoreChats) &&
-                              styles.drawerPaginationButtonDisabled,
-                          ]}
-                          accessibilityRole="button"
-                          accessibilityLabel="Next chats page"
-                        >
-                          <Text
-                            style={[
-                              styles.drawerPaginationButtonLabel,
-                              (isOnLastChatPage || isLoadingMoreChats) &&
-                                styles.drawerPaginationButtonLabelDisabled,
-                            ]}
-                          >
-                            Next
-                          </Text>
-                        </TouchableOpacity>
-                        {isLoadingMoreChats ? (
-                          <View style={styles.drawerLoadingMore}>
-                            <ActivityIndicator size="small" color="#38bdf8" />
-                          </View>
-                        ) : null}
-                      </View>
+                      ))}
                     </View>
+                  ) : !isSearching ? (
+                    <View style={styles.menuEmpty}>
+                      <Search size={24} color="#64748b" />
+                      <Text style={styles.menuEmptyTitle}>{t('common.empty.noResults')}</Text>
+                      <Text style={styles.menuEmptyBody}>
+                        No conversations match "{searchQuery}"
+                      </Text>
+                    </View>
+                  ) : null
+                ) : chatsLoading ? (
+                  <View style={styles.menuLoader}>
+                    <ActivityIndicator size="small" color="#38bdf8" />
+                    <Text style={styles.menuLoaderLabel}>{t('mobile.loadingChats')}</Text>
                   </View>
-                </>
-              )}
-            </View>
-          </ScrollView>
+                ) : chatsError ? (
+                  <TouchableOpacity
+                    style={styles.menuError}
+                    onPress={() => {
+                      if (
+                        chatsError === DEVICE_SETUP_REQUIRED ||
+                        chatsError === DESKTOP_UNREACHABLE ||
+                        chatsError === CONNECTION_LOST
+                      ) {
+                        setShowAnywhereAccessDialog(true);
+                      }
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
+                      <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
+                        {chatsError === CONNECTION_LOST
+                          ? 'Connection lost — tap to reconnect'
+                          : chatsError === DEVICE_SETUP_REQUIRED ||
+                              chatsError === DESKTOP_UNREACHABLE
+                            ? 'Desktop app unavailable — tap to set up Anywhere Access'
+                            : chatsError}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ) : (
+                  <View style={styles.menuEmpty}>
+                    <Text style={styles.menuEmptyTitle}>{t('mobile.noConversationsYet')}</Text>
+                    <Text style={styles.menuEmptyBody}>{t('mobile.startConversation')}</Text>
+                  </View>
+                )}
+              </View>
+            </ScrollView>
+          )}
         </View>
       </SlideOver>
     );
@@ -8228,6 +8239,10 @@ const styles = StyleSheet.create({
   drawerLoadingMore: {
     marginLeft: 8,
   },
+  infiniteScrollLoader: {
+    paddingVertical: 16,
+    alignItems: 'center',
+  },
   drawerPaginationButton: {
     borderRadius: 999,
     borderWidth: 1,
@@ -8510,23 +8525,23 @@ const styles = StyleSheet.create({
   menuItems: {
     paddingHorizontal: 10,
     paddingBottom: 12,
-    gap: 8,
+    gap: 6,
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 12,
-    borderRadius: 16,
+    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
     backgroundColor: 'rgba(15,23,42,0.75)',
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.12)',
   },
   menuItemIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: 'rgba(56,189,248,0.2)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -8540,12 +8555,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   menuItemSubtitle: {
-    marginTop: 2,
+    marginTop: 0,
     color: '#94a3b8',
     fontSize: 12,
   },
   menuItemMeta: {
-    marginTop: 4,
+    marginTop: 1,
     color: '#64748b',
     fontSize: 11,
   },
@@ -8554,7 +8569,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 6,
-    marginTop: 4,
+    marginTop: 1,
   },
   pendingLabel: {
     fontSize: 10,

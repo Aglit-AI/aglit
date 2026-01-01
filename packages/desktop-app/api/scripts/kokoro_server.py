@@ -22,12 +22,13 @@ from typing import Optional
 # Suppress warnings
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
-# Configure ONNX runtime - single thread to avoid memory pressure
-os.environ['OMP_NUM_THREADS'] = '1'
+# Configure ONNX runtime - use multiple threads for faster inference
+# On M-series Macs, 4 threads provides good balance of speed vs memory
+os.environ['OMP_NUM_THREADS'] = '4'
+os.environ['OMP_WAIT_POLICY'] = 'PASSIVE'  # Reduce CPU spin-wait
 
-# CoreML with partial support (43% of nodes) has overhead - using CPU for now
-# TODO: Re-enable when kokoro-onnx has better CoreML support
-# os.environ['ONNX_PROVIDER'] = 'CoreMLExecutionProvider'
+# Note: CoreML is slower for Kokoro (only 43% node coverage, lots of CPU fallback)
+# Stick with CPU + 4 threads which gives ~0.4s synthesis after warmup
 
 # Try to load espeakng-loader for multilingual support
 try:

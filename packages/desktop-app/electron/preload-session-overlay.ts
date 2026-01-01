@@ -1,0 +1,300 @@
+/**
+ * Preload script for Avatar Overlay Window
+ *
+ * Exposes IPC methods for the avatar overlay to communicate with the main process.
+ * Supports multiple overlay windows with focus-based microphone routing.
+ * Supports lazy session creation - sessionId may be null initially.
+ */
+
+import { contextBridge, ipcRenderer } from 'electron';
+
+// Types for avatar overlay API
+interface SessionOverlayState {
+  agentId: string;
+  sessionId: string | null; // null when session not yet created
+  agentName?: string; // Display name for the agent
+  introductionPhrases?: string[]; // Initial intro phrases to show
+  examplePhrases?: string[]; // Example phrases for quick actions
+}
+
+interface SessionEvent {
+  type: string;
+  payload: unknown;
+}
+
+interface OverlayStateResponse {
+  isActive: boolean;
+  agentId: string | null;
+  sessionId: string | null;
+  position: { x: number; y: number };
+  isFocused: boolean;
+  windowCount: number;
+}
+
+// Track this window's agent and session IDs
+let currentAgentId: string | null = null;
+let currentSessionId: string | null = null;
+
+// Session update listeners
+const sessionUpdateListeners: ((sessionId: string) => void)[] = [];
+
+// Listen for session updates from main process
+ipcRenderer.on('session-overlay:session-updated', (_event, data: { sessionId: string }) => {
+  currentSessionId = data.sessionId;
+  console.log('[SessionOverlay Preload] Session updated:', data.sessionId);
+  sessionUpdateListeners.forEach(listener => listener(data.sessionId));
+});
+
+// Expose avatar overlay API to renderer
+contextBridge.exposeInMainWorld('avatarOverlayAPI', {
+  // Exit this avatar overlay window (close completely)
+  exit: () => {
+    ipcRenderer.send('session-overlay:exit');
+  },
+
+  // Minimize this overlay window (hide to dock/taskbar)
+  minimize: () => {
+    ipcRenderer.send('session-overlay:minimize');
+  },
+
+  // Send a user message (works with or without sessionId)
+  sendMessage: (message: string) => {
+    ipcRenderer.send('session-overlay:send-message', {
+      sessionId: currentSessionId,
+      agentId: currentAgentId,
+      message,
+    });
+  },
+
+  // Listen for initial state
+  onInit: (callback: (state: SessionOverlayState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: SessionOverlayState) => {
+      currentAgentId = state.agentId;
+      currentSessionId = state.sessionId;
+      callback(state);
+    };
+    ipcRenderer.on('session-overlay:init', handler);
+    return () => {
+      ipcRenderer.removeListener('session-overlay:init', handler);
+    };
+  },
+
+  // Listen for session ID updates (when session is created lazily)
+  onSessionUpdate: (callback: (sessionId: string) => void) => {
+    sessionUpdateListeners.push(callback);
+    return () => {
+      const index = sessionUpdateListeners.indexOf(callback);
+      if (index > -1) {
+        sessionUpdateListeners.splice(index, 1);
+      }
+    };
+  },
+
+  // Listen for session events
+  onSessionEvent: (callback: (event: SessionEvent) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, sessionEvent: SessionEvent) => {
+      callback(sessionEvent);
+    };
+    ipcRenderer.on('session-overlay:session-event', handler);
+    return () => {
+      ipcRenderer.removeListener('session-overlay:session-event', handler);
+    };
+  },
+
+  // Get current state (for this session or general)
+  getState: (): Promise<OverlayStateResponse> => {
+    return ipcRenderer.invoke('avatar-mode:get-state');
+  },
+
+  // Check if this window is focused (for mic routing)
+  isFocused: (): Promise<boolean> => {
+    return ipcRenderer
+      .invoke('session-overlay:is-focused')
+      .then((result: { focused: boolean }) => result.focused);
+  },
+
+  // Resize this overlay window (for dialog panel expansion)
+  resizeWindow: (width: number, height: number): Promise<{ success: boolean }> => {
+    return ipcRenderer.invoke('session-overlay:resize', { width, height });
+  },
+
+  // Request to start voice input
+  startVoiceInput: () => {
+    ipcRenderer.send('session-overlay:start-voice');
+  },
+
+  // Request to stop voice input
+  stopVoiceInput: () => {
+    ipcRenderer.send('session-overlay:stop-voice');
+  },
+
+  // Minimize overlay (close and return to in-app dialog)
+  toggleFullscreen: (): Promise<boolean> => {
+    return ipcRenderer.invoke('session-overlay:toggle-fullscreen');
+  },
+
+  // Approve a pending tool
+  approveTool: (toolExecutionId: string, tool: unknown, targetSessionId: string) => {
+    ipcRenderer.send('session-overlay:approve-tool', {
+      toolExecutionId,
+      tool,
+      targetSessionId,
+    });
+  },
+
+  // Reject a pending tool
+  rejectTool: (toolExecutionId: string, reason: string | undefined, targetSessionId: string) => {
+    ipcRenderer.send('session-overlay:reject-tool', {
+      toolExecutionId,
+      reason,
+      targetSessionId,
+    });
+  },
+
+  // Get this window's session ID (may be null if pending)
+  getSessionId: () => currentSessionId,
+
+  // Get this window's agent ID
+  getAgentId: () => currentAgentId,
+
+  // Platform info
+  platform: process.platform,
+
+  // Dialog overlay API - show dialogs in full-screen context
+  showDialogOverlay: (
+    dialogType: string,
+    dialogProps?: Record<string, unknown>
+  ): Promise<{ success: boolean }> => {
+    return ipcRenderer.invoke('dialog-overlay:show', { dialogType, dialogProps });
+  },
+
+  // Start dragging the overlay system (moves main window + companion windows)
+  startDrag: (): Promise<void> => {
+    return ipcRenderer.invoke('session-overlay:start-drag');
+  },
+
+  hideDialogOverlay: (): Promise<{ success: boolean }> => {
+    return ipcRenderer.invoke('dialog-overlay:hide');
+  },
+
+  // Listen for dialog overlay events
+  onDialogOverlayShow: (
+    callback: (data: {
+      sourceWindowKey: string;
+      dialogType: string;
+      dialogProps?: Record<string, unknown>;
+    }) => void
+  ) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      data: { sourceWindowKey: string; dialogType: string; dialogProps?: Record<string, unknown> }
+    ) => {
+      callback(data);
+    };
+    ipcRenderer.on('dialog-overlay:show', handler);
+    return () => ipcRenderer.removeListener('dialog-overlay:show', handler);
+  },
+
+  onDialogOverlayHide: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('dialog-overlay:hide', handler);
+    return () => ipcRenderer.removeListener('dialog-overlay:hide', handler);
+  },
+
+  // Stream dock API - floating window on left of overlay for live streams
+  showStreamDock: (
+    streams: Array<{ streamId: string; type: string; title?: string }>,
+    streamData?: Record<string, unknown>
+  ): Promise<{ success: boolean }> => {
+    return ipcRenderer.invoke('stream-dock:show', { streams, streamData });
+  },
+
+  hideStreamDock: (): Promise<{ success: boolean }> => {
+    return ipcRenderer.invoke('stream-dock:hide');
+  },
+
+  closeStreamDock: (): Promise<{ success: boolean }> => {
+    return ipcRenderer.invoke('stream-dock:close');
+  },
+
+  // Listen for stream dock updates (when parent sends new stream list)
+  onStreamDockInit: (
+    callback: (data: {
+      sessionId: string | null;
+      agentId: string;
+      streams: Array<{ streamId: string; type: string; title?: string }>;
+      streamData?: Record<string, unknown>;
+    }) => void
+  ) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      data: {
+        sessionId: string | null;
+        agentId: string;
+        streams: Array<{ streamId: string; type: string; title?: string }>;
+        streamData?: Record<string, unknown>;
+      }
+    ) => {
+      callback(data);
+    };
+    ipcRenderer.on('stream-dock:init', handler);
+    return () => ipcRenderer.removeListener('stream-dock:init', handler);
+  },
+
+  onStreamDockUpdate: (
+    callback: (data: {
+      streams: Array<{ streamId: string; type: string; title?: string }>;
+      streamData?: Record<string, unknown>;
+    }) => void
+  ) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      data: {
+        streams: Array<{ streamId: string; type: string; title?: string }>;
+        streamData?: Record<string, unknown>;
+      }
+    ) => {
+      callback(data);
+    };
+    ipcRenderer.on('stream-dock:update', handler);
+    return () => ipcRenderer.removeListener('stream-dock:update', handler);
+  },
+});
+
+// Expose electronAPI for streamProviderInvocation and API client compatibility
+// This includes both streaming methods and the generic invoke needed by api-client.ts
+contextBridge.exposeInMainWorld('electronAPI', {
+  // Generic IPC invoke method for API client - required for all API calls
+  invoke: (channel: string, data: unknown) => ipcRenderer.invoke(channel, data),
+
+  agentSessions: {
+    executeOneShot: (args: {
+      agentId: string;
+      provider: string;
+      query: string;
+      attachments?: Array<{
+        name: string;
+        mimeType: string;
+        size: number;
+        base64: string;
+      }>;
+      sessionId?: string;
+      streamId: string;
+      model?: string;
+    }) => ipcRenderer.invoke('provider-invocations:stream', args),
+    onExecuteOneShotStream: (streamId: string, callback: (data: unknown) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);
+      ipcRenderer.on(streamId, listener);
+      return () => ipcRenderer.removeListener(streamId, listener);
+    },
+    removeExecuteOneShotListeners: (streamId: string) => {
+      ipcRenderer.removeAllListeners(streamId);
+    },
+    cancelExecuteOneShot: (streamId: string) => {
+      ipcRenderer.send('provider-invocations:stream:cancel', { streamId });
+    },
+  },
+});
+
+// Log when preload is ready
+console.log('[SessionOverlay Preload] Ready (multi-window support with lazy sessions)');

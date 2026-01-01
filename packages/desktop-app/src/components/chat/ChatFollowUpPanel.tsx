@@ -359,6 +359,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   onSendClick,
   followUpDisabled,
   followUpHelperText,
+  layout,
   suggestedFollowUps,
   onSuggestionClick,
   onQueueClick,
@@ -700,8 +701,10 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
     );
   };
 
+  const isInlineLayout = layout === 'inline';
+
   return (
-    <div className="lex-shrink-0 space-y-4">
+    <div className={`flex-shrink-0 ${isInlineLayout ? 'space-y-1 pb-2' : 'space-y-4'}`}>
       {onProviderChange && currentProvider && (
         <div className="flex flex-col gap-2">
           <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
@@ -727,7 +730,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
         </div>
       )}
 
-      <div className="space-y-2">
+      <div className={isInlineLayout ? 'space-y-1' : 'space-y-2'}>
         {renderSuggestionChips()}
         {showUnsafeWarning && (
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
@@ -744,7 +747,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
           </div>
         )}
         {/* Messenger-style input bar with buttons alongside */}
-        <div className="flex items-end gap-2">
+        <div className={`flex items-end ${isInlineLayout ? 'gap-1' : 'gap-2'}`}>
           {/* Left buttons */}
           <div className="flex items-center gap-1">
             <div ref={attachmentMenuRef} className="relative">
@@ -896,7 +899,9 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
           </div>
         </div>
         {hasAttachment && attachedInput ? (
-          <div className="flex items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
+          <div
+            className={`flex items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-500/10 text-xs text-sky-100 ${isInlineLayout ? 'px-2 py-1' : 'px-3 py-2'}`}
+          >
             {attachedInput.icon ? (
               <img
                 src={attachedInput.icon}

@@ -1,5 +1,5 @@
 /**
- * AvatarOverlayApp
+ * SessionOverlayApp
  *
  * Root component for the floating windowed overlay.
  * Simply renders ChatDialog with windowed={true} mode.
@@ -16,55 +16,59 @@ import { useCallback, useEffect, useState } from 'react';
 import { ChatDialog } from '../chat/dialog/ChatDialog';
 import type { ChatDialogMode } from '../chat/dialog/types';
 
-// Types for the avatar overlay API
-declare global {
-  interface Window {
-    avatarOverlayAPI?: {
-      exit: () => void;
-      onInit: (
-        callback: (state: {
-          agentId: string;
-          sessionId: string | null;
-          mode?: ChatDialogMode;
-        }) => void
-      ) => () => void;
-      getState: () => Promise<{
-        isActive: boolean;
-        agentId: string | null;
-        sessionId: string | null;
-        mode?: ChatDialogMode;
-      }>;
-    };
-  }
+// Local type for the session overlay API (avoids global type conflicts)
+interface SessionOverlayAPI {
+  exit: () => void;
+  minimize: () => void;
+  onInit: (
+    callback: (state: {
+      agentId: string;
+      sessionId: string | null;
+      mode?: ChatDialogMode;
+      agentName?: string;
+    }) => void
+  ) => () => void;
+  getState: () => Promise<{
+    isActive: boolean;
+    agentId: string | null;
+    sessionId: string | null;
+    mode?: ChatDialogMode;
+    agentName?: string;
+  }>;
 }
 
-export function AvatarOverlayApp() {
+function getSessionOverlayAPI(): SessionOverlayAPI | null {
+  const api = (window as { avatarOverlayAPI?: SessionOverlayAPI }).avatarOverlayAPI;
+  return api ?? null;
+}
+
+export function SessionOverlayApp() {
   // Session state
   const [agentId, setAgentId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [mode, setMode] = useState<ChatDialogMode>('speak');
 
-  // Handle exit
-  const handleExit = useCallback(() => {
-    window.avatarOverlayAPI?.exit();
+  // Handle minimize (X button minimizes to dock instead of closing)
+  const handleMinimize = useCallback(() => {
+    getSessionOverlayAPI()?.minimize();
   }, []);
 
-  // Handle Escape key to exit overlay
+  // Handle Escape key to minimize overlay
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        handleExit();
+        handleMinimize();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleExit]);
+  }, [handleMinimize]);
 
   // Initialize and listen for events
   useEffect(() => {
-    const api = window.avatarOverlayAPI;
+    const api = getSessionOverlayAPI();
     if (!api) {
-      console.error('[AvatarOverlay] API not available');
+      console.error('[SessionOverlay] API not available');
       return;
     }
 
@@ -75,7 +79,7 @@ export function AvatarOverlayApp() {
       if (state.mode) {
         setMode(state.mode);
       }
-      console.log('[AvatarOverlay] Initialized:', state);
+      console.log('[SessionOverlay] Initialized:', state);
     });
 
     // Get initial state immediately
@@ -89,7 +93,7 @@ export function AvatarOverlayApp() {
       if (state.mode) {
         setMode(state.mode);
       }
-      console.log('[AvatarOverlay] Got initial state:', state);
+      console.log('[SessionOverlay] Got initial state:', state);
     });
 
     return () => {
@@ -117,16 +121,21 @@ export function AvatarOverlayApp() {
 
   // Render ChatDialog in windowed mode
   // ChatDialog handles everything - voice, session, tools, avatar vs chat, etc.
+  // Apply CSS zoom for chat mode only (smaller text) - avatar mode stays at 100%
+  const zoomStyle = mode === 'chat' ? { zoom: 0.9 } : undefined;
+
   return (
-    <ChatDialog
-      isOpen={true}
-      onClose={handleExit}
-      agentId={agentId}
-      mode={mode}
-      windowed={true}
-      initialSession={sessionId ? ({ id: sessionId } as any) : null}
-      allowSessionActions={false}
-      hideHeader={true}
-    />
+    <div className="w-full h-full" style={zoomStyle}>
+      <ChatDialog
+        isOpen={true}
+        onClose={handleMinimize}
+        agentId={agentId}
+        mode={mode}
+        windowed={true}
+        initialSession={sessionId ? ({ id: sessionId } as any) : null}
+        allowSessionActions={false}
+        hideHeader={true}
+      />
+    </div>
   );
 }

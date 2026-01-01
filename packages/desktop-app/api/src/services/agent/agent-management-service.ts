@@ -3912,6 +3912,11 @@ export class AgentManagementService {
         return;
       }
 
+      // Skip tool-use logging for hidden sessions to save disk space
+      if (sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) {
+        return;
+      }
+
       const toolUseDir = path.join(sessionPath, 'tool-use');
       // Use async mkdir - creates if needed, no-op if exists
       await fs.promises.mkdir(toolUseDir, { recursive: true });
@@ -3995,6 +4000,13 @@ export class AgentManagementService {
         options?.toolExecutionId ||
         `mcp-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
       const timestampIso = new Date().toISOString();
+
+      // Skip tool-use file logging for hidden sessions to save disk space
+      const isHiddenSession = sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/');
+      if (isHiddenSession) {
+        return;
+      }
+
       const toolUseDir = path.join(sessionPath, 'tool-use');
       // Use async mkdir - creates if needed, no-op if exists
       await fs.promises.mkdir(toolUseDir, { recursive: true });
@@ -4115,6 +4127,11 @@ export class AgentManagementService {
     const sessionId = pendingEntry.sessionId ?? null;
     try {
       if (!sessionPath) {
+        return;
+      }
+
+      // Skip tool-use logging for hidden sessions to save disk space
+      if (sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) {
         return;
       }
 
@@ -5197,6 +5214,11 @@ export class AgentManagementService {
         fs.promises
           .appendFile(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8')
           .catch(() => {});
+      }
+
+      // Skip tool-use file logging for hidden sessions to save disk space
+      if (sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) {
+        return;
       }
 
       const toolUseDir = path.join(sessionPath, 'tool-use');

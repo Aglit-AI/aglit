@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""
+Persistent Whisper STT server (using faster-whisper).
+
+Keeps the model loaded in memory and processes transcription requests via stdin/stdout.
+This avoids the ~1.5-2.5s model loading time on each transcription.
+
+Protocol (same as moonshine_server.py):
+- Reads JSON requests from stdin (one per line)
+- Writes JSON responses to stdout (one per line)
+- Request: {"id": "uuid", "audio_path": "/path/to/file.wav", "model": "base", "language": "en"}
+- Response: {"id": "uuid", "text": "...", "language": "en", "duration": 1.5, "elapsed": 0.15, "segments": [...]}
+- Error: {"id": "uuid", "error": "message"}
+"""
+
+import json
+import sys
+import os
+import time
+import wave
+from typing import Optional, Dict, Any, Tuple
+import numpy as np
+
+# Suppress warnings
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+
+# Import audio preprocessing (gracefully degrades if dependencies missing)
+try:
+    from audio_preprocessing import preprocess_audio, get_preprocessing_status
+    PREPROCESSING_AVAILABLE = True
+except ImportError:
+    PREPROCESSING_AVAILABLE = False
+    def preprocess_audio(audio, sr=16000, **kwargs):
+        return audio
+    def get_preprocessing_status():
+        return {"available": False}
+
+
+def log(msg: str) -> None:
+    """Log to stderr (stdout is reserved for responses)."""
+    print(f"[WhisperServer] {msg}", file=sys.stderr, flush=True)
+
+
+def fast_load_audio(audio_path: str, target_sr: int = 16000) -> Tuple[np.ndarray, int]:
+    """
+    Fast audio loading optimized for voice-websocket WAV files.
+    Uses stdlib wave module for WAV files instead of librosa.
+    """
+    if audio_path.lower().endswith('.wav'):
+        try:
+            with wave.open(audio_path, 'rb') as w:
+                sample_rate = w.getframerate()
+                n_channels = w.getnchannels()
+                sample_width = w.getsampwidth()
+                frames = w.readframes(w.getnframes())
+
+            # Convert to numpy float32
+            if sample_width == 2:  # 16-bit
+                audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+            elif sample_width == 4:  # 32-bit
+                audio = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+            else:
+                raise ValueError(f"Unsupported sample width: {sample_width}")
+
+            # Handle stereo -> mono
+            if n_channels == 2:
+                audio = audio.reshape(-1, 2).mean(axis=1)
+            elif n_channels > 2:
+                audio = audio.reshape(-1, n_channels).mean(axis=1)
+
+            # Resample if needed
+            if sample_rate != target_sr:
+                try:
+                    import scipy.signal
+                    audio = scipy.signal.resample(audio, int(len(audio) * target_sr / sample_rate))
+                except ImportError:
+                    import librosa
+                    audio = librosa.resample(audio, orig_sr=sample_rate, target_sr=target_sr)
+                sample_rate = target_sr
+
+            return audio.astype(np.float32), sample_rate
+        except Exception as e:
+            log(f"Fast WAV load failed, falling back to librosa: {e}")
+
+    # Fallback to librosa for non-WAV or if fast path fails
+    import librosa
+    return librosa.load(audio_path, sr=target_sr)
+
+
+# Check for faster-whisper
+try:
+    from faster_whisper import WhisperModel
+    WHISPER_AVAILABLE = True
+except ImportError:
+    WHISPER_AVAILABLE = False
+    print(json.dumps({"error": "faster-whisper not installed", "fatal": True}), flush=True)
+    sys.exit(1)
+
+
+# Model cache
+_model_cache: Dict[str, WhisperModel] = {}
+
+
+def get_device() -> str:
+    """Get the best available device for faster-whisper."""
+    # faster-whisper uses different device strings
+    try:
+        import torch
+        if torch.cuda.is_available():
+            return "cuda"
+        elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
+            # MPS not directly supported by faster-whisper, use CPU
+            return "cpu"
+    except ImportError:
+        pass
+    return "cpu"
+
+
+def get_compute_type() -> str:
+    """Get the best compute type for the device."""
+    device = get_device()
+    if device == "cuda":
+        return "float16"
+    return "int8"  # Use int8 for CPU for better performance
+
+
+def get_model(model_size: str = "base") -> WhisperModel:
+    """Get or create a cached Whisper model."""
+    global _model_cache
+
+    if model_size not in _model_cache:
+        device = get_device()
+        compute_type = get_compute_type()
+        log(f"Loading model: {model_size} on {device} ({compute_type})")
+
+        _model_cache[model_size] = WhisperModel(
+            model_size,
+            device=device,
+            compute_type=compute_type,
+            download_root=None,  # Use default cache
+        )
+        log(f"Model {model_size} loaded")
+
+    return _model_cache[model_size]
+
+
+def transcribe(audio_path: str, model_size: str = "base", language: Optional[str] = None) -> Dict[str, Any]:
+    """Transcribe audio file using faster-whisper."""
+    try:
+        start = time.time()
+
+        model = get_model(model_size)
+
+        # Load audio
+        audio_array, sr = fast_load_audio(audio_path, target_sr=16000)
+        duration = len(audio_array) / sr
+
+        # Apply audio preprocessing
+        if PREPROCESSING_AVAILABLE:
+            audio_array = preprocess_audio(audio_array, sr=sr, verbose=False)
+
+        # Transcribe
+        segments_iter, info = model.transcribe(
+            audio_array,
+            language=language,
+            beam_size=5,
+            best_of=5,
+            temperature=0.0,
+            vad_filter=True,  # Filter out non-speech
+            vad_parameters=dict(
+                min_silence_duration_ms=500,
+                speech_pad_ms=200,
+            ),
+        )
+
+        # Collect segments
+        segments = []
+        full_text = []
+        for segment in segments_iter:
+            segments.append({
+                "start": segment.start,
+                "end": segment.end,
+                "text": segment.text.strip(),
+            })
+            full_text.append(segment.text.strip())
+
+        text = " ".join(full_text)
+        elapsed = time.time() - start
+
+        log(f"Transcribed {duration:.1f}s audio in {elapsed:.2f}s: '{text[:50]}...'" if len(text) > 50 else f"Transcribed {duration:.1f}s audio in {elapsed:.2f}s: '{text}'")
+
+        return {
+            "text": text,
+            "language": info.language if info else (language or "en"),
+            "language_probability": info.language_probability if info else 1.0,
+            "duration": duration,
+            "elapsed": elapsed,
+            "segments": segments,
+        }
+    except Exception as e:
+        log(f"Transcription error: {e}")
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return {"error": str(e)}
+
+
+def main() -> int:
+    log("Starting persistent Whisper server (faster-whisper)...")
+
+    # Log preprocessing capabilities
+    if PREPROCESSING_AVAILABLE:
+        status = get_preprocessing_status()
+        log(f"Audio preprocessing: highpass={status.get('highpass_available', False)}, "
+            f"denoise={status.get('denoise_available', False)}, "
+            f"preemphasis={status.get('preemphasis_available', False)}")
+    else:
+        log("Audio preprocessing: not available")
+
+    # Preload model with a dummy transcription
+    log("Preloading model...")
+    preload_start = time.time()
+
+    # Create a tiny silent WAV for preloading
+    import struct
+    import tempfile
+
+    preload_path = os.path.join(tempfile.gettempdir(), "whisper_preload.wav")
+    sample_rate = 16000
+    num_samples = int(sample_rate * 0.1)  # 0.1 seconds
+
+    with wave.open(preload_path, 'w') as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(struct.pack('<' + 'h' * num_samples, *([0] * num_samples)))
+
+    try:
+        transcribe(preload_path, "base")
+        preload_elapsed = time.time() - preload_start
+        log(f"Model preloaded in {preload_elapsed:.2f}s")
+    except Exception as e:
+        log(f"Preload failed: {e}")
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+    finally:
+        if os.path.exists(preload_path):
+            os.remove(preload_path)
+
+    # Signal ready
+    print(json.dumps({"ready": True, "preload_time": time.time() - preload_start}), flush=True)
+
+    log("Ready for transcription requests")
+
+    # Process requests
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError as e:
+            print(json.dumps({"error": f"Invalid JSON: {e}"}), flush=True)
+            continue
+
+        request_id = request.get("id", "unknown")
+
+        if request.get("cmd") == "ping":
+            print(json.dumps({"id": request_id, "pong": True}), flush=True)
+            continue
+
+        if request.get("cmd") == "shutdown":
+            log("Shutdown requested")
+            print(json.dumps({"id": request_id, "shutdown": True}), flush=True)
+            break
+
+        audio_path = request.get("audio_path")
+        if not audio_path:
+            print(json.dumps({"id": request_id, "error": "Missing audio_path"}), flush=True)
+            continue
+
+        if not os.path.exists(audio_path):
+            print(json.dumps({"id": request_id, "error": f"File not found: {audio_path}"}), flush=True)
+            continue
+
+        model = request.get("model", "base")
+        language = request.get("language")
+
+        result = transcribe(audio_path, model, language)
+        result["id"] = request_id
+
+        print(json.dumps(result), flush=True)
+
+    log("Server shutting down")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        log("Interrupted")
+        sys.exit(0)

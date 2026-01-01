@@ -1,17 +1,21 @@
 /**
  * Voice Intent Classifier
  *
- * Classifies voice transcriptions to determine if they should be processed
- * or filtered out (noise, background conversation, etc.).
+ * Processes voice transcriptions to:
+ * 1. Determine if the speech is directed at the assistant
+ * 2. Correct ASR errors based on conversation context
+ * 3. Return the corrected text (or empty string if not directed at us)
  *
- * Uses the configured chat provider for classification with conversation
- * history context. Can also correct ASR errors based on context.
+ * Key behavior:
+ * - ALWAYS returns `processedText` - the corrected text user meant to say
+ * - Returns empty string if speech is noise, background, or directed at someone else
+ * - Uses LLM for ASR correction with conversation context
  *
  * Design:
  * - Uses ephemeral agent pattern (like voice-interrupt-handler.ts)
- * - Receives conversation history for context-aware classification
- * - Returns shouldProcess decision + optional ASR correction
- * - Runs asynchronously (doesn't block main flow)
+ * - Receives conversation history for context-aware processing
+ * - Fast path filters obvious noise/background patterns
+ * - LLM path for ASR correction and ambiguous cases
  */
 
 import type { AgentConfig, CallToolResult } from '@aglit-ai/types';
@@ -53,86 +57,128 @@ const IGNORE_PATTERNS = {
     /\b(grab me|pass me|hand me|get me a|bring me|can you get|where are my|did you see my|have you seen)\b/i,
 };
 
+// ============================================================
+// UTTERANCE COMPLETENESS: Detect if speech seems complete or mid-sentence
+// ============================================================
+
+// Patterns that suggest INCOMPLETE utterance (user paused mid-sentence)
+const INCOMPLETE_PATTERNS = {
+  // Trailing filler words/particles (user is thinking)
+  fillers: /\b(um|uh|like|so|and|but|or|because|if|when|that|the|a|an)\s*$/i,
+  // Command without object (e.g., "go to" without destination)
+  partialCommand:
+    /\b(go to|open|search for|search|find|show me|show|take me to|navigate to|look up|look for)\s*$/i,
+  // Trailing preposition (incomplete phrase)
+  trailingPrep: /\b(to|for|with|in|on|at|from|about|of)\s*$/i,
+  // Trailing conjunction
+  trailingConj: /\b(and|or|but|then|also)\s*$/i,
+  // Very short (1-2 words) non-continuation phrases might be incomplete
+  // (handled separately in checkCompleteness)
+};
+
+// Patterns that suggest COMPLETE utterance
+const COMPLETE_PATTERNS = {
+  // Ends with proper punctuation (from STT)
+  punctuated: /[.!?]$/,
+  // Short complete phrases
+  shortComplete:
+    /^(yes|no|yeah|yep|nope|okay|ok|sure|thanks|stop|cancel|never ?mind|go ahead|do it|that's? (it|all|fine)|done|correct|right)\s*$/i,
+  // Questions (complete thought)
+  question: /\?$/,
+};
+
 /**
- * Fast path classification using keyword patterns.
- * Returns null if LLM is needed for ambiguous cases.
+ * Check if an utterance appears complete or incomplete.
+ * Returns 'complete', 'incomplete', or 'uncertain'.
  */
-function fastPathClassify(transcription: string): IntentClassificationResult | null {
+function checkCompleteness(transcription: string): 'complete' | 'incomplete' | 'uncertain' {
+  const text = transcription.trim();
+  const wordCount = text.split(/\s+/).length;
+
+  // Check COMPLETE patterns first
+  if (COMPLETE_PATTERNS.punctuated.test(text)) {
+    return 'complete';
+  }
+  if (COMPLETE_PATTERNS.shortComplete.test(text)) {
+    return 'complete';
+  }
+  if (COMPLETE_PATTERNS.question.test(text)) {
+    return 'complete';
+  }
+
+  // Check INCOMPLETE patterns
+  if (INCOMPLETE_PATTERNS.fillers.test(text)) {
+    return 'incomplete';
+  }
+  if (INCOMPLETE_PATTERNS.partialCommand.test(text)) {
+    return 'incomplete';
+  }
+  if (INCOMPLETE_PATTERNS.trailingPrep.test(text)) {
+    return 'incomplete';
+  }
+  if (INCOMPLETE_PATTERNS.trailingConj.test(text)) {
+    return 'incomplete';
+  }
+
+  // Very short phrases (1-2 words) that aren't known complete phrases are uncertain
+  if (wordCount <= 2 && !COMPLETE_PATTERNS.shortComplete.test(text)) {
+    return 'uncertain';
+  }
+
+  // Longer phrases without incomplete markers are likely complete
+  if (wordCount >= 4) {
+    return 'complete';
+  }
+
+  return 'uncertain';
+}
+
+/**
+ * Fast path rejection for obvious noise/background patterns.
+ * Returns result with empty processedText for IGNORE patterns.
+ * Returns null to force LLM processing for everything else (needed for ASR correction).
+ */
+function fastPathReject(transcription: string): IntentClassificationResult | null {
   const text = transcription.trim();
 
-  // Check PROCESS patterns
-  if (PROCESS_PATTERNS.questions.test(text)) {
-    return {
-      shouldProcess: true,
-      confidence: 'high',
-      intent: 'question',
-      reason: 'Question pattern detected',
-      transcription,
-    };
-  }
-
-  if (PROCESS_PATTERNS.commands.test(text)) {
-    return {
-      shouldProcess: true,
-      confidence: 'high',
-      intent: 'command',
-      reason: 'Command pattern detected',
-      transcription,
-    };
-  }
-
-  if (PROCESS_PATTERNS.continuations.test(text)) {
-    return {
-      shouldProcess: true,
-      confidence: 'high',
-      intent: 'continuation',
-      reason: 'Continuation pattern detected',
-      transcription,
-    };
-  }
-
-  if (PROCESS_PATTERNS.directAddress.test(text)) {
-    return {
-      shouldProcess: true,
-      confidence: 'medium',
-      intent: 'command',
-      reason: 'Direct address pattern',
-      transcription,
-    };
-  }
-
-  // Check IGNORE patterns
+  // Fast rejection for obvious IGNORE patterns - no LLM needed
   if (IGNORE_PATTERNS.tvPatterns.test(text)) {
     return {
+      processedText: '', // Empty = ignore
       shouldProcess: false,
       confidence: 'high',
       intent: 'background',
       reason: 'TV/radio pattern detected',
       transcription,
+      completeness: 'complete',
     };
   }
 
   if (IGNORE_PATTERNS.addressingOther.test(text)) {
     return {
+      processedText: '', // Empty = ignore
       shouldProcess: false,
       confidence: 'high',
       intent: 'other_person',
       reason: 'Addressing another person',
       transcription,
+      completeness: 'complete',
     };
   }
 
   if (IGNORE_PATTERNS.toOtherPerson.test(text)) {
     return {
+      processedText: '', // Empty = ignore
       shouldProcess: false,
       confidence: 'high',
       intent: 'other_person',
       reason: 'Request to another person',
       transcription,
+      completeness: 'complete',
     };
   }
 
-  // Ambiguous - need LLM
+  // Everything else needs LLM for ASR correction
   return null;
 }
 
@@ -140,7 +186,15 @@ function fastPathClassify(transcription: string): IntentClassificationResult | n
  * Result of intent classification
  */
 export interface IntentClassificationResult {
-  /** Whether this transcription should be processed */
+  /**
+   * The processed text - what the user actually meant to say.
+   * - Contains the ASR-corrected transcription if directed at the assistant
+   * - Empty string if speech is noise, background, or not directed at us
+   *
+   * This is the PRIMARY field to use. If processedText is empty, ignore the transcription.
+   */
+  processedText: string;
+  /** Whether this transcription should be processed (convenience: processedText.length > 0) */
   shouldProcess: boolean;
   /** Confidence level */
   confidence: 'high' | 'medium' | 'low';
@@ -154,16 +208,18 @@ export interface IntentClassificationResult {
     | 'other_person'
     | 'gibberish'
     | 'other';
-  /** Corrected text if ASR made errors (based on conversation context) */
+  /** @deprecated Use processedText instead */
   correctedText?: string;
   /** Brief explanation for debugging */
   reason?: string;
-  /** The original transcription */
+  /** The original transcription from STT */
   transcription: string;
   /** Classification latency in ms */
   latencyMs?: number;
   /** Error if classification failed */
   error?: string;
+  /** Whether the utterance appears complete or user may continue speaking */
+  completeness: 'complete' | 'incomplete' | 'uncertain';
 }
 
 /**
@@ -219,35 +275,42 @@ function buildClassifierPrompt(agentName?: string, noisyEnvironment?: boolean): 
     ? `\nNOTE: This is a noisy environment. Be more lenient with unclear speech that seems directed at the assistant.`
     : '';
 
-  return `You are a voice intent classifier for a continuous listening assistant.
+  return `You are a voice processor for a continuous listening assistant.
 
-Your job is to determine if transcribed speech should be PROCESSED by the assistant or IGNORED.
+Your job is to:
+1. Determine if the speech is directed at the assistant
+2. Correct any ASR (speech recognition) errors based on conversation context
+3. Return the corrected text the user MEANT to say
 
 ${agentNameHint}${noiseHint}
 
-PROCESS (shouldProcess: true) if the speech is:
+DIRECT AT ASSISTANT if the speech is:
 - A direct question ("what time is it", "how do I...")
-- A command ("open youtube", "create a reminder")
+- A command ("open youtube", "go to yahoo", "create a reminder")
 - A continuation of the conversation ("yes", "do that", "the second one")
 - Clearly directed at the assistant
 
-IGNORE (shouldProcess: false) if the speech is:
+NOT DIRECTED AT ASSISTANT if the speech is:
 - Background noise transcribed as speech
 - TV/radio/music playing in the background
 - User talking to someone else ("hey can you grab me water")
 - Gibberish or fragments that don't make sense
-- System sounds or non-speech audio
 
-ASR CORRECTION:
-If you determine shouldProcess: true AND the transcription seems like an ASR error based on conversation context, provide the correctedText.
-Example: If conversation mentions "Slack" and user says "open slacker", correct to "open Slack".
+ASR CORRECTION (ALWAYS DO THIS):
+Speech recognition often makes errors. Based on the conversation context, correct the text.
+Examples:
+- "ya who" → "yahoo" (common phonetic error)
+- "you too" → "YouTube" (if context suggests video/streaming)
+- "open slacker" → "open Slack" (if Slack was mentioned)
+- "go to read it" → "go to Reddit"
+- Merge split words: "face book" → "Facebook"
+- Fix homophones based on context
 
 Respond with ONLY a JSON object (no markdown, no explanation):
 {
-  "shouldProcess": boolean,
-  "confidence": "high" | "medium" | "low",
+  "processedText": "the corrected text user meant to say, or empty string if not directed at assistant",
   "intent": "command" | "question" | "continuation" | "noise" | "background" | "other_person" | "gibberish" | "other",
-  "correctedText": "optional - only if ASR needs correction based on context",
+  "confidence": "high" | "medium" | "low",
   "reason": "brief 5-10 word explanation"
 }`;
 }
@@ -277,24 +340,26 @@ export class VoiceIntentClassifier {
     // Skip empty transcriptions
     if (!transcription || !transcription.trim()) {
       return {
+        processedText: '', // Empty = nothing to process
         shouldProcess: false,
         confidence: 'high',
         intent: 'gibberish',
         reason: 'Empty transcription',
         transcription,
         latencyMs: Date.now() - startTime,
+        completeness: 'complete',
       };
     }
 
-    // FAST PATH: Try keyword-based classification first (no LLM call needed)
-    const fastResult = fastPathClassify(transcription);
-    if (fastResult) {
-      fastResult.latencyMs = Date.now() - startTime;
+    // FAST PATH: Reject obvious noise/background patterns (no LLM needed)
+    const rejectResult = fastPathReject(transcription);
+    if (rejectResult) {
+      rejectResult.latencyMs = Date.now() - startTime;
       console.log(
-        `🎤 [VoiceIntentClassifier] FAST PATH: ${fastResult.shouldProcess ? 'PROCESS' : 'IGNORE'} ` +
-          `(${fastResult.latencyMs}ms): "${transcription}" → ${fastResult.intent} (${fastResult.reason})`
+        `🎤 [VoiceIntentClassifier] FAST REJECT: ` +
+          `(${rejectResult.latencyMs}ms): "${transcription}" → ${rejectResult.intent} (${rejectResult.reason})`
       );
-      return fastResult;
+      return rejectResult;
     }
 
     // SLOW PATH: Use LLM for ambiguous cases
@@ -336,7 +401,7 @@ Classify this transcription.`;
 
       // Execute classification
       const chatResult = await this.toolsProviderService.executeTool(
-        'p1_system_chat',
+        'p1_chat',
         {
           action: 'send_message',
           message: classificationRequest,
@@ -354,9 +419,10 @@ Classify this transcription.`;
       result.latencyMs = Date.now() - startTime;
 
       console.log(
-        `🎤 [VoiceIntentClassifier] ${result.shouldProcess ? 'PROCESS' : 'IGNORE'} ` +
-          `(${result.confidence}, ${result.latencyMs}ms): "${transcription}" → ${result.intent}` +
-          (result.correctedText ? ` [corrected: "${result.correctedText}"]` : '') +
+        `🎤 [VoiceIntentClassifier] ${result.processedText ? 'PROCESS' : 'IGNORE'} ` +
+          `(${result.confidence}, ${result.latencyMs}ms): "${transcription}"` +
+          (result.processedText ? ` → "${result.processedText}"` : '') +
+          ` [${result.intent}]` +
           (result.reason ? ` (${result.reason})` : '')
       );
 
@@ -366,7 +432,9 @@ Classify this transcription.`;
       console.error(`❌ [VoiceIntentClassifier] Classification failed:`, error);
 
       // On error, default to PROCESSING (fail open - don't lose valid input)
+      // Use the original transcription as processedText since we can't correct it
       return {
+        processedText: transcription.trim(), // Fail open - use original text
         shouldProcess: true,
         confidence: 'low',
         intent: 'other',
@@ -374,6 +442,7 @@ Classify this transcription.`;
         latencyMs: Date.now() - startTime,
         error: errorMessage,
         reason: 'Classification error - defaulting to process',
+        completeness: checkCompleteness(transcription),
       };
     } finally {
       // Cleanup ephemeral agent
@@ -385,6 +454,14 @@ Classify this transcription.`;
 
   /**
    * Parse the LLM classification result.
+   *
+   * Expected JSON format from LLM:
+   * {
+   *   "processedText": "corrected text or empty string",
+   *   "intent": "command" | "question" | etc.,
+   *   "confidence": "high" | "medium" | "low",
+   *   "reason": "brief explanation"
+   * }
    */
   private parseClassificationResult(
     chatResult: CallToolResult,
@@ -393,6 +470,7 @@ Classify this transcription.`;
     const contentArray = Array.isArray(chatResult.content) ? chatResult.content : [];
     const firstContent = contentArray[0] as { type?: string; text?: string } | undefined;
     const resultText = firstContent?.type === 'text' && firstContent?.text ? firstContent.text : '';
+    const completeness = checkCompleteness(transcription);
 
     // Try to parse JSON from response
     try {
@@ -400,33 +478,46 @@ Classify this transcription.`;
       const jsonMatch = resultText.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         const parsed = JSON.parse(jsonMatch[0]);
+
+        // processedText is the primary field - derive shouldProcess from it
+        const processedText =
+          typeof parsed.processedText === 'string' ? parsed.processedText.trim() : '';
+
         return {
-          shouldProcess: Boolean(parsed.shouldProcess),
-          confidence: parsed.confidence || 'low',
+          processedText,
+          shouldProcess: processedText.length > 0,
+          confidence: parsed.confidence || 'medium',
           intent: parsed.intent || 'other',
-          correctedText: parsed.correctedText || undefined,
+          correctedText: processedText || undefined, // @deprecated - backwards compat
           reason: parsed.reason || undefined,
           transcription,
+          completeness,
         };
       }
     } catch {
       // JSON parse failed - fallback to text analysis
     }
 
-    // Fallback: analyze response text for keywords
-    const lowerText = resultText.toLowerCase();
-    const shouldProcess =
-      lowerText.includes('"shouldprocess": true') ||
-      lowerText.includes('"shouldprocess":true') ||
-      lowerText.includes('should process') ||
-      lowerText.includes('process: true');
+    // Fallback: LLM didn't return valid JSON
+    // Default to processing with original text (fail open)
+    console.warn(
+      `⚠️ [VoiceIntentClassifier] Failed to parse LLM response, using original text: ${resultText.slice(0, 100)}`
+    );
 
     return {
-      shouldProcess,
+      processedText: transcription.trim(), // Fail open - use original text
+      shouldProcess: true,
       confidence: 'low',
       intent: 'other',
       transcription,
-      reason: 'Fallback parsing',
+      reason: 'Fallback parsing - LLM response invalid',
+      completeness,
     };
   }
 }
+
+/**
+ * Quick completeness check for external use (e.g., utterance buffering).
+ * Re-exported for use by voice-websocket-service.
+ */
+export { checkCompleteness };

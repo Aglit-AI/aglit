@@ -13,7 +13,7 @@ import {
   ROOT_AGENT_AVATAR_ID,
   getAvatarModel,
 } from '@aglit-ai/types';
-import { ChevronLeft, ChevronRight, ExternalLink, Maximize2, Monitor } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Monitor } from 'lucide-react';
 
 import { AvatarScene } from './AvatarScene';
 // import { ThoughtBubble } from './ThoughtBubble'; // Temporarily disabled
@@ -109,10 +109,6 @@ interface AvatarModeContainerProps {
   voiceError?: string | null;
   /** Agent name to display in dialog frame */
   agentName?: string;
-  /** Example phrases to show when idle */
-  examplePhrases?: string[];
-  /** Whether to show example phrases */
-  showExamplePhrases?: boolean;
   /** Suggested follow-up actions */
   suggestedFollowUps?: string[];
   /** Agent-specific avatar model ID (overrides global setting) */
@@ -145,6 +141,8 @@ interface AvatarModeContainerProps {
   onPlayTTS?: (audioPath: string) => Promise<void>;
   /** Callback to stop TTS playback (for barge-in support) */
   onStopTTS?: () => void;
+  /** Compact mode for windowed overlay - removes min-height constraint */
+  compact?: boolean;
   /** Initial scene state to restore when opening a saved session */
   initialSceneState?: {
     background?: { type: 'color' | 'image'; color?: string; imageUrl?: string } | null;
@@ -187,17 +185,15 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   voiceAssistantResponse: _voiceAssistantResponse,
   voiceError,
   agentName = 'Assistant',
-  examplePhrases = [],
-  showExamplePhrases = false,
   suggestedFollowUps = [],
   onSuggestionSelect,
   pendingToolApproval,
-  isAgentModeEnabled = false,
-  isApproving = false,
-  isRejecting = false,
-  onApprovePendingTool,
-  onRejectPendingTool,
-  onApproveAllTools,
+  isAgentModeEnabled: _isAgentModeEnabled = false,
+  isApproving: _isApproving = false,
+  isRejecting: _isRejecting = false,
+  onApprovePendingTool: _onApprovePendingTool,
+  onRejectPendingTool: _onRejectPendingTool,
+  onApproveAllTools: _onApproveAllTools,
   onViewApprovalDetails,
   onIntroReady,
   introductionPhrases = [],
@@ -205,11 +201,13 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   agentId,
   onPlayTTS,
   onStopTTS,
+  compact = false,
   initialSceneState,
   avatarModelOverride,
   avatarSceneOverride,
 }: AvatarModeContainerProps) {
-  const { t } = useTypedTranslation();
+  // Translation hook - unused now but keeping import for future i18n
+  void useTypedTranslation;
   const containerRef = useRef<HTMLDivElement>(null);
   const dialogScrollRef = useRef<HTMLDivElement>(null);
   const globalAvatarScene = useProviderSettingsStore(state => state.avatarScene);
@@ -260,35 +258,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     restoreSceneState,
     onAnimationComplete: baseOnAnimationComplete,
   } = useAvatarController(sessionId ?? undefined);
-
-  // Handler to enable the floating avatar overlay mode
-  const handleEnableOverlay = useCallback(() => {
-    const electronAPI = (
-      window as unknown as {
-        electronAPI?: {
-          avatarMode?: {
-            enable: (agentId: string, sessionId?: string | null) => Promise<{ success: boolean }>;
-          };
-        };
-      }
-    ).electronAPI;
-    if (electronAPI?.avatarMode?.enable) {
-      electronAPI.avatarMode
-        .enable(agentId ?? 'root-agent', sessionId ?? null)
-        .then(result => {
-          if (result.success) {
-            console.log('[AvatarMode] Overlay enabled successfully');
-          } else {
-            console.warn('[AvatarMode] Failed to enable overlay');
-          }
-        })
-        .catch(err => {
-          console.error('[AvatarMode] Error enabling overlay:', err);
-        });
-    } else {
-      console.warn('[AvatarMode] Avatar overlay API not available');
-    }
-  }, [agentId, sessionId]);
 
   // Track greeting completion to prevent animation loop
   const greetingCompletedRef = useRef(false);
@@ -419,13 +388,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     }
   }, [initialSceneState, restoreSceneState, sessionId]);
 
-  const trimmedExamplePhrases = useMemo(
-    () =>
-      examplePhrases
-        .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
-        .filter(Boolean),
-    [examplePhrases]
-  );
   const trimmedFollowUps = useMemo(
     () =>
       suggestedFollowUps
@@ -433,23 +395,15 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         .filter(Boolean),
     [suggestedFollowUps]
   );
-  // Hide example phrases when user has sent a message (voice or text)
+  // Hide suggestions when user has sent a message (voice or text)
   const hasUserMessage = userMessageQueue.length > 0 || isProcessing || isLoading;
 
-  // Only show example phrases after avatar is loaded, walk-in complete, and no user message
-  const showExampleList =
-    showExamplePhrases &&
-    trimmedExamplePhrases.length > 0 &&
-    isLoaded &&
-    phase !== 'entering' &&
-    !hasUserMessage;
   const showFollowUpList =
     trimmedFollowUps.length > 0 && isLoaded && phase !== 'entering' && !hasUserMessage;
 
   const showApprovalActions = Boolean(
     pendingToolApproval && pendingToolApproval.status === 'pending'
   );
-  const approvalActionsDisabled = isApproving || isRejecting;
 
   // Thought bubble just shows "Thinking..." while waiting for LLM
   // const thoughtBubbleText = null; // Temporarily disabled
@@ -465,16 +419,11 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     return 'Tool approval pending.';
   }, [showApprovalActions, pendingToolApproval]);
 
-  // Get the most recent user message for dialog display
-  const latestUserMessage = userMessageQueue[userMessageQueue.length - 1]?.text;
-
   // Dialog displays: approval text, queue dialog text, tool reason, streaming text, or empty
   // Use multiple fallbacks to ensure dialog shows something when content is available
   const displayDialogText =
     approvalDialogText || dialogText || currentToolReason || streamingText || '';
-
-  // Show dialog when there's assistant text OR user message
-  const shouldRenderDialog = Boolean(displayDialogText || showApprovalActions || latestUserMessage);
+  const shouldRenderDialog = Boolean(displayDialogText || showApprovalActions);
 
   // Auto-scroll dialog when content changes
   useEffect(() => {
@@ -603,18 +552,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       if (!greetingStartedRef.current) {
         greetingStartedRef.current = true;
         setAnimation('greeting');
-
-        // Try to queue intro phrase for new sessions (no existing messages)
-        if (!introSpokenRef.current && !hasExistingMessages) {
-          const phrase = getRandomIntroPhrase();
-          if (phrase) {
-            introSpokenRef.current = true;
-            introQueuedRef.current = true;
-            console.log('[AvatarMode] Queuing intro:', phrase.slice(0, 30));
-            queueSpeech(phrase, 'intro');
-          }
-          // Note: Don't set introSpokenRef if no phrase - we'll try again when phrases arrive
-        }
+        // Note: Intro phrase queuing is handled by a separate effect below
       }
 
       // Transition to listening after entrance - don't override animation here
@@ -626,25 +564,16 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
       return () => clearTimeout(timer);
     }
-  }, [
-    isLoaded,
-    phase,
-    setAnimation,
-    onIntroReady,
-    getRandomIntroPhrase,
-    queueSpeech,
-    hasExistingMessages,
-    introductionPhrases,
-  ]);
+  }, [isLoaded, phase, setAnimation, onIntroReady]);
 
-  // Separate effect to handle late-arriving intro phrases
-  // This queues the intro if phrases arrive after the avatar has already loaded
+  // Separate effect to handle intro phrases (including late-arriving ones)
+  // This queues the intro when phrases are available and avatar is loaded
   useEffect(() => {
     // Only run if:
     // 1. Avatar is loaded
     // 2. No existing messages (new session)
-    // 3. Haven't queued an intro yet
-    // 4. Phrases are now available
+    // 3. Haven't queued an intro yet (use ref to prevent re-runs)
+    // 4. Phrases are available
     if (
       isLoaded &&
       !hasExistingMessages &&
@@ -655,7 +584,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       if (phrase) {
         introSpokenRef.current = true;
         introQueuedRef.current = true;
-        console.log('[AvatarMode] Queuing late intro:', phrase.slice(0, 30));
+        console.log('[AvatarMode] Queuing intro:', phrase.slice(0, 30));
         queueSpeech(phrase, 'intro');
       }
     }
@@ -841,7 +770,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-full min-h-[400px] bg-gradient-to-b from-slate-800 to-slate-900 rounded-lg overflow-hidden"
+      className={`relative w-full h-full bg-gradient-to-b from-slate-800 to-slate-900 rounded-lg overflow-hidden ${compact ? '' : 'min-h-[400px]'}`}
       style={{ flex: '1 1 auto' }}
     >
       {/* Avatar area - full size, camera handles centering */}
@@ -870,16 +799,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           />
         )} */}
 
-        {/* Floating overlay mode button - top-right corner */}
-        <button
-          type="button"
-          onClick={handleEnableOverlay}
-          className="absolute top-3 right-3 p-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-600/50 text-slate-300 hover:text-white transition-all duration-200 group z-10"
-          title="Enable floating overlay mode"
-        >
-          <ExternalLink className="w-4 h-4 group-hover:scale-110 transition-transform" />
-        </button>
-
         {/* Loading indicator - 0-100% progress bar */}
         {!isLoaded && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/95 gap-3">
@@ -898,14 +817,14 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           </div>
         )}
 
-        {/* Mini livestream dock - top left corner, responsive sizing */}
+        {/* Live stream dock - left side, scrollable vertical list */}
         {liveStreams.length > 0 && (
-          <div className="absolute top-3 left-3 flex gap-2">
-            {liveStreams.slice(0, 3).map(stream => (
+          <div className="absolute top-3 left-3 bottom-36 w-24 min-[600px]:w-28 min-[800px]:w-32 flex flex-col gap-2 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
+            {liveStreams.map(stream => (
               <button
                 key={stream.streamId}
                 onClick={() => onStreamClick?.(stream.streamId)}
-                className="relative group w-20 h-14 min-[600px]:w-24 min-[600px]:h-[4.5rem] min-[800px]:w-28 min-[800px]:h-20 bg-slate-800/90 hover:bg-slate-700 rounded-lg overflow-hidden border border-slate-600/50 transition-all duration-200"
+                className="relative group w-full aspect-[4/3] bg-slate-800/90 hover:bg-slate-700 rounded-lg overflow-hidden border border-slate-600/50 transition-all duration-200 shrink-0"
                 title={stream.windowName || stream.appName || 'Live stream'}
               >
                 {/* App icon or placeholder */}
@@ -918,25 +837,20 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                 )}
                 {/* Live indicator */}
                 <div className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full animate-pulse" />
-                {/* Expand icon on hover */}
-                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <Maximize2 className="w-5 h-5 text-white" />
+                {/* App name label */}
+                <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent px-1.5 py-1">
+                  <span className="text-[10px] text-white/80 truncate block">
+                    {stream.windowName || stream.appName || 'Stream'}
+                  </span>
                 </div>
               </button>
             ))}
-            {liveStreams.length > 3 && (
-              <div className="w-20 h-14 min-[600px]:w-24 min-[600px]:h-[4.5rem] min-[800px]:w-28 min-[800px]:h-20 bg-slate-800/90 rounded-lg border border-slate-600/50 flex items-center justify-center text-slate-400 text-sm transition-all duration-200">
-                +{liveStreams.length - 3}
-              </div>
-            )}
           </div>
         )}
 
         {/* User messages - queue of messages that fade away (right side) */}
         {(userMessageQueue.length > 0 || hasMultipleSpeakers(speakerSegments)) && (
-          <div
-            className={`absolute right-3 max-w-[320px] max-h-[250px] overflow-y-auto pointer-events-none space-y-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent ${liveStreams.length > 0 ? 'top-20 min-[600px]:top-24 min-[800px]:top-28' : 'top-3'}`}
-          >
+          <div className="absolute right-3 top-3 max-w-[320px] max-h-[250px] overflow-y-auto pointer-events-none space-y-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
             {hasMultipleSpeakers(speakerSegments)
               ? // Multiple speakers detected - show each with User 1, User 2 labels
                 speakerSegments.map((segment, index) => {
@@ -964,11 +878,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                     className={`bg-black/60 backdrop-blur-sm rounded-lg px-3 py-2 border border-slate-600/30 animate-in fade-in slide-in-from-right-4 duration-300 transition-opacity ${msg.fading ? 'opacity-0' : 'opacity-100'}`}
                     style={{ transitionDuration: `${MESSAGE_FADE_MS}ms` }}
                   >
-                    <div className="flex items-start gap-2 justify-end">
-                      <span className="text-white/90 text-sm leading-snug text-right">
-                        {msg.text}
-                      </span>
-                      <span className="text-blue-400 font-medium text-xs shrink-0">You</span>
+                    <div className="flex items-start gap-2">
+                      <span className="text-blue-400 font-medium text-xs shrink-0">You:</span>
+                      <span className="text-white/90 text-sm leading-snug">{msg.text}</span>
                     </div>
                   </div>
                 ))}
@@ -999,136 +911,25 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       </div>
 
       {/* Bottom UI panel - absolute positioned at bottom */}
-      {(showExampleList || showFollowUpList || showApprovalActions || shouldRenderDialog) && (
+      {(showFollowUpList || showApprovalActions || shouldRenderDialog) && (
         <div className="absolute bottom-0 left-0 right-0 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
           {/* Game-style choices panel - right side, above dialog */}
-          {(showApprovalActions || showExampleList || showFollowUpList) && (
+          {(showApprovalActions || showFollowUpList) && (
             <div className="mx-2 mb-2 flex justify-end">
-              <div className="pointer-events-auto flex flex-col gap-1.5 w-56 shrink-0">
+              <div className="pointer-events-auto flex flex-col gap-1 w-44 shrink-0">
+                {/* Show only Details button for pending approvals - opens full approval dialog */}
                 {showApprovalActions && (
-                  <>
-                    {!isAgentModeEnabled && onApproveAllTools && (
-                      <button
-                        type="button"
-                        onClick={() => onApproveAllTools()}
-                        className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
-                        style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                        title="Enable agent mode to automatically approve all tool executions"
-                      >
-                        <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-blue-200">
-                          {t('common.toolDetail.approval.approveAll')}
-                        </div>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onApprovePendingTool?.()}
-                      disabled={approvalActionsDisabled}
-                      className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                      style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                    >
-                      <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-blue-200">
-                        {isApproving
-                          ? t('common.toolDetail.approval.approving')
-                          : t('common.toolDetail.approval.approve')}
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRejectPendingTool?.()}
-                      disabled={approvalActionsDisabled}
-                      className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                      style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                    >
-                      <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-blue-200">
-                        {isRejecting
-                          ? t('common.toolDetail.approval.rejecting')
-                          : t('common.toolDetail.approval.reject')}
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onViewApprovalDetails?.()}
-                      className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
-                      style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                    >
-                      <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-center text-sm font-semibold text-blue-200">
-                        Details
-                      </div>
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => onViewApprovalDetails?.()}
+                    className="relative w-full rounded-md p-[1px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
+                    style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)' }}
+                  >
+                    <div className="bg-slate-900/90 backdrop-blur-sm rounded-[5px] px-3 py-1 text-center text-xs font-medium text-amber-200">
+                      View Details
+                    </div>
+                  </button>
                 )}
-                {showExampleList &&
-                  (() => {
-                    const startIdx = choicePage * CHOICES_PER_PAGE;
-                    const pageItems = trimmedExamplePhrases.slice(
-                      startIdx,
-                      startIdx + CHOICES_PER_PAGE
-                    );
-                    const totalPages = Math.ceil(trimmedExamplePhrases.length / CHOICES_PER_PAGE);
-                    const hasMultiplePages = totalPages > 1;
-                    return (
-                      <div className="relative">
-                        {/* Left floating arrow */}
-                        {hasMultiplePages && choicePage > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setChoicePage(p => p - 1)}
-                            className="absolute -left-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-l-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-l border-y border-slate-600/40 transition-colors"
-                          >
-                            <ChevronLeft className="w-4 h-4 text-slate-400" />
-                          </button>
-                        )}
-
-                        {/* Choice buttons */}
-                        <div className="flex flex-col gap-1.5">
-                          {pageItems.map(phrase => (
-                            <button
-                              key={phrase}
-                              type="button"
-                              onClick={() => onSuggestionSelect?.(phrase)}
-                              className="relative w-full rounded-md p-[1.5px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
-                              style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                              title={phrase}
-                            >
-                              <div className="bg-slate-900/90 backdrop-blur-sm rounded px-3 py-1.5 text-left text-xs font-medium text-blue-200 truncate">
-                                {phrase}
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-
-                        {/* Right floating arrow */}
-                        {hasMultiplePages && choicePage < totalPages - 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setChoicePage(p => p + 1)}
-                            className="absolute -right-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-r-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-r border-y border-slate-600/40 transition-colors"
-                          >
-                            <ChevronRight className="w-4 h-4 text-slate-400" />
-                          </button>
-                        )}
-
-                        {/* Page indicator dots */}
-                        {hasMultiplePages && (
-                          <div className="flex justify-center gap-1.5 mt-2">
-                            {Array.from({ length: totalPages }).map((_, i) => (
-                              <button
-                                key={i}
-                                type="button"
-                                onClick={() => setChoicePage(i)}
-                                className={`w-1.5 h-1.5 rounded-full transition-all ${
-                                  i === choicePage
-                                    ? 'bg-blue-400 scale-125'
-                                    : 'bg-slate-600 hover:bg-slate-500'
-                                }`}
-                              />
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
                 {showFollowUpList &&
                   (() => {
                     const startIdx = choicePage * CHOICES_PER_PAGE;
@@ -1179,16 +980,16 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
                         {/* Page indicator dots */}
                         {hasMultiplePages && (
-                          <div className="flex justify-center gap-1.5 mt-2">
+                          <div className="flex justify-center gap-2 mt-2">
                             {Array.from({ length: totalPages }).map((_, i) => (
                               <button
                                 key={i}
                                 type="button"
                                 onClick={() => setChoicePage(i)}
-                                className={`w-1.5 h-1.5 rounded-full transition-all ${
+                                className={`w-2.5 h-2.5 rounded-full transition-all ${
                                   i === choicePage
-                                    ? 'bg-cyan-400 scale-125'
-                                    : 'bg-slate-600 hover:bg-slate-500'
+                                    ? 'bg-cyan-400 scale-110 ring-2 ring-cyan-400/50'
+                                    : 'bg-slate-500 hover:bg-slate-400'
                                 }`}
                               />
                             ))}
@@ -1225,26 +1026,16 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                         {agentName}
                       </div>
                     </div>
-                    {/* Dialog text - shows user message then assistant response */}
+                    {/* Dialog text - assistant response only */}
                     <div
                       ref={dialogScrollRef}
-                      className="text-sm leading-relaxed h-[80px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent pointer-events-auto space-y-2"
+                      className="text-white/95 text-sm leading-relaxed h-[80px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent pointer-events-auto"
                     >
-                      {/* User message */}
-                      {latestUserMessage && (
-                        <div className="text-blue-300/90">
-                          <span className="text-blue-400 font-medium text-xs">You: </span>
-                          {latestUserMessage}
-                        </div>
-                      )}
-                      {/* Assistant response */}
-                      {displayDialogText && (
-                        <div className="text-white/95">{displayDialogText}</div>
-                      )}
+                      {displayDialogText}
                     </div>
-                    {/* Thinking indicator when processing and no response yet */}
-                    {isProcessing && !displayDialogText && !isTTSPlaying && (
-                      <div className="flex items-center gap-1.5 mt-2 text-slate-400 text-xs">
+                    {/* Thinking indicator when processing and queue is empty */}
+                    {isProcessing && speechQueue.length === 0 && !isTTSPlaying && (
+                      <div className="flex items-center gap-1 mt-2">
                         <div
                           className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
                           style={{ animationDelay: '0ms' }}

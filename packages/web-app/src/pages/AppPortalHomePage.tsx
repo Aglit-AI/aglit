@@ -1400,11 +1400,12 @@ export function AppPortalHomePage() {
                                 conversation.agentName ||
                                 'Untitled chat'}
                             </p>
-                            <p className="mt-1 line-clamp-2 text-sm text-slate-400">
-                              {stripPastedTags(conversation.preview || '') ||
-                                'Continue the conversation from any device.'}
-                            </p>
-                            <p className="mt-2 text-xs text-slate-500">
+                            {conversation.preview ? (
+                              <p className="mt-0.5 line-clamp-2 text-sm text-slate-400">
+                                {stripPastedTags(conversation.preview)}
+                              </p>
+                            ) : null}
+                            <p className="mt-1 text-xs text-slate-500">
                               {conversation.agentName} •{' '}
                               {formatRelativeTime(conversation.lastActivity)}
                             </p>

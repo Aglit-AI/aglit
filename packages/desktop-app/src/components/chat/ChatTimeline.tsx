@@ -3839,7 +3839,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     const useSwipeableCarousel = isNarrowWidth || isCompactExampleCarousel;
 
     return (
-      <div className="flex flex-1 min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto overscroll-contain px-4 py-6 text-center text-slate-300 sm:px-6">
+      <div className="flex flex-1 min-h-0 w-full flex-col items-center justify-start gap-4 overflow-y-auto overscroll-contain px-4 py-6 text-center text-slate-300 sm:px-6">
         {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
           <div
             ref={exampleCarouselContainerRef}
@@ -3919,10 +3919,7 @@ export const ChatTimeline = memo(function ChatTimeline({
                   </button>
                 ) : null}
 
-                <div
-                  className="flex flex-1 flex-col items-center gap-2"
-                  style={{ minHeight: `${visibleExampleCount * 44}px` }}
-                >
+                <div className="flex flex-1 flex-col items-center gap-2">
                   {visibleExamplePhrases.map(({ phrase, key }) =>
                     phrase ? (
                       <button
@@ -4063,7 +4060,7 @@ export const ChatTimeline = memo(function ChatTimeline({
     <Fragment>
       <div
         ref={attachScrollContainer}
-        className="session-timeline-virtuoso h-full w-full overflow-y-auto"
+        className="session-timeline-virtuoso flex-1 min-h-0 w-full overflow-y-auto"
       >
         <div className="flex flex-col justify-end min-h-full">
           {renderedItems}

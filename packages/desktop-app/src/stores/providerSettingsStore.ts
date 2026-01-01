@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { getDefaultAvatarScene } from '@aglit-ai/types';
 import type { Provider, STTProvider, TTSProvider, RegisteredEndpoint } from '@aglit-ai/types';
 import { fetchProviderSettings as fetchSettings } from '../utils/providerSettings';
+import { crossWindowSync } from './crossWindowSync';
 
 interface ProviderSettingsState {
   // LLM Provider settings
@@ -61,154 +62,167 @@ interface ProviderSettingsState {
   setAvatarOverlayEnabled: (enabled: boolean) => Promise<void>;
 }
 
-export const useProviderSettingsStore = create<ProviderSettingsState>((set, get) => ({
-  // LLM Provider settings
-  chatProvider: null,
-  chatModel: null,
-  chatEndpointId: null,
-  visionProvider: null,
-  visionModel: null,
-  visionEndpointId: null,
+export const useProviderSettingsStore = create<ProviderSettingsState>()(
+  crossWindowSync<ProviderSettingsState>('provider-settings-store', {
+    // Exclude functions and loading state
+    exclude: [
+      'refresh',
+      'getEndpoint',
+      'getEndpointsForCapability',
+      'setAgentModeEnabled',
+      'setAvatarOverlayEnabled',
+      'isLoading',
+      'error',
+    ],
+  })((set, get) => ({
+    // LLM Provider settings
+    chatProvider: null,
+    chatModel: null,
+    chatEndpointId: null,
+    visionProvider: null,
+    visionModel: null,
+    visionEndpointId: null,
 
-  // TTS settings - defaults
-  ttsProvider: 'kokoro',
-  ttsModel: 'kokoro-v1.0',
-  ttsVoice: 'af_heart',
-  ttsSpeed: 1.0,
-  ttsEndpointId: null,
-  voicePersonality: 'casual',
+    // TTS settings - defaults
+    ttsProvider: 'kokoro',
+    ttsModel: 'kokoro-v1.0',
+    ttsVoice: 'af_heart',
+    ttsSpeed: 1.0,
+    ttsEndpointId: null,
+    voicePersonality: 'casual',
 
-  // STT settings - defaults
-  sttProvider: 'whisper',
-  sttModel: 'base',
-  sttEndpointId: null,
+    // STT settings - defaults
+    sttProvider: 'whisper',
+    sttModel: 'base',
+    sttEndpointId: null,
 
-  // Avatar settings - defaults
-  avatarModel: 'aglit',
-  customAvatarPath: null,
-  avatarScene: getDefaultAvatarScene().id,
+    // Avatar settings - defaults
+    avatarModel: 'aglit',
+    customAvatarPath: null,
+    avatarScene: getDefaultAvatarScene().id,
 
-  // Custom endpoints registry
-  customEndpoints: [],
+    // Custom endpoints registry
+    customEndpoints: [],
 
-  // Global agent mode setting - default off
-  agentModeEnabled: false,
+    // Global agent mode setting - default off
+    agentModeEnabled: false,
 
-  // Avatar overlay mode - default off
-  avatarOverlayEnabled: false,
+    // Avatar overlay mode - default off
+    avatarOverlayEnabled: false,
 
-  isLoading: false,
-  isInitialized: false,
-  error: null,
+    isLoading: false,
+    isInitialized: false,
+    error: null,
 
-  refresh: async () => {
-    // Prevent concurrent fetches
-    if (get().isLoading) return;
+    refresh: async () => {
+      // Prevent concurrent fetches
+      if (get().isLoading) return;
 
-    set({ isLoading: true, error: null });
-    try {
-      const settings = await fetchSettings();
-      set({
-        chatProvider: settings.chatProvider,
-        chatModel: settings.chatModel ?? null,
-        chatEndpointId: (settings as any).chatEndpointId ?? null,
-        visionProvider: settings.visionProvider,
-        visionModel: settings.visionModel ?? null,
-        visionEndpointId: (settings as any).visionEndpointId ?? null,
-        // TTS settings
-        ttsProvider: (settings as any).ttsProvider ?? 'kokoro',
-        ttsModel: (settings as any).ttsModel ?? 'kokoro-v1.0',
-        ttsVoice: (settings as any).ttsVoice ?? 'af_heart',
-        ttsSpeed: (settings as any).ttsSpeed ?? 1.0,
-        ttsEndpointId: (settings as any).ttsEndpointId ?? null,
-        voicePersonality: (settings as any).voicePersonality ?? 'casual',
-        // STT settings
-        sttProvider: (settings as any).sttProvider ?? 'whisper',
-        sttModel: (settings as any).sttModel ?? 'base',
-        sttEndpointId: (settings as any).sttEndpointId ?? null,
-        // Avatar settings
-        avatarModel: (settings as any).avatarModel ?? 'aglit',
-        customAvatarPath: (settings as any).customAvatarPath ?? null,
-        avatarScene: (settings as any).avatarScene ?? getDefaultAvatarScene().id,
-        // Custom endpoints
-        customEndpoints: (settings as any).customEndpoints ?? [],
-        // Agent mode setting
-        agentModeEnabled: (settings as any).agentModeEnabled ?? false,
-        // Avatar overlay mode setting
-        avatarOverlayEnabled: (settings as any).avatarOverlayEnabled ?? false,
-        isLoading: false,
-        isInitialized: true,
-        error: null,
-      });
-    } catch (err) {
-      console.error('[ProviderSettingsStore] Failed to fetch provider settings:', err);
-      set({
-        isLoading: false,
-        error: err instanceof Error ? err.message : 'Failed to fetch provider settings',
-      });
-    }
-  },
-
-  getEndpoint: (id: string) => {
-    return get().customEndpoints.find(ep => ep.id === id);
-  },
-
-  getEndpointsForCapability: capability => {
-    return get().customEndpoints.filter(ep => ep.capabilities.includes(capability));
-  },
-
-  setAgentModeEnabled: async (enabled: boolean) => {
-    try {
-      // Update local state immediately for responsiveness
-      set({ agentModeEnabled: enabled });
-
-      // Persist to backend
-      const response = await fetch('/api/system/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agentModeEnabled: enabled }),
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to save agent mode setting');
+      set({ isLoading: true, error: null });
+      try {
+        const settings = await fetchSettings();
+        set({
+          chatProvider: settings.chatProvider,
+          chatModel: settings.chatModel ?? null,
+          chatEndpointId: (settings as any).chatEndpointId ?? null,
+          visionProvider: settings.visionProvider,
+          visionModel: settings.visionModel ?? null,
+          visionEndpointId: (settings as any).visionEndpointId ?? null,
+          // TTS settings
+          ttsProvider: (settings as any).ttsProvider ?? 'kokoro',
+          ttsModel: (settings as any).ttsModel ?? 'kokoro-v1.0',
+          ttsVoice: (settings as any).ttsVoice ?? 'af_heart',
+          ttsSpeed: (settings as any).ttsSpeed ?? 1.0,
+          ttsEndpointId: (settings as any).ttsEndpointId ?? null,
+          voicePersonality: (settings as any).voicePersonality ?? 'casual',
+          // STT settings
+          sttProvider: (settings as any).sttProvider ?? 'whisper',
+          sttModel: (settings as any).sttModel ?? 'base',
+          sttEndpointId: (settings as any).sttEndpointId ?? null,
+          // Avatar settings
+          avatarModel: (settings as any).avatarModel ?? 'aglit',
+          customAvatarPath: (settings as any).customAvatarPath ?? null,
+          avatarScene: (settings as any).avatarScene ?? getDefaultAvatarScene().id,
+          // Custom endpoints
+          customEndpoints: (settings as any).customEndpoints ?? [],
+          // Agent mode setting
+          agentModeEnabled: (settings as any).agentModeEnabled ?? false,
+          // Avatar overlay mode setting
+          avatarOverlayEnabled: (settings as any).avatarOverlayEnabled ?? false,
+          isLoading: false,
+          isInitialized: true,
+          error: null,
+        });
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to fetch provider settings:', err);
+        set({
+          isLoading: false,
+          error: err instanceof Error ? err.message : 'Failed to fetch provider settings',
+        });
       }
+    },
 
-      // Dispatch event so other components can react
-      window.dispatchEvent(new CustomEvent('aglit-agent-mode-updated', { detail: { enabled } }));
-    } catch (err) {
-      console.error('[ProviderSettingsStore] Failed to update agent mode setting:', err);
-      // Revert on failure
-      set({ agentModeEnabled: !enabled });
-    }
-  },
+    getEndpoint: (id: string) => {
+      return get().customEndpoints.find(ep => ep.id === id);
+    },
 
-  setAvatarOverlayEnabled: async (enabled: boolean) => {
-    try {
-      // Update local state immediately for responsiveness
-      set({ avatarOverlayEnabled: enabled });
+    getEndpointsForCapability: capability => {
+      return get().customEndpoints.filter(ep => ep.capabilities.includes(capability));
+    },
 
-      // Persist to backend
-      const response = await fetch('/api/system/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ avatarOverlayEnabled: enabled }),
-      });
+    setAgentModeEnabled: async (enabled: boolean) => {
+      try {
+        // Update local state immediately for responsiveness
+        set({ agentModeEnabled: enabled });
 
-      if (!response.ok) {
-        throw new Error('Failed to save avatar overlay mode setting');
+        // Persist to backend
+        const response = await fetch('/api/system/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agentModeEnabled: enabled }),
+        });
+
+        if (!response.ok) {
+          throw new Error('Failed to save agent mode setting');
+        }
+
+        // Dispatch event so other components can react
+        window.dispatchEvent(new CustomEvent('aglit-agent-mode-updated', { detail: { enabled } }));
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update agent mode setting:', err);
+        // Revert on failure
+        set({ agentModeEnabled: !enabled });
       }
+    },
 
-      // Dispatch event so other components can react (Electron main process will listen)
-      window.dispatchEvent(
-        new CustomEvent('aglit-avatar-overlay-updated', { detail: { enabled } })
-      );
-    } catch (err) {
-      console.error('[ProviderSettingsStore] Failed to update avatar overlay mode setting:', err);
-      // Revert on failure
-      set({ avatarOverlayEnabled: !enabled });
-    }
-  },
-}));
+    setAvatarOverlayEnabled: async (enabled: boolean) => {
+      try {
+        // Update local state immediately for responsiveness
+        set({ avatarOverlayEnabled: enabled });
+
+        // Persist to backend
+        const response = await fetch('/api/system/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ avatarOverlayEnabled: enabled }),
+        });
+
+        if (!response.ok) {
+          throw new Error('Failed to save avatar overlay mode setting');
+        }
+
+        // Dispatch event so other components can react (Electron main process will listen)
+        window.dispatchEvent(
+          new CustomEvent('aglit-avatar-overlay-updated', { detail: { enabled } })
+        );
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update avatar overlay mode setting:', err);
+        // Revert on failure
+        set({ avatarOverlayEnabled: !enabled });
+      }
+    },
+  }))
+);
 
 // Listen for provider setup updates from UI dialogs
 // This handles local changes made via ProviderSetupDialog

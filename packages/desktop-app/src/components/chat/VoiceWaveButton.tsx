@@ -19,6 +19,31 @@ const BASE_MULTIPLIERS = [0.4, 0.7, 1.0, 0.7, 0.4];
 // Phase offsets for each bar (creates wave-like motion)
 const PHASE_OFFSETS = [0, 0.5, 1.0, 1.5, 2.0];
 
+// localStorage key for persisting device selection
+const STORAGE_KEY = 'aglit-preferred-audio-input';
+
+/**
+ * Get the stored preferred audio device ID
+ */
+export function getStoredAudioDevice(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Store the preferred audio device ID
+ */
+export function storeAudioDevice(deviceId: string): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, deviceId);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 /**
  * Voice input button with animated waveform visualization
  * Similar to OpenAI/Grok voice interaction buttons
@@ -42,6 +67,12 @@ export function VoiceWaveButton({
   const [barHeights, setBarHeights] = useState<number[]>([0.3, 0.5, 0.6, 0.5, 0.3]);
   const animationRef = useRef<number>(0);
   const timeRef = useRef<number>(0);
+  const audioLevelRef = useRef<number>(audioLevel);
+
+  // Keep ref updated with latest audio level
+  useEffect(() => {
+    audioLevelRef.current = audioLevel;
+  }, [audioLevel]);
 
   // Animate bars when recording or connecting
   useEffect(() => {
@@ -53,19 +84,24 @@ export function VoiceWaveButton({
     }
 
     const animate = () => {
-      timeRef.current += 0.1;
+      timeRef.current += 0.08;
       const time = timeRef.current;
 
-      // Combine audio level with smooth sine wave animation
-      const smoothLevel = Math.max(0.3, audioLevel);
+      // Read latest audio level from ref (not stale closure)
+      const currentLevel = audioLevelRef.current;
+      // Amplify audio level for more visible reaction
+      const amplifiedLevel = Math.min(1, currentLevel * 2.5);
+      const smoothLevel = Math.max(0.25, amplifiedLevel);
 
       const newHeights = BASE_MULTIPLIERS.map((baseMultiplier, index) => {
         // Create smooth wave motion with phase offset per bar
-        const waveOffset = Math.sin(time * 3 + PHASE_OFFSETS[index]) * 0.15;
-        // Audio reactive component
-        const audioComponent = smoothLevel * baseMultiplier;
-        // Combine: base height + wave motion + audio reactivity
-        return Math.max(0.2, Math.min(1.0, audioComponent + waveOffset));
+        const waveOffset = Math.sin(time * 4 + PHASE_OFFSETS[index]) * 0.2;
+        // Audio reactive component - all bars react, not just middle
+        const audioComponent = smoothLevel * (0.4 + baseMultiplier * 0.6);
+        // Add some randomness for natural feel
+        const jitter = (Math.random() - 0.5) * 0.05 * smoothLevel;
+        // Combine: base height + wave motion + audio reactivity + jitter
+        return Math.max(0.15, Math.min(1.0, audioComponent + waveOffset + jitter));
       });
 
       setBarHeights(newHeights);
@@ -75,7 +111,7 @@ export function VoiceWaveButton({
     animationRef.current = requestAnimationFrame(animate);
 
     return () => cancelAnimationFrame(animationRef.current);
-  }, [isActive, audioLevel]);
+  }, [isActive]);
 
   const buttonSize = size;
   const barWidth = size * 0.08;

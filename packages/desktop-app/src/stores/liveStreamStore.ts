@@ -11,7 +11,8 @@
  */
 
 import { create } from 'zustand';
-import { subscribeWithSelector } from 'zustand/middleware';
+
+import { crossWindowSync } from './crossWindowSync';
 
 import type {
   FileFrame,
@@ -420,7 +421,11 @@ function getStreamSortScore(event: LiveStream): number {
 // ============================================================================
 
 export const useLiveStreamStore = create<LiveStreamState>()(
-  subscribeWithSelector((set, get) => ({
+  crossWindowSync<LiveStreamState>('live-stream-store', {
+    // Only sync streams state, exclude heavy terminal chunks
+    include: ['streams', 'endedSessions'],
+    debounceMs: 100, // Slightly higher debounce for larger payloads
+  })((set, get) => ({
     // ---- Initial state ----
     streams: {},
     endedSessions: {},
