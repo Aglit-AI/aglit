@@ -355,8 +355,9 @@ try {
     }
   }
 
-  // Enable renderer process logging - forwards renderer logs to main log file
-  log.transports.ipc.level = fileLevel;
+  // Disable IPC transport to prevent feedback loops (main -> renderer -> main)
+  // Renderer logs are only forwarded if AGLIT_RENDERER_CONSOLE_FORWARDING is set
+  log.transports.ipc.level = false;
 
   Object.assign(console, log.functions);
 

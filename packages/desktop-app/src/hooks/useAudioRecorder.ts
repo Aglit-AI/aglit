@@ -237,10 +237,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     } else if (!wasTTSPlaying && isTTSPlaying) {
       // TTS just started - record the start time for grace period
       ttsStartTimeRef.current = Date.now();
-      console.log(
-        '🎤 [AudioRecorder] TTS started, grace period until:',
-        new Date(ttsStartTimeRef.current + BARGE_IN_GRACE_PERIOD_MS).toISOString()
-      );
     }
   }, [isTTSPlaying]);
 
@@ -250,7 +246,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
-    console.log('🎤 [AudioRecorder] Updating session config with new sessionId:', sessionId);
     ws.send(
       JSON.stringify({
         type: 'config',
@@ -406,8 +401,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       // JSON message
       try {
         const msg = JSON.parse(event.data) as VoiceEvent;
-        console.log('[useAudioRecorder] Received voice event:', msg.type, msg.text || '');
-        log('Voice event:', msg.type, msg);
+        log('Voice event:', msg.type);
         onEvent?.(msg);
 
         switch (msg.type) {
@@ -430,12 +424,10 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
           case 'transcription':
             if (msg.text) {
-              console.log('[useAudioRecorder] Setting transcription:', msg.text);
               setTranscription(msg.text);
               // Update speaker segments if available
               const segments = msg.speakers || [];
               setSpeakerSegments(segments);
-              console.log('[useAudioRecorder] Calling onTranscription callback');
               onTranscription?.(msg.text, segments.length > 0 ? segments : undefined);
             }
             break;
@@ -531,22 +523,10 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     const context = chatAPI.getContext();
     const streamUrl = chatAPI.getActiveSessionsStreamUrl();
 
-    console.log('🎤 [AudioRecorder] getWebSocketUrl() called');
-    console.log('🎤 [AudioRecorder]   context:', context);
-    console.log('🎤 [AudioRecorder]   streamUrl from chatAPI:', streamUrl);
-    console.log('🎤 [AudioRecorder]   window.location.origin:', window.location.origin);
-    console.log('🎤 [AudioRecorder]   window.__API_BASE_URL__:', (window as any).__API_BASE_URL__);
-    console.log(
-      '🎤 [AudioRecorder]   window.__REMOTE_CHAT_API_BASE_PATH__:',
-      (window as any).__REMOTE_CHAT_API_BASE_PATH__
-    );
-
     // Handle relative URLs by using window.location as base
     const baseUrl = streamUrl.startsWith('http')
       ? new URL(streamUrl)
       : new URL(streamUrl, window.location.origin);
-
-    console.log('🎤 [AudioRecorder]   parsed baseUrl:', baseUrl.href);
 
     // Construct WebSocket URL through worker/tunnel
     const protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -557,8 +537,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     } else if (context === 'public-remote') {
       wsPath = '/remote-access/public/api/voice/ws';
     }
-
-    console.log('🎤 [AudioRecorder]   wsPath:', wsPath);
 
     // Build query params for remote contexts
     // WebSocket API doesn't support custom headers, so we pass auth via query params
@@ -571,24 +549,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       // Add remote session token for authentication
       // This is the 2FA-verified session token, not the raw OAuth credential
       const sessionToken = getRemoteSessionToken();
-      console.log(
-        '🎤 [AudioRecorder]   remoteSessionToken:',
-        sessionToken ? `${sessionToken.substring(0, 8)}...` : 'MISSING'
-      );
       if (sessionToken) {
         queryParams.set('remoteSession', sessionToken);
-      } else {
-        console.warn(
-          '🎤 [AudioRecorder] WARNING: No remote session token available for WebSocket auth'
-        );
       }
 
       // Add OAuth access token for mobile WebSocket auth (cookies may not be sent)
       const accessToken = getAccessTokenFromCookie();
-      console.log(
-        '🎤 [AudioRecorder]   accessToken from cookie:',
-        accessToken ? `${accessToken.substring(0, 8)}...` : 'MISSING'
-      );
       if (accessToken) {
         queryParams.set('token', accessToken);
       }
@@ -596,7 +562,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       // Signal E2E encryption if enabled
       if (e2eEnabledRef.current) {
         queryParams.set('e2e', '1');
-        console.log('🎤 [AudioRecorder]   E2E encryption: enabled');
       }
     }
 
@@ -604,35 +569,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     const wsHost = baseUrl.host;
 
     const wsUrl = `${protocol}//${wsHost}${wsPath}${queryString ? '?' + queryString : ''}`;
-
-    // Also construct the equivalent HTTP URL for testing
-    const httpTestUrl = `${baseUrl.protocol}//${wsHost}${wsPath}${queryString ? '?' + queryString : ''}`;
-    console.log('🎤 [AudioRecorder] -------- Final WebSocket URL --------');
-    console.log('🎤 [AudioRecorder] WebSocket URL:', wsUrl);
-    console.log('🎤 [AudioRecorder] HTTP equivalent (for curl test):', httpTestUrl);
-    console.log('🎤 [AudioRecorder] curl test command:');
-    console.log(
-      `🎤 [AudioRecorder]   curl -v -N -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGVzdA==" "${httpTestUrl}"`
-    );
-    console.log('🎤 [AudioRecorder] -----------------------------------');
-
     return wsUrl;
   }, [agentId]);
 
   // Start recording
   const startRecording = useCallback(async () => {
-    const t0 = performance.now();
-    const logTiming = (step: string) =>
-      console.log(`🎤 [startRecording] ${step} @ ${(performance.now() - t0).toFixed(0)}ms`);
-
-    logTiming('START');
-    console.log(
-      '🎤 [startRecording] Called with agentId:',
-      JSON.stringify(agentId),
-      'sessionId:',
-      sessionId
-    );
-
     // Validate agentId before starting
     if (!agentId || agentId.trim().length === 0) {
       console.error(
@@ -655,13 +596,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       if (context === 'user-remote' || context === 'public-remote') {
         const e2eReady = await isE2EEncryptionReady();
         e2eEnabledRef.current = e2eReady;
-        console.log('🎤 [AudioRecorder] E2E encryption ready:', e2eReady);
       } else {
         e2eEnabledRef.current = false;
       }
 
       log('Starting voice recording...');
-      logTiming('setRecordingState(connecting)');
 
       // 1. Get microphone permission
       // Note: Disable browser audio processing - it can be too aggressive and filter out speech
@@ -677,38 +616,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       });
 
       mediaStreamRef.current = stream;
-      logTiming('getUserMedia complete');
       log('Got microphone access');
-
-      // Log which microphone is being used
-      const audioTracks = stream.getAudioTracks();
-      if (audioTracks.length > 0) {
-        const track = audioTracks[0];
-        const settings = track.getSettings();
-        console.log('🎤 [AudioRecorder] Active microphone:', {
-          label: track.label,
-          deviceId: settings.deviceId,
-          channelCount: settings.channelCount,
-          sampleRate: settings.sampleRate,
-          echoCancellation: settings.echoCancellation,
-          noiseSuppression: settings.noiseSuppression,
-          autoGainControl: settings.autoGainControl,
-        });
-      }
 
       // 2. Set up AudioContext and AudioWorklet
       const audioContext = new AudioContext({ sampleRate });
       audioContextRef.current = audioContext;
-
-      // Verify the actual sample rate (browsers may not honor the requested rate)
-      console.log(
-        `🎤 [AudioRecorder] AudioContext created: requested=${sampleRate}Hz, actual=${audioContext.sampleRate}Hz`
-      );
-      if (audioContext.sampleRate !== sampleRate) {
-        console.warn(
-          `⚠️ [AudioRecorder] Sample rate mismatch! Requested ${sampleRate}Hz but got ${audioContext.sampleRate}Hz. Audio may sound distorted.`
-        );
-      }
 
       // Create analyser for visualization
       const analyser = audioContext.createAnalyser();
@@ -721,57 +633,34 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       source.connect(analyser);
 
       // 3. Connect to WebSocket with retry logic
-      logTiming('Starting WebSocket connection');
       const wsUrl = getWebSocketUrl();
       const maxRetries = 3;
       const retryDelays = [1000, 2000, 4000]; // Exponential backoff
 
-      console.log('🎤 [AudioRecorder] ========== WebSocket Connection Debug ==========');
-      console.log('🎤 [AudioRecorder] Target WebSocket URL:', wsUrl);
-      console.log('🎤 [AudioRecorder] Context:', chatAPI.getContext());
-      console.log('🎤 [AudioRecorder] AgentId:', agentId);
-      console.log('🎤 [AudioRecorder] SessionId:', sessionId);
-      console.log('🎤 [AudioRecorder] Window location:', window.location.href);
-      console.log('🎤 [AudioRecorder] =================================================');
-
       const connectWithRetry = async (attempt: number): Promise<WebSocket> => {
         return new Promise((resolve, reject) => {
-          const attemptLabel = attempt === 0 ? 'Initial' : `Retry ${attempt}/${maxRetries}`;
-          console.log(`🔄 [AudioRecorder] ${attemptLabel} connection attempt to: ${wsUrl}`);
-
           const ws = new WebSocket(wsUrl);
           ws.binaryType = 'arraybuffer';
 
           const connectionTimeout = setTimeout(() => {
             if (ws.readyState === WebSocket.CONNECTING) {
-              console.error(
-                `❌ [AudioRecorder] ${attemptLabel} timed out after 5s (readyState: ${ws.readyState})`
-              );
               ws.close();
               reject(new Error(`Connection timeout (attempt ${attempt + 1})`));
             }
           }, 5000);
 
           ws.onopen = () => {
-            console.log(
-              `✅ [AudioRecorder] ${attemptLabel} succeeded! readyState: ${ws.readyState}`
-            );
             clearTimeout(connectionTimeout);
             resolve(ws);
           };
 
-          ws.onerror = event => {
-            console.error(`❌ [AudioRecorder] ${attemptLabel} failed with error:`, event);
-            console.error(`❌ [AudioRecorder] WebSocket URL was: ${wsUrl}`);
-            console.error(`❌ [AudioRecorder] readyState at error: ${ws.readyState}`);
+          ws.onerror = () => {
             clearTimeout(connectionTimeout);
             reject(new Error(`WebSocket connection failed (attempt ${attempt + 1})`));
           };
 
-          ws.onclose = event => {
-            console.log(
-              `🔌 [AudioRecorder] ${attemptLabel} WebSocket closed: code=${event.code}, reason="${event.reason}", wasClean=${event.wasClean}`
-            );
+          ws.onclose = () => {
+            // Connection closed during setup
           };
         });
       };
@@ -792,16 +681,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       }
 
       if (!ws) {
-        console.error('❌ [AudioRecorder] ========== ALL ATTEMPTS FAILED ==========');
-        console.error('❌ [AudioRecorder] WebSocket URL was:', wsUrl);
-        console.error('❌ [AudioRecorder] Last error:', lastError?.message);
-        console.error('❌ [AudioRecorder] Total attempts:', maxRetries + 1);
-        console.error('❌ [AudioRecorder] To debug, try this curl command in terminal:');
-        const httpUrl = wsUrl.replace('wss://', 'https://').replace('ws://', 'http://');
-        console.error(
-          `❌ [AudioRecorder]   curl -v -N -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGVzdA==" "${httpUrl}"`
-        );
-        console.error('❌ [AudioRecorder] ==========================================');
+        console.error('❌ [AudioRecorder] WebSocket connection failed:', lastError?.message);
         setError(
           `WebSocket connection failed after ${maxRetries + 1} attempts - ${lastError?.message}`
         );
@@ -811,7 +691,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       }
 
       wsRef.current = ws;
-      logTiming('WebSocket connected');
 
       // Send config now that we're connected
       ws.send(
@@ -842,7 +721,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           workletBlobUrlRef.current = workletUrl;
 
           await audioContext.audioWorklet.addModule(workletUrl);
-          logTiming('AudioWorklet module loaded');
 
           const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor');
           workletNodeRef.current = workletNode;
@@ -855,13 +733,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             const pcmData = new Int16Array(e.data);
             const energy = computePcmEnergy(pcmData);
             clientFrameCount++;
-
-            // Log energy every 50 frames (~1 second)
-            if (clientFrameCount % 50 === 0) {
-              console.log(
-                `🎤 [Client] Sending audio | Energy: ${energy.toFixed(4)} | Frame: ${clientFrameCount} | WS: ${ws.readyState === WebSocket.OPEN ? 'OPEN' : 'CLOSED'}`
-              );
-            }
 
             if (isTTSPlayingRef.current) {
               // Only filter very quiet audio during TTS to allow barge-in with quieter mics
@@ -878,9 +749,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
               }
               if (!bargeInSentRef.current) {
                 bargeInSentRef.current = true;
-                console.log(
-                  `🎤 [AudioRecorder] Barge-in detected! Energy: ${energy.toFixed(4)}, time since TTS start: ${timeSinceTTSStart}ms`
-                );
                 onEvent?.({ type: 'interrupt', timestamp: now });
               }
             }
@@ -908,8 +776,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           // Start audio level visualization
           updateAudioLevel();
           setRecordingState('recording');
-          logTiming('setRecordingState(recording) - READY');
-
           log('Audio pipeline ready');
         } catch (workletError) {
           console.error('❌ AudioWorklet setup failed:', workletError);
@@ -920,16 +786,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
       ws.onmessage = handleWebSocketMessage;
 
-      ws.onerror = e => {
-        console.error('❌ [AudioRecorder] WebSocket error:', e);
-        console.error('❌ [AudioRecorder] WebSocket URL was:', wsUrl);
-        console.error('❌ [AudioRecorder] WebSocket readyState:', ws.readyState);
+      ws.onerror = () => {
         setError(`WebSocket connection error - connection lost`);
         setRecordingState('error');
       };
 
-      ws.onclose = e => {
-        console.log('🎤 [AudioRecorder] WebSocket closed, code:', e.code, 'reason:', e.reason);
+      ws.onclose = () => {
         log('WebSocket closed');
         if (recordingState !== 'idle' && recordingState !== 'error') {
           setRecordingState('idle');
@@ -968,18 +830,13 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   // Fallback: ScriptProcessorNode for browsers without AudioWorklet
   const setupScriptProcessor = useCallback(
     (audioContext: AudioContext, source: MediaStreamAudioSourceNode, ws: WebSocket) => {
-      console.log('🎤 [AudioRecorder] Setting up ScriptProcessorNode fallback');
       log('Using ScriptProcessorNode fallback');
 
       const bufferSize = 4096;
       const scriptNode = audioContext.createScriptProcessor(bufferSize, 1, 1);
-      let packetCount = 0;
 
       scriptNode.onaudioprocess = e => {
         if (ws.readyState !== WebSocket.OPEN) {
-          if (packetCount === 0) {
-            console.log('🎤 [AudioRecorder] WebSocket not open, state:', ws.readyState);
-          }
           return;
         }
 
@@ -1007,9 +864,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           }
           if (!bargeInSentRef.current) {
             bargeInSentRef.current = true;
-            console.log(
-              `🎤 [AudioRecorder] Barge-in detected! Energy: ${energy.toFixed(4)}, time since TTS start: ${timeSinceTTSStart}ms`
-            );
             onEvent?.({ type: 'interrupt', timestamp: now });
           }
         }
@@ -1022,26 +876,16 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
                 ws.send(encrypted);
               }
             })
-            .catch(err => {
-              console.error('❌ [AudioRecorder] Failed to encrypt audio:', err);
+            .catch(() => {
+              // Encryption failed - silently drop packet
             });
         } else {
           ws.send(pcmData.buffer);
-        }
-        packetCount++;
-        if (packetCount === 1 || packetCount % 100 === 0) {
-          console.log(
-            '🎤 [AudioRecorder] Sent audio packet',
-            packetCount,
-            'bytes:',
-            pcmData.buffer.byteLength
-          );
         }
       };
 
       source.connect(scriptNode);
       scriptNode.connect(audioContext.destination);
-      console.log('🎤 [AudioRecorder] ScriptProcessor connected to audio graph');
 
       setRecordingState('recording');
       updateAudioLevel();

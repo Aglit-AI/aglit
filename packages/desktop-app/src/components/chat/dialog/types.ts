@@ -38,6 +38,11 @@ export type ChatDialogProps = {
   onClose: () => void;
   agentId: string;
   mode?: ChatDialogMode;
+  /**
+   * When true, renders in compact floating window mode with a simplified header.
+   * Used by the windowed mode overlay window.
+   */
+  windowed?: boolean;
   initialMessage?: string;
   autoLaunch?: boolean;
   onAutoLaunchComplete?: () => void;

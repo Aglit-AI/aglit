@@ -226,7 +226,7 @@ const ANIMATION_PRIORITY: Record<AvatarAnimation, number> = {
 // Minimum duration before allowing animation change (ms)
 const MIN_ANIMATION_DURATION = 800;
 
-export function useAvatarController(sessionId: string): UseAvatarControllerResult {
+export function useAvatarController(sessionId?: string): UseAvatarControllerResult {
   const [currentEmotion, setCurrentEmotion] = useState<AvatarEmotion>('neutral');
   // Start with 'greeting' - will transition to 'idle' when animation completes
   const [currentAnimation, setCurrentAnimationInternal] = useState<AvatarAnimation>('greeting');

@@ -199,7 +199,6 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     // Use flushSync to force synchronous state update
     // This fixes the race condition where the animation loop starts before
     // isSpeaking has propagated through the React component tree
-    console.log('[VoicePlayback] isPlaying: true (flushSync)');
     flushSync(() => {
       setIsPlaying(true);
     });
@@ -208,7 +207,6 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     if (animationFrameRef.current) {
       cancelAnimationFrame(animationFrameRef.current);
     }
-    console.log('[VoicePlayback] Starting animation loop for lip sync');
     animationFrameRef.current = requestAnimationFrame(updateAudioLevel);
 
     while (audioQueueRef.current.length > 0) {
@@ -224,9 +222,6 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     }
 
     isProcessingRef.current = false;
-    console.log(
-      '[VoicePlayback] setIsPlaying(false) - audio playback ended, stopping animation loop'
-    );
     setIsPlaying(false);
     setAudioLevel(0);
     if (animationFrameRef.current) {

@@ -19,12 +19,31 @@ import {
   Play,
   XCircle,
 } from 'lucide-react';
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { executeTool } from '../../../../hooks/useToolsAPI';
 import { PromptSetEvaluationReportDialog } from './PromptSetEvaluationReportDialog';
 
 const PAGE_SIZE = 10;
+
+// Colors for different prompt sets in the chart
+const PROMPT_SET_COLORS = [
+  '#38bdf8', // sky-400
+  '#a78bfa', // violet-400
+  '#34d399', // emerald-400
+  '#fb923c', // orange-400
+  '#f472b6', // pink-400
+  '#facc15', // yellow-400
+];
 
 interface PromptSetEvaluationsTableProps {
   agentId: string;
@@ -78,12 +97,74 @@ export function PromptSetEvaluationsTable({
     return Array.from(byName.values());
   }, [promptSets]);
 
-  // Paginate evaluation runs
-  const totalPages = Math.ceil(evaluationRuns.length / PAGE_SIZE);
+  // Filter runs by selected prompt set (if any selected, empty string means show all)
+  const filteredRuns = useMemo(() => {
+    if (!selectedPromptSet) return evaluationRuns;
+    // Find the prompt set name for the selected ID
+    const selectedSet = promptSets.find(ps => ps.id === selectedPromptSet);
+    if (!selectedSet) return evaluationRuns;
+    return evaluationRuns.filter(run => run.promptSetName === selectedSet.name);
+  }, [evaluationRuns, selectedPromptSet, promptSets]);
+
+  // Paginate filtered runs
+  const totalPages = Math.ceil(filteredRuns.length / PAGE_SIZE);
   const paginatedRuns = useMemo(() => {
     const start = (currentPage - 1) * PAGE_SIZE;
-    return evaluationRuns.slice(start, start + PAGE_SIZE);
-  }, [evaluationRuns, currentPage]);
+    return filteredRuns.slice(start, start + PAGE_SIZE);
+  }, [filteredRuns, currentPage]);
+
+  // Compute chart data: score by agent version per prompt set
+  const { chartData, promptSetNames, promptSetColorMap } = useMemo(() => {
+    // Filter by selected prompt set if one is selected
+    let runsForChart = evaluationRuns.filter(
+      r => r.status === 'completed' && r.aggregateScore !== undefined
+    );
+
+    // If a prompt set is selected, filter to just that prompt set
+    if (selectedPromptSet) {
+      const selectedSet = promptSets.find(ps => ps.id === selectedPromptSet);
+      if (selectedSet) {
+        runsForChart = runsForChart.filter(r => r.promptSetName === selectedSet.name);
+      }
+    }
+
+    if (runsForChart.length === 0) {
+      return { chartData: [], promptSetNames: [], promptSetColorMap: {} };
+    }
+
+    // Get unique prompt set names and assign colors
+    const names = [...new Set(runsForChart.map(r => r.promptSetName || 'Unknown'))];
+    const colorMap: Record<string, string> = {};
+    names.forEach((name, idx) => {
+      colorMap[name] = PROMPT_SET_COLORS[idx % PROMPT_SET_COLORS.length];
+    });
+
+    // Group by agent version
+    const versionMap = new Map<string, Record<string, number>>();
+    runsForChart.forEach(run => {
+      const version = `v${run.agentVersion || '1'}`;
+      const setName = run.promptSetName || 'Unknown';
+      const existing = versionMap.get(version) || {};
+      // If multiple runs for same version/set, take the latest (highest score or just overwrite)
+      existing[setName] = run.aggregateScore!;
+      versionMap.set(version, existing);
+    });
+
+    // Sort versions numerically
+    const sortedVersions = [...versionMap.keys()].sort((a, b) => {
+      const numA = parseInt(a.replace('v', ''), 10) || 0;
+      const numB = parseInt(b.replace('v', ''), 10) || 0;
+      return numA - numB;
+    });
+
+    // Build chart data array
+    const data = sortedVersions.map(version => {
+      const scores = versionMap.get(version) || {};
+      return { version, ...scores };
+    });
+
+    return { chartData: data, promptSetNames: names, promptSetColorMap: colorMap };
+  }, [evaluationRuns, selectedPromptSet, promptSets]);
 
   // Fetch prompt sets and evaluation runs
   const fetchData = useCallback(async () => {
@@ -243,17 +324,23 @@ export function PromptSetEvaluationsTable({
       <div className="mb-4 flex items-center gap-3 rounded-xl border border-slate-800/60 bg-slate-900/40 p-3">
         <select
           value={selectedPromptSet}
-          onChange={e => setSelectedPromptSet(e.target.value)}
+          onChange={e => {
+            setSelectedPromptSet(e.target.value);
+            setCurrentPage(1); // Reset to page 1 when filter changes
+          }}
           className="flex-1 rounded-lg border border-slate-700/60 bg-slate-800/60 px-3 py-2 text-sm text-slate-200 focus:border-sky-500 focus:outline-none"
         >
           {latestPromptSets.length === 0 ? (
             <option value="">No prompt sets available</option>
           ) : (
-            latestPromptSets.map(ps => (
-              <option key={ps.id} value={ps.id}>
-                {ps.name} v{ps.version} ({ps.totalPrompts} prompts)
-              </option>
-            ))
+            <>
+              <option value="">All prompt sets</option>
+              {latestPromptSets.map(ps => (
+                <option key={ps.id} value={ps.id}>
+                  {ps.name} v{ps.version} ({ps.totalPrompts} prompts)
+                </option>
+              ))}
+            </>
           )}
         </select>
         <button
@@ -282,8 +369,72 @@ export function PromptSetEvaluationsTable({
         </div>
       )}
 
+      {/* Benchmark Score Trend Chart */}
+      {chartData.length > 0 && (
+        <div className="mb-6 rounded-xl border border-slate-800/60 bg-slate-900/40 p-4">
+          <h3 className="mb-3 text-sm font-semibold text-slate-300">Score by Agent Version</h3>
+          <div className="h-48">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                <XAxis
+                  dataKey="version"
+                  tick={{ fill: '#94a3b8', fontSize: 11 }}
+                  axisLine={{ stroke: '#475569' }}
+                  tickLine={{ stroke: '#475569' }}
+                />
+                <YAxis
+                  domain={[0, 100]}
+                  tick={{ fill: '#94a3b8', fontSize: 11 }}
+                  axisLine={{ stroke: '#475569' }}
+                  tickLine={{ stroke: '#475569' }}
+                  tickFormatter={v => `${v}%`}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#1e293b',
+                    border: '1px solid #334155',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                  }}
+                  labelStyle={{ color: '#e2e8f0', fontWeight: 600 }}
+                  formatter={(value, name) => [
+                    typeof value === 'number' ? `${Math.round(value)}%` : '—',
+                    name ?? '',
+                  ]}
+                />
+                {promptSetNames.map(name => (
+                  <Line
+                    key={name}
+                    type="monotone"
+                    dataKey={name}
+                    stroke={promptSetColorMap[name]}
+                    strokeWidth={2}
+                    dot={{ fill: promptSetColorMap[name], strokeWidth: 0, r: 4 }}
+                    activeDot={{ r: 6 }}
+                    connectNulls
+                  />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+          {/* Legend */}
+          <div className="mt-3 flex flex-wrap gap-4">
+            {promptSetNames.map(name => (
+              <div key={name} className="flex items-center gap-2">
+                <div
+                  className="h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: promptSetColorMap[name] }}
+                />
+                <span className="text-xs text-slate-400">{name}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Evaluation Runs Table */}
-      {evaluationRuns.length === 0 ? (
+      {filteredRuns.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-12 text-center">
           <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-slate-800/60">
             <Clock className="h-6 w-6 text-slate-500" />
@@ -505,8 +656,7 @@ export function PromptSetEvaluationsTable({
             <div className="flex items-center justify-between border-t border-slate-800/60 bg-slate-900/40 px-4 py-3">
               <div className="text-xs text-slate-500">
                 Showing {(currentPage - 1) * PAGE_SIZE + 1}–
-                {Math.min(currentPage * PAGE_SIZE, evaluationRuns.length)} of{' '}
-                {evaluationRuns.length}
+                {Math.min(currentPage * PAGE_SIZE, filteredRuns.length)} of {filteredRuns.length}
               </div>
               <div className="flex items-center gap-2">
                 <button

@@ -16,7 +16,7 @@ import {
 import { ChevronLeft, ChevronRight, ExternalLink, Maximize2, Monitor } from 'lucide-react';
 
 import { AvatarScene } from './AvatarScene';
-import { ThoughtBubble } from './ThoughtBubble';
+// import { ThoughtBubble } from './ThoughtBubble'; // Temporarily disabled
 import { useAvatarController } from './useAvatarController';
 
 // Speaker colors for different speakers in diarization
@@ -82,7 +82,7 @@ export const MESSAGE_FADE_MS = 1000; // Fade out over 1 second
 type AvatarPhase = 'entering' | 'listening' | 'thinking' | 'speaking' | 'idle';
 
 interface AvatarModeContainerProps {
-  sessionId: string;
+  sessionId: string | null; // null when session not yet created (lazy session)
   streamingText?: string;
   onExitAvatarMode?: () => void;
   /** Audio level for lip sync (switches between TTS and mic based on playback state) */
@@ -259,7 +259,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     setEmotion,
     restoreSceneState,
     onAnimationComplete: baseOnAnimationComplete,
-  } = useAvatarController(sessionId);
+  } = useAvatarController(sessionId ?? undefined);
 
   // Handler to enable the floating avatar overlay mode
   const handleEnableOverlay = useCallback(() => {
@@ -267,14 +267,14 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       window as unknown as {
         electronAPI?: {
           avatarMode?: {
-            enable: (agentId: string, sessionId: string) => Promise<{ success: boolean }>;
+            enable: (agentId: string, sessionId?: string | null) => Promise<{ success: boolean }>;
           };
         };
       }
     ).electronAPI;
     if (electronAPI?.avatarMode?.enable) {
       electronAPI.avatarMode
-        .enable(agentId ?? 'root-agent', sessionId)
+        .enable(agentId ?? 'root-agent', sessionId ?? null)
         .then(result => {
           if (result.success) {
             console.log('[AvatarMode] Overlay enabled successfully');
@@ -360,7 +360,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           },
           x_aglit_tool_reason: `UI: Speak ${current.priority}`,
           agentId,
-          sessionId,
+          sessionId: sessionId ?? undefined,
         });
 
         if (result.success) {
@@ -433,10 +433,18 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         .filter(Boolean),
     [suggestedFollowUps]
   );
-  // Only show example phrases after avatar is loaded and walk-in animation is complete
+  // Hide example phrases when user has sent a message (voice or text)
+  const hasUserMessage = userMessageQueue.length > 0 || isProcessing || isLoading;
+
+  // Only show example phrases after avatar is loaded, walk-in complete, and no user message
   const showExampleList =
-    showExamplePhrases && trimmedExamplePhrases.length > 0 && isLoaded && phase !== 'entering';
-  const showFollowUpList = trimmedFollowUps.length > 0 && isLoaded && phase !== 'entering';
+    showExamplePhrases &&
+    trimmedExamplePhrases.length > 0 &&
+    isLoaded &&
+    phase !== 'entering' &&
+    !hasUserMessage;
+  const showFollowUpList =
+    trimmedFollowUps.length > 0 && isLoaded && phase !== 'entering' && !hasUserMessage;
 
   const showApprovalActions = Boolean(
     pendingToolApproval && pendingToolApproval.status === 'pending'
@@ -444,7 +452,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   const approvalActionsDisabled = isApproving || isRejecting;
 
   // Thought bubble just shows "Thinking..." while waiting for LLM
-  const thoughtBubbleText = null;
+  // const thoughtBubbleText = null; // Temporarily disabled
 
   // Extract approval text for display (if pending)
   const approvalDialogText = useMemo(() => {
@@ -457,11 +465,16 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     return 'Tool approval pending.';
   }, [showApprovalActions, pendingToolApproval]);
 
+  // Get the most recent user message for dialog display
+  const latestUserMessage = userMessageQueue[userMessageQueue.length - 1]?.text;
+
   // Dialog displays: approval text, queue dialog text, tool reason, streaming text, or empty
   // Use multiple fallbacks to ensure dialog shows something when content is available
   const displayDialogText =
     approvalDialogText || dialogText || currentToolReason || streamingText || '';
-  const shouldRenderDialog = Boolean(displayDialogText || showApprovalActions);
+
+  // Show dialog when there's assistant text OR user message
+  const shouldRenderDialog = Boolean(displayDialogText || showApprovalActions || latestUserMessage);
 
   // Auto-scroll dialog when content changes
   useEffect(() => {
@@ -580,6 +593,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
   // NOTE: Intro phrases are pre-generated at agent creation time, not at component mount.
 
+  // Track if we've successfully queued an intro phrase (not just attempted)
+  const introQueuedRef = useRef(false);
+
   // Entrance animation when avatar loads
   useEffect(() => {
     if (isLoaded && phase === 'entering') {
@@ -588,14 +604,16 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         greetingStartedRef.current = true;
         setAnimation('greeting');
 
-        // Queue intro phrase only for new sessions (no existing messages)
+        // Try to queue intro phrase for new sessions (no existing messages)
         if (!introSpokenRef.current && !hasExistingMessages) {
-          introSpokenRef.current = true;
           const phrase = getRandomIntroPhrase();
           if (phrase) {
+            introSpokenRef.current = true;
+            introQueuedRef.current = true;
             console.log('[AvatarMode] Queuing intro:', phrase.slice(0, 30));
             queueSpeech(phrase, 'intro');
           }
+          // Note: Don't set introSpokenRef if no phrase - we'll try again when phrases arrive
         }
       }
 
@@ -618,6 +636,30 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     hasExistingMessages,
     introductionPhrases,
   ]);
+
+  // Separate effect to handle late-arriving intro phrases
+  // This queues the intro if phrases arrive after the avatar has already loaded
+  useEffect(() => {
+    // Only run if:
+    // 1. Avatar is loaded
+    // 2. No existing messages (new session)
+    // 3. Haven't queued an intro yet
+    // 4. Phrases are now available
+    if (
+      isLoaded &&
+      !hasExistingMessages &&
+      !introQueuedRef.current &&
+      introductionPhrases.length > 0
+    ) {
+      const phrase = getRandomIntroPhrase();
+      if (phrase) {
+        introSpokenRef.current = true;
+        introQueuedRef.current = true;
+        console.log('[AvatarMode] Queuing late intro:', phrase.slice(0, 30));
+        queueSpeech(phrase, 'intro');
+      }
+    }
+  }, [isLoaded, hasExistingMessages, introductionPhrases, getRandomIntroPhrase, queueSpeech]);
 
   // Queue quick acknowledgment when loading starts (user submitted text)
   // This provides immediate audio feedback while waiting for LLM response
@@ -818,15 +860,15 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           onAnimationComplete={wrappedOnAnimationComplete}
         />
 
-        {/* Thought Bubble - shows during thinking phase, hides when speaking/tool active */}
-        {/* Tool reasons go to the dialog box below, not the thought bubble */}
-        {phase === 'thinking' && !isTTSPlaying && !currentToolReason && (
+        {/* Thought Bubble - temporarily hidden */}
+        {/* TODO: Re-enable when thought bubble design is finalized */}
+        {/* {phase === 'thinking' && !isTTSPlaying && !currentToolReason && (
           <ThoughtBubble
             text={thoughtBubbleText || 'Thinking...'}
             position="top-left"
             isVisible={true}
           />
-        )}
+        )} */}
 
         {/* Floating overlay mode button - top-right corner */}
         <button
@@ -1183,16 +1225,26 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                         {agentName}
                       </div>
                     </div>
-                    {/* Dialog text - smaller height */}
+                    {/* Dialog text - shows user message then assistant response */}
                     <div
                       ref={dialogScrollRef}
-                      className="text-white/95 text-sm leading-relaxed h-[80px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent pointer-events-auto"
+                      className="text-sm leading-relaxed h-[80px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent pointer-events-auto space-y-2"
                     >
-                      {displayDialogText}
+                      {/* User message */}
+                      {latestUserMessage && (
+                        <div className="text-blue-300/90">
+                          <span className="text-blue-400 font-medium text-xs">You: </span>
+                          {latestUserMessage}
+                        </div>
+                      )}
+                      {/* Assistant response */}
+                      {displayDialogText && (
+                        <div className="text-white/95">{displayDialogText}</div>
+                      )}
                     </div>
-                    {/* Typing indicator when processing and queue is empty */}
-                    {isProcessing && speechQueue.length === 0 && !isTTSPlaying && (
-                      <div className="flex items-center gap-1 mt-2">
+                    {/* Thinking indicator when processing and no response yet */}
+                    {isProcessing && !displayDialogText && !isTTSPlaying && (
+                      <div className="flex items-center gap-1.5 mt-2 text-slate-400 text-xs">
                         <div
                           className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
                           style={{ animationDelay: '0ms' }}

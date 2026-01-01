@@ -3,6 +3,7 @@
  *
  * Exposes IPC methods for the avatar overlay to communicate with the main process.
  * Supports multiple overlay windows with focus-based microphone routing.
+ * Supports lazy session creation - sessionId may be null initially.
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
@@ -10,7 +11,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 // Types for avatar overlay API
 interface AvatarOverlayState {
   agentId: string;
-  sessionId: string;
+  sessionId: string | null; // null when session not yet created
 }
 
 interface SessionEvent {
@@ -27,35 +28,57 @@ interface OverlayStateResponse {
   windowCount: number;
 }
 
-// Track this window's session ID
+// Track this window's agent and session IDs
+let currentAgentId: string | null = null;
 let currentSessionId: string | null = null;
+
+// Session update listeners
+const sessionUpdateListeners: ((sessionId: string) => void)[] = [];
+
+// Listen for session updates from main process
+ipcRenderer.on('avatar-overlay:session-updated', (_event, data: { sessionId: string }) => {
+  currentSessionId = data.sessionId;
+  console.log('[AvatarOverlay Preload] Session updated:', data.sessionId);
+  sessionUpdateListeners.forEach(listener => listener(data.sessionId));
+});
 
 // Expose avatar overlay API to renderer
 contextBridge.exposeInMainWorld('avatarOverlayAPI', {
   // Exit this avatar overlay window
   exit: () => {
-    ipcRenderer.send('avatar-overlay:exit', currentSessionId);
+    ipcRenderer.send('avatar-overlay:exit');
   },
 
-  // Send a user message
+  // Send a user message (works with or without sessionId)
   sendMessage: (message: string) => {
-    if (currentSessionId) {
-      ipcRenderer.send('avatar-overlay:send-message', {
-        sessionId: currentSessionId,
-        message,
-      });
-    }
+    ipcRenderer.send('avatar-overlay:send-message', {
+      sessionId: currentSessionId,
+      agentId: currentAgentId,
+      message,
+    });
   },
 
   // Listen for initial state
   onInit: (callback: (state: AvatarOverlayState) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: AvatarOverlayState) => {
+      currentAgentId = state.agentId;
       currentSessionId = state.sessionId;
       callback(state);
     };
     ipcRenderer.on('avatar-overlay:init', handler);
     return () => {
       ipcRenderer.removeListener('avatar-overlay:init', handler);
+    };
+  },
+
+  // Listen for session ID updates (when session is created lazily)
+  onSessionUpdate: (callback: (sessionId: string) => void) => {
+    sessionUpdateListeners.push(callback);
+    return () => {
+      const index = sessionUpdateListeners.indexOf(callback);
+      if (index > -1) {
+        sessionUpdateListeners.splice(index, 1);
+      }
     };
   },
 
@@ -72,25 +95,19 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
 
   // Get current state (for this session or general)
   getState: (): Promise<OverlayStateResponse> => {
-    return ipcRenderer.invoke('avatar-mode:get-state', currentSessionId);
+    return ipcRenderer.invoke('avatar-mode:get-state');
   },
 
   // Check if this window is focused (for mic routing)
   isFocused: (): Promise<boolean> => {
-    if (!currentSessionId) return Promise.resolve(false);
     return ipcRenderer
-      .invoke('avatar-overlay:is-focused', currentSessionId)
+      .invoke('avatar-overlay:is-focused')
       .then((result: { focused: boolean }) => result.focused);
   },
 
   // Resize this overlay window (for dialog panel expansion)
   resizeWindow: (width: number, height: number): Promise<{ success: boolean }> => {
-    if (!currentSessionId) return Promise.resolve({ success: false });
-    return ipcRenderer.invoke('avatar-overlay:resize', {
-      sessionId: currentSessionId,
-      width,
-      height,
-    });
+    return ipcRenderer.invoke('avatar-overlay:resize', { width, height });
   },
 
   // Request to start voice input
@@ -126,12 +143,15 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
     });
   },
 
-  // Get this window's session ID
+  // Get this window's session ID (may be null if pending)
   getSessionId: () => currentSessionId,
+
+  // Get this window's agent ID
+  getAgentId: () => currentAgentId,
 
   // Platform info
   platform: process.platform,
 });
 
 // Log when preload is ready
-console.log('[AvatarOverlay Preload] Ready (multi-window support)');
+console.log('[AvatarOverlay Preload] Ready (multi-window support with lazy sessions)');

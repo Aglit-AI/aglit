@@ -37,7 +37,7 @@ import {
   providerDisplayLabel,
   resolveToolIcon,
 } from '@aglit-ai/types';
-import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
+import { GripVertical, Maximize2, Mic, Monitor, Terminal as TerminalIcon, X } from 'lucide-react';
 
 import { systemTools } from '../../../generated/tool-client';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
@@ -1508,6 +1508,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isOpen,
     agentId,
     mode = 'chat',
+    windowed = false,
     useOverlayChrome = false,
     useCardChrome = true,
     layout = 'desktop',
@@ -1640,13 +1641,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     void preloadVRM(modelPath);
   }, [avatarModel]);
 
-  // Auto-enable avatar overlay mode when chat dialog opens with a session
-  const avatarOverlayEnabledRef = useRef(false);
-  const [avatarOverlayActive, setAvatarOverlayActive] = useState(false);
-  useEffect(() => {
-    if (!isOpen || !sessionId || avatarOverlayEnabledRef.current) return;
-
-    // Check if running in Electron with avatar overlay support
+  // Check if we're in Electron with overlay support - hide dialog immediately if so
+  const hasElectronOverlay = useMemo(() => {
     const electronAPI = (
       window as unknown as {
         electronAPI?: {
@@ -1656,30 +1652,103 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         };
       }
     ).electronAPI;
+    return Boolean(electronAPI?.avatarMode?.enable);
+  }, []);
+
+  // Auto-enable avatar overlay mode when chat dialog opens
+  const avatarOverlayEnabledRef = useRef(false);
+  // Start as true if we have Electron overlay - hide dialog immediately
+  const [avatarOverlayActive, setAvatarOverlayActive] = useState(hasElectronOverlay);
+
+  // Enable overlay immediately when dialog opens - no sessionId required
+  // Session will be created lazily when first message is sent
+  // Skip when windowed=true (we're already in windowed mode)
+  useEffect(() => {
+    // Skip if windowed mode (we're already in the overlay), not open, or already enabled
+    if (windowed || !isOpen || avatarOverlayEnabledRef.current) {
+      return;
+    }
+
+    // Check if running in Electron with avatar overlay support
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: {
+          avatarMode?: {
+            enable: (
+              agentId: string,
+              sessionId?: string | null,
+              mode?: 'chat' | 'speak'
+            ) => Promise<{ success: boolean; windowKey?: string }>;
+          };
+        };
+      }
+    ).electronAPI;
 
     if (electronAPI?.avatarMode?.enable) {
       avatarOverlayEnabledRef.current = true;
+      console.log(
+        '[ChatDialog] Enabling avatar overlay for agent:',
+        agentId,
+        'mode:',
+        mode,
+        'sessionId:',
+        sessionId ?? 'pending'
+      );
       electronAPI.avatarMode
-        .enable(agentId, sessionId)
+        .enable(agentId, sessionId ?? null, mode)
         .then(result => {
           if (result.success) {
-            console.log('[ChatDialog] Avatar overlay enabled automatically');
+            console.log('[ChatDialog] Avatar overlay enabled, windowKey:', result.windowKey);
             setAvatarOverlayActive(true);
+          } else {
+            // Overlay failed, show the dialog
+            console.warn('[ChatDialog] Avatar overlay failed, showing dialog');
+            setAvatarOverlayActive(false);
           }
         })
         .catch(err => {
           console.warn('[ChatDialog] Failed to enable avatar overlay:', err);
+          // Overlay failed, show the dialog
+          setAvatarOverlayActive(false);
         });
+    } else {
+      // No Electron overlay support, show the dialog
+      setAvatarOverlayActive(false);
     }
-  }, [isOpen, sessionId, agentId]);
+  }, [windowed, isOpen, agentId, sessionId]);
 
-  // Reset avatar overlay state when dialog closes
+  // When sessionId becomes available, update the overlay window
+  useEffect(() => {
+    if (!sessionId || !avatarOverlayActive) return;
+
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: {
+          avatarMode?: {
+            updateSession?: (agentId: string, sessionId: string) => Promise<{ success: boolean }>;
+          };
+        };
+      }
+    ).electronAPI;
+
+    if (electronAPI?.avatarMode?.updateSession) {
+      console.log('[ChatDialog] Updating overlay session:', { agentId, sessionId });
+      electronAPI.avatarMode.updateSession(agentId, sessionId).catch(err => {
+        console.warn('[ChatDialog] Failed to update overlay session:', err);
+      });
+    }
+  }, [sessionId, agentId, avatarOverlayActive]);
+
+  // Reset avatar overlay state when dialog closes/opens
   useEffect(() => {
     if (!isOpen) {
       avatarOverlayEnabledRef.current = false;
       setAvatarOverlayActive(false);
+    } else if (hasElectronOverlay) {
+      // When reopening in Electron, hide dialog immediately again
+      setAvatarOverlayActive(true);
     }
-  }, [isOpen]);
+  }, [isOpen, hasElectronOverlay]);
 
   // Listen for overlay closed events to restore dialog
   useEffect(() => {
@@ -1687,7 +1756,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       window as unknown as {
         electronAPI?: {
           avatarMode?: {
-            onOverlayClosed?: (callback: (data: { sessionId: string }) => void) => () => void;
+            onOverlayClosed?: (
+              callback: (data: { sessionId: string | null; agentId: string }) => void
+            ) => () => void;
           };
         };
       }
@@ -1696,8 +1767,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!electronAPI?.avatarMode?.onOverlayClosed) return;
 
     const unsubscribe = electronAPI.avatarMode.onOverlayClosed(data => {
-      // Only restore dialog if this is our session's overlay
-      if (data.sessionId === sessionId) {
+      // Match by sessionId if available, otherwise by agentId
+      const isOurOverlay =
+        (data.sessionId && data.sessionId === sessionId) ||
+        (!data.sessionId && data.agentId === agentId);
+
+      if (isOurOverlay) {
         console.log('[ChatDialog] Avatar overlay closed, restoring dialog');
         setAvatarOverlayActive(false);
         avatarOverlayEnabledRef.current = false;
@@ -1705,7 +1780,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     });
 
     return unsubscribe;
-  }, [sessionId]);
+  }, [sessionId, agentId]);
 
   // Listen for tool actions from overlay (approve/reject)
   useEffect(() => {
@@ -1715,7 +1790,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           avatarMode?: {
             onToolAction?: (
               callback: (data: {
-                sessionId: string;
+                sessionId: string | null;
+                agentId: string;
                 action: 'approve' | 'reject';
                 toolExecutionId: string;
                 tool?: unknown;
@@ -1731,8 +1807,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!electronAPI?.avatarMode?.onToolAction) return;
 
     const unsubscribe = electronAPI.avatarMode.onToolAction(data => {
-      // Only handle if this is our session
-      if (data.sessionId !== sessionId) return;
+      // Match by sessionId if available, otherwise by agentId
+      const isOurs =
+        (data.sessionId && data.sessionId === sessionId) ||
+        (!data.sessionId && data.agentId === agentId);
+
+      if (!isOurs) return;
 
       if (data.action === 'approve') {
         console.log('[ChatDialog] Tool approval from overlay:', data.toolExecutionId);
@@ -1744,7 +1824,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     });
 
     return unsubscribe;
-  }, [sessionId, handleApproveTool, handleRejectTool]);
+  }, [sessionId, agentId, handleApproveTool, handleRejectTool]);
 
   const availableToolsById = useMemo(() => {
     const map = new Map<string, MCPTool>();
@@ -2394,11 +2474,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Effective session ID for voice recording - MUST always have a value
   const voiceSessionId = currentSession?.id ?? sessionId ?? fallbackVoiceSessionId;
 
-  // Debug: Log agentId for voice recording
-  useEffect(() => {
-    console.log('🎤 [ChatDialog] Voice agentId:', agentId, 'voiceSessionId:', voiceSessionId);
-  }, [agentId, voiceSessionId]);
-
   const {
     recordingState,
     audioLevel: micAudioLevel,
@@ -2418,7 +2493,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const trimmed = text.trim();
       // Ignore empty or very short transcriptions (likely noise/silence)
       if (!trimmed || trimmed.length < 2) {
-        console.log('🎤 Ignoring empty/short transcription:', JSON.stringify(text));
         return;
       }
       if (partialCommitTimerRef.current !== null) {
@@ -2426,7 +2500,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         partialCommitTimerRef.current = null;
       }
       bargeInUntilRef.current = 0;
-      console.log('🎤 Voice transcription:', trimmed);
       setVoiceTranscription(trimmed);
       // Start timer to fade out transcription after 5 seconds
       if (voiceTranscriptionTimerRef.current) {
@@ -2511,13 +2584,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       // Handle validated stop command from LLM intent classification
       if (event.type === 'session_stop_command') {
-        console.log('🛑 Session stop command validated - aborting session');
         void abortStreaming();
       }
 
       // Handle voice approval result from server
       if (event.type === 'voice_approval_result') {
-        console.log('🎤 Voice approval result:', event.action, event.spokenResponse);
         // Show the spoken response in the dialog
         if (event.spokenResponse) {
           setVoiceAssistantResponse(event.spokenResponse);
@@ -2527,13 +2598,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       // Handle filtered transcriptions (noise, background speech, etc.)
-      if (event.type === 'transcription_filtered') {
-        console.log(
-          `🎤 Transcription filtered (${event.intent}): "${event.text}" - ${event.reason}`
-        );
-        // Optionally show a subtle indicator that audio was heard but filtered
-        // For now, just log it - could add UI feedback later
-      }
+      // Just ignore silently - could add UI feedback later if needed
     },
   });
 
@@ -2714,19 +2779,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     // Prefer recent override (e.g., just toggled) to avoid UI flicker
     if (override && Date.now() - override.timestamp < 10_000) {
-      console.log('[VoiceMode] skipping reset - recent override');
+      // Skip reset - recent override
     } else {
       voiceModeOverrideRef.current = null;
       // Restore voice mode from session context if available
       const sessionVoiceMode = currentSession?.sessionContext?.voiceMode;
       if (typeof sessionVoiceMode === 'boolean') {
         if (sessionVoiceMode !== isAvatarMode) {
-          console.log('[VoiceMode] restoring from session context:', sessionVoiceMode);
           setIsAvatarMode(sessionVoiceMode);
         }
       } else if (previousSessionId && previousSessionId !== activeSessionId && isAvatarMode) {
         // No voice mode in session context, default to chat mode
-        console.log('[VoiceMode] switching session, defaulting to chat mode');
         setIsAvatarMode(false);
       }
     }
@@ -2742,9 +2805,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     // Only trigger when transitioning from non-avatar to avatar mode
     if (!wasAvatarMode && isAvatarMode && recordingState === 'idle') {
-      console.log('[VoiceMode] Avatar mode enabled, auto-starting recording');
-      startRecording().catch(err => {
-        console.error('[VoiceMode] Failed to auto-start recording:', err);
+      startRecording().catch(() => {
         setIsAvatarMode(false);
       });
     }
@@ -3244,6 +3305,58 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : null;
     return fallback;
   }, [agent?.description, agent?.shortDescription]);
+
+  // Send agent info to overlay when active
+  useEffect(() => {
+    if (!avatarOverlayActive) return;
+
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: {
+          avatarMode?: {
+            sendAgentInfo?: (
+              agentId: string,
+              info: { name: string; introductionPhrases?: string[]; examplePhrases?: string[] }
+            ) => Promise<{ success: boolean }>;
+          };
+        };
+      }
+    ).electronAPI;
+
+    const sendAgentInfo = electronAPI?.avatarMode?.sendAgentInfo;
+    if (sendAgentInfo) {
+      // Wait for agent data to be loaded before sending
+      // The effect will re-run when agent.name changes
+      if (!agent?.name) {
+        console.log('[ChatDialog] Waiting for agent data to load before sending agent info');
+        return;
+      }
+
+      // Delay to ensure overlay React has mounted and registered listeners
+      const timeoutId = setTimeout(() => {
+        console.log('[ChatDialog] Sending agent info to overlay:', {
+          agentId,
+          name: resolvedAgentName,
+          introductionPhrases: agent?.introductionPhrases?.length ?? 0,
+        });
+        sendAgentInfo(agentId, {
+          name: resolvedAgentName,
+          introductionPhrases: agent?.introductionPhrases ?? [],
+          examplePhrases: examplePhrases ?? [],
+        }).catch(err => {
+          console.warn('[ChatDialog] Failed to send agent info:', err);
+        });
+      }, 500); // Increased delay to 500ms
+      return () => clearTimeout(timeoutId);
+    }
+  }, [
+    avatarOverlayActive,
+    agentId,
+    resolvedAgentName,
+    agent?.name,
+    agent?.introductionPhrases,
+    examplePhrases,
+  ]);
 
   const sessionForTimeline = useMemo(
     () =>
@@ -4597,7 +4710,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const mainPanel = (
     <div className={mainPanelClasses}>
-      {!hideHeader ? (
+      {!hideHeader && !windowed ? (
         <ChatDialogHeader
           agent={agent}
           agentId={agentId}
@@ -4641,12 +4754,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {topDock ? <div className="flex-none">{topDock}</div> : null}
         <div
           className={`flex flex-1 min-h-0 min-w-0 flex-col ${
-            isPublicLayout ? 'px-1 pt-2 pb-4 sm:px-3 sm:pb-4' : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
+            windowed
+              ? 'px-1 pt-1 pb-1'
+              : isPublicLayout
+                ? 'px-1 pt-2 pb-4 sm:px-3 sm:pb-4'
+                : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
           }`}
         >
-          <div className="flex flex-1 min-h-0 flex-col gap-3">
+          <div className={`flex flex-1 min-h-0 flex-col ${windowed ? 'gap-1' : 'gap-3'}`}>
             {isAvatarMode ? (
-              <div className="flex flex-1 min-h-[400px] w-full">
+              <div className={`flex flex-1 w-full ${windowed ? 'min-h-[300px]' : 'min-h-[400px]'}`}>
                 <AvatarModeContainer
                   sessionId={sessionIdForStreams ?? sessionId ?? ''}
                   isRecording={recordingState === 'recording'}
@@ -4759,7 +4876,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       <footer
         className={`flex-none border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-5 pb-[env(safe-area-inset-bottom)] ${
-          isPublicLayout ? 'py-2 sm:py-3 flex flex-col justify-center gap-1' : 'py-3 sm:py-4'
+          windowed
+            ? 'py-1.5'
+            : isPublicLayout
+              ? 'py-2 sm:py-3 flex flex-col justify-center gap-1'
+              : 'py-3 sm:py-4'
         }`}
       >
         {hasMinimizedStreams ? (
@@ -5566,6 +5687,90 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           </Dialog>
         ) : null}
       </>
+    );
+  }
+
+  // Windowed mode - compact floating window with simplified header
+  // Used by the Electron overlay window (chat or speak mode)
+  if (windowed) {
+    return (
+      <div
+        className="w-full h-full flex flex-col overflow-hidden"
+        style={{
+          background:
+            'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
+          borderRadius: '16px',
+          border: '1px solid rgba(148, 163, 184, 0.2)',
+          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+        }}
+      >
+        {/* Compact Header / Drag Region */}
+        <div
+          className="drag-region flex items-center justify-between px-3 py-2 border-b border-slate-700/50"
+          style={{ minHeight: '36px', WebkitAppRegion: 'drag' } as React.CSSProperties}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <GripVertical size={14} className="text-slate-400 shrink-0 cursor-grab" />
+            <span className="text-xs font-medium text-slate-300 truncate">{resolvedAgentName}</span>
+          </div>
+          <div
+            className="no-drag flex items-center gap-1 shrink-0"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          >
+            {/* Mic button only in speak/avatar mode */}
+            {mode === 'speak' && (
+              <button
+                onClick={handleMicrophoneClick}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  recordingState === 'recording'
+                    ? 'bg-green-500/20 text-green-400 hover:bg-green-500/30 animate-pulse'
+                    : 'bg-slate-700/50 text-slate-400 hover:bg-green-500/20 hover:text-green-400'
+                }`}
+                title={recordingState === 'recording' ? 'Mute microphone' : 'Start recording'}
+              >
+                <Mic size={14} />
+              </button>
+            )}
+            {/* Expand to main window */}
+            <button
+              onClick={() => {
+                const electronAPI = (
+                  window as unknown as {
+                    electronAPI?: { avatarMode?: { toggleFullscreen?: () => Promise<boolean> } };
+                  }
+                ).electronAPI;
+                if (electronAPI?.avatarMode?.toggleFullscreen) {
+                  void electronAPI.avatarMode.toggleFullscreen();
+                }
+              }}
+              className="p-1.5 rounded-lg bg-slate-700/50 text-slate-400 hover:bg-sky-500/20 hover:text-sky-400 transition-colors"
+              title="Expand to main window"
+            >
+              <Maximize2 size={14} />
+            </button>
+            <button
+              onClick={resetAndClose}
+              className="p-1.5 rounded-lg bg-slate-700/50 text-slate-400 hover:bg-red-500/20 hover:text-red-400 transition-colors"
+              title="Close (Esc)"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+
+        {/* Main Content - uses existing mainPanel with hideHeader */}
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">{mainPanel}</div>
+
+        {/* Dialogs */}
+        {publishDialog}
+        {appPickerDialog}
+        {settingsDialog}
+        {renameDialog}
+        {deleteDialog}
+        {approvalDialog}
+        {approvalDialogReminder}
+        {rejectReasonDialog}
+      </div>
     );
   }
 

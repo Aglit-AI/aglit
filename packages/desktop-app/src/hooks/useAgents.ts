@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { executeTool } from './useToolsAPI';
 import { ensureAgentName } from '../utils/agentName';
+import { useAgentStore } from '../stores/agentStore';
 import type {
   ApiAgent,
   ApiAgentMemoriesResponse,
@@ -73,7 +74,11 @@ export async function deleteAgentMemories(agentId: string): Promise<ApiAgentMemo
 }
 
 // Hook to get all agents with caching
+// Syncs with Zustand store for consistency across the app
 export function useAgents() {
+  const zustandAgents = useAgentStore(state => state.agents);
+  const refreshZustandAgents = useAgentStore(state => state.refreshAgents);
+
   return useQuery({
     queryKey: agentKeys.lists(),
     queryFn: async (): Promise<ApiAgent[]> => {
@@ -85,8 +90,13 @@ export function useAgents() {
       if (result.isError || !result.data) {
         throw new Error(result.error || 'Failed to load agents');
       }
-      return (result.data.agents ?? []) as ApiAgent[];
+      const agents = (result.data.agents ?? []) as ApiAgent[];
+      // Sync to Zustand store in background (don't await)
+      void refreshZustandAgents();
+      return agents;
     },
+    // Use Zustand store as initial data if available
+    initialData: zustandAgents.length > 0 ? (zustandAgents as unknown as ApiAgent[]) : undefined,
     enabled:
       typeof window === 'undefined' ||
       ((window as any).__CHAT_MODE__ !== 'public' &&
@@ -101,8 +111,10 @@ export function useAgents() {
 }
 
 // Hook to create a new agent with cache invalidation
+// Syncs with Zustand store for consistency
 export function useCreateAgent() {
   const queryClient = useQueryClient();
+  const upsertAgentFromConfig = useAgentStore(state => state.upsertAgentFromConfig);
 
   return useMutation<ApiAgent, Error, ApiCreateAgentRequest>({
     mutationFn: async (agentData): Promise<ApiAgent> => {
@@ -131,6 +143,9 @@ export function useCreateAgent() {
       return result.data.config as ApiAgent;
     },
     onSuccess: data => {
+      // Sync to Zustand store
+      upsertAgentFromConfig(data);
+
       // Optimistically add the new agent to the list cache immediately
       // This ensures the UI can select it right away without waiting for refetch
       queryClient.setQueryData<ApiAgent[]>(agentKeys.lists(), oldData => {
@@ -150,8 +165,10 @@ export function useCreateAgent() {
 }
 
 // Hook to update an agent with cache invalidation
+// Syncs with Zustand store for consistency
 export function useUpdateAgent() {
   const queryClient = useQueryClient();
+  const upsertAgentFromConfig = useAgentStore(state => state.upsertAgentFromConfig);
 
   return useMutation<ApiAgent, Error, { agentId: string; updates: ApiUpdateAgentRequest }>({
     mutationFn: async ({ agentId, updates }): Promise<ApiAgent> => {
@@ -173,6 +190,9 @@ export function useUpdateAgent() {
       return result.data.config as ApiAgent;
     },
     onSuccess: (data, { agentId }) => {
+      // Sync to Zustand store
+      upsertAgentFromConfig(data);
+
       // Update the specific agent cache
       queryClient.setQueryData(agentKeys.detail(agentId), data);
 
@@ -183,8 +203,10 @@ export function useUpdateAgent() {
 }
 
 // Hook to delete an agent with cache invalidation
+// Syncs with Zustand store for consistency
 export function useDeleteAgent() {
   const queryClient = useQueryClient();
+  const refreshZustandAgents = useAgentStore(state => state.refreshAgents);
 
   return useMutation<void, Error, string>({
     mutationFn: async (agentId: string): Promise<void> => {
@@ -200,6 +222,9 @@ export function useDeleteAgent() {
       }
     },
     onSuccess: (_: void, agentId: string) => {
+      // Sync Zustand store (will re-fetch and update)
+      void refreshZustandAgents();
+
       // Remove the specific agent from cache
       queryClient.removeQueries({ queryKey: agentKeys.detail(agentId) });
 
@@ -210,20 +235,40 @@ export function useDeleteAgent() {
 }
 
 // Simple hook to get a single agent by ID
+// Uses Zustand store as initial data to avoid "Agent not found" race conditions
 export function useGetAgent(agentId: string) {
+  const queryClient = useQueryClient();
+  const zustandAgents = useAgentStore(state => state.agents);
+
+  // Find agent in Zustand store as fallback/initial data
+  const zustandAgent = zustandAgents.find(a => a.id === agentId);
+
   return useQuery({
     queryKey: agentKeys.detail(agentId),
     queryFn: async (): Promise<ApiAgent> => {
+      // First check if already in list cache
+      const cachedList = queryClient.getQueryData<ApiAgent[]>(agentKeys.lists());
+      const cachedAgent = cachedList?.find(a => a.id === agentId);
+      if (cachedAgent) {
+        return cachedAgent;
+      }
+
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'get', agentId },
         x_aglit_tool_reason: `UI: Get agent ${agentId}`,
       });
       if (result.isError || !result.data?.agent) {
+        // If API fails but we have Zustand data, use that
+        if (zustandAgent) {
+          return zustandAgent as unknown as ApiAgent;
+        }
         throw new Error(result.error || `Agent not found: ${agentId}`);
       }
       return result.data.agent as ApiAgent;
     },
+    // Use Zustand agent as initial data if available
+    initialData: zustandAgent ? (zustandAgent as unknown as ApiAgent) : undefined,
     staleTime: 5 * 60 * 1000, // 5 minutes
     enabled: !!agentId, // Only run if agentId is provided
   });

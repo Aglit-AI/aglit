@@ -18,6 +18,7 @@ const ANIMATION_FILES: Record<string, string> = {
   wave: 'models/greeting.fbx',
   running: 'models/running.fbx',
   typing: 'models/typing.fbx',
+  thinking: 'models/thinking.fbx',
 };
 
 // Mixamo to VRM bone mapping
