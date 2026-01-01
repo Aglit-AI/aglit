@@ -13,8 +13,9 @@
  * - Dynamic model discovery via /v1/models endpoint
  * - Voice selection for TTS endpoints
  */
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import {
   Check,
@@ -129,7 +130,7 @@ export function CustomEndpointConfig({
   onChange,
   className = '',
 }: CustomEndpointConfigProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [showHeaders, setShowHeaders] = useState(state.headers.length > 0);
 
   // Fetch models from the endpoint

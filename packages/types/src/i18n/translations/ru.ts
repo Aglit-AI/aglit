@@ -180,6 +180,39 @@ export const ru = {
         noItems: 'Нет элементов',
         tryDifferentSearch: 'Попробуйте другой поисковый запрос',
       },
+      toolDetail: {
+        approvalRequired: 'Требуется одобрение',
+        timestamp: 'Временная метка:',
+        duration: 'Длительность:',
+        tabs: {
+          request: 'Запрос',
+          response: 'Ответ',
+        },
+        viewModes: {
+          formatted: 'Форматированный',
+          curl: 'cURL',
+          liveStream: 'Прямая трансляция',
+        },
+        stream: {
+          before: 'До',
+          after: 'После',
+          beforeFrameEmpty: 'Кадр «до» появится после выполнения инструмента',
+          afterFrameEmpty: 'Кадр «после» недоступен',
+        },
+        preparingPreview: 'Подготовка предпросмотра…',
+        noArguments: 'Нет аргументов',
+        errorOccurred: 'Произошла ошибка',
+        approval: {
+          agentModeOn: 'Режим агента включён',
+          approveAll: 'Одобрить все',
+          clickToDisable: 'Нажмите, чтобы отключить',
+          agentMode: '(Режим агента)',
+          approving: 'Одобрение…',
+          approve: 'Одобрить',
+          rejecting: 'Отклонение…',
+          reject: 'Отклонить',
+        },
+      },
     },
     builder: {
       agents: {
@@ -393,17 +426,20 @@ export const ru = {
         deviceAuthorized: 'Ваше устройство теперь авторизовано для удалённого доступа.',
         closeWindow: 'Вы можете закрыть это окно и вернуться в приложение.',
         verifyDevice: 'Подтвердить это устройство',
-        enterCodeDescription: 'Введите одноразовый код, отображённый в настольном приложении, чтобы продолжить.',
+        enterCodeDescription:
+          'Введите одноразовый код, отображённый в настольном приложении, чтобы продолжить.',
         sixDigitCode: '6-значный код',
         sendNewCode: 'Отправить новый код',
         sending: 'Отправка…',
         deviceName: 'Имя устройства',
         deviceNamePlaceholder: 'Понятное имя для этого устройства',
-        deviceNameHelp: 'Это имя отображается в настольном приложении при одобрении удалённых устройств.',
+        deviceNameHelp:
+          'Это имя отображается в настольном приложении при одобрении удалённых устройств.',
         verifyAndConnect: 'Подтвердить и подключить',
         verifying: 'Проверка…',
         waitingForCode: 'Ожидание кода из настольного приложения…',
-        needCode: 'Нужен код? Откройте настольное приложение Aglit и найдите диалог подтверждения удалённого доступа.',
+        needCode:
+          'Нужен код? Откройте настольное приложение Aglit и найдите диалог подтверждения удалённого доступа.',
         invalidCode: 'Неверный код. Попробуйте ещё раз.',
         codeExpired: 'Код истёк. Запросите новый.',
         verificationFailed: 'Не удалось подтвердить код. Попробуйте ещё раз.',
@@ -528,7 +564,8 @@ export const ru = {
     dialogs: {
       browserAutomation: {
         title: 'Настройка автоматизации браузера',
-        instructions: 'В Chrome перейдите в Вид → Разработчик и нажмите «Разрешить JavaScript от Apple Events», чтобы включить (должна появиться галочка).',
+        instructions:
+          'В Chrome перейдите в Вид → Разработчик и нажмите «Разрешить JavaScript от Apple Events», чтобы включить (должна появиться галочка).',
         pressSetup: 'Нажмите «Настройка» ниже, чтобы открыть Chrome и найти это меню.',
         imageAlt: 'Меню разработчика Chrome с опцией Разрешить JavaScript от Apple Events',
         waiting: 'Ожидание включения настройки...',

@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import React, { memo, useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { AlertCircle, CheckCircle, Clock, Download, RotateCw, Sparkles } from 'lucide-react';
 
@@ -31,7 +32,7 @@ export const UpdateDialog = memo(function UpdateDialog({
   isDownloaded,
   error,
 }: UpdateDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [isProcessing, setIsProcessing] = useState(false);
 
   // Reset processing state when dialog opens/closes or phases change

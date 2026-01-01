@@ -1,3 +1,5 @@
+import { type TypedTFunction, useTypedTranslation } from '@/i18n';
+
 import {
   type ChangeEvent,
   type KeyboardEvent,
@@ -11,7 +13,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import type {
   LiveStream,
@@ -20,7 +21,6 @@ import type {
   SessionTodoProof,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import type { TFunction } from 'i18next';
 import {
   CheckCircle2,
   Circle,
@@ -81,7 +81,7 @@ const renderStatusIcon = (status: SessionTodoItem['status']): ReactNode => {
 
 const getStatusLabel = (
   status: SessionTodoItem['status'],
-  t: TFunction,
+  t: TypedTFunction,
   item?: SessionTodoItem
 ) => {
   switch (status) {
@@ -128,7 +128,7 @@ const TodoItemCard = memo(function TodoItemCard({
   onCancelTodo,
   onViewStream,
 }: TodoItemProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const hasFormattedProof = proofExecution ? hasFormattedView(proofExecution) : false;
   const streamId = proofStream?.streamId ?? null;
 
@@ -379,7 +379,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   queueDialogSignal,
   onViewStream,
 }: ChatFollowUpPanelProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   // Subscribe to live stream store for real-time updates during active sessions
   const storeStreams = useLiveStreamStore(state => (sessionId ? state.streams[sessionId] : null));
 

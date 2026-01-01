@@ -1,6 +1,7 @@
+import { type TypedTFunction, useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
-import { useTranslation } from 'react-i18next';
 
 import type { ToolId } from '@aglit-ai/types';
 import { SessionConversation, Provider as SessionProvider } from '@aglit-ai/types';
@@ -469,7 +470,7 @@ const AssistedTab = ({
 }: {
   tool: MCPTool;
   onClose: () => void;
-  t: (key: string) => string;
+  t: TypedTFunction;
 }) => {
   const [_provider, _setProvider] = useState<SessionProvider>('claude');
   const [_model, _setModel] = useState<string | null>(null);
@@ -874,7 +875,7 @@ export function ToolTestModal({
   onExecuteTool,
   hideBrowserAndContainerProfiles = false,
 }: ToolTestModalProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [parameters, setParameters] = useState<Record<string, any>>({});
   const [result, setResult] = useState<any>(null);
   const [isExecuting, setIsExecuting] = useState(false);

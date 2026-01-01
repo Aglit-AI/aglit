@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 interface UseVoicePlaybackOptions {
   /** Volume level 0-1 (default: 1) */
@@ -67,11 +68,18 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   );
 
   // Initialize AudioContext (must be called after user gesture)
-  const ensureAudioContext = useCallback((): AudioContext | null => {
+  const ensureAudioContext = useCallback(async (): Promise<AudioContext | null> => {
     if (audioContextRef.current) {
-      // Resume if suspended
+      // Resume if suspended - must await to ensure context is ready
       if (audioContextRef.current.state === 'suspended') {
-        audioContextRef.current.resume();
+        log('AudioContext suspended, resuming...');
+        try {
+          await audioContextRef.current.resume();
+          log('AudioContext resumed successfully, state:', audioContextRef.current.state);
+        } catch (err) {
+          console.error('❌ Failed to resume AudioContext:', err);
+          return null;
+        }
       }
       return audioContextRef.current;
     }
@@ -95,7 +103,15 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       gainNode.connect(ctx.destination);
       gainNodeRef.current = gainNode;
 
-      log('AudioContext initialized with analyser');
+      log('AudioContext initialized with analyser, state:', ctx.state);
+
+      // If context starts suspended (autoplay policy), resume it
+      if (ctx.state === 'suspended') {
+        log('New AudioContext suspended, resuming...');
+        await ctx.resume();
+        log('AudioContext resumed, state:', ctx.state);
+      }
+
       return ctx;
     } catch (err: any) {
       console.error('❌ Failed to create AudioContext:', err);
@@ -107,7 +123,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   // Update audio level from analyser (for lip sync)
   const updateAudioLevel = useCallback(() => {
     if (!analyserRef.current) {
-      log('updateAudioLevel: no analyser');
+      if (debug) console.log('[VoicePlayback] updateAudioLevel: no analyser');
       setAudioLevel(0);
       return;
     }
@@ -123,13 +139,17 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     }
     const rms = Math.sqrt(sum / dataArray.length) / 255;
 
-    setAudioLevel(rms);
+    // Ensure minimum audio level when playing to guarantee lip sync works
+    // even if analyser doesn't detect audio (e.g., due to audio routing issues)
+    const effectiveLevel = isProcessingRef.current ? Math.max(0.3, rms) : rms;
+
+    setAudioLevel(effectiveLevel);
 
     // Continue animation loop while playing
     if (isProcessingRef.current) {
       animationFrameRef.current = requestAnimationFrame(updateAudioLevel);
     }
-  }, []);
+  }, [debug]);
 
   // Clean up on unmount
   useEffect(() => {
@@ -168,18 +188,28 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       return;
     }
 
-    const ctx = ensureAudioContext();
-    if (!ctx) return;
+    const ctx = await ensureAudioContext();
+    if (!ctx) {
+      console.error('❌ [VoicePlayback] Failed to get AudioContext, cannot play audio');
+      return;
+    }
 
     isProcessingRef.current = true;
 
-    if (!isPlaying) {
-      console.log('🎯 [VoicePlayback] setIsPlaying(true) - audio playback starting');
+    // Use flushSync to force synchronous state update
+    // This fixes the race condition where the animation loop starts before
+    // isSpeaking has propagated through the React component tree
+    console.log('[VoicePlayback] isPlaying: true (flushSync)');
+    flushSync(() => {
       setIsPlaying(true);
-      onPlaybackStart?.();
-      // Start audio level updates for lip sync
-      animationFrameRef.current = requestAnimationFrame(updateAudioLevel);
+    });
+    onPlaybackStart?.();
+    // Start audio level updates for lip sync (always start fresh)
+    if (animationFrameRef.current) {
+      cancelAnimationFrame(animationFrameRef.current);
     }
+    console.log('[VoicePlayback] Starting animation loop for lip sync');
+    animationFrameRef.current = requestAnimationFrame(updateAudioLevel);
 
     while (audioQueueRef.current.length > 0) {
       const audioData = audioQueueRef.current.shift();
@@ -194,7 +224,9 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     }
 
     isProcessingRef.current = false;
-    console.log('🎯 [VoicePlayback] setIsPlaying(false) - audio playback ended');
+    console.log(
+      '[VoicePlayback] setIsPlaying(false) - audio playback ended, stopping animation loop'
+    );
     setIsPlaying(false);
     setAudioLevel(0);
     if (animationFrameRef.current) {
@@ -202,13 +234,26 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       animationFrameRef.current = null;
     }
     onPlaybackEnd?.();
-  }, [ensureAudioContext, isPlaying, log, onPlaybackStart, onPlaybackEnd, updateAudioLevel]);
+  }, [ensureAudioContext, log, onPlaybackStart, onPlaybackEnd, updateAudioLevel]);
 
   // Play a single audio buffer
   const playBuffer = useCallback(
     async (ctx: AudioContext, audioData: ArrayBuffer): Promise<void> => {
+      log('Decoding audio data:', audioData.byteLength, 'bytes');
+
       // Decode audio data first (async operation outside Promise executor)
-      const audioBuffer = await ctx.decodeAudioData(audioData.slice(0));
+      let audioBuffer: AudioBuffer;
+      try {
+        audioBuffer = await ctx.decodeAudioData(audioData.slice(0));
+        log('Audio decoded:', {
+          duration: audioBuffer.duration.toFixed(2),
+          sampleRate: audioBuffer.sampleRate,
+          channels: audioBuffer.numberOfChannels,
+        });
+      } catch (err) {
+        console.error('❌ [VoicePlayback] Failed to decode audio data:', err);
+        throw err;
+      }
 
       return new Promise<void>(resolve => {
         // Create source node
@@ -219,14 +264,18 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
         // Connect source -> analyser (for lip sync) -> gainNode -> destination
         if (analyserRef.current) {
           source.connect(analyserRef.current);
+          log('Connected source -> analyser');
         } else if (gainNodeRef.current) {
           source.connect(gainNodeRef.current);
+          log('Connected source -> gainNode (no analyser)');
         } else {
           source.connect(ctx.destination);
+          log('Connected source -> destination (no analyser/gainNode)');
         }
 
         source.onended = () => {
           currentSourceRef.current = null;
+          log('Audio playback ended');
           resolve();
         };
 
@@ -240,7 +289,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   // Play audio immediately (skips queue)
   const playAudio = useCallback(
     async (audioData: ArrayBuffer): Promise<void> => {
-      const ctx = ensureAudioContext();
+      const ctx = await ensureAudioContext();
       if (!ctx) {
         throw new Error('AudioContext not available');
       }
@@ -261,11 +310,18 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   // Queue audio for playback
   const queueAudio = useCallback(
     (audioData: ArrayBuffer) => {
-      log('Queuing audio:', audioData.byteLength, 'bytes');
+      console.log(
+        '[VoicePlayback] queueAudio called:',
+        audioData.byteLength,
+        'bytes, isProcessing:',
+        isProcessingRef.current,
+        'queueLength:',
+        audioQueueRef.current.length
+      );
       audioQueueRef.current.push(audioData);
       processQueue();
     },
-    [log, processQueue]
+    [processQueue]
   );
 
   // Stop playback

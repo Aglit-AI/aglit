@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
+
+import { useTypedTranslation } from '../i18n';
 
 interface AnywhereAccessHintProps {
   onOpenDialog: () => void;
@@ -8,7 +9,7 @@ interface AnywhereAccessHintProps {
 }
 
 export function AnywhereAccessHint({ onOpenDialog, className, children }: AnywhereAccessHintProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   return (
     <div className={className}>
       <p className="text-sm text-red-200">

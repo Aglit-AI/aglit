@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import React from 'react';
-import { useTranslation } from 'react-i18next';
 
 import type { AgentAsset, AgentExamplePhrase, ImportSource, Provider } from '@aglit-ai/types';
 import { getProviderModels, getVisionModels, providerDisplayLabel } from '@aglit-ai/types';
@@ -25,7 +26,7 @@ function ImportSourceDialog({
   onClose: () => void;
   importSource: ImportSource;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
 
   if (!isOpen) return null;
 

@@ -356,8 +356,16 @@ const EMOTION_BLEND_SHAPES: Record<AvatarEmotion, Record<string, number>> = {
   confused: { blink: 0.2, oh: 0.3 },
 };
 
-// Viseme mapping for lip sync (v3 uses lowercase)
-const VISEMES = ['aa', 'ih', 'ou', 'ee', 'oh'];
+// Viseme mapping for lip sync
+// VRM 1.0 uses: aa, ih, ou, ee, oh
+// VRM 0.0 presetNames: a, i, u, e, o (lowercase single letters)
+// VRM 0.0 display names: A, I, U, E, O (uppercase - rarely used for access)
+// We'll try all variants and use whichever exists
+const VISEMES_V1 = ['aa', 'ih', 'ou', 'ee', 'oh'];
+const VISEMES_V0_PRESET = ['a', 'i', 'u', 'e', 'o']; // presetName (most common)
+const VISEMES_V0_NAME = ['A', 'I', 'U', 'E', 'O']; // display name
+// Default to V1 for loop structure
+const VISEMES = VISEMES_V1;
 
 // Helper to parse hex color string to THREE.Color
 function parseHexColor(hex: string): THREE.Color {
@@ -423,8 +431,15 @@ export const VRMAvatar = memo(function VRMAvatar({
   // Smoothed audio level for avatar movement (prevents jerky bouncing)
   const smoothedAudioLevelRef = useRef(0);
 
+  // Throttle for lip sync debug logging (avoid flooding logs)
+  const lipSyncDebugTimeRef = useRef(0);
+
   // Keep refs in sync with props
   useEffect(() => {
+    // Only log when speaking state actually changes
+    if (isSpeaking !== animationValuesRef.current.isSpeaking) {
+      console.log('[VRMAvatar] isSpeaking:', isSpeaking);
+    }
     animationValuesRef.current.isSpeaking = isSpeaking;
     animationValuesRef.current.audioLevel = audioLevel;
     animationValuesRef.current.currentAnimation = animation;
@@ -596,6 +611,40 @@ export const VRMAvatar = memo(function VRMAvatar({
 
         // Store VRM reference
         vrmRef.current = vrm;
+
+        // Debug: Log available expressions for lip sync
+        if (vrm.expressionManager) {
+          // Get expression names - expressions is an array of VRMExpression objects
+          const expressionNames: string[] = [];
+          const exprs = vrm.expressionManager.expressions;
+          if (Array.isArray(exprs)) {
+            exprs.forEach(expr => {
+              if (expr.expressionName) expressionNames.push(expr.expressionName);
+            });
+          }
+          console.log('[VRMAvatar] VRM loaded with expressions:', expressionNames.join(', '));
+          // Check all viseme variants
+          const hasV1 = VISEMES_V1.filter(v => expressionNames.includes(v));
+          const hasV0Preset = VISEMES_V0_PRESET.filter(v => expressionNames.includes(v));
+          const hasV0Name = VISEMES_V0_NAME.filter(v => expressionNames.includes(v));
+          console.log(
+            '[VRMAvatar] V1 visemes (aa,ih,ou):',
+            hasV1.length > 0 ? hasV1.join(', ') : 'NONE'
+          );
+          console.log(
+            '[VRMAvatar] V0 preset (a,i,u):',
+            hasV0Preset.length > 0 ? hasV0Preset.join(', ') : 'NONE'
+          );
+          console.log(
+            '[VRMAvatar] V0 name (A,I,U):',
+            hasV0Name.length > 0 ? hasV0Name.join(', ') : 'NONE'
+          );
+          if (hasV1.length === 0 && hasV0Preset.length === 0 && hasV0Name.length === 0) {
+            console.error('[VRMAvatar] ❌ NO VISEME EXPRESSIONS! Lip sync will NOT work.');
+          }
+        } else {
+          console.error('[VRMAvatar] ❌ No expressionManager! Lip sync will NOT work.');
+        }
 
         setTimeout(() => {
           // Hide bunny ears and accessories (deferred)
@@ -826,24 +875,88 @@ export const VRMAvatar = memo(function VRMAvatar({
       if (vrm.expressionManager && speaking) {
         // Cycle through visemes based on time
         const visemeIndex = Math.floor((time * 8) % VISEMES.length);
-        const viseme = VISEMES[visemeIndex];
         // Use audio level to modulate intensity, but ensure minimum movement when speaking
         // This prevents delay from waiting for audio level to ramp up
-        const baseIntensity = 0.15; // Subtle minimum when speaking
-        const audioIntensity = Math.min(0.7, level * 2.5);
+        const baseIntensity = 0.3; // More visible minimum when speaking
+        const audioIntensity = Math.min(0.8, level * 3);
         const intensity = Math.max(baseIntensity, audioIntensity);
 
-        // Reset all visemes first
-        VISEMES.forEach(v => {
-          vrm.expressionManager?.setValue(v, 0);
-        });
+        // Helper to check if expression exists (expressions is an array, not a Map)
+        const hasExpression = (name: string) => {
+          const exprs = vrm.expressionManager?.expressions;
+          if (!Array.isArray(exprs)) return false;
+          return exprs.some(e => e.expressionName === name);
+        };
 
-        // Apply current viseme
-        vrm.expressionManager?.setValue(viseme, intensity);
+        // Throttled debug logging (once per second)
+        if (time - lipSyncDebugTimeRef.current > 1) {
+          lipSyncDebugTimeRef.current = time;
+          const v1Name = VISEMES_V1[visemeIndex];
+          const v0Preset = VISEMES_V0_PRESET[visemeIndex];
+          const hasExpr =
+            hasExpression(v1Name) ||
+            hasExpression(v0Preset) ||
+            hasExpression(VISEMES_V0_NAME[visemeIndex]);
+          console.log('[VRMAvatar] LipSync active:', {
+            viseme: v1Name,
+            v0Preset,
+            intensity: intensity.toFixed(2),
+            hasExpr,
+            audioLevel: level.toFixed(2),
+          });
+        }
+
+        // Reset all visemes first (try all variants)
+        try {
+          [...VISEMES_V1, ...VISEMES_V0_PRESET, ...VISEMES_V0_NAME].forEach(v => {
+            try {
+              vrm.expressionManager?.setValue(v, 0);
+            } catch {
+              /* ignore */
+            }
+          });
+
+          // Try to apply the viseme - try V1, then V0 preset, then V0 name
+          const v1Name = VISEMES_V1[visemeIndex];
+          const v0PresetName = VISEMES_V0_PRESET[visemeIndex];
+          const v0Name = VISEMES_V0_NAME[visemeIndex];
+
+          // Check which one exists and use it
+          if (hasExpression(v1Name)) {
+            vrm.expressionManager.setValue(v1Name, intensity);
+          } else if (hasExpression(v0PresetName)) {
+            vrm.expressionManager.setValue(v0PresetName, intensity);
+          } else if (hasExpression(v0Name)) {
+            vrm.expressionManager.setValue(v0Name, intensity);
+          } else {
+            // Fallback: try various mouth expressions
+            try {
+              vrm.expressionManager.setValue('aa', intensity);
+            } catch {
+              /* ignore */
+            }
+            try {
+              vrm.expressionManager.setValue('a', intensity);
+            } catch {
+              /* ignore */
+            }
+            try {
+              vrm.expressionManager.setValue('A', intensity);
+            } catch {
+              /* ignore */
+            }
+          }
+        } catch (err) {
+          console.error('[VRMAvatar] Error setting viseme:', err);
+        }
       } else if (vrm.expressionManager) {
         // Reset visemes when not speaking
-        VISEMES.forEach(v => {
-          vrm.expressionManager?.setValue(v, 0);
+        [...VISEMES_V1, ...VISEMES_V0_PRESET, ...VISEMES_V0_NAME].forEach(v => {
+          try {
+            vrm.expressionManager?.setValue(v, 0);
+          } catch {
+            /* ignore */
+          }
         });
       }
 

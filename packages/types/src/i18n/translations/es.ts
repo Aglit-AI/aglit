@@ -180,6 +180,39 @@ export const es = {
         noItems: 'No hay elementos',
         tryDifferentSearch: 'Intenta con otro término de búsqueda',
       },
+      toolDetail: {
+        approvalRequired: 'Aprobación requerida',
+        timestamp: 'Marca de tiempo:',
+        duration: 'Duración:',
+        tabs: {
+          request: 'Solicitud',
+          response: 'Respuesta',
+        },
+        viewModes: {
+          formatted: 'Formateado',
+          curl: 'cURL',
+          liveStream: 'Transmisión en vivo',
+        },
+        stream: {
+          before: 'Antes',
+          after: 'Después',
+          beforeFrameEmpty: 'El cuadro anterior aparecerá después de ejecutar la herramienta',
+          afterFrameEmpty: 'Cuadro posterior no disponible',
+        },
+        preparingPreview: 'Preparando vista previa…',
+        noArguments: 'Sin argumentos',
+        errorOccurred: 'Ocurrió un error',
+        approval: {
+          agentModeOn: 'Modo agente activado',
+          approveAll: 'Aprobar todo',
+          clickToDisable: 'Clic para desactivar',
+          agentMode: '(Modo agente)',
+          approving: 'Aprobando…',
+          approve: 'Aprobar',
+          rejecting: 'Rechazando…',
+          reject: 'Rechazar',
+        },
+      },
     },
     builder: {
       agents: {
@@ -398,21 +431,25 @@ export const es = {
         deviceAuthorized: 'Tu dispositivo ahora está autorizado para Acceso Remoto.',
         closeWindow: 'Puedes cerrar esta ventana y volver a tu aplicación.',
         verifyDevice: 'Verificar este dispositivo',
-        enterCodeDescription: 'Ingresa el código único que se muestra en tu aplicación de escritorio para continuar.',
+        enterCodeDescription:
+          'Ingresa el código único que se muestra en tu aplicación de escritorio para continuar.',
         sixDigitCode: 'Código de 6 dígitos',
         sendNewCode: 'Enviar nuevo código',
         sending: 'Enviando…',
         deviceName: 'Nombre del dispositivo',
         deviceNamePlaceholder: 'Nombre amigable para este dispositivo',
-        deviceNameHelp: 'Este nombre aparece en la aplicación de escritorio al aprobar dispositivos remotos.',
+        deviceNameHelp:
+          'Este nombre aparece en la aplicación de escritorio al aprobar dispositivos remotos.',
         verifyAndConnect: 'Verificar y conectar',
         verifying: 'Verificando…',
         waitingForCode: 'Esperando un código de tu aplicación de escritorio…',
-        needCode: '¿Necesitas el código? Abre la aplicación de escritorio Aglit y busca el diálogo de aprobación de Acceso Remoto.',
+        needCode:
+          '¿Necesitas el código? Abre la aplicación de escritorio Aglit y busca el diálogo de aprobación de Acceso Remoto.',
         invalidCode: 'Código inválido. Por favor, inténtalo de nuevo.',
         codeExpired: 'Código expirado. Solicita uno nuevo.',
         verificationFailed: 'No se pudo verificar el código. Por favor, inténtalo de nuevo.',
-        connectionFailed: 'Error de conexión. Por favor, verifica tu conexión e inténtalo de nuevo.',
+        connectionFailed:
+          'Error de conexión. Por favor, verifica tu conexión e inténtalo de nuevo.',
         requestNewCodeFailed: 'Error al solicitar un nuevo código. Por favor, inténtalo de nuevo.',
         encryptionKeysError: 'No se pueden crear claves de cifrado en este navegador.',
         encryptionRequired: 'Se requiere soporte de cifrado para continuar.',
@@ -539,9 +576,11 @@ export const es = {
       waitingForSetting: 'Esperando a que se active la configuración...',
       browserAutomation: {
         title: 'Configuración de automatización del navegador',
-        instructions: 'En Chrome, ve a Ver → Desarrollador y haz clic en "Permitir JavaScript de Apple Events" para habilitarlo (debería aparecer una marca de verificación).',
+        instructions:
+          'En Chrome, ve a Ver → Desarrollador y haz clic en "Permitir JavaScript de Apple Events" para habilitarlo (debería aparecer una marca de verificación).',
         pressSetup: 'Presiona "Configurar" a continuación para abrir Chrome y encontrar este menú.',
-        imageAlt: 'Menú de desarrollador de Chrome mostrando la opción Permitir JavaScript de Apple Events',
+        imageAlt:
+          'Menú de desarrollador de Chrome mostrando la opción Permitir JavaScript de Apple Events',
         waiting: 'Esperando que se habilite la configuración...',
       },
       remoteDevice: {

@@ -180,6 +180,39 @@ export const nl = {
         completed: 'Voltooid',
         failed: 'Mislukt',
       },
+      toolDetail: {
+        approvalRequired: 'Goedkeuring vereist',
+        timestamp: 'Tijdstempel:',
+        duration: 'Duur:',
+        tabs: {
+          request: 'Verzoek',
+          response: 'Antwoord',
+        },
+        viewModes: {
+          formatted: 'Geformatteerd',
+          curl: 'cURL',
+          liveStream: 'Live stream',
+        },
+        stream: {
+          before: 'Voor',
+          after: 'Na',
+          beforeFrameEmpty: 'Het voorframe verschijnt na uitvoering van de tool',
+          afterFrameEmpty: 'Naframe niet beschikbaar',
+        },
+        preparingPreview: 'Voorbeeld voorbereiden…',
+        noArguments: 'Geen argumenten',
+        errorOccurred: 'Er is een fout opgetreden',
+        approval: {
+          agentModeOn: 'Agentmodus aan',
+          approveAll: 'Alles goedkeuren',
+          clickToDisable: 'Klik om uit te schakelen',
+          agentMode: '(Agentmodus)',
+          approving: 'Goedkeuren…',
+          approve: 'Goedkeuren',
+          rejecting: 'Afwijzen…',
+          reject: 'Afwijzen',
+        },
+      },
     },
     builder: {
       agents: {
@@ -396,17 +429,20 @@ export const nl = {
         deviceAuthorized: 'Je apparaat is nu geautoriseerd voor Remote Access.',
         closeWindow: 'Je kunt dit venster sluiten en terugkeren naar je app.',
         verifyDevice: 'Dit apparaat verifiëren',
-        enterCodeDescription: 'Voer de eenmalige code in die op je desktop-app wordt weergegeven om door te gaan.',
+        enterCodeDescription:
+          'Voer de eenmalige code in die op je desktop-app wordt weergegeven om door te gaan.',
         sixDigitCode: '6-cijferige code',
         sendNewCode: 'Nieuwe code verzenden',
         sending: 'Verzenden…',
         deviceName: 'Apparaatnaam',
         deviceNamePlaceholder: 'Herkenbare naam voor dit apparaat',
-        deviceNameHelp: 'Deze naam verschijnt in de desktop-app bij het goedkeuren van externe apparaten.',
+        deviceNameHelp:
+          'Deze naam verschijnt in de desktop-app bij het goedkeuren van externe apparaten.',
         verifyAndConnect: 'Verifiëren en verbinden',
         verifying: 'Verifiëren…',
         waitingForCode: 'Wachten op een code van je desktop-app…',
-        needCode: 'Code nodig? Open de Aglit desktop-app en zoek naar het Remote Access-goedkeuringsdialoogvenster.',
+        needCode:
+          'Code nodig? Open de Aglit desktop-app en zoek naar het Remote Access-goedkeuringsdialoogvenster.',
         invalidCode: 'Ongeldige code. Probeer het opnieuw.',
         codeExpired: 'Code verlopen. Vraag een nieuwe aan.',
         verificationFailed: 'Kan de code niet verifiëren. Probeer het opnieuw.',
@@ -531,7 +567,8 @@ export const nl = {
     dialogs: {
       browserAutomation: {
         title: 'Browserautomatisering instellen',
-        instructions: 'Ga in Chrome naar Weergave → Ontwikkelaar en klik op "JavaScript van Apple Events toestaan" om dit in te schakelen (er zou een vinkje moeten verschijnen).',
+        instructions:
+          'Ga in Chrome naar Weergave → Ontwikkelaar en klik op "JavaScript van Apple Events toestaan" om dit in te schakelen (er zou een vinkje moeten verschijnen).',
         pressSetup: 'Druk hieronder op "Instellen" om Chrome te openen en dit menu te vinden.',
         imageAlt: 'Chrome Ontwikkelaarsmenu met de optie JavaScript van Apple Events toestaan',
         waiting: 'Wachten tot instelling is ingeschakeld...',

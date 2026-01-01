@@ -1,6 +1,7 @@
 // Additional terminal response components - inline for efficiency
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { CheckCircle2, Eye, XCircle } from 'lucide-react';
 
@@ -12,7 +13,7 @@ export { TerminalTypeResponse } from './TerminalTypeResponse';
 
 // p1_terminal (action=close)
 export const CloseTerminalResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     windowId?: string;
@@ -62,7 +63,7 @@ CloseTerminalResponse.displayName = 'CloseTerminalResponse';
 
 // p1_terminal (action=list)
 export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const listSessions = !args.windowId;
   const result = extractTypedOutput<{
     success?: boolean;

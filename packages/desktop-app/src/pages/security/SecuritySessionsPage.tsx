@@ -1,6 +1,7 @@
+import { type TypedTFunction, useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useTranslation } from '@/i18n';
 import {
   BUILDER_SHORTCUT_COPY,
   RemoteClientSession,
@@ -19,6 +20,7 @@ import {
   Tablet,
 } from 'lucide-react';
 
+import { typedApi } from '../../api/desktop-api';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
@@ -32,7 +34,6 @@ import {
   SearchListLayout,
 } from '../../components/layouts';
 import { getApiBaseUrl } from '../../config/api';
-import { typedApi } from '../../api/desktop-api';
 
 interface SessionListItem extends BaseListItem {
   session: RemoteClientSession;
@@ -102,10 +103,7 @@ const hasLocationCoordinates = (location?: RemoteSessionLocation | null): boolea
   return typeof location?.latitude === 'number' && typeof location?.longitude === 'number';
 };
 
-const buildLocationDetails = (
-  session: RemoteClientSession,
-  t: (key: string, params?: Record<string, string | number>) => string
-) => {
+const buildLocationDetails = (session: RemoteClientSession, t: TypedTFunction) => {
   const details: { label: string; value: string }[] = [];
   if (session.ipAddress && session.ipAddress.trim().length > 0) {
     details.push({ label: t('security.sessions.lastKnownIp'), value: session.ipAddress.trim() });
@@ -147,7 +145,7 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
   onCancelChallenge,
   cancellingChallengeId,
 }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const session = item.session;
   const locationLabel = session.location
     ? formatLocationLabel(session.location) || t('security.sessions.unknownLocation')
@@ -176,7 +174,10 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
               {session.lastAccessedAt || session.createdAt ? (
                 <>
                   {' '}
-                  · {t('security.sessions.lastActiveTime', { time: formatDateTime(session.lastAccessedAt ?? session.createdAt) })}
+                  ·{' '}
+                  {t('security.sessions.lastActiveTime', {
+                    time: formatDateTime(session.lastAccessedAt ?? session.createdAt),
+                  })}
                 </>
               ) : null}
             </p>
@@ -190,7 +191,9 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
           </div>
           <p className="text-[11px] text-slate-500">
             {session.location?.resolvedAt
-              ? t('security.sessions.locationUpdated', { time: formatDateTime(session.location.resolvedAt) })
+              ? t('security.sessions.locationUpdated', {
+                  time: formatDateTime(session.location.resolvedAt),
+                })
               : t('security.sessions.locationUpdatesOnReconnect')}
           </p>
         </div>
@@ -209,7 +212,9 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
               >
                 <div>
                   <p className="text-sm font-medium text-blue-100">
-                    {t('security.twoFactor.requested', { time: formatDateTime(challenge.createdAt) })}
+                    {t('security.twoFactor.requested', {
+                      time: formatDateTime(challenge.createdAt),
+                    })}
                   </p>
                   <p className="text-xs text-blue-200/70">
                     {t('security.twoFactor.expires', { time: formatDateTime(challenge.expiresAt) })}
@@ -226,7 +231,9 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
                   disabled={cancellingChallengeId === challenge.challengeId}
                   className="rounded-full border border-blue-400/40 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:border-blue-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {cancellingChallengeId === challenge.challengeId ? t('common.status.cancelling') : t('common.action.cancel')}
+                  {cancellingChallengeId === challenge.challengeId
+                    ? t('common.status.cancelling')
+                    : t('common.action.cancel')}
                 </button>
               </li>
             ))}
@@ -247,7 +254,10 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
               </div>
               <div className="rounded-xl border border-slate-800/60 bg-slate-950/60 p-3">
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <InfoRow label={t('security.sessions.algorithm')} value={session.signingKeyAlgorithm ?? 'Ed25519'} />
+                  <InfoRow
+                    label={t('security.sessions.algorithm')}
+                    value={session.signingKeyAlgorithm ?? 'Ed25519'}
+                  />
                   <InfoRow
                     label={t('security.sessions.publicKey')}
                     value={
@@ -279,19 +289,14 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
 
       {!twoFactorRequired ? (
         <DetailSectionCard title={t('security.twoFactor.status')}>
-          <p className="text-xs text-slate-500">
-            {t('security.twoFactor.disabledDescription')}
-          </p>
+          <p className="text-xs text-slate-500">{t('security.twoFactor.disabledDescription')}</p>
         </DetailSectionCard>
       ) : null}
     </div>
   );
 };
 
-const buildSessionItems = (
-  sessions: RemoteClientSession[],
-  t: (key: string) => string
-): SessionListItem[] =>
+const buildSessionItems = (sessions: RemoteClientSession[], t: TypedTFunction): SessionListItem[] =>
   sessions.map(session => ({
     id: session.sessionId,
     name: session.deviceLabel || t('security.sessions.unnamedDevice'),
@@ -308,7 +313,7 @@ const buildSessionItems = (
   }));
 
 export function SecuritySessionsPage() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [pendingChallenges, setPendingChallenges] = useState<RemoteTwoFactorChallenge[]>([]);
   const [twoFactorRequired, setTwoFactorRequired] = useState(true);
@@ -357,18 +362,21 @@ export function SecuritySessionsPage() {
     []
   );
 
-  const applySummary = useCallback((summary: RemoteSessionSummary) => {
-    const items = buildSessionItems(summary.sessions ?? [], t);
-    setSessions(items);
-    setPendingChallenges(summary.challenges ?? []);
-    // Only clear selection if currently selected session no longer exists
-    setSelectedSessionId(prev => {
-      if (prev && items.some(item => item.id === prev)) {
-        return prev;
-      }
-      return null;
-    });
-  }, [t]);
+  const applySummary = useCallback(
+    (summary: RemoteSessionSummary) => {
+      const items = buildSessionItems(summary.sessions ?? [], t);
+      setSessions(items);
+      setPendingChallenges(summary.challenges ?? []);
+      // Only clear selection if currently selected session no longer exists
+      setSelectedSessionId(prev => {
+        if (prev && items.some(item => item.id === prev)) {
+          return prev;
+        }
+        return null;
+      });
+    },
+    [t]
+  );
   const handleOpenSessionDocs = useCallback(() => {
     setDocsTab('overview');
     setShowSessionDocs(true);
@@ -542,7 +550,9 @@ export function SecuritySessionsPage() {
         applySummary(response.summary as unknown as RemoteSessionSummary);
       } catch (err) {
         console.error('❌ Failed to cancel remote challenge:', err);
-        alert(err instanceof Error ? err.message : t('security.twoFactor.errorCancellingChallenge'));
+        alert(
+          err instanceof Error ? err.message : t('security.twoFactor.errorCancellingChallenge')
+        );
       } finally {
         setCancellingChallengeId(null);
       }
@@ -658,9 +668,7 @@ export function SecuritySessionsPage() {
           emptyStateDescription={t('security.sessions.noActiveSessionsDescription')}
           noResultsTitle={t('security.sessions.noResultsTitle')}
           noResultsDescription={t('security.sessions.noResultsDescription')}
-          titleAction={
-            <DocsButton onClick={handleOpenSessionDocs} />
-          }
+          titleAction={<DocsButton onClick={handleOpenSessionDocs} />}
           headerActions={
             <button
               type="button"
@@ -670,7 +678,9 @@ export function SecuritySessionsPage() {
               title={t('security.sessions.revokeAllSessions')}
             >
               <ShieldX className="h-4 w-4" />
-              <span>{revokingAll ? t('common.status.revoking') : t('common.action.revokeAll')}</span>
+              <span>
+                {revokingAll ? t('common.status.revoking') : t('common.action.revokeAll')}
+              </span>
             </button>
           }
         />
@@ -706,10 +716,10 @@ export function SecuritySessionsPage() {
               <div className="flex items-center gap-3">
                 <Sparkles className="h-5 w-5 text-cyan-300" />
                 <div>
-                  <h2 className="text-xl font-semibold text-white">{t('security.sessions.docsTitle')}</h2>
-                  <p className="text-xs text-slate-400">
-                    {t('security.sessions.docsDescription')}
-                  </p>
+                  <h2 className="text-xl font-semibold text-white">
+                    {t('security.sessions.docsTitle')}
+                  </h2>
+                  <p className="text-xs text-slate-400">{t('security.sessions.docsDescription')}</p>
                 </div>
               </div>
               <div>

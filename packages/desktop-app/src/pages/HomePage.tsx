@@ -4,7 +4,7 @@ import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatDialogMode } from '@/components/chat/dialog/types';
 import { VoiceBarsIcon } from '@/components/icons/VoiceBarsIcon';
 import { executeTool } from '@/hooks/useToolsAPI';
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
@@ -115,7 +115,7 @@ const AgentCard = memo(function AgentCard({
 });
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   usePerformanceMonitor('HomePage');
   useWhyDidYouUpdate('HomePage', { onNavigateToAgents });
 

@@ -1,8 +1,9 @@
 /**
  * File tool response components
  */
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { Eye, File, FileEdit, ImageIcon, Pencil, Trash2, XCircle } from 'lucide-react';
 
@@ -33,7 +34,7 @@ function extractContentText(content: unknown): string | null {
 
 // p1_file_view
 export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const output = extractTypedOutput<{
     success?: boolean;
@@ -88,7 +89,7 @@ FileViewResponse.displayName = 'FileViewResponse';
 
 // p1_file_write
 export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const output = extractTypedOutput<{
     success?: boolean;
@@ -131,7 +132,7 @@ FileWriteResponse.displayName = 'FileWriteResponse';
 
 // p1_file_update
 export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const output = extractTypedOutput<{
     success?: boolean;
@@ -181,7 +182,7 @@ FileUpdateResponse.displayName = 'FileUpdateResponse';
 
 // p1_file_delete
 export const FileDeleteResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const output = extractTypedOutput<{ success?: boolean; filePath?: string }>(result, _meta);
   const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
@@ -219,7 +220,7 @@ FileDeleteResponse.displayName = 'FileDeleteResponse';
 // p1_file_image_analyze
 export const FileImageAnalyzeResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
     const output = extractTypedOutput<{
       success?: boolean;
@@ -264,7 +265,7 @@ FileImageAnalyzeResponse.displayName = 'FileImageAnalyzeResponse';
 
 // p1_file_annotate
 export const FileAnnotateResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const argsPath = typeof args.assetPath === 'string' ? args.assetPath : undefined;
   const label = typeof args.label === 'string' ? args.label : undefined;
   const output = extractTypedOutput<{
@@ -315,7 +316,7 @@ FileAnnotateResponse.displayName = 'FileAnnotateResponse';
 
 // p1_file_search
 export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const argsPath = typeof args.path === 'string' ? args.path : undefined;
   const output = extractTypedOutput<{
     success?: boolean;

@@ -1,4 +1,4 @@
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 import {
   type DependencySetupStatus,
   type ProviderSetupStatus,
@@ -62,7 +62,7 @@ export const Sidebar = memo(function Sidebar({
   collapsed = false,
   onToggleCollapse,
 }: SidebarProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   usePerformanceMonitor('Sidebar');
   useWhyDidYouUpdate('Sidebar', {
     onNavigate,
@@ -671,7 +671,6 @@ export const Sidebar = memo(function Sidebar({
           initialSession={chatDialogState.session}
         />
       )}
-
     </>
   );
 });

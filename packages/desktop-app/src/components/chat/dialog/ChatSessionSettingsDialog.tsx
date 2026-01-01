@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useCallback, useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import {
   BrowserSecurityCard,
@@ -171,7 +172,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   onNavigateToTerminalProfile: _onNavigateToTerminalProfile,
   onToolClick,
 }: ChatSessionSettingsDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   // Suppress unused variable warnings - these may be used in future iterations
   void _onNavigateToBrowserProfile;
   void _onNavigateToTerminalProfile;

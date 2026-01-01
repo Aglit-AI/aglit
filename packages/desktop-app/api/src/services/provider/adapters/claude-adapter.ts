@@ -386,9 +386,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         cliArgs.push('--output-format', 'stream-json');
       }
 
-      // if (!cliArgs.includes('--include-partial-messages')) {
-      //   cliArgs.push('--include-partial-messages');
-      // }
+      if (!cliArgs.includes('--include-partial-messages')) {
+        cliArgs.push('--include-partial-messages');
+      }
 
       if (!cliArgs.includes('--verbose')) {
         cliArgs.push('--verbose');
@@ -477,7 +477,14 @@ export class ClaudeAdapter implements ProviderAdapter {
     projectEntry.mcpServers[serverName] = {
       type: 'stdio',
       command: nodeExecutable,
-      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId, '--use-desktop-approvals'],
+      args: [
+        params.commandPath,
+        '--agent-id',
+        params.agentId,
+        '--session-id',
+        params.sessionId,
+        '--use-desktop-approvals',
+      ],
       env,
     };
 
@@ -814,7 +821,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
 
       logAssistantMessage(trimmed);
-      appendAssistantOutput(trimmed.endsWith('\n') ? trimmed : `${trimmed}\n`);
+      // Don't call appendAssistantOutput here - we've already emitted text_delta events
+      // during streaming. Only emit the final message_added event.
       safeWrite({
         type: 'message_added',
         message: {
@@ -842,6 +850,18 @@ export class ClaudeAdapter implements ProviderAdapter {
       state.text += event.delta.text;
       appendAssistantOutput(event.delta.text);
       return { handled: true, suppressDefault: true };
+    }
+
+    // Handle stream_event wrapper from --include-partial-messages flag
+    // These contain content_block_delta events with streaming text
+    if (event.type === 'stream_event' && event.event?.type === 'content_block_delta') {
+      const delta = event.event.delta;
+      if (delta?.type === 'text_delta' && delta.text) {
+        const state = ensureState();
+        state.text += delta.text;
+        appendAssistantOutput(delta.text);
+        return { handled: true, suppressDefault: true };
+      }
     }
 
     if (event.type === 'message_stop') {
@@ -994,7 +1014,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       return null;
     }
 
-    const { safeWrite, logAssistantMessage, appendAssistantOutput } = context;
+    const { sessionId, safeWrite, logAssistantMessage, appendAssistantOutput } = context;
 
     if (event.type === 'system' && event.subtype === 'init') {
       verboseLog('✅ [Claude] Session init:', event.session_id);
@@ -1002,6 +1022,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
 
     if (event.type === 'assistant' && event.message?.content) {
+      // Check if we're in streaming mode - if so, skip re-logging text
+      // because handleClaudeStreamEvent already processed it via content_block_delta
+      const isStreaming = this.streamSessions.has(sessionId);
+
       for (const content of event.message.content) {
         if (content.type === 'tool_use') {
           verboseLog(`⏭️  [Claude] Ignoring provider-reported tool invocation ${content.name}`);
@@ -1009,6 +1033,14 @@ export class ClaudeAdapter implements ProviderAdapter {
         }
 
         if (content.type === 'text' && content.text) {
+          // Skip if we're streaming - the text was already emitted via stream events
+          if (isStreaming) {
+            verboseLog(
+              `⏭️  [Claude] Skipping duplicate text from 'assistant' event (already streamed)`
+            );
+            continue;
+          }
+
           logAssistantMessage(content.text);
           appendAssistantOutput(content.text);
 
@@ -1050,7 +1082,17 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (state && state.text && state.text.trim() && !state.logged) {
       const trimmed = state.text.trim();
       context.logAssistantMessage(trimmed);
-      context.appendAssistantOutput(trimmed.endsWith('\n') ? trimmed : `${trimmed}\n`);
+      // Don't call appendAssistantOutput - text was already streamed via text_delta events
+      // Just emit the message_added event to save to conversation history
+      context.safeWrite({
+        type: 'message_added',
+        message: {
+          role: 'assistant',
+          content: trimmed,
+          id: `claude-exit-${Date.now()}`,
+          createdAt: new Date().toISOString(),
+        },
+      });
       state.logged = true;
     }
     this.streamSessions.delete(context.sessionId);

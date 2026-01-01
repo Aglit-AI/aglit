@@ -56,7 +56,7 @@ export const fr = {
         collapseAll: 'Tout réduire',
         hide: 'Masquer',
         setup: 'Configurer',
-        revokeAccess: 'Révoquer l\'accès',
+        revokeAccess: "Révoquer l'accès",
       },
       status: {
         loading: 'Chargement...',
@@ -179,6 +179,39 @@ export const fr = {
         noData: 'Aucune donnée disponible',
         noItems: 'Aucun élément',
         tryDifferentSearch: 'Essayez un autre terme de recherche',
+      },
+      toolDetail: {
+        approvalRequired: 'Approbation requise',
+        timestamp: 'Horodatage :',
+        duration: 'Durée :',
+        tabs: {
+          request: 'Requête',
+          response: 'Réponse',
+        },
+        viewModes: {
+          formatted: 'Formaté',
+          curl: 'cURL',
+          liveStream: 'Flux en direct',
+        },
+        stream: {
+          before: 'Avant',
+          after: 'Après',
+          beforeFrameEmpty: "L'image avant apparaîtra après l'exécution de l'outil",
+          afterFrameEmpty: 'Image après non disponible',
+        },
+        preparingPreview: "Préparation de l'aperçu…",
+        noArguments: 'Aucun argument',
+        errorOccurred: 'Une erreur est survenue',
+        approval: {
+          agentModeOn: 'Mode agent activé',
+          approveAll: 'Tout approuver',
+          clickToDisable: 'Cliquer pour désactiver',
+          agentMode: '(Mode agent)',
+          approving: 'Approbation…',
+          approve: 'Approuver',
+          rejecting: 'Rejet…',
+          reject: 'Rejeter',
+        },
       },
     },
     builder: {
@@ -538,16 +571,18 @@ export const fr = {
     },
     dialogs: {
       browserAutomation: {
-        title: 'Configuration de l\'automatisation du navigateur',
-        instructions: 'Dans Chrome, allez dans Affichage → Développeur et cliquez sur « Autoriser JavaScript depuis Apple Events » pour l\'activer (une coche devrait apparaître).',
+        title: "Configuration de l'automatisation du navigateur",
+        instructions:
+          "Dans Chrome, allez dans Affichage → Développeur et cliquez sur « Autoriser JavaScript depuis Apple Events » pour l'activer (une coche devrait apparaître).",
         pressSetup: 'Appuyez sur « Configurer » ci-dessous pour ouvrir Chrome et trouver ce menu.',
-        imageAlt: 'Menu développeur Chrome affichant l\'option Autoriser JavaScript depuis Apple Events',
-        waiting: 'En attente de l\'activation du paramètre...',
+        imageAlt:
+          "Menu développeur Chrome affichant l'option Autoriser JavaScript depuis Apple Events",
+        waiting: "En attente de l'activation du paramètre...",
       },
       remoteDevice: {
-        title: 'Approuver l\'appareil distant',
+        title: "Approuver l'appareil distant",
         enterCode: 'Entrez ce code sur {{device}} pour approuver Anywhere Access.',
-        theRemoteDevice: 'l\'appareil distant',
+        theRemoteDevice: "l'appareil distant",
         userEmail: 'E-mail utilisateur',
         device: 'Appareil',
         client: 'Client',

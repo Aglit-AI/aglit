@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { ExternalLink, Globe } from 'lucide-react';
 
@@ -8,7 +9,7 @@ import { ToolRequestProps } from '../../shared';
 
 /** Request preview for p1_browser (action=navigate) */
 export const BrowserNavigateRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     url,

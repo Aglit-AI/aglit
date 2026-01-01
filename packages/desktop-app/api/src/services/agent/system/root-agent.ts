@@ -566,7 +566,7 @@ export const ALL_ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 38, // Bump: add OSWorld benchmark prompts
+  version: 41, // Bump: ensure TTS voice/speed saved in providerSettings
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
@@ -582,7 +582,8 @@ export const ROOT_AGENT: AgentConfig = {
   },
   providerSettings: {
     avatarModel: 'aglit',
-    ttsVoice: 'af_nicole:0.8+am_adam:0.2', // Blended voice - same as kokoro DEFAULT_VOICE
+    ttsVoice: 'af_nicole:0.6+am_adam:0.4', // Blended voice: 60% nicole, 40% adam
+    ttsSpeed: 1.3,
   },
   toolTimeoutSeconds: 60,
   toolIdToAgentSpecificToolContext: {},

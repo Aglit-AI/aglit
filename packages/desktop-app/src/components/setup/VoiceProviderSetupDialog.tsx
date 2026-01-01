@@ -4,7 +4,7 @@ import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import avatarsDoc from '@/content/models/avatars.md?raw';
 import modelSpiDoc from '@/content/models/model-spi.md?raw';
 import { useToastStore } from '@/hooks/useToast';
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -290,7 +290,7 @@ const DIALOG_TITLES: Record<DialogMode, string> = {
 };
 
 export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProviderSetupDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const { addToast } = useToastStore();
   const providerSettings = useProviderSettingsStore();
   const [isSaving, setIsSaving] = useState(false);
@@ -768,7 +768,7 @@ function TTSSettings({
   customConfig,
   onCustomConfigChange,
 }: TTSSettingsProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   return (
     <div className="space-y-6">
       <ModeToggle
@@ -951,7 +951,7 @@ function STTSettings({
   customConfig,
   onCustomConfigChange,
 }: STTSettingsProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   return (
     <div className="space-y-6">
       <ModeToggle

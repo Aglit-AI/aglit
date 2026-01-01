@@ -1,7 +1,8 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
-import { useTranslation } from '@/i18n';
 
 import {
   getRemoteSessionClientId,
@@ -132,7 +133,7 @@ interface RemoteTwoFactorPageProps {
  * keypair generation and uses the provided key instead.
  */
 export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwoFactorPageProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const twoFactorCodeInputId = useId();
   const clientInstanceIdRef = useRef(getRemoteSessionClientId());
   const deviceLabelRef = useRef<string | null>(null);
@@ -582,7 +583,9 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               <CheckCircle2 className="h-7 w-7" />
             </span>
             <div className="space-y-2">
-              <h1 className="text-xl font-semibold text-green-50">{t('security.twoFactor.deviceVerified')}</h1>
+              <h1 className="text-xl font-semibold text-green-50">
+                {t('security.twoFactor.deviceVerified')}
+              </h1>
               <p className="text-sm text-green-200/70">
                 {t('security.twoFactor.deviceAuthorized')}
               </p>
@@ -607,7 +610,9 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             <ShieldCheck className="h-5 w-5" />
           </span>
           <div className="space-y-1">
-            <h1 className="text-xl font-semibold text-blue-50">{t('security.twoFactor.verifyDevice')}</h1>
+            <h1 className="text-xl font-semibold text-blue-50">
+              {t('security.twoFactor.verifyDevice')}
+            </h1>
             <p className="text-xs text-blue-200/70">
               {t('security.twoFactor.enterCodeDescription')}
             </p>
@@ -630,7 +635,9 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
                   disabled={verifyingTwoFactor || requestingNewCode}
                   className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.2em] text-blue-200/80 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {requestingNewCode ? t('security.twoFactor.sending') : t('security.twoFactor.sendNewCode')}
+                  {requestingNewCode
+                    ? t('security.twoFactor.sending')
+                    : t('security.twoFactor.sendNewCode')}
                 </button>
               </div>
               <input
@@ -693,9 +700,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           </div>
         )}
 
-        <p className="text-[11px] text-blue-200/60">
-          {t('security.twoFactor.needCode')}
-        </p>
+        <p className="text-[11px] text-blue-200/60">{t('security.twoFactor.needCode')}</p>
       </div>
     </div>
   );

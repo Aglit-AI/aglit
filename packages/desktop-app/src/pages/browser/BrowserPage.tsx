@@ -1,5 +1,5 @@
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -227,7 +227,7 @@ const SessionHistoryTabContent = ({
 }) => <SessionHistoryTab item={item as any} onProfileStateChange={onProfileStateChange} />;
 
 export function BrowserPage() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toast = useToast();
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -465,7 +465,9 @@ export function BrowserPage() {
       return (
         <div className="space-y-4">
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">{t('agents.name')}</label>
+            <label className="block text-sm font-semibold text-neutral-100">
+              {t('agents.name')}
+            </label>
             <input
               type="text"
               value={creationDetails.name}
@@ -478,7 +480,9 @@ export function BrowserPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">{t('agents.description')}</label>
+            <label className="block text-sm font-semibold text-neutral-100">
+              {t('agents.description')}
+            </label>
             <textarea
               value={creationDetails.description}
               onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
@@ -491,7 +495,9 @@ export function BrowserPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">{t('tools.categories')}</label>
+            <label className="block text-sm font-semibold text-neutral-100">
+              {t('tools.categories')}
+            </label>
             <input
               type="text"
               value={creationDetails.categories}
@@ -513,7 +519,9 @@ export function BrowserPage() {
       return (
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-2 lg:col-span-1">
-            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.status.allowedOrigins')}</label>
+            <label className="block text-sm font-semibold text-neutral-100">
+              {t('profiles.status.allowedOrigins')}
+            </label>
             <textarea
               value={creationDetails.allowedOrigins}
               onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
@@ -523,13 +531,13 @@ export function BrowserPage() {
               placeholder={'*.company.com\naccounts.google.com'}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
-            <p className="text-xs text-neutral-500">
-              {t('profiles.status.allowedOriginsHelp')}
-            </p>
+            <p className="text-xs text-neutral-500">{t('profiles.status.allowedOriginsHelp')}</p>
           </div>
 
           <div className="space-y-2 lg:col-span-1">
-            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.status.blockedOrigins')}</label>
+            <label className="block text-sm font-semibold text-neutral-100">
+              {t('profiles.status.blockedOrigins')}
+            </label>
             <textarea
               value={creationDetails.blockedOrigins}
               onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
@@ -539,9 +547,7 @@ export function BrowserPage() {
               placeholder={'facebook.com\n*.games'}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-rose-400 focus:outline-none focus:ring-1 focus:ring-rose-400"
             />
-            <p className="text-xs text-neutral-500">
-              {t('profiles.status.blockedOriginsHelp')}
-            </p>
+            <p className="text-xs text-neutral-500">{t('profiles.status.blockedOriginsHelp')}</p>
           </div>
 
           <div className="lg:col-span-2 space-y-2">
@@ -572,9 +578,7 @@ export function BrowserPage() {
                 {t('profiles.status.isolatedSessionData')}
               </button>
             </div>
-            <p className="text-xs text-neutral-500">
-              {t('profiles.status.sessionDataPolicyHelp')}
-            </p>
+            <p className="text-xs text-neutral-500">{t('profiles.status.sessionDataPolicyHelp')}</p>
           </div>
 
           <div className="lg:col-span-2 space-y-2">
@@ -613,7 +617,10 @@ export function BrowserPage() {
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const result = await systemTools.browserProfile({ action: 'list' }, 'Loading browser profiles');
+      const result = await systemTools.browserProfile(
+        { action: 'list' },
+        'Loading browser profiles'
+      );
 
       if (!result.success || !result.data) {
         console.error('Failed to load browser profiles:', result.error);
@@ -681,9 +688,7 @@ export function BrowserPage() {
     }
 
     const data = result.data as { profile?: BrowserProfile };
-    const createdProfile = data.profile
-      ? normalizeProfile(data.profile)
-      : null;
+    const createdProfile = data.profile ? normalizeProfile(data.profile) : null;
 
     if (createdProfile) {
       setProfiles(prev => {
@@ -718,9 +723,7 @@ export function BrowserPage() {
       }
 
       const data = result.data as { profile?: BrowserProfile };
-      const createdProfile = data.profile
-        ? normalizeProfile(data.profile)
-        : null;
+      const createdProfile = data.profile ? normalizeProfile(data.profile) : null;
 
       if (createdProfile) {
         setProfiles(prev => {
@@ -865,9 +868,7 @@ export function BrowserPage() {
           setProfiles(prev =>
             prev
               .map(profile =>
-                profile.id === profileId
-                  ? normalizeProfile(data.profile!)
-                  : profile
+                profile.id === profileId ? normalizeProfile(data.profile!) : profile
               )
               .sort((a, b) => a.name.localeCompare(b.name))
           );
@@ -993,9 +994,7 @@ export function BrowserPage() {
       return;
     }
 
-    if (
-      confirm(t('common.confirm.delete'))
-    ) {
+    if (confirm(t('common.confirm.delete'))) {
       try {
         const result = await systemTools.browserProfile(
           { action: 'delete', profileId: selectedProfile.id },
@@ -1022,7 +1021,9 @@ export function BrowserPage() {
     ? [
         {
           id: 'launch',
-          label: launchingProfiles.has(selectedProfile.id) ? t('profiles.status.launching') : t('common.action.launch'),
+          label: launchingProfiles.has(selectedProfile.id)
+            ? t('profiles.status.launching')
+            : t('common.action.launch'),
           variant: 'primary',
           icon: <Globe size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
@@ -1101,9 +1102,7 @@ export function BrowserPage() {
       }
 
       const data = result.data as { profile?: BrowserProfile };
-      const createdProfile = data.profile
-        ? normalizeProfile(data.profile)
-        : null;
+      const createdProfile = data.profile ? normalizeProfile(data.profile) : null;
 
       if (createdProfile) {
         setProfiles(prev => {
@@ -1286,7 +1285,9 @@ export function BrowserPage() {
             void handleDeleteProfile();
           },
           disabled: isSelectedProfileDefault || profileInfoSaving || securitySaving,
-          tooltip: isSelectedProfileDefault ? t('profiles.status.cannotDeleteDefaultProfile') : undefined,
+          tooltip: isSelectedProfileDefault
+            ? t('profiles.status.cannotDeleteDefaultProfile')
+            : undefined,
         },
       ]
     : [];
@@ -1331,9 +1332,7 @@ export function BrowserPage() {
           createButtonText={t('common.action.create')}
           pageTitle={BUILDER_SHORTCUT_COPY['build-browsers'].title}
           pageDescription={BUILDER_SHORTCUT_COPY['build-browsers'].description}
-          titleAction={
-            <DocsButton onClick={handleOpenBrowserDocs} />
-          }
+          titleAction={<DocsButton onClick={handleOpenBrowserDocs} />}
           emptyStateTitle={t('profiles.status.noProfilesYet')}
           emptyStateDescription={t('profiles.status.createFirstProfile')}
           noResultsTitle={t('common.empty.noResults')}
@@ -1347,8 +1346,7 @@ export function BrowserPage() {
           title={selectedProfile?.name || t('profiles.browser.details')}
           subtitle={
             selectedProfile
-              ? selectedProfile.description ||
-                t('profiles.browser.explainProfile')
+              ? selectedProfile.description || t('profiles.browser.explainProfile')
               : undefined
           }
           quickActions={
@@ -1552,7 +1550,9 @@ export function BrowserPage() {
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_25px_rgba(225,29,72,0.45)] transition-all duration-200 hover:shadow-[0_0_35px_rgba(225,29,72,0.65)] disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Trash2 size={16} />
-              {isClosingAllBrowsers ? t('profiles.status.closing') : t('profiles.status.closeAllBrowsers')}
+              {isClosingAllBrowsers
+                ? t('profiles.status.closing')
+                : t('profiles.status.closeAllBrowsers')}
             </button>
           </div>
 

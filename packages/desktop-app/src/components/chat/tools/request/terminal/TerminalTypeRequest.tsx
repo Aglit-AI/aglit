@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { Terminal } from 'lucide-react';
 
@@ -9,7 +10,7 @@ import { ToolRequestProps, normalizeTerminalOutput } from '../../shared';
 
 /** Request preview for p1_terminal (action=type) - shows the command being sent */
 export const TerminalTypeRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const command = args.text;
   const windowId = args.windowId;
   const submitCommand = args.submit_command;

@@ -1,9 +1,9 @@
+import { useTypedTranslation } from '@/i18n';
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RemoteSessionSummary, RemoteTwoFactorChallenge } from '@aglit-ai/types';
 import { Copy } from 'lucide-react';
-
-import { useTranslation } from '@/i18n';
 
 // Load debug tools
 import analyticsService from './analytics';
@@ -86,7 +86,7 @@ const resolveSkipSetupFlag = (): boolean => {
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
 export default function App() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -308,7 +308,10 @@ export default function App() {
 
     const triggerBackgroundInstall = async () => {
       try {
-        const response = await typedApi.post('/system/setup/dependencies/install-all', undefined as never);
+        const response = await typedApi.post(
+          '/system/setup/dependencies/install-all',
+          undefined as never
+        );
         if (response?.success && response.installId) {
           console.log('ℹ️ [App] Background dependency install started:', response.installId);
         }
@@ -346,7 +349,9 @@ export default function App() {
     const setupCheckTimer = setTimeout(() => {
       const runInitialSetupCheck = async () => {
         try {
-          const credentialsResponse = await typedApi.get('/system/setup/providers/gemini/credentials');
+          const credentialsResponse = await typedApi.get(
+            '/system/setup/providers/gemini/credentials'
+          );
           const hasGeminiCredentials = Boolean(credentialsResponse?.data?.exists);
 
           const providerStatus = await fetchProviderSetupStatus();
@@ -568,9 +573,7 @@ export default function App() {
 
       // API returns OpenAPI types; cast for legacy type compatibility
       const challenges = response.summary.challenges as unknown as RemoteTwoFactorChallenge[];
-      const challengeMap = new Map(
-        challenges.map(challenge => [challenge.challengeId, challenge])
-      );
+      const challengeMap = new Map(challenges.map(challenge => [challenge.challengeId, challenge]));
 
       const newlyDetailed: RemoteTwoFactorChallenge[] = [];
       for (const id of newIds) {
@@ -866,7 +869,9 @@ export default function App() {
 
     const verifyGeminiCreds = async () => {
       try {
-        const credentialsResponse = await typedApi.get('/system/setup/providers/gemini/credentials');
+        const credentialsResponse = await typedApi.get(
+          '/system/setup/providers/gemini/credentials'
+        );
 
         if (!credentialsResponse?.data?.exists) {
           setShowGeminiAutoSetupDialog(true);

@@ -1,6 +1,7 @@
 // Additional browser request components - inline for efficiency
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import {
   ArrowRight,
@@ -23,7 +24,7 @@ export { BrowserNavigateRequest } from './BrowserNavigateRequest';
 
 // p1_browser (action=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     url,
@@ -64,7 +65,7 @@ BrowserNavigateWithNetworkLogsRequest.displayName = 'BrowserNavigateWithNetworkL
 
 // p1_browser (action=execute_javascript)
 export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     windowId,
@@ -126,7 +127,7 @@ BrowserExecuteJavascriptRequest.displayName = 'BrowserExecuteJavascriptRequest';
 
 // p1_browser (action=list_tabs)
 export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     windowId,
@@ -190,7 +191,7 @@ BrowserListTabsRequest.displayName = 'BrowserListTabsRequest';
 
 // p1_browser (action=select_file)
 export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     windowId,
@@ -260,7 +261,7 @@ BrowserSelectFileRequest.displayName = 'BrowserSelectFileRequest';
 
 // p1_browser (action=open_tab)
 export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     windowId,
@@ -324,7 +325,7 @@ BrowserOpenTabRequest.displayName = 'BrowserOpenTabRequest';
 
 // p1_browser (action=close_tab)
 export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     windowId,
@@ -386,7 +387,7 @@ BrowserCloseTabRequest.displayName = 'BrowserCloseTabRequest';
 
 // p1_browser (action=switch_tab)
 export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     windowId,
@@ -448,7 +449,7 @@ BrowserSwitchTabRequest.displayName = 'BrowserSwitchTabRequest';
 
 // p1_browser (action=list)
 export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     url,
@@ -486,7 +487,7 @@ BrowserListBrowsersRequest.displayName = 'BrowserListBrowsersRequest';
 
 // p1_browser (action=view_logs)
 export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     windowId,
@@ -547,7 +548,7 @@ BrowserViewLogsRequest.displayName = 'BrowserViewLogsRequest';
 
 // p1_browser (action=download_file)
 export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     windowId,
@@ -616,7 +617,7 @@ BrowserDownloadFileRequest.displayName = 'BrowserDownloadFileRequest';
 
 // p1_browser (action=check_download_progress)
 export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const {
     operation,
     windowId,

@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { CheckCircle2, Clock } from 'lucide-react';
 
@@ -16,7 +17,7 @@ interface WaitToolOutput {
 
 /** Response preview for p1_system_wait - shows how long the agent waited */
 export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<WaitToolOutput>(undefined, _meta);
   const result = extractTypedOutput<{ success?: boolean; waited?: number }>(_meta?.result, _meta);
   const success = !isError && typedResult !== null;

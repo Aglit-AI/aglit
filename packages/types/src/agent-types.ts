@@ -154,6 +154,147 @@ export interface AgentToolEvaluation {
   };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Prompt Set Versioning & Evaluation Run Types
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Status of an individual prompt within an evaluation run.
+ */
+export type PromptEvaluationStatus = 'not_evaluated' | 'in_progress' | 'evaluated' | 'errored';
+
+/**
+ * Result of evaluating a single prompt.
+ */
+export interface PromptEvaluationResult {
+  /** Unique ID of this prompt within the prompt set */
+  promptId: string;
+  /** The actual prompt text */
+  promptText: string;
+  /** Current evaluation status */
+  status: PromptEvaluationStatus;
+  /** Session ID where this prompt was executed (for viewing transcript) */
+  sessionId?: string;
+  /** Overall score from 0-100 for this prompt */
+  score?: number;
+  /** Error message if status is 'errored' */
+  errorMessage?: string;
+  /** ISO timestamp when evaluation started */
+  startedAt?: string;
+  /** ISO timestamp when evaluation completed or errored */
+  completedAt?: string;
+  /** Duration in milliseconds */
+  durationMs?: number;
+  /** Additional metadata from finalization */
+  metadata?: Record<string, unknown>;
+  /** URL to proof screenshot/live stream snapshot showing task completion */
+  proofAssetUrl?: string;
+  /** Stream ID for the proof (used to fetch latest frame) */
+  proofStreamId?: string;
+}
+
+/**
+ * A single prompt within a prompt set.
+ */
+export interface PromptSetPrompt {
+  /** Unique ID of this prompt */
+  id: string;
+  /** The prompt text */
+  text: string;
+  /** Order in which to run (0-indexed) */
+  order: number;
+}
+
+/**
+ * A versioned collection of prompts for evaluation.
+ */
+export interface PromptSetVersion {
+  /** Unique ID of this prompt set version */
+  id: string;
+  /** Human-readable name (e.g., "benchmark-v1.0", "regression-tests-v2") */
+  name: string;
+  /** Optional description of this prompt set */
+  description?: string;
+  /** Version number (auto-incremented for same name) */
+  version: number;
+  /** ISO timestamp when this version was created */
+  createdAt: string;
+  /** The prompts in this version */
+  prompts: PromptSetPrompt[];
+  /** Total number of prompts */
+  totalPrompts: number;
+  /** Whether this version is archived/immutable */
+  isArchived?: boolean;
+}
+
+/**
+ * Status of an evaluation run.
+ */
+export type EvaluationRunStatus =
+  | 'pending' // Created but not started
+  | 'running' // Currently executing prompts
+  | 'paused' // Paused mid-run (can resume)
+  | 'completed' // All prompts evaluated successfully
+  | 'failed' // Run stopped due to unrecoverable error
+  | 'cancelled'; // User cancelled the run
+
+/**
+ * An execution of a prompt set version against an agent.
+ */
+export interface EvaluationRun {
+  /** Unique ID of this run */
+  id: string;
+  /** Agent being evaluated */
+  agentId: string;
+  /** Version of the agent at run start */
+  agentVersion?: number;
+  /** Reference to the prompt set version */
+  promptSetVersionId: string;
+  /** Snapshot of prompt set name for display */
+  promptSetName: string;
+  /** Provider used for this run */
+  provider: string;
+  /** Overall run status */
+  status: EvaluationRunStatus;
+  /** ISO timestamp when run was created */
+  createdAt: string;
+  /** ISO timestamp when run was started */
+  startedAt?: string;
+  /** ISO timestamp when run completed/failed/cancelled */
+  completedAt?: string;
+  /** Index of next prompt to run (for resuming) */
+  currentPromptIndex: number;
+  /** Total prompts in this run */
+  totalPrompts: number;
+  /** Count of evaluated prompts */
+  evaluatedCount: number;
+  /** Count of errored prompts */
+  erroredCount: number;
+  /** Per-prompt results */
+  results: PromptEvaluationResult[];
+  /** Aggregate score across all evaluated prompts */
+  aggregateScore?: number;
+  /** Error that caused run failure (if status is 'failed') */
+  fatalError?: {
+    message: string;
+    stack?: string;
+    occurredAt: string;
+  };
+  /** Checkpoint for resuming after crash */
+  checkpoint?: {
+    lastSuccessfulPromptIndex: number;
+    savedAt: string;
+  };
+}
+
+/**
+ * Mode for running evaluations.
+ */
+export type EvaluationRunMode =
+  | 'all' // Reset and run all prompts
+  | 'failed_only' // Only run errored prompts
+  | 'unevaluated_only'; // Only run not_evaluated prompts
+
 // AgentToolContext is now generated from schema in generated/tool-schemas.ts
 // Re-exported from index.ts via export * from './generated/tool-schemas'
 

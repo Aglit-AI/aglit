@@ -180,6 +180,39 @@ export const pt = {
         noItems: 'Nenhum item',
         tryDifferentSearch: 'Tente outro termo de busca',
       },
+      toolDetail: {
+        approvalRequired: 'Aprovação necessária',
+        timestamp: 'Carimbo de data/hora:',
+        duration: 'Duração:',
+        tabs: {
+          request: 'Solicitação',
+          response: 'Resposta',
+        },
+        viewModes: {
+          formatted: 'Formatado',
+          curl: 'cURL',
+          liveStream: 'Transmissão ao vivo',
+        },
+        stream: {
+          before: 'Antes',
+          after: 'Depois',
+          beforeFrameEmpty: 'O quadro anterior aparecerá após a execução da ferramenta',
+          afterFrameEmpty: 'Quadro posterior não disponível',
+        },
+        preparingPreview: 'Preparando visualização…',
+        noArguments: 'Sem argumentos',
+        errorOccurred: 'Ocorreu um erro',
+        approval: {
+          agentModeOn: 'Modo agente ativado',
+          approveAll: 'Aprovar tudo',
+          clickToDisable: 'Clique para desativar',
+          agentMode: '(Modo agente)',
+          approving: 'Aprovando…',
+          approve: 'Aprovar',
+          rejecting: 'Rejeitando…',
+          reject: 'Rejeitar',
+        },
+      },
     },
     builder: {
       agents: {
@@ -408,7 +441,8 @@ export const pt = {
         verifyAndConnect: 'Verificar e Conectar',
         verifying: 'Verificando…',
         waitingForCode: 'Aguardando código do seu app desktop…',
-        needCode: 'Precisa do código? Abra o app desktop do Aglit e procure o diálogo de aprovação de Acesso Remoto.',
+        needCode:
+          'Precisa do código? Abra o app desktop do Aglit e procure o diálogo de aprovação de Acesso Remoto.',
         invalidCode: 'Código inválido. Por favor, tente novamente.',
         codeExpired: 'Código expirado. Solicite um novo.',
         verificationFailed: 'Não foi possível verificar o código. Por favor, tente novamente.',
@@ -539,9 +573,11 @@ export const pt = {
       waitingForSetting: 'Aguardando configuração ser ativada...',
       browserAutomation: {
         title: 'Configuração de automação do navegador',
-        instructions: 'No Chrome, vá para Visualizar → Desenvolvedor e clique em "Permitir JavaScript de Apple Events" para ativá-lo (deve aparecer uma marca de seleção).',
+        instructions:
+          'No Chrome, vá para Visualizar → Desenvolvedor e clique em "Permitir JavaScript de Apple Events" para ativá-lo (deve aparecer uma marca de seleção).',
         pressSetup: 'Pressione "Configurar" abaixo para abrir o Chrome e encontrar este menu.',
-        imageAlt: 'Menu de desenvolvedor do Chrome mostrando a opção Permitir JavaScript de Apple Events',
+        imageAlt:
+          'Menu de desenvolvedor do Chrome mostrando a opção Permitir JavaScript de Apple Events',
         waiting: 'Aguardando ativação da configuração...',
       },
       remoteDevice: {

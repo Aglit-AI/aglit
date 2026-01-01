@@ -1,6 +1,7 @@
 // Additional system request components - inline for efficiency
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import {
   Bot,
@@ -127,7 +128,7 @@ const extractToolScript = (args: Record<string, unknown>): string | null => {
 
 // p1_system_finalize_message
 export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const finalMessage = args.finalMessage as string | undefined;
   const summary = args.summary as string | undefined;
   const feedback = args.feedback as string | undefined;
@@ -172,7 +173,7 @@ FinalizeMessageRequest.displayName = 'FinalizeMessageRequest';
 
 // p1_avatar with action: speak (legacy: p1_system_speak, p1_system with action: speak)
 export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const text = args.text as string | undefined;
   const voice = args.voice as string | undefined;
   const language = args.language as string | undefined;
@@ -216,7 +217,7 @@ SpeakRequest.displayName = 'SpeakRequest';
 
 // p1_system_execute_tool
 export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toolName = args.toolName as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const parameters = args.parameters as Record<string, unknown> | undefined;
@@ -252,7 +253,7 @@ ExecuteToolRequest.displayName = 'ExecuteToolRequest';
 
 // p1_system_execute_tools
 export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const tools = args.tools as unknown[] | undefined;
   const count = Array.isArray(tools) ? tools.length : 0;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -294,7 +295,7 @@ ExecuteToolsRequest.displayName = 'ExecuteToolsRequest';
 
 // p1_system_list_tools
 export const ListToolsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const provider = args.provider as string | undefined;
   const category = args.category as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -321,7 +322,7 @@ ListToolsRequest.displayName = 'ListToolsRequest';
 
 // p1_system_list_tool_names
 export const ListToolNamesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
@@ -337,7 +338,7 @@ ListToolNamesRequest.displayName = 'ListToolNamesRequest';
 
 // p1_system_list_agents
 export const ListAgentsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   const includeUserCreated =
     typeof args.includeUserCreated === 'boolean' ? args.includeUserCreated : undefined;
@@ -361,7 +362,7 @@ ListAgentsRequest.displayName = 'ListAgentsRequest';
 
 // p1_system_get_agent
 export const GetAgentRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const action = args.action as string | undefined;
@@ -384,7 +385,7 @@ GetAgentRequest.displayName = 'GetAgentRequest';
 
 // p1_system_create_or_update_agent
 export const CreateOrUpdateAgentRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const agentId = args.agentId as string | undefined;
   const cloneFrom = args.cloneFrom as string | undefined;
@@ -542,7 +543,7 @@ CreateOrUpdateAgentRequest.displayName = 'CreateOrUpdateAgentRequest';
 
 // p1_system_update_system
 export const UpdateSystemRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
@@ -561,7 +562,7 @@ UpdateSystemRequest.displayName = 'UpdateSystemRequest';
 
 // Browser profile tools
 export const ListBrowserProfilesRequest = memo((_props: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = 'list';
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
@@ -576,7 +577,7 @@ export const ListBrowserProfilesRequest = memo((_props: ToolRequestProps) => {
 ListBrowserProfilesRequest.displayName = 'ListBrowserProfilesRequest';
 
 export const GetBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -599,7 +600,7 @@ export const GetBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
 GetBrowserProfileRequest.displayName = 'GetBrowserProfileRequest';
 
 export const CreateOrUpdateBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const name = args.name as string | undefined;
   const profileId = args.profileId as string | undefined;
   const description = args.description as string | undefined;
@@ -648,7 +649,7 @@ export const CreateOrUpdateBrowserProfileRequest = memo(({ args }: ToolRequestPr
 CreateOrUpdateBrowserProfileRequest.displayName = 'CreateOrUpdateBrowserProfileRequest';
 
 export const DeleteBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -671,7 +672,7 @@ export const DeleteBrowserProfileRequest = memo(({ args }: ToolRequestProps) => 
 DeleteBrowserProfileRequest.displayName = 'DeleteBrowserProfileRequest';
 
 export const LaunchBrowserProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const url = args.url as string | undefined;
   const headless = args.headless as boolean | undefined;
@@ -706,7 +707,7 @@ export const LaunchBrowserProfileRequest = memo(({ args }: ToolRequestProps) => 
 LaunchBrowserProfileRequest.displayName = 'LaunchBrowserProfileRequest';
 
 export const GetBrowserProfileSessionsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -729,7 +730,7 @@ export const GetBrowserProfileSessionsRequest = memo(({ args }: ToolRequestProps
 GetBrowserProfileSessionsRequest.displayName = 'GetBrowserProfileSessionsRequest';
 
 export const GetBrowserProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const sessionId = args.sessionId as string | undefined;
   const action = args.action as string | undefined;
@@ -756,7 +757,7 @@ export const GetBrowserProfileResourcesRequest = memo(({ args }: ToolRequestProp
 GetBrowserProfileResourcesRequest.displayName = 'GetBrowserProfileResourcesRequest';
 
 export const CloseBrowserProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const sessionId = args.sessionId as string | undefined;
   const action = args.action as string | undefined;
@@ -784,7 +785,7 @@ CloseBrowserProfileResourcesRequest.displayName = 'CloseBrowserProfileResourcesR
 
 // Terminal profile tools
 export const ListTerminalProfilesRequest = memo((_props: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = 'list';
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
@@ -799,7 +800,7 @@ export const ListTerminalProfilesRequest = memo((_props: ToolRequestProps) => {
 ListTerminalProfilesRequest.displayName = 'ListTerminalProfilesRequest';
 
 export const GetTerminalProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -822,7 +823,7 @@ export const GetTerminalProfileRequest = memo(({ args }: ToolRequestProps) => {
 GetTerminalProfileRequest.displayName = 'GetTerminalProfileRequest';
 
 export const CreateOrUpdateTerminalProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const name = args.name as string | undefined;
   const profileId = args.profileId as string | undefined;
   const description = args.description as string | undefined;
@@ -871,7 +872,7 @@ export const CreateOrUpdateTerminalProfileRequest = memo(({ args }: ToolRequestP
 CreateOrUpdateTerminalProfileRequest.displayName = 'CreateOrUpdateTerminalProfileRequest';
 
 export const DeleteTerminalProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -894,7 +895,7 @@ export const DeleteTerminalProfileRequest = memo(({ args }: ToolRequestProps) =>
 DeleteTerminalProfileRequest.displayName = 'DeleteTerminalProfileRequest';
 
 export const LaunchTerminalProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const command = args.command as string | undefined;
   const workingDirectory = args.workingDirectory as string | undefined;
@@ -929,7 +930,7 @@ export const LaunchTerminalProfileRequest = memo(({ args }: ToolRequestProps) =>
 LaunchTerminalProfileRequest.displayName = 'LaunchTerminalProfileRequest';
 
 export const GetTerminalProfileSessionsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -952,7 +953,7 @@ export const GetTerminalProfileSessionsRequest = memo(({ args }: ToolRequestProp
 GetTerminalProfileSessionsRequest.displayName = 'GetTerminalProfileSessionsRequest';
 
 export const GetTerminalProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const sessionId = args.sessionId as string | undefined;
   const action = args.action as string | undefined;
@@ -979,7 +980,7 @@ export const GetTerminalProfileResourcesRequest = memo(({ args }: ToolRequestPro
 GetTerminalProfileResourcesRequest.displayName = 'GetTerminalProfileResourcesRequest';
 
 export const CloseTerminalProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const sessionId = args.sessionId as string | undefined;
   const action = args.action as string | undefined;
@@ -1007,7 +1008,7 @@ CloseTerminalProfileResourcesRequest.displayName = 'CloseTerminalProfileResource
 
 // Desktop app profile tools
 export const ListDesktopAppProfilesRequest = memo((_props: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = 'list';
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
@@ -1022,7 +1023,7 @@ export const ListDesktopAppProfilesRequest = memo((_props: ToolRequestProps) => 
 ListDesktopAppProfilesRequest.displayName = 'ListDesktopAppProfilesRequest';
 
 export const GetDesktopAppProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -1045,7 +1046,7 @@ export const GetDesktopAppProfileRequest = memo(({ args }: ToolRequestProps) => 
 GetDesktopAppProfileRequest.displayName = 'GetDesktopAppProfileRequest';
 
 export const CreateOrUpdateDesktopAppProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const name = args.name as string | undefined;
   const profileId = args.profileId as string | undefined;
   const description = args.description as string | undefined;
@@ -1100,7 +1101,7 @@ export const CreateOrUpdateDesktopAppProfileRequest = memo(({ args }: ToolReques
 CreateOrUpdateDesktopAppProfileRequest.displayName = 'CreateOrUpdateDesktopAppProfileRequest';
 
 export const DeleteDesktopAppProfileRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -1123,7 +1124,7 @@ export const DeleteDesktopAppProfileRequest = memo(({ args }: ToolRequestProps) 
 DeleteDesktopAppProfileRequest.displayName = 'DeleteDesktopAppProfileRequest';
 
 export const GetDesktopAppProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const action = args.action as string | undefined;
   return (
@@ -1144,7 +1145,7 @@ export const GetDesktopAppProfileResourcesRequest = memo(({ args }: ToolRequestP
 GetDesktopAppProfileResourcesRequest.displayName = 'GetDesktopAppProfileResourcesRequest';
 
 export const CloseDesktopAppProfileResourcesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const profileId = args.profileId as string | undefined;
   const resourceIds = Array.isArray(args.resourceIds) ? args.resourceIds : undefined;
   const action = args.action as string | undefined;
@@ -1179,7 +1180,7 @@ CloseDesktopAppProfileResourcesRequest.displayName = 'CloseDesktopAppProfileReso
 
 // Session management
 export const ListBrowserSessionsRequest = memo((_props: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = 'list_sessions';
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
@@ -1194,7 +1195,7 @@ export const ListBrowserSessionsRequest = memo((_props: ToolRequestProps) => {
 ListBrowserSessionsRequest.displayName = 'ListBrowserSessionsRequest';
 
 export const CloseBrowserSessionRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const sessionId = args.sessionId as string | undefined;
   const action = args.action as string | undefined;
   return (
@@ -1215,7 +1216,7 @@ export const CloseBrowserSessionRequest = memo(({ args }: ToolRequestProps) => {
 CloseBrowserSessionRequest.displayName = 'CloseBrowserSessionRequest';
 
 export const ListDesktopSessionsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = (args.action as string | undefined) || 'list_sessions';
   const appIds = Array.isArray(args.appIds) ? args.appIds : undefined;
   return (
@@ -1243,7 +1244,7 @@ export const ListDesktopSessionsRequest = memo(({ args }: ToolRequestProps) => {
 ListDesktopSessionsRequest.displayName = 'ListDesktopSessionsRequest';
 
 export const CloseDesktopSessionRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const sessionId = args.sessionId as string | undefined;
   const action = args.action as string | undefined;
   return (
@@ -1264,7 +1265,7 @@ export const CloseDesktopSessionRequest = memo(({ args }: ToolRequestProps) => {
 CloseDesktopSessionRequest.displayName = 'CloseDesktopSessionRequest';
 
 export const ListTerminalSessionsRequest = memo((_props: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = 'list_sessions';
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
@@ -1279,7 +1280,7 @@ export const ListTerminalSessionsRequest = memo((_props: ToolRequestProps) => {
 ListTerminalSessionsRequest.displayName = 'ListTerminalSessionsRequest';
 
 export const CloseTerminalSessionRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const sessionId = args.sessionId as string | undefined;
   const action = args.action as string | undefined;
   return (
@@ -1301,7 +1302,7 @@ CloseTerminalSessionRequest.displayName = 'CloseTerminalSessionRequest';
 
 // Publishing
 export const CreateApiKeyRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const name = args.name as string | undefined;
   const agentId = args.agentId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -1325,7 +1326,7 @@ export const CreateApiKeyRequest = memo(({ args }: ToolRequestProps) => {
 CreateApiKeyRequest.displayName = 'CreateApiKeyRequest';
 
 export const PublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -1348,7 +1349,7 @@ export const PublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
 PublishPublicChatRequest.displayName = 'PublishPublicChatRequest';
 
 export const UnpublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -1371,7 +1372,7 @@ export const UnpublishPublicChatRequest = memo(({ args }: ToolRequestProps) => {
 UnpublishPublicChatRequest.displayName = 'UnpublishPublicChatRequest';
 
 export const PublishLocalAgentRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -1394,7 +1395,7 @@ export const PublishLocalAgentRequest = memo(({ args }: ToolRequestProps) => {
 PublishLocalAgentRequest.displayName = 'PublishLocalAgentRequest';
 
 export const UnpublishLocalAgentRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -1418,7 +1419,7 @@ UnpublishLocalAgentRequest.displayName = 'UnpublishLocalAgentRequest';
 
 // Tools and MCP
 export const CreateOrUpdateToolRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const toolId = args.toolId as string | undefined;
   const cloneFrom = args.cloneFrom as string | undefined;
@@ -1515,7 +1516,7 @@ CreateOrUpdateToolRequest.displayName = 'CreateOrUpdateToolRequest';
 
 // p1_tool (action=test)
 export const TestToolRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toolId = args.toolId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const action = args.action as string | undefined;
@@ -1575,7 +1576,7 @@ export const TestToolRequest = memo(({ args }: ToolRequestProps) => {
 TestToolRequest.displayName = 'TestToolRequest';
 
 export const TestAgentRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const prompts = Array.isArray(args.prompts)
@@ -1660,7 +1661,7 @@ export const TestAgentRequest = memo(({ args }: ToolRequestProps) => {
 TestAgentRequest.displayName = 'TestAgentRequest';
 
 export const ViewSessionRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const sessionId = args.sessionId as string | undefined;
   return (
     <div className="space-y-2">
@@ -1679,7 +1680,7 @@ export const ViewSessionRequest = memo(({ args }: ToolRequestProps) => {
 ViewSessionRequest.displayName = 'ViewSessionRequest';
 
 export const IntegrateWithMcpRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const name = args.name as string | undefined;
   const url = args.url as string | undefined;
   return (
@@ -1697,7 +1698,7 @@ export const IntegrateWithMcpRequest = memo(({ args }: ToolRequestProps) => {
 IntegrateWithMcpRequest.displayName = 'IntegrateWithMcpRequest';
 
 export const SearchMcpServersRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const query = args.query as string | undefined;
   return (
     <div className="space-y-2">
@@ -1717,7 +1718,7 @@ SearchMcpServersRequest.displayName = 'SearchMcpServersRequest';
 
 // Evaluation
 export const GetEvaluationRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const targetType = args.targetType as string | undefined;
   const targetId = args.targetId as string | undefined;
   return (
@@ -1737,7 +1738,7 @@ export const GetEvaluationRequest = memo(({ args }: ToolRequestProps) => {
 GetEvaluationRequest.displayName = 'GetEvaluationRequest';
 
 export const ClearEvaluationRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const evaluationIds = args.evaluationIds as string[] | undefined;
   const count = Array.isArray(evaluationIds) ? evaluationIds.length : 0;
   return (
@@ -1753,7 +1754,7 @@ ClearEvaluationRequest.displayName = 'ClearEvaluationRequest';
 
 // Agent management continued
 export const DeleteAgentRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
@@ -1771,7 +1772,7 @@ export const DeleteAgentRequest = memo(({ args }: ToolRequestProps) => {
 DeleteAgentRequest.displayName = 'DeleteAgentRequest';
 
 export const PreviewAgentRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const url = args.url as string | undefined;
   const ownerId = args.ownerId as string | undefined;
@@ -1795,7 +1796,7 @@ export const PreviewAgentRequest = memo(({ args }: ToolRequestProps) => {
 PreviewAgentRequest.displayName = 'PreviewAgentRequest';
 
 export const GetAgentVersionsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const action = args.action as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -1817,7 +1818,7 @@ export const GetAgentVersionsRequest = memo(({ args }: ToolRequestProps) => {
 GetAgentVersionsRequest.displayName = 'GetAgentVersionsRequest';
 
 export const GetAgentVersionRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const versionId =
     typeof args.versionId === 'number' && Number.isFinite(args.versionId)
@@ -1844,7 +1845,7 @@ export const GetAgentVersionRequest = memo(({ args }: ToolRequestProps) => {
 GetAgentVersionRequest.displayName = 'GetAgentVersionRequest';
 
 export const CompareAgentVersionsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const fromVersion =
     typeof args.fromVersion === 'number' && Number.isFinite(args.fromVersion)
@@ -1877,7 +1878,7 @@ CompareAgentVersionsRequest.displayName = 'CompareAgentVersionsRequest';
 
 // Task management
 export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const taskId = args.taskId as string | undefined;
   const cloneFrom = args.cloneFrom as string | undefined;
@@ -1947,7 +1948,7 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
 CreateOrUpdateTaskRequest.displayName = 'CreateOrUpdateTaskRequest';
 
 export const ListTasksRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const search = args.search as string | undefined;
   const status = args.status as string | undefined;
@@ -1992,7 +1993,7 @@ export const ListTasksRequest = memo(({ args }: ToolRequestProps) => {
 ListTasksRequest.displayName = 'ListTasksRequest';
 
 export const ViewTaskRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const taskId = args.taskId as string | undefined;
   return (
@@ -2013,7 +2014,7 @@ export const ViewTaskRequest = memo(({ args }: ToolRequestProps) => {
 ViewTaskRequest.displayName = 'ViewTaskRequest';
 
 export const DeleteTaskRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const taskId = args.taskId as string | undefined;
   return (

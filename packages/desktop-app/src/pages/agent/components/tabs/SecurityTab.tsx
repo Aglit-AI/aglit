@@ -1,4 +1,4 @@
-import { useTranslation } from 'react-i18next';
+import { useTypedTranslation } from '@/i18n';
 
 import { AgentSecurityConfig } from '@aglit-ai/types';
 import { KeyRound } from 'lucide-react';
@@ -25,7 +25,7 @@ export function SecurityTab({
   saveStatus,
   securityConfigOverride,
 }: SecurityTabProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const isSystemAgent = item?.categories?.includes('System') ?? false;
   return (
     <div className="py-6">

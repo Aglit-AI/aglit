@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { CheckCircle, ExternalLink, XCircle } from 'lucide-react';
 
@@ -17,7 +18,7 @@ interface CapturedFrame {
 
 /** Response preview for p1_browser (action=navigate) */
 export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{
     windowId?: string;
     url?: string;

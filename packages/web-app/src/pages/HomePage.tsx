@@ -30,7 +30,7 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
-import { useTranslation } from '../i18n';
+import { useTypedTranslation } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
 import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../utils/rootAgentContext';
@@ -40,7 +40,7 @@ const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 const ROOT_AGENT_ID = 'root-agent';
 
 function MarketingHomePage() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const { user, isLoading: authLoading, signIn, signInWithApple, signOut, checkAuth } = useAuth();
   useStartupSplash(!authLoading);
   const navigate = useNavigate();

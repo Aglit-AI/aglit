@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useCallback, useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { AppWindow, Camera, ChevronDown, Loader2, Monitor, RefreshCw } from 'lucide-react';
 
@@ -51,7 +52,7 @@ export const AppPickerDialog = memo(function AppPickerDialog({
   onClose,
   onScreenshotCaptured,
 }: AppPickerDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [applications, setApplications] = useState<ApplicationInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

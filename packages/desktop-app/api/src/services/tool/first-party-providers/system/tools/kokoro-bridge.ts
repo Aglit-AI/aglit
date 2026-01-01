@@ -96,6 +96,13 @@ class KokoroServer {
   private isReady = false;
   private restartCount = 0;
   private maxRestarts = 3;
+  private keepaliveInterval: NodeJS.Timeout | null = null;
+  private lastSynthesisTime = 0;
+
+  // Keepalive interval (30 seconds) - prevents JIT cache from being evicted
+  private static readonly KEEPALIVE_INTERVAL_MS = 30000;
+  // Only send keepalive if no synthesis in last 20 seconds
+  private static readonly KEEPALIVE_IDLE_THRESHOLD_MS = 20000;
 
   async start(): Promise<void> {
     if (this.startPromise) {
@@ -141,6 +148,7 @@ class KokoroServer {
             console.log('✅ [KokoroServer] Ready');
             this.isReady = true;
             this.restartCount = 0;
+            this.startKeepalive();
             resolve();
             return;
           }
@@ -240,12 +248,73 @@ class KokoroServer {
 
       try {
         this.process!.stdin!.write(JSON.stringify(request) + '\n');
+        this.lastSynthesisTime = Date.now();
       } catch (e: any) {
         clearTimeout(timeout);
         this.pendingRequests.delete(id);
         reject(new Error(`Failed to send request: ${e.message}`));
       }
     });
+  }
+
+  /**
+   * Start the keepalive timer to prevent JIT cache eviction
+   */
+  private startKeepalive(): void {
+    if (this.keepaliveInterval) {
+      clearInterval(this.keepaliveInterval);
+    }
+
+    this.keepaliveInterval = setInterval(() => {
+      this.sendKeepalive();
+    }, KokoroServer.KEEPALIVE_INTERVAL_MS);
+
+    console.log('🔊 [KokoroServer] Keepalive timer started (30s interval)');
+  }
+
+  /**
+   * Send a keepalive synthesis to keep the model warm
+   */
+  private async sendKeepalive(): Promise<void> {
+    // Skip if we've had recent synthesis activity
+    const timeSinceLastSynthesis = Date.now() - this.lastSynthesisTime;
+    if (timeSinceLastSynthesis < KokoroServer.KEEPALIVE_IDLE_THRESHOLD_MS) {
+      return;
+    }
+
+    if (!this.isReady || !this.process) {
+      return;
+    }
+
+    try {
+      // Use a temp file for keepalive synthesis
+      const tempPath = path.join(os.tmpdir(), `kokoro_keepalive_${Date.now()}.wav`);
+
+      const id = randomUUID();
+      const request: KokoroRequest = {
+        id,
+        text: 'Hi',
+        output_path: tempPath,
+        speed: 1.5,
+      };
+
+      // Send without waiting for response (fire and forget)
+      this.process.stdin!.write(JSON.stringify(request) + '\n');
+      this.lastSynthesisTime = Date.now();
+
+      // Clean up temp file after a delay
+      setTimeout(() => {
+        try {
+          if (fs.existsSync(tempPath)) {
+            fs.unlinkSync(tempPath);
+          }
+        } catch {
+          // Ignore cleanup errors
+        }
+      }, 5000);
+    } catch {
+      // Ignore keepalive errors - server may be busy
+    }
   }
 
   async shutdown(): Promise<void> {
@@ -264,6 +333,12 @@ class KokoroServer {
   private cleanup(): void {
     this.isReady = false;
     this.startPromise = null;
+
+    // Stop keepalive timer
+    if (this.keepaliveInterval) {
+      clearInterval(this.keepaliveInterval);
+      this.keepaliveInterval = null;
+    }
 
     if (this.rl) {
       this.rl.close();
@@ -324,8 +399,8 @@ export const AVAILABLE_VOICES: Record<string, string> = {
   default: 'af_nicole',
 };
 
-const DEFAULT_VOICE = 'af_nicole:0.8+am_adam:0.2'; // Blended voice: less airy
-const DEFAULT_SPEED = 1.2;
+const DEFAULT_VOICE = 'af_nicole:0.6+am_adam:0.4'; // Blended voice: more depth
+const DEFAULT_SPEED = 1.3;
 
 // Language-specific voice mappings
 // Note: Chinese uses 'cmn' (Mandarin) for espeak-ng, Japanese uses 'ja'

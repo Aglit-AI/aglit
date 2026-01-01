@@ -31,10 +31,8 @@ export {
   getAvatarScene,
   getDefaultAvatarScene,
   getAvatarForNewAgent,
-  getDefaultVoiceForAvatar,
   // Avatar constants
   ROOT_AGENT_AVATAR_ID,
-  ROOT_AGENT_VOICE_ID,
   DEFAULT_NEW_AGENT_AVATAR_ID,
   DEFAULT_NEW_AGENT_VOICE_ID,
 } from './provider-types';

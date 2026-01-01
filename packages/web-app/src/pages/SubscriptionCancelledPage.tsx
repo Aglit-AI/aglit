@@ -1,8 +1,9 @@
 import React, { useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
+
+import { useTypedTranslation } from '../i18n';
 
 const SubscriptionCancelledPage: React.FC = () => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   useEffect(() => {
     // Auto-close window after 3 seconds
     const interval = setInterval(() => {

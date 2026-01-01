@@ -1,6 +1,7 @@
 // Additional browser response components - inline for efficiency
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import {
   ArrowRight,
@@ -30,7 +31,7 @@ interface CapturedFrame {
 // p1_browser (action=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsResponse = memo(
   ({ args, isError, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const result = extractTypedOutput<{
       windowId?: string;
       url?: string;
@@ -109,7 +110,7 @@ BrowserNavigateWithNetworkLogsResponse.displayName = 'BrowserNavigateWithNetwork
 
 // p1_browser (action=execute_javascript)
 export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -230,7 +231,7 @@ BrowserExecuteJavascriptResponse.displayName = 'BrowserExecuteJavascriptResponse
 
 // p1_browser (action=list_tabs)
 export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -354,7 +355,7 @@ BrowserListTabsResponse.displayName = 'BrowserListTabsResponse';
 
 // p1_browser (action=select_file)
 export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -477,7 +478,7 @@ export { BrowserNavigateResponse as BrowserOpenTabResponse } from './BrowserNavi
 
 // p1_browser (action=close_tab)
 export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -589,7 +590,7 @@ BrowserCloseTabResponse.displayName = 'BrowserCloseTabResponse';
 
 // p1_browser (action=switch_tab)
 export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -703,7 +704,7 @@ BrowserSwitchTabResponse.displayName = 'BrowserSwitchTabResponse';
 
 // p1_browser (action=list)
 export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{
     windowId?: string;
     url?: string;
@@ -765,7 +766,7 @@ BrowserListBrowsersResponse.displayName = 'BrowserListBrowsersResponse';
 
 // p1_browser (action=view_logs)
 export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ logs?: Array<{ level?: string; text?: string }> }>(
     _meta?.result,
     _meta
@@ -889,7 +890,7 @@ BrowserViewLogsResponse.displayName = 'BrowserViewLogsResponse';
 
 // p1_browser (action=download_file)
 export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -1003,7 +1004,7 @@ BrowserDownloadFileResponse.displayName = 'BrowserDownloadFileResponse';
 // p1_browser (action=check_download_progress)
 export const BrowserCheckDownloadProgressResponse = memo(
   ({ isError, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const result = extractTypedOutput<{
       success?: boolean;
       operation?: string;

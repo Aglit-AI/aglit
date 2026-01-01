@@ -55,7 +55,7 @@ import {
   getLanguageOptions,
   getLanguagePreference,
   setLanguagePreference,
-  useTranslation,
+  useTypedTranslation,
 } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
 import {
@@ -257,7 +257,7 @@ export function AppPortalHomePage() {
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   // Language preference state
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
   const languageOptions = useMemo(() => getLanguageOptions(), []);

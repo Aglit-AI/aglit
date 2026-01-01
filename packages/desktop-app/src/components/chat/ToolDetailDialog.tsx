@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { Clock, FileText, Terminal, Timer, Tv } from 'lucide-react';
@@ -97,7 +98,7 @@ function ToolDetailDialogComponent({
   liveStreams = EMPTY_STREAMS,
   resolveStreamById,
 }: ToolDetailDialogProps): React.ReactElement | null {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [activeTab, setActiveTab] = useState<TabType>('request');
   const [viewMode, setViewMode] = useState<'formatted' | 'curl' | 'stream'>('formatted');
   const [showSettings, setShowSettings] = useState(false);
@@ -650,7 +651,7 @@ const ResultContent = memo(function ResultContent({
   execution: ToolExecutionRecord | null;
   result: any;
 }): React.ReactElement {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
 
   // Try to extract text content from MCP-style result
   if (result && typeof result === 'object') {

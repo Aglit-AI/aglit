@@ -1,0 +1,25 @@
+/**
+ * Minimal CSS for overlay windows.
+ * Includes Tailwind but forces transparent background.
+ */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Override Tailwind base background for transparent overlay windows */
+html,
+body,
+#root {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+/* Draggable region for frameless window */
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}

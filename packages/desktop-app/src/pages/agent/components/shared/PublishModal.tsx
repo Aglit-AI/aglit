@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import type { ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { Loader2, Power, Sparkles } from 'lucide-react';
 
@@ -46,7 +47,7 @@ export function PublishModal({
   footerSlot,
   onUnpublish,
 }: PublishModalProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const busy = confirming || status === 'running';
   const effectiveStatus = statusMessage && statusMessage.trim().length > 0 ? statusMessage : null;
   const effectiveError = errorMessage && errorMessage.trim().length > 0 ? errorMessage : null;

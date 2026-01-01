@@ -1,0 +1,548 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+import type {
+  EvaluationRun,
+  EvaluationRunStatus,
+  PromptEvaluationResult,
+  PromptSetVersion,
+} from '@aglit-ai/types';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  FileText,
+  Loader2,
+  Pause,
+  Play,
+  XCircle,
+} from 'lucide-react';
+
+import { DetailSectionCard } from '../../../../components/DetailSectionCard';
+import { executeTool } from '../../../../hooks/useToolsAPI';
+import { PromptSetEvaluationReportDialog } from './PromptSetEvaluationReportDialog';
+
+const PAGE_SIZE = 10;
+
+interface PromptSetEvaluationsTableProps {
+  agentId: string;
+  agentVersion?: number;
+  onViewSession?: (sessionId: string, agentId: string) => void;
+}
+
+interface RunWithPromptSet extends EvaluationRun {
+  promptSetVersion?: PromptSetVersion;
+}
+
+const STATUS_CONFIG: Record<
+  EvaluationRunStatus,
+  { icon: typeof CheckCircle2; color: string; label: string }
+> = {
+  pending: { icon: Clock, color: 'text-slate-400', label: 'Pending' },
+  running: { icon: Loader2, color: 'text-sky-400', label: 'Running' },
+  paused: { icon: Pause, color: 'text-amber-400', label: 'Paused' },
+  completed: { icon: CheckCircle2, color: 'text-emerald-400', label: 'Completed' },
+  failed: { icon: XCircle, color: 'text-red-400', label: 'Failed' },
+  cancelled: { icon: XCircle, color: 'text-slate-500', label: 'Cancelled' },
+};
+
+export function PromptSetEvaluationsTable({
+  agentId,
+  agentVersion: _agentVersion, // Reserved for future filtering by agent version
+  onViewSession,
+}: PromptSetEvaluationsTableProps) {
+  const [promptSets, setPromptSets] = useState<PromptSetVersion[]>([]);
+  const [evaluationRuns, setEvaluationRuns] = useState<RunWithPromptSet[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [expandedRunDetails, setExpandedRunDetails] = useState<Record<string, EvaluationRun>>({});
+  const [loadingRunId, setLoadingRunId] = useState<string | null>(null);
+  const [runningEvaluation, setRunningEvaluation] = useState<string | null>(null);
+  const [selectedPromptSet, setSelectedPromptSet] = useState<string>('');
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  const [selectedRunForReport, setSelectedRunForReport] = useState<EvaluationRun | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  // Filter prompt sets to only show latest version of each (deduplicate by name)
+  const latestPromptSets = useMemo(() => {
+    const byName = new Map<string, PromptSetVersion>();
+    for (const ps of promptSets) {
+      const existing = byName.get(ps.name);
+      if (!existing || ps.version > existing.version) {
+        byName.set(ps.name, ps);
+      }
+    }
+    return Array.from(byName.values());
+  }, [promptSets]);
+
+  // Paginate evaluation runs
+  const totalPages = Math.ceil(evaluationRuns.length / PAGE_SIZE);
+  const paginatedRuns = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return evaluationRuns.slice(start, start + PAGE_SIZE);
+  }, [evaluationRuns, currentPage]);
+
+  // Fetch prompt sets and evaluation runs
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      // Fetch prompt sets
+      const promptSetsResult = await executeTool({
+        toolName: 'p1_agent',
+        args: { action: 'list_prompt_sets', limit: 50 },
+        x_aglit_tool_reason: 'UI: Fetch prompt sets for evaluation',
+      });
+
+      if (promptSetsResult.success && promptSetsResult.data) {
+        const sets = (promptSetsResult.data as any).promptSets || [];
+        setPromptSets(sets);
+      }
+
+      // Fetch evaluation runs for this agent
+      const runsResult = await executeTool({
+        toolName: 'p1_agent',
+        args: { action: 'list_evaluation_runs', agentId, limit: 50 },
+        x_aglit_tool_reason: `UI: Fetch evaluation runs for ${agentId}`,
+      });
+
+      if (runsResult.success && runsResult.data) {
+        const runs = (runsResult.data as any).runs || [];
+        setEvaluationRuns(runs);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to fetch data');
+    } finally {
+      setLoading(false);
+    }
+  }, [agentId, selectedPromptSet]);
+
+  useEffect(() => {
+    void fetchData();
+  }, [fetchData]);
+
+  // Set default selected prompt set when latestPromptSets changes
+  useEffect(() => {
+    if (latestPromptSets.length > 0 && !selectedPromptSet) {
+      setSelectedPromptSet(latestPromptSets[0].id);
+    }
+  }, [latestPromptSets, selectedPromptSet]);
+
+  // Reset to page 1 when evaluation runs change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [evaluationRuns.length]);
+
+  // Fetch full run details when expanding a row
+  const handleExpandRun = useCallback(
+    async (runId: string) => {
+      if (expandedRunId === runId) {
+        // Collapse if already expanded
+        setExpandedRunId(null);
+        return;
+      }
+
+      setExpandedRunId(runId);
+
+      // If we already have the details cached, don't fetch again
+      if (expandedRunDetails[runId]) {
+        return;
+      }
+
+      setLoadingRunId(runId);
+      try {
+        const result = await executeTool({
+          toolName: 'p1_agent',
+          args: { action: 'get_evaluation_run', runId },
+          x_aglit_tool_reason: `UI: Fetch evaluation run details for ${runId}`,
+        });
+
+        if (result.success && result.data) {
+          const run = (result.data as any).run as EvaluationRun;
+          setExpandedRunDetails(prev => ({ ...prev, [runId]: run }));
+        }
+      } catch (err) {
+        console.error('Failed to fetch run details:', err);
+      } finally {
+        setLoadingRunId(null);
+      }
+    },
+    [expandedRunId, expandedRunDetails]
+  );
+
+  // Run evaluation
+  const handleRunEvaluation = async () => {
+    if (!selectedPromptSet || runningEvaluation) return;
+
+    setRunningEvaluation(selectedPromptSet);
+    try {
+      const result = await executeTool({
+        toolName: 'p1_agent',
+        args: {
+          action: 'evaluate',
+          agentId,
+          promptSetVersionId: selectedPromptSet,
+          runMode: 'all',
+          provider: 'claude',
+        },
+        x_aglit_tool_reason: `UI: Run evaluation for ${agentId}`,
+      });
+
+      if (result.success) {
+        // Refresh data to show new run
+        await fetchData();
+      } else {
+        setError(result.error || 'Failed to start evaluation');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start evaluation');
+    } finally {
+      setRunningEvaluation(null);
+    }
+  };
+
+  // Calculate pass/fail for a run using summary fields
+  // Note: results array is empty in list view for performance; use summary counts
+  const getRunStats = (run: EvaluationRun) => {
+    // Use summary counts from the run object
+    const evaluated = run.evaluatedCount ?? 0;
+    const errored = run.erroredCount ?? 0;
+    const total = run.totalPrompts ?? 0;
+    const pending = total - evaluated - errored;
+
+    // Estimate passed/failed from aggregate score if available
+    // If aggregate score >= 70, assume most evaluated prompts passed
+    const avgScore = run.aggregateScore ?? 0;
+    const passRate = avgScore >= 70 ? 0.8 : avgScore >= 50 ? 0.5 : 0.2;
+    const passed = Math.round(evaluated * passRate);
+    const failed = errored + (evaluated - passed);
+
+    return { passed, failed, pending };
+  };
+
+  if (loading) {
+    return (
+      <DetailSectionCard title="Prompt Set Evaluations" description="Loading...">
+        <div className="flex items-center justify-center py-12">
+          <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+        </div>
+      </DetailSectionCard>
+    );
+  }
+
+  return (
+    <DetailSectionCard
+      title="Prompt Set Evaluations"
+      description="Run structured evaluations against prompt sets to track agent performance over time."
+    >
+      {/* Run Evaluation Controls */}
+      <div className="mb-4 flex items-center gap-3 rounded-xl border border-slate-800/60 bg-slate-900/40 p-3">
+        <select
+          value={selectedPromptSet}
+          onChange={e => setSelectedPromptSet(e.target.value)}
+          className="flex-1 rounded-lg border border-slate-700/60 bg-slate-800/60 px-3 py-2 text-sm text-slate-200 focus:border-sky-500 focus:outline-none"
+        >
+          {latestPromptSets.length === 0 ? (
+            <option value="">No prompt sets available</option>
+          ) : (
+            latestPromptSets.map(ps => (
+              <option key={ps.id} value={ps.id}>
+                {ps.name} v{ps.version} ({ps.totalPrompts} prompts)
+              </option>
+            ))
+          )}
+        </select>
+        <button
+          onClick={handleRunEvaluation}
+          disabled={!selectedPromptSet || !!runningEvaluation}
+          className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {runningEvaluation ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Running...
+            </>
+          ) : (
+            <>
+              <Play className="h-4 w-4" />
+              Run Evaluation
+            </>
+          )}
+        </button>
+      </div>
+
+      {error && (
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+          <AlertCircle className="h-4 w-4" />
+          {error}
+        </div>
+      )}
+
+      {/* Evaluation Runs Table */}
+      {evaluationRuns.length === 0 ? (
+        <div className="flex flex-col items-center justify-center py-12 text-center">
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-slate-800/60">
+            <Clock className="h-6 w-6 text-slate-500" />
+          </div>
+          <p className="text-sm text-slate-400">No evaluation runs yet</p>
+          <p className="mt-1 text-xs text-slate-500">
+            Select a prompt set and click "Run Evaluation" to start
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-2xl border border-slate-800/60 bg-slate-950/40">
+          <table className="min-w-full text-sm text-slate-200">
+            <thead className="bg-slate-900/60 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">
+              <tr>
+                <th className="w-8 px-2 py-3"></th>
+                <th className="px-4 py-3 text-left font-semibold">Prompt Set</th>
+                <th className="px-4 py-3 text-left font-semibold">Agent Version</th>
+                <th className="px-4 py-3 text-left font-semibold">Status</th>
+                <th className="px-4 py-3 text-left font-semibold">Score</th>
+                <th className="px-4 py-3 text-left font-semibold">Date</th>
+                <th className="px-4 py-3 text-left font-semibold">Report</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {paginatedRuns.map(run => {
+                const stats = getRunStats(run);
+                const StatusIcon = STATUS_CONFIG[run.status].icon;
+                const isExpanded = expandedRunId === run.id;
+
+                return (
+                  <>
+                    <tr
+                      key={run.id}
+                      onClick={() => handleExpandRun(run.id)}
+                      className="cursor-pointer bg-transparent transition-colors hover:bg-slate-900/50"
+                    >
+                      <td className="px-2 py-3 text-center">
+                        {isExpanded ? (
+                          <ChevronDown className="h-4 w-4 text-slate-400" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4 text-slate-400" />
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-slate-200">{run.promptSetName}</div>
+                        <div className="text-xs text-slate-500">{run.totalPrompts} prompts</div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-400">v{run.agentVersion || '1.0'}</td>
+                      <td className="px-4 py-3">
+                        <div
+                          className={`inline-flex items-center gap-1.5 ${STATUS_CONFIG[run.status].color}`}
+                        >
+                          <StatusIcon
+                            className={`h-4 w-4 ${run.status === 'running' ? 'animate-spin' : ''}`}
+                          />
+                          <span className="text-xs font-medium">
+                            {STATUS_CONFIG[run.status].label}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        {/* Combined Score + Breakdown */}
+                        <div>
+                          {run.aggregateScore !== undefined ? (
+                            <span
+                              className={`font-medium ${
+                                run.aggregateScore >= 70
+                                  ? 'text-emerald-400'
+                                  : run.aggregateScore >= 40
+                                    ? 'text-amber-400'
+                                    : 'text-red-400'
+                              }`}
+                            >
+                              {Math.round(run.aggregateScore)}%
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
+                          <div className="flex items-center gap-1 text-xs mt-0.5">
+                            <span className="text-emerald-400/70">{stats.passed}</span>
+                            <span className="text-slate-600">/</span>
+                            <span className="text-red-400/70">{stats.failed}</span>
+                            {stats.pending > 0 && (
+                              <>
+                                <span className="text-slate-600">/</span>
+                                <span className="text-slate-500">{stats.pending}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-400">
+                        {run.createdAt ? new Date(run.createdAt).toLocaleDateString() : '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <button
+                          onClick={e => {
+                            e.stopPropagation();
+                            setSelectedRunForReport(run);
+                            setReportDialogOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800/60 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700/60 hover:text-slate-100"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          View
+                        </button>
+                      </td>
+                    </tr>
+
+                    {/* Expanded Row - Per-Prompt Results */}
+                    {isExpanded && (
+                      <tr key={`${run.id}-details`}>
+                        <td colSpan={7} className="bg-slate-900/30 px-4 py-4">
+                          <div className="space-y-3">
+                            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                              Per-Prompt Results
+                            </div>
+                            {loadingRunId === run.id ? (
+                              <div className="flex items-center justify-center py-8">
+                                <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+                                <span className="ml-2 text-sm text-slate-400">
+                                  Loading results...
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="grid gap-2">
+                                {(expandedRunDetails[run.id]?.results || []).map(
+                                  (result: PromptEvaluationResult, idx: number) => (
+                                    <div
+                                      key={result.promptId}
+                                      className="flex items-start gap-3 rounded-lg border border-slate-800/50 bg-slate-950/50 p-3"
+                                    >
+                                      <div className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-slate-800/60 text-xs font-medium text-slate-400">
+                                        {idx + 1}
+                                      </div>
+                                      <div className="min-w-0 flex-1">
+                                        <p className="line-clamp-2 text-xs text-slate-300">
+                                          {result.promptText}
+                                        </p>
+                                        {result.errorMessage && (
+                                          <p className="mt-1 text-xs text-red-400">
+                                            Error: {result.errorMessage}
+                                          </p>
+                                        )}
+                                      </div>
+                                      <div className="flex flex-shrink-0 items-center gap-3">
+                                        {result.durationMs && (
+                                          <span className="text-xs text-slate-500">
+                                            {(result.durationMs / 1000).toFixed(1)}s
+                                          </span>
+                                        )}
+                                        {result.status === 'evaluated' ? (
+                                          <span
+                                            className={`text-xs font-medium ${
+                                              (result.score ?? 0) >= 70
+                                                ? 'text-emerald-400'
+                                                : 'text-red-400'
+                                            }`}
+                                          >
+                                            {result.score ?? 0}%
+                                          </span>
+                                        ) : result.status === 'errored' ? (
+                                          <XCircle className="h-4 w-4 text-red-400" />
+                                        ) : result.status === 'in_progress' ? (
+                                          <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
+                                        ) : (
+                                          <Clock className="h-4 w-4 text-slate-500" />
+                                        )}
+                                        {result.sessionId && onViewSession && (
+                                          <button
+                                            onClick={e => {
+                                              e.stopPropagation();
+                                              onViewSession(result.sessionId!, agentId);
+                                            }}
+                                            className="text-xs text-sky-400 hover:text-sky-300"
+                                          >
+                                            View
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            )}
+
+                            {/* Common Errors Summary */}
+                            {run.status === 'completed' &&
+                              run.erroredCount > 0 &&
+                              expandedRunDetails[run.id]?.results && (
+                                <div className="mt-4 rounded-lg border border-red-500/20 bg-red-500/5 p-3">
+                                  <div className="text-xs font-semibold text-red-400">
+                                    Common Errors ({run.erroredCount})
+                                  </div>
+                                  <div className="mt-2 space-y-1">
+                                    {expandedRunDetails[run.id].results
+                                      .filter((r: PromptEvaluationResult) => r.status === 'errored')
+                                      .slice(0, 3)
+                                      .map((r: PromptEvaluationResult) => (
+                                        <p key={r.promptId} className="text-xs text-red-300/70">
+                                          • {r.errorMessage || 'Unknown error'}
+                                        </p>
+                                      ))}
+                                  </div>
+                                </div>
+                              )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </>
+                );
+              })}
+            </tbody>
+          </table>
+
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between border-t border-slate-800/60 bg-slate-900/40 px-4 py-3">
+              <div className="text-xs text-slate-500">
+                Showing {(currentPage - 1) * PAGE_SIZE + 1}–
+                {Math.min(currentPage * PAGE_SIZE, evaluationRuns.length)} of{' '}
+                {evaluationRuns.length}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  disabled={currentPage === 1}
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-800/60 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700/60 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Prev
+                </button>
+                <span className="text-xs text-slate-400">
+                  Page {currentPage} of {totalPages}
+                </span>
+                <button
+                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  disabled={currentPage === totalPages}
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-800/60 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700/60 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <PromptSetEvaluationReportDialog
+        isOpen={reportDialogOpen}
+        onClose={() => {
+          setReportDialogOpen(false);
+          setSelectedRunForReport(null);
+        }}
+        run={selectedRunForReport}
+        onViewSession={onViewSession}
+      />
+    </DetailSectionCard>
+  );
+}

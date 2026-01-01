@@ -1,8 +1,9 @@
 /**
  * App tool response components - Apple app integrations
  */
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import {
   Bell,
@@ -27,7 +28,7 @@ const formatDateRange = (start?: string, end?: string) => {
 
 // p1_app_execute_applescript
 export const ExecuteApplescriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ result?: unknown; executionTime?: number }>(
     _meta?.result,
     _meta
@@ -59,7 +60,7 @@ ExecuteApplescriptResponse.displayName = 'ExecuteApplescriptResponse';
 
 // p1_app_calendar
 export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     events?: Array<{
@@ -123,7 +124,7 @@ CalendarResponse.displayName = 'CalendarResponse';
 
 // p1_app_reminders
 export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     reminders?: Array<{ id?: string; title?: string; dueDate?: string; completed?: boolean }>;
@@ -190,7 +191,7 @@ RemindersResponse.displayName = 'RemindersResponse';
 
 // p1_app_notes
 export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     notes?: Array<{ id?: string; title?: string; body?: string; folder?: string }>;
@@ -247,7 +248,7 @@ NotesResponse.displayName = 'NotesResponse';
 
 // p1_app_mail
 export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     messages?: Array<{ id?: string; subject?: string; from?: string; date?: string }>;
@@ -306,7 +307,7 @@ MailResponse.displayName = 'MailResponse';
 
 // p1_app_messages
 export const MessagesResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     messages?: Array<{
@@ -369,7 +370,7 @@ MessagesResponse.displayName = 'MessagesResponse';
 
 // p1_app_contacts
 export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     contacts?: Array<{
@@ -442,7 +443,7 @@ ContactsResponse.displayName = 'ContactsResponse';
 
 // p1_app_photos
 export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     albums?: Array<{ id?: string; name?: string; photoCount?: number }>;
@@ -527,7 +528,7 @@ PhotosResponse.displayName = 'PhotosResponse';
 
 // p1_app_maps (LEGACY - no schema exists, kept for reference)
 export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const result = extractTypedOutput<{
     results?: Array<{
@@ -613,7 +614,7 @@ MapsResponse.displayName = 'MapsResponse';
 
 // p1_app_make_call
 export const MakeCallResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ success?: boolean; message?: string }>(_meta?.result, _meta);
   return (
     <BaseResponsePreview

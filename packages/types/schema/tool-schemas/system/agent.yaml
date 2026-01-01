@@ -32,6 +32,13 @@ p1_agent:
     - clear_memories: Clear agent memory text
     - get_evaluation: Get evaluation entries for an agent
     - clear_evaluation: Mark evaluation entries as addressed
+    - create_prompt_set: Create a versioned prompt set for evaluation
+    - list_prompt_sets: List all prompt set versions
+    - get_prompt_set: Get a specific prompt set version
+    - archive_prompt_set: Archive a prompt set version
+    - evaluate: Run an evaluation against a prompt set
+    - get_evaluation_run: Get status and results of an evaluation run
+    - list_evaluation_runs: List evaluation runs for an agent
     - status: Get agent status
     - statuses: Get all agent statuses
     - configure_claude: Configure Claude Desktop
@@ -540,6 +547,146 @@ p1_agent:
               type: string
             description: Evaluation IDs to mark as addressed
 
+      # -------------------------------------------------------------------------
+      # Prompt Set & Evaluation Run Inputs
+      # -------------------------------------------------------------------------
+      CreatePromptSetInput:
+        type: object
+        required: [action, name, prompts]
+        properties:
+          action:
+            type: string
+            const: create_prompt_set
+          name:
+            type: string
+            description: Name for the prompt set (e.g., "benchmark-v1.0")
+          description:
+            type: string
+            description: Description of the prompt set
+          prompts:
+            type: array
+            items:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  description: The prompt text
+            description: Array of prompts to include in the set
+
+      ListPromptSetsInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list_prompt_sets
+          name:
+            type: string
+            description: Filter by name (partial match)
+          includeArchived:
+            type: boolean
+            description: Include archived prompt sets
+          limit:
+            type: number
+            description: Maximum number to return
+
+      GetPromptSetInput:
+        type: object
+        required: [action, promptSetId]
+        properties:
+          action:
+            type: string
+            const: get_prompt_set
+          promptSetId:
+            type: string
+            description: Prompt set version ID to retrieve
+
+      ArchivePromptSetInput:
+        type: object
+        required: [action, promptSetId]
+        properties:
+          action:
+            type: string
+            const: archive_prompt_set
+          promptSetId:
+            type: string
+            description: Prompt set version ID to archive
+
+      EvaluateInput:
+        type: object
+        required: [action, agentId, promptSetVersionId]
+        properties:
+          action:
+            type: string
+            const: evaluate
+          agentId:
+            type: string
+            description: Agent ID to evaluate
+          promptSetVersionId:
+            type: string
+            description: Prompt set version ID to run
+          runMode:
+            type: string
+            enum: [all, failed_only, unevaluated_only]
+            default: all
+            description: |
+              Which prompts to run:
+              - all: Reset and run all prompts
+              - failed_only: Only run errored prompts
+              - unevaluated_only: Only run not_evaluated prompts
+          existingRunId:
+            type: string
+            description: Existing run ID to resume (optional)
+          provider:
+            type: string
+            description: Provider to use for evaluation
+          waitSecondsBetweenPrompts:
+            type: number
+            minimum: 5
+            default: 30
+            description: Wait time between prompt batches in seconds
+          concurrency:
+            type: number
+            minimum: 1
+            maximum: 10
+            default: 1
+            description: Number of prompts to run in parallel (1-10)
+
+      GetEvaluationRunInput:
+        type: object
+        required: [action, runId]
+        properties:
+          action:
+            type: string
+            const: get_evaluation_run
+          runId:
+            type: string
+            description: Evaluation run ID to retrieve
+
+      ListEvaluationRunsInput:
+        type: object
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list_evaluation_runs
+          agentId:
+            type: string
+            description: Filter by agent ID
+          promptSetVersionId:
+            type: string
+            description: Filter by prompt set version ID
+          status:
+            type: array
+            items:
+              type: string
+              enum: [pending, running, paused, completed, failed, cancelled]
+            description: Filter by run status
+          limit:
+            type: number
+            description: Maximum number to return
+
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
     # ---------------------------------------------------------------------------
@@ -566,6 +713,13 @@ p1_agent:
       - $ref: '#/$defs/ClearMemoriesInput'
       - $ref: '#/$defs/GetEvaluationInput'
       - $ref: '#/$defs/ClearEvaluationInput'
+      - $ref: '#/$defs/CreatePromptSetInput'
+      - $ref: '#/$defs/ListPromptSetsInput'
+      - $ref: '#/$defs/GetPromptSetInput'
+      - $ref: '#/$defs/ArchivePromptSetInput'
+      - $ref: '#/$defs/EvaluateInput'
+      - $ref: '#/$defs/GetEvaluationRunInput'
+      - $ref: '#/$defs/ListEvaluationRunsInput'
       - $ref: '#/$defs/StatusInput'
       - $ref: '#/$defs/StatusesInput'
       - $ref: '#/$defs/ConfigureClaudeInput'
@@ -595,6 +749,13 @@ p1_agent:
         clear_memories: '#/$defs/ClearMemoriesInput'
         get_evaluation: '#/$defs/GetEvaluationInput'
         clear_evaluation: '#/$defs/ClearEvaluationInput'
+        create_prompt_set: '#/$defs/CreatePromptSetInput'
+        list_prompt_sets: '#/$defs/ListPromptSetsInput'
+        get_prompt_set: '#/$defs/GetPromptSetInput'
+        archive_prompt_set: '#/$defs/ArchivePromptSetInput'
+        evaluate: '#/$defs/EvaluateInput'
+        get_evaluation_run: '#/$defs/GetEvaluationRunInput'
+        list_evaluation_runs: '#/$defs/ListEvaluationRunsInput'
         status: '#/$defs/StatusInput'
         statuses: '#/$defs/StatusesInput'
         configure_claude: '#/$defs/ConfigureClaudeInput'
@@ -1607,6 +1768,231 @@ p1_agent:
               type: string
             description: Evaluation IDs marked as addressed
 
+      # -------------------------------------------------------------------------
+      # Prompt Set & Evaluation Run Outputs
+      # -------------------------------------------------------------------------
+      PromptSetPromptDef:
+        type: object
+        required: [id, text, order]
+        properties:
+          id:
+            type: string
+          text:
+            type: string
+          order:
+            type: number
+
+      PromptSetVersionDef:
+        type: object
+        required: [id, name, version, createdAt, prompts, totalPrompts]
+        properties:
+          id:
+            type: string
+          name:
+            type: string
+          description:
+            type: string
+          version:
+            type: number
+          createdAt:
+            type: string
+          prompts:
+            type: array
+            items:
+              $ref: '#/$defs/PromptSetPromptDef'
+          totalPrompts:
+            type: number
+          isArchived:
+            type: boolean
+
+      PromptEvaluationResultDef:
+        type: object
+        required: [promptId, promptText, status]
+        properties:
+          promptId:
+            type: string
+          promptText:
+            type: string
+          status:
+            type: string
+            enum: [not_evaluated, in_progress, evaluated, errored]
+          sessionId:
+            type: string
+          score:
+            type: number
+          errorMessage:
+            type: string
+          startedAt:
+            type: string
+          completedAt:
+            type: string
+          durationMs:
+            type: number
+          metadata:
+            type: object
+
+      EvaluationRunDef:
+        type: object
+        required: [id, agentId, promptSetVersionId, promptSetName, provider, status, createdAt, currentPromptIndex, totalPrompts, evaluatedCount, erroredCount, results]
+        properties:
+          id:
+            type: string
+          agentId:
+            type: string
+          agentVersion:
+            type: number
+          promptSetVersionId:
+            type: string
+          promptSetName:
+            type: string
+          provider:
+            type: string
+          status:
+            type: string
+            enum: [pending, running, paused, completed, failed, cancelled]
+          createdAt:
+            type: string
+          startedAt:
+            type: string
+          completedAt:
+            type: string
+          currentPromptIndex:
+            type: number
+          totalPrompts:
+            type: number
+          evaluatedCount:
+            type: number
+          erroredCount:
+            type: number
+          results:
+            type: array
+            items:
+              $ref: '#/$defs/PromptEvaluationResultDef'
+          aggregateScore:
+            type: number
+          fatalError:
+            type: object
+            properties:
+              message:
+                type: string
+              occurredAt:
+                type: string
+          checkpoint:
+            type: object
+            properties:
+              lastSuccessfulPromptIndex:
+                type: number
+              savedAt:
+                type: string
+
+      CreatePromptSetOutput:
+        type: object
+        required: [success, action, promptSet]
+        properties:
+          action:
+            type: string
+            const: create_prompt_set
+          success:
+            type: boolean
+            const: true
+          promptSet:
+            $ref: '#/$defs/PromptSetVersionDef'
+
+      ListPromptSetsOutput:
+        type: object
+        required: [success, action, promptSets]
+        properties:
+          action:
+            type: string
+            const: list_prompt_sets
+          success:
+            type: boolean
+            const: true
+          promptSets:
+            type: array
+            items:
+              $ref: '#/$defs/PromptSetVersionDef'
+          total:
+            type: number
+
+      GetPromptSetOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get_prompt_set
+          success:
+            type: boolean
+            const: true
+          promptSet:
+            $ref: '#/$defs/PromptSetVersionDef'
+          found:
+            type: boolean
+
+      ArchivePromptSetOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: archive_prompt_set
+          success:
+            type: boolean
+            const: true
+          promptSetId:
+            type: string
+          archived:
+            type: boolean
+
+      EvaluateOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: evaluate
+          success:
+            type: boolean
+            const: true
+          run:
+            $ref: '#/$defs/EvaluationRunDef'
+          message:
+            type: string
+            description: Status message about the evaluation
+
+      GetEvaluationRunOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get_evaluation_run
+          success:
+            type: boolean
+            const: true
+          run:
+            $ref: '#/$defs/EvaluationRunDef'
+          found:
+            type: boolean
+
+      ListEvaluationRunsOutput:
+        type: object
+        required: [success, action, runs]
+        properties:
+          action:
+            type: string
+            const: list_evaluation_runs
+          success:
+            type: boolean
+            const: true
+          runs:
+            type: array
+            items:
+              $ref: '#/$defs/EvaluationRunDef'
+          total:
+            type: number
+
       ErrorOutput:
         type: object
         required: [success]
@@ -1645,6 +2031,13 @@ p1_agent:
       - $ref: '#/$defs/ClearMemoriesOutput'
       - $ref: '#/$defs/GetEvaluationOutput'
       - $ref: '#/$defs/ClearEvaluationOutput'
+      - $ref: '#/$defs/CreatePromptSetOutput'
+      - $ref: '#/$defs/ListPromptSetsOutput'
+      - $ref: '#/$defs/GetPromptSetOutput'
+      - $ref: '#/$defs/ArchivePromptSetOutput'
+      - $ref: '#/$defs/EvaluateOutput'
+      - $ref: '#/$defs/GetEvaluationRunOutput'
+      - $ref: '#/$defs/ListEvaluationRunsOutput'
       - $ref: '#/$defs/StatusOutput'
       - $ref: '#/$defs/StatusesOutput'
       - $ref: '#/$defs/ConfigureClaudeOutput'

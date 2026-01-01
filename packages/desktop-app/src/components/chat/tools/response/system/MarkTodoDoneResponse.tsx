@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { CheckCircle2, XCircle } from 'lucide-react';
 
@@ -23,7 +24,7 @@ interface MarkTodoDoneToolOutput {
 
 /** Response preview for p1_system_mark_todo_done - shows success/failure */
 export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)
   const typedResult = extractTypedOutput<MarkTodoDoneToolOutput>(result, _meta);
 

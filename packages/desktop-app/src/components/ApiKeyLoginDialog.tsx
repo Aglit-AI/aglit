@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { AlertTriangle, Key } from 'lucide-react';
 
@@ -22,7 +23,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   isOpen,
   onSuccess,
 }: ApiKeyLoginDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [apiKey, setApiKey] = useState('');
   const [validating, setValidating] = useState(false);
   const [error, setError] = useState<string | null>(null);

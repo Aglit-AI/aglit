@@ -1,6 +1,7 @@
 // Additional terminal request components - inline for efficiency
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { Eye, XCircle } from 'lucide-react';
 
@@ -12,7 +13,7 @@ export { TerminalTypeRequest } from './TerminalTypeRequest';
 
 // p1_terminal (action=close)
 export const CloseTerminalRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const windowId = args.windowId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const action = args.action as string | undefined;
@@ -48,7 +49,7 @@ CloseTerminalRequest.displayName = 'CloseTerminalRequest';
 
 // p1_terminal (action=list)
 export const ViewTerminalRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const windowId = args.windowId as string | undefined;
   const listSessions = !windowId;
   const reason = args.x_aglit_tool_reason as string | undefined;

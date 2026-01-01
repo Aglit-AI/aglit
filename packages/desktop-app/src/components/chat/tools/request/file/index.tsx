@@ -1,8 +1,9 @@
 /**
  * File tool request components
  */
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { Eye, File, FileEdit, ImageIcon, Pencil, Trash2 } from 'lucide-react';
 
@@ -21,7 +22,7 @@ function formatPath(path: string | undefined): string {
 
 // p1_file_view
 export const FileViewRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const lineRangeStart =
     typeof args.line_range_start === 'number' ? args.line_range_start : undefined;
@@ -57,7 +58,7 @@ FileViewRequest.displayName = 'FileViewRequest';
 
 // p1_file_write
 export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const content = typeof args.content === 'string' ? args.content : undefined;
   const overwrite = typeof args.overwrite === 'boolean' ? args.overwrite : undefined;
@@ -97,7 +98,7 @@ FileWriteRequest.displayName = 'FileWriteRequest';
 
 // p1_file_update
 export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const content = typeof args.content === 'string' ? args.content : undefined;
   const mode = typeof args.mode === 'string' ? args.mode : undefined;
@@ -152,7 +153,7 @@ FileUpdateRequest.displayName = 'FileUpdateRequest';
 
 // p1_file_delete
 export const FileDeleteRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -181,7 +182,7 @@ FileDeleteRequest.displayName = 'FileDeleteRequest';
 
 // p1_file_image_analyze
 export const FileImageAnalyzeRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const query = typeof args.query === 'string' ? args.query : undefined;
   const provider = typeof args.provider === 'string' ? args.provider : undefined;
@@ -222,7 +223,7 @@ FileImageAnalyzeRequest.displayName = 'FileImageAnalyzeRequest';
 
 // p1_file_annotate
 export const FileAnnotateRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const assetPath = typeof args.assetPath === 'string' ? args.assetPath : undefined;
   const label = typeof args.label === 'string' ? args.label : undefined;
   const boundingBox =
@@ -271,7 +272,7 @@ FileAnnotateRequest.displayName = 'FileAnnotateRequest';
 
 // p1_file_search
 export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const pattern = typeof args.pattern === 'string' ? args.pattern : undefined;
   const filePattern = typeof args.file_pattern === 'string' ? args.file_pattern : undefined;
   const path = typeof args.path === 'string' ? args.path : undefined;

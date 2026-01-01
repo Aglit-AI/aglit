@@ -121,9 +121,9 @@ i18n
 
 export default i18n;
 
-// Re-export commonly used functions for convenience
-export { useTranslation, Trans } from 'react-i18next';
-export type { TFunction } from 'i18next';
+// Re-export Trans component for complex translations with embedded components
+export { Trans } from 'react-i18next';
+// NOTE: useTranslation is intentionally NOT exported - use useTypedTranslation instead
 
 // Re-export language utilities for settings UI
 export {
@@ -139,3 +139,27 @@ export {
 // Usage: t('common.action.save' satisfies TranslationKey)
 // This provides compile-time checking for translation keys
 export type { TranslationKey } from '@aglit-ai/types';
+
+import type { TranslationKey } from '@aglit-ai/types';
+import { useTranslation as useI18nTranslation } from 'react-i18next';
+
+/**
+ * Typed translation function that enforces valid translation keys at compile time.
+ * Use this instead of `t()` to catch missing translations during development.
+ */
+export type TypedTFunction = (key: TranslationKey, options?: Record<string, unknown>) => string;
+
+/**
+ * Hook that returns a typed translation function.
+ * The returned `t` function only accepts valid translation keys from the English source.
+ *
+ * @example
+ * const { t } = useTypedTranslation();
+ * t('common.action.save'); // OK
+ * t('invalid.key'); // TypeScript error
+ */
+export function useTypedTranslation(): { t: TypedTFunction; i18n: typeof i18n } {
+  const { t: originalT, i18n: i18nInstance } = useI18nTranslation();
+  // Cast to enforce typing - the actual function works the same way
+  return { t: originalT as unknown as TypedTFunction, i18n: i18nInstance };
+}

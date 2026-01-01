@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { AlertCircle, Clock, RotateCcw, Trash2 } from 'lucide-react';
 
@@ -21,7 +22,7 @@ interface VersionsTabProps {
 }
 
 export function VersionsTab({ tool }: VersionsTabProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [versions, setVersions] = useState<Version[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

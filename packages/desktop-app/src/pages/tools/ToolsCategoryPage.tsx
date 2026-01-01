@@ -1,5 +1,5 @@
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -1051,7 +1051,7 @@ interface ToolsCategoryPageProps {
 }
 
 function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toast = useToast();
   const { data: agents = [] } = useAgents();
   const isMcpCategory = category === 'mcp';

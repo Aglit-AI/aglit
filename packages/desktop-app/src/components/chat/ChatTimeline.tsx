@@ -332,6 +332,8 @@ interface ChatTimelineProps {
   showHiddenMessages?: boolean;
   /** Handler to open the todo dialog */
   onOpenTodoDialog?: () => void;
+  /** Streaming text from LLM - displays partial response as it arrives */
+  streamingText?: string;
 }
 
 type AssistantChainMessage = SessionConversation['messages'][number] & {
@@ -1919,6 +1921,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   userMessageSentCounter,
   showHiddenMessages = false,
   onOpenTodoDialog,
+  streamingText,
 }: ChatTimelineProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
@@ -3981,9 +3984,54 @@ export const ChatTimeline = memo(function ChatTimeline({
       </div>
     ) : null;
 
-  // Thinking banner shown at bottom of timeline when session is active (only when no pending approval)
+  // Check if we have meaningful streaming text to display
+  const hasStreamingText = Boolean(
+    streamingText &&
+    streamingText.trim().length > 0 &&
+    !streamingText.trim().startsWith('{') &&
+    !streamingText.trim().startsWith('[')
+  );
+
+  // Streaming text element - styled to match regular assistant messages
+  // Appears inline with timeline items for seamless visual flow
+  const streamingTextElement =
+    hasStreamingText && !pendingToolApproval ? (
+      <div className="pb-4 last:pb-0">
+        <div className="flex justify-start px-1 sm:px-3">
+          <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
+            <div className="relative z-10">
+              <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
+                <Bot size={16} className="text-sky-300" />
+                <span className="text-slate-200 font-semibold">{derivedAgentName}</span>
+                <span className="ml-auto flex gap-1">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
+                    style={{ animationDelay: '0ms' }}
+                  />
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
+                    style={{ animationDelay: '200ms' }}
+                  />
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
+                    style={{ animationDelay: '400ms' }}
+                  />
+                </span>
+              </div>
+              <div className="relative break-words">
+                <div className="text-sm text-slate-200 whitespace-pre-wrap break-words italic assistant-text-glow transition-opacity duration-100">
+                  {streamingText}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    ) : null;
+
+  // Thinking banner shown at bottom of timeline when session is active (only when no pending approval and no streaming text)
   const thinkingBannerElement =
-    showStreamingBanner && !pendingToolApproval ? (
+    showStreamingBanner && !pendingToolApproval && !hasStreamingText ? (
       <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
         <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
           <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
@@ -4019,6 +4067,7 @@ export const ChatTimeline = memo(function ChatTimeline({
       >
         <div className="flex flex-col justify-end min-h-full">
           {renderedItems}
+          {streamingTextElement}
           {pendingApprovalBannerElement || thinkingBannerElement}
         </div>
       </div>

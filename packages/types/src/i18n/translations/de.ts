@@ -180,6 +180,39 @@ export const de = {
         noItems: 'Keine Elemente',
         tryDifferentSearch: 'Versuchen Sie einen anderen Suchbegriff',
       },
+      toolDetail: {
+        approvalRequired: 'Genehmigung erforderlich',
+        timestamp: 'Zeitstempel:',
+        duration: 'Dauer:',
+        tabs: {
+          request: 'Anfrage',
+          response: 'Antwort',
+        },
+        viewModes: {
+          formatted: 'Formatiert',
+          curl: 'cURL',
+          liveStream: 'Live-Stream',
+        },
+        stream: {
+          before: 'Vorher',
+          after: 'Nachher',
+          beforeFrameEmpty: 'Vorher-Frame wird nach der Werkzeugausführung angezeigt',
+          afterFrameEmpty: 'Nachher-Frame nicht verfügbar',
+        },
+        preparingPreview: 'Vorschau wird vorbereitet…',
+        noArguments: 'Keine Argumente',
+        errorOccurred: 'Ein Fehler ist aufgetreten',
+        approval: {
+          agentModeOn: 'Agentenmodus aktiviert',
+          approveAll: 'Alle genehmigen',
+          clickToDisable: 'Klicken zum Deaktivieren',
+          agentMode: '(Agentenmodus)',
+          approving: 'Genehmigung…',
+          approve: 'Genehmigen',
+          rejecting: 'Ablehnung…',
+          reject: 'Ablehnen',
+        },
+      },
     },
     builder: {
       agents: {
@@ -400,27 +433,35 @@ export const de = {
         deviceAuthorized: 'Ihr Gerät ist jetzt für den Fernzugriff autorisiert.',
         closeWindow: 'Sie können dieses Fenster schließen und zu Ihrer App zurückkehren.',
         verifyDevice: 'Dieses Gerät verifizieren',
-        enterCodeDescription: 'Geben Sie den Einmalcode ein, der in Ihrer Desktop-App angezeigt wird, um fortzufahren.',
+        enterCodeDescription:
+          'Geben Sie den Einmalcode ein, der in Ihrer Desktop-App angezeigt wird, um fortzufahren.',
         sixDigitCode: '6-stelliger Code',
         sendNewCode: 'Neuen Code senden',
         sending: 'Wird gesendet…',
         deviceName: 'Gerätename',
         deviceNamePlaceholder: 'Anzeigename für dieses Gerät',
-        deviceNameHelp: 'Dieser Name erscheint in der Desktop-App bei der Genehmigung von Ferngeräten.',
+        deviceNameHelp:
+          'Dieser Name erscheint in der Desktop-App bei der Genehmigung von Ferngeräten.',
         verifyAndConnect: 'Verifizieren & Verbinden',
         verifying: 'Wird verifiziert…',
         waitingForCode: 'Warte auf einen Code von Ihrer Desktop-App…',
-        needCode: 'Benötigen Sie den Code? Öffnen Sie die Aglit Desktop-App und suchen Sie nach dem Fernzugriff-Genehmigungsdialog.',
+        needCode:
+          'Benötigen Sie den Code? Öffnen Sie die Aglit Desktop-App und suchen Sie nach dem Fernzugriff-Genehmigungsdialog.',
         invalidCode: 'Ungültiger Code. Bitte versuchen Sie es erneut.',
         codeExpired: 'Code abgelaufen. Fordern Sie einen neuen an.',
         verificationFailed: 'Code konnte nicht verifiziert werden. Bitte versuchen Sie es erneut.',
-        connectionFailed: 'Verbindung fehlgeschlagen. Bitte überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.',
-        requestNewCodeFailed: 'Neuer Code konnte nicht angefordert werden. Bitte versuchen Sie es erneut.',
-        encryptionKeysError: 'Verschlüsselungsschlüssel können in diesem Browser nicht erstellt werden.',
+        connectionFailed:
+          'Verbindung fehlgeschlagen. Bitte überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.',
+        requestNewCodeFailed:
+          'Neuer Code konnte nicht angefordert werden. Bitte versuchen Sie es erneut.',
+        encryptionKeysError:
+          'Verschlüsselungsschlüssel können in diesem Browser nicht erstellt werden.',
         encryptionRequired: 'Verschlüsselungsunterstützung ist erforderlich, um fortzufahren.',
         serverKeyError: 'Server hat kein Verschlüsselungsschlüsselmaterial bereitgestellt.',
-        storeKeysError: 'Verschlüsselungsschlüssel für diese Sitzung konnten nicht gespeichert werden.',
-        enterSixDigitCode: 'Geben Sie den 6-stelligen Code ein, der auf Ihrem Desktop angezeigt wird.',
+        storeKeysError:
+          'Verschlüsselungsschlüssel für diese Sitzung konnten nicht gespeichert werden.',
+        enterSixDigitCode:
+          'Geben Sie den 6-stelligen Code ein, der auf Ihrem Desktop angezeigt wird.',
       },
       sessions: {
         title: 'Sicherheitssitzungen',
@@ -447,8 +488,10 @@ export const de = {
     dialogs: {
       browserAutomation: {
         title: 'Browser-Automatisierung einrichten',
-        instructions: 'Gehen Sie in Chrome zu Ansicht → Entwickler und klicken Sie auf „JavaScript von Apple Events erlauben", um es zu aktivieren (ein Häkchen sollte erscheinen).',
-        pressSetup: 'Drücken Sie unten auf „Einrichten", um Chrome zu öffnen und dieses Menü zu finden.',
+        instructions:
+          'Gehen Sie in Chrome zu Ansicht → Entwickler und klicken Sie auf „JavaScript von Apple Events erlauben", um es zu aktivieren (ein Häkchen sollte erscheinen).',
+        pressSetup:
+          'Drücken Sie unten auf „Einrichten", um Chrome zu öffnen und dieses Menü zu finden.',
         imageAlt: 'Chrome-Entwicklermenü mit der Option JavaScript von Apple Events erlauben',
         waiting: 'Warten auf Aktivierung der Einstellung...',
       },
@@ -513,7 +556,8 @@ export const de = {
       taskNamePlaceholder: 'Wöchentliche Statusübersicht',
       taskDescriptionPlaceholder: 'Fassen Sie die neuesten technischen Updates zusammen...',
       categoriesPlaceholder: 'Automatisierung, Berichterstattung',
-      provideDetails: 'Geben Sie einen beschreibenden Namen, Kategorien und eine Zusammenfassung an...',
+      provideDetails:
+        'Geben Sie einen beschreibenden Namen, Kategorien und eine Zusammenfassung an...',
       draft: 'Entwurf',
       active: 'Aktiv',
       paused: 'Pausiert',
@@ -588,7 +632,8 @@ export const de = {
       setupInstructions: {
         openDesktopApp: 'Öffnen Sie die Aglit Desktop-App',
         goToSettings: 'Gehen Sie zu Einstellungen → Fernzugriff',
-        enableAnywhereAccess: 'Aktivieren Sie "Fernzugriff" und stellen Sie sicher, dass 2FA aktiviert ist',
+        enableAnywhereAccess:
+          'Aktivieren Sie "Fernzugriff" und stellen Sie sicher, dass 2FA aktiviert ist',
         verifyDevice: 'Dieses Gerät verifizieren',
         enterCode: 'Geben Sie den 6-stelligen Code ein, der auf Ihrem Desktop angezeigt wird.',
         enterOneTimeCode: 'Geben Sie den Einmalcode ein, der in Ihrer Desktop-App angezeigt wird.',

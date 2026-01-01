@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
@@ -267,7 +268,7 @@ const normalizeAgentForRemoteChat = (agent: ApiAgent | null | undefined): ApiAge
  * This reuses the ChatDialog component but renders it in a standalone page context
  */
 export function RemoteChatPage() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
 
   // Set chat mode based on the scope from the proxy (falls back to 'public' for local dev)
   if (typeof window !== 'undefined' && !(window as any).__CHAT_MODE__) {

@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { P1TerminalOutput } from '@aglit-ai/types';
 import { CheckCircle2, Terminal } from 'lucide-react';
@@ -10,7 +11,7 @@ import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '
 
 /** Response preview for p1_terminal (action=type) - shows both command and output */
 export const TerminalTypeResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   // Extract typed output from execution._meta (preferred) or result._meta
   const typedResult = extractTypedOutput<P1TerminalOutput>(result, _meta);
 

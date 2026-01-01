@@ -1,4 +1,4 @@
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 
 import {
   memo,
@@ -29,7 +29,6 @@ import {
   ALWAYS_ENABLED_TOOL_IDS,
   AVATAR_MODELS,
   DEFAULT_NEW_AGENT_VOICE_ID,
-  ROOT_AGENT_VOICE_ID,
   deriveStreamTitle,
   getAvatarModel,
   getToolSchema,
@@ -842,65 +841,10 @@ const formatFileSize = (bytes: number): string => {
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB guardrail
 const FILLER_TRIGGER_DELAY_MS = 200;
 const FILLER_COOLDOWN_MS = 4000;
-const AUTO_SPEAK_MAX_CHARS = 140;
-const AUTO_SPEAK_MIN_CHARS = 8;
-const AUTO_SPEAK_BUFFER_LIMIT = 280;
 const EARLY_ENDPOINT_DEBOUNCE_MS = 150;
 const EARLY_ENDPOINT_MIN_CHARS = 3;
 const EARLY_ENDPOINT_SHORT_WORDS = 1;
 const EARLY_ENDPOINT_MAX_SHORT_CHARS = 12;
-
-const shouldSkipSpeechChunk = (value: string): boolean => {
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return true;
-  if (trimmed.includes('"tool"') || trimmed.includes('"tool_use"')) return true;
-  return false;
-};
-
-const stripSpeechMarkup = (value: string): string => {
-  let text = value.replace(/\r\n/g, '\n');
-  // Remove code fences completely.
-  text = text.replace(/```[\s\S]*?```/g, '');
-  // Remove inline code ticks.
-  text = text.replace(/`([^`]+)`/g, '$1');
-  return text;
-};
-
-const extractSpeechChunks = (value: string): { chunks: string[]; remainder: string } => {
-  const sanitized = stripSpeechMarkup(value);
-  const chunks: string[] = [];
-  let buffer = sanitized;
-  const boundary = /([.!?]+)(\s+|$)/;
-
-  while (buffer.length > 0) {
-    const match = boundary.exec(buffer);
-    if (!match || match.index < 0) {
-      break;
-    }
-    const endIndex = match.index + match[0].length;
-    const candidate = buffer.slice(0, endIndex).trim();
-    buffer = buffer.slice(endIndex);
-    if (candidate.length >= AUTO_SPEAK_MIN_CHARS) {
-      chunks.push(candidate);
-    }
-  }
-
-  // If buffer is growing too large, force a chunk at a space boundary.
-  if (buffer.length > AUTO_SPEAK_BUFFER_LIMIT) {
-    const cutIndex = buffer.lastIndexOf(' ', AUTO_SPEAK_MAX_CHARS);
-    if (cutIndex > AUTO_SPEAK_MIN_CHARS) {
-      const candidate = buffer.slice(0, cutIndex).trim();
-      buffer = buffer.slice(cutIndex);
-      if (candidate.length >= AUTO_SPEAK_MIN_CHARS) {
-        chunks.push(candidate);
-      }
-    }
-  }
-
-  return { chunks, remainder: buffer };
-};
-
 const normalizeSpokenText = (value: string): string =>
   value.toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -1645,14 +1589,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [showHiddenMessages, setShowHiddenMessages] = useState(false);
   const [showRejectReasonDialog, setShowRejectReasonDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
-  const { t, i18n } = useTranslation();
+  const { t, i18n } = useTypedTranslation();
   // System provider settings from SSOT store
   const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
   const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
-  // Use agent-specific TTS voice if available, otherwise use agent-appropriate default
-  const ttsVoice =
-    agent?.providerSettings?.ttsVoice ??
-    (agentId === 'root-agent' ? ROOT_AGENT_VOICE_ID : DEFAULT_NEW_AGENT_VOICE_ID);
+  // Use agent-specific TTS voice (SSOT) with fallback to default
+  const ttsVoice = agent?.providerSettings?.ttsVoice ?? DEFAULT_NEW_AGENT_VOICE_ID;
   const avatarModel = useProviderSettingsStore(state => state.avatarModel);
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
     null
@@ -1697,6 +1639,112 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // Fire and forget - preload in background
     void preloadVRM(modelPath);
   }, [avatarModel]);
+
+  // Auto-enable avatar overlay mode when chat dialog opens with a session
+  const avatarOverlayEnabledRef = useRef(false);
+  const [avatarOverlayActive, setAvatarOverlayActive] = useState(false);
+  useEffect(() => {
+    if (!isOpen || !sessionId || avatarOverlayEnabledRef.current) return;
+
+    // Check if running in Electron with avatar overlay support
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: {
+          avatarMode?: {
+            enable: (agentId: string, sessionId: string) => Promise<{ success: boolean }>;
+          };
+        };
+      }
+    ).electronAPI;
+
+    if (electronAPI?.avatarMode?.enable) {
+      avatarOverlayEnabledRef.current = true;
+      electronAPI.avatarMode
+        .enable(agentId, sessionId)
+        .then(result => {
+          if (result.success) {
+            console.log('[ChatDialog] Avatar overlay enabled automatically');
+            setAvatarOverlayActive(true);
+          }
+        })
+        .catch(err => {
+          console.warn('[ChatDialog] Failed to enable avatar overlay:', err);
+        });
+    }
+  }, [isOpen, sessionId, agentId]);
+
+  // Reset avatar overlay state when dialog closes
+  useEffect(() => {
+    if (!isOpen) {
+      avatarOverlayEnabledRef.current = false;
+      setAvatarOverlayActive(false);
+    }
+  }, [isOpen]);
+
+  // Listen for overlay closed events to restore dialog
+  useEffect(() => {
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: {
+          avatarMode?: {
+            onOverlayClosed?: (callback: (data: { sessionId: string }) => void) => () => void;
+          };
+        };
+      }
+    ).electronAPI;
+
+    if (!electronAPI?.avatarMode?.onOverlayClosed) return;
+
+    const unsubscribe = electronAPI.avatarMode.onOverlayClosed(data => {
+      // Only restore dialog if this is our session's overlay
+      if (data.sessionId === sessionId) {
+        console.log('[ChatDialog] Avatar overlay closed, restoring dialog');
+        setAvatarOverlayActive(false);
+        avatarOverlayEnabledRef.current = false;
+      }
+    });
+
+    return unsubscribe;
+  }, [sessionId]);
+
+  // Listen for tool actions from overlay (approve/reject)
+  useEffect(() => {
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: {
+          avatarMode?: {
+            onToolAction?: (
+              callback: (data: {
+                sessionId: string;
+                action: 'approve' | 'reject';
+                toolExecutionId: string;
+                tool?: unknown;
+                reason?: string;
+                targetSessionId: string;
+              }) => void
+            ) => () => void;
+          };
+        };
+      }
+    ).electronAPI;
+
+    if (!electronAPI?.avatarMode?.onToolAction) return;
+
+    const unsubscribe = electronAPI.avatarMode.onToolAction(data => {
+      // Only handle if this is our session
+      if (data.sessionId !== sessionId) return;
+
+      if (data.action === 'approve') {
+        console.log('[ChatDialog] Tool approval from overlay:', data.toolExecutionId);
+        handleApproveTool(data.toolExecutionId, { silent: true });
+      } else if (data.action === 'reject') {
+        console.log('[ChatDialog] Tool rejection from overlay:', data.toolExecutionId);
+        handleRejectTool(data.toolExecutionId, data.reason);
+      }
+    });
+
+    return unsubscribe;
+  }, [sessionId, handleApproveTool, handleRejectTool]);
 
   const availableToolsById = useMemo(() => {
     const map = new Map<string, MCPTool>();
@@ -2245,9 +2293,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const fillerCooldownRef = useRef<number>(0);
   const fillerActiveRef = useRef<boolean>(false);
   const lastFillerIndexRef = useRef<number>(-1);
+  // Legacy auto-speak refs - still used for cleanup during interrupts
+  // The actual auto-speak processing is now handled by AvatarModeContainer's sentence-chunking
   const autoSpeakQueueRef = useRef<string[]>([]);
   const autoSpeakBufferRef = useRef<string>('');
-  const autoSpeakInFlightRef = useRef<boolean>(false);
   const autoSpeakDisabledRef = useRef<boolean>(false);
   const lastStreamingOutputRef = useRef<string>('');
   const bargeInUntilRef = useRef<number>(0);
@@ -2258,25 +2307,32 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const playTTSAudioFromUrl = useCallback(
     async (audioPath: string) => {
       const t0 = performance.now();
-      console.log(
-        `🎯 [Filler] playTTSAudioFromUrl called, isTTSPlaying before fetch: ${isTTSPlaying}`
-      );
+      console.log('[playTTSAudioFromUrl] Called with:', audioPath.slice(0, 50));
       if (Date.now() < bargeInUntilRef.current) return;
 
       const resolved =
         resolveSessionAssetSrc([audioPath]) ??
         (audioPath.startsWith('/session-assets/') ? audioPath : null);
-      if (!resolved) return;
+      if (!resolved) {
+        console.log('[playTTSAudioFromUrl] Could not resolve path');
+        return;
+      }
 
       try {
         const audioBuffer = await fetchArrayBufferWithSignedHeaders(resolved);
         const fetchElapsed = performance.now() - t0;
-        console.log(`🎯 [Filler] Audio fetched in ${fetchElapsed.toFixed(0)}ms, queuing...`);
+        console.log(
+          '[playTTSAudioFromUrl] Fetched',
+          audioBuffer.byteLength,
+          'bytes in',
+          fetchElapsed.toFixed(0),
+          'ms'
+        );
         queueTTSAudio(audioBuffer);
         const elapsed = performance.now() - t0;
-        console.log(`🎯 [Filler] Fetch+queue total: ${elapsed.toFixed(0)}ms`);
-      } catch {
-        // Ignore
+        console.log('[playTTSAudioFromUrl] Total:', elapsed.toFixed(0), 'ms');
+      } catch (err) {
+        console.error('[playTTSAudioFromUrl] Error:', err);
       }
     },
     [isTTSPlaying, queueTTSAudio]
@@ -2330,71 +2386,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     return 'en';
   }, [voiceLanguage]);
-
-  const processAutoSpeakQueue = useCallback(async () => {
-    if (autoSpeakInFlightRef.current || autoSpeakQueueRef.current.length === 0) {
-      return;
-    }
-    autoSpeakInFlightRef.current = true;
-    while (autoSpeakQueueRef.current.length > 0) {
-      if (Date.now() < bargeInUntilRef.current) {
-        autoSpeakQueueRef.current = [];
-        autoSpeakBufferRef.current = '';
-        break;
-      }
-      const next = autoSpeakQueueRef.current.shift();
-      if (!next || !agentId) {
-        continue;
-      }
-      if (fillerActiveRef.current) {
-        stopTTSPlayback();
-        fillerActiveRef.current = false;
-      }
-      const result = await executeTool({
-        toolName: 'p1_avatar',
-        args: {
-          action: 'speak',
-          text: next,
-          language: voiceLanguage,
-          voice: ttsVoice,
-          use_cached: true,
-          generate_audio_only: true,
-        },
-        x_aglit_tool_reason: 'UI: Auto speak streaming response',
-        agentId,
-      });
-      if (!result.success || !result.data) {
-        continue;
-      }
-      const audioPath = (result.data as { audioPath?: string; streamed?: boolean }).audioPath;
-      const streamed = (result.data as { streamed?: boolean }).streamed === true;
-      if (audioPath && !streamed) {
-        void playTTSAudioFromUrl(audioPath);
-      }
-    }
-    autoSpeakInFlightRef.current = false;
-  }, [agentId, playTTSAudioFromUrl, stopTTSPlayback, ttsVoice, voiceLanguage]);
-
-  const enqueueAutoSpeak = useCallback(
-    (value: string) => {
-      if (!value || autoSpeakDisabledRef.current) {
-        return;
-      }
-      const { chunks, remainder } = extractSpeechChunks(value);
-      if (chunks.length > 0) {
-        chunks.forEach(chunk => {
-          if (chunk.length > AUTO_SPEAK_MAX_CHARS) {
-            autoSpeakQueueRef.current.push(chunk.slice(0, AUTO_SPEAK_MAX_CHARS));
-          } else {
-            autoSpeakQueueRef.current.push(chunk);
-          }
-        });
-        processAutoSpeakQueue();
-      }
-      autoSpeakBufferRef.current = remainder;
-    },
-    [processAutoSpeakQueue]
-  );
 
   // Generate a stable fallback session ID for voice mode if no session exists yet
   // This ensures voice approval and other features work even before a chat session is created
@@ -2743,6 +2734,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     prevVoiceModeSessionRef.current = activeSessionId;
   }, [currentSession?.id, currentSession?.sessionContext?.voiceMode, isAvatarMode]);
 
+  // Auto-start recording when avatar mode is enabled (e.g., restored from session context)
+  const prevIsAvatarModeRef = useRef(isAvatarMode);
+  useEffect(() => {
+    const wasAvatarMode = prevIsAvatarModeRef.current;
+    prevIsAvatarModeRef.current = isAvatarMode;
+
+    // Only trigger when transitioning from non-avatar to avatar mode
+    if (!wasAvatarMode && isAvatarMode && recordingState === 'idle') {
+      console.log('[VoiceMode] Avatar mode enabled, auto-starting recording');
+      startRecording().catch(err => {
+        console.error('[VoiceMode] Failed to auto-start recording:', err);
+        setIsAvatarMode(false);
+      });
+    }
+  }, [isAvatarMode, recordingState, startRecording]);
+
   // Performance monitoring
   usePerformanceMonitor('ChatDialog');
   const isDesktopLayout = layout === 'desktop';
@@ -2790,11 +2797,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // TTS is now generated on-demand (takes ~0.5s per phrase after warmup)
 
   useEffect(() => {
-    console.log(`🎯 [Filler] isTTSPlaying changed to: ${isTTSPlaying}`);
+    console.log(
+      '[ChatDialog] isTTSPlaying changed:',
+      isTTSPlaying,
+      'ttsAudioLevel:',
+      ttsAudioLevel.toFixed(2)
+    );
     if (!isTTSPlaying) {
       fillerActiveRef.current = false;
     }
-  }, [isTTSPlaying]);
+  }, [isTTSPlaying, ttsAudioLevel]);
 
   useEffect(() => {
     if (!isAvatarMode || fillerPhrases.length === 0) {
@@ -2900,47 +2912,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     playTTSAudioFromUrl,
   ]);
 
+  // NOTE: Auto-speak for streaming text is now handled by AvatarModeContainer's
+  // sentence-chunking logic, which provides lower latency by speaking sentences
+  // as they stream in. This effect only clears refs when not in avatar mode.
   useEffect(() => {
     if (!isAvatarMode) {
       lastStreamingOutputRef.current = '';
       autoSpeakBufferRef.current = '';
-      return;
     }
-    if (autoSpeakDisabledRef.current) {
-      lastStreamingOutputRef.current = streamingOutput;
-      autoSpeakBufferRef.current = '';
-      autoSpeakQueueRef.current = [];
-      return;
-    }
-    if (!streamingOutput) {
-      lastStreamingOutputRef.current = '';
-      autoSpeakBufferRef.current = '';
-      return;
-    }
-
-    const isUserSpeaking = recordingState === 'recording' && micAudioLevel > 0.05;
-    if (isUserSpeaking) {
-      lastStreamingOutputRef.current = streamingOutput;
-      return;
-    }
-
-    const previous = lastStreamingOutputRef.current;
-    const hasPrefix = streamingOutput.startsWith(previous);
-    if (!hasPrefix) {
-      autoSpeakBufferRef.current = '';
-    }
-    const delta = hasPrefix ? streamingOutput.slice(previous.length) : streamingOutput;
-    lastStreamingOutputRef.current = streamingOutput;
-    if (!delta.trim()) {
-      return;
-    }
-    if (shouldSkipSpeechChunk(delta)) {
-      return;
-    }
-
-    const combined = `${autoSpeakBufferRef.current}${delta}`;
-    enqueueAutoSpeak(combined);
-  }, [enqueueAutoSpeak, isAvatarMode, micAudioLevel, recordingState, streamingOutput]);
+  }, [isAvatarMode]);
 
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
@@ -4674,6 +4654,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   isTTSPlaying={isTTSPlaying}
                   isLoading={loading}
                   audioLevel={isTTSPlaying ? ttsAudioLevel : micAudioLevel}
+                  micAudioLevel={micAudioLevel}
                   streamingText={streamingOutput ?? undefined}
                   onExitAvatarMode={handleExitAvatarMode}
                   voiceTranscription={voiceTranscription}
@@ -4699,6 +4680,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   hasExistingMessages={timelineItems.some(item => item.data?.role === 'user')}
                   agentId={agentId}
                   onPlayTTS={playTTSAudioFromUrl}
+                  onStopTTS={stopTTSPlayback}
                   initialSceneState={(() => {
                     const sceneState = currentSession?.sessionContext?.sceneState;
                     if (sceneState) {
@@ -4767,6 +4749,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   userMessageSentCounter={userMessageSentCounter}
                   showHiddenMessages={showHiddenMessages}
                   onOpenTodoDialog={handleOpenTodoDialog}
+                  streamingText={streamingOutput}
                 />
               </div>
             )}
@@ -5586,24 +5569,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     );
   }
 
+  // When avatar overlay is active, hide the main dialog but keep session management running
+  // The overlay window handles all UI, this component just manages the session
   return (
     <>
-      <Dialog
-        isOpen={isOpen}
-        onClose={resetAndClose}
-        maxWidth="4xl"
-        showCloseButton
-        headerContent={null}
-        zIndex={99999}
-        variant="default"
-        contentClassName="p-0"
-        overlayPaddingClassName="px-12 sm:px-16 py-12"
-        className={showDesktopFloatingDock ? 'lg:mr-[400px]' : ''}
-      >
-        {mainPanel}
-      </Dialog>
+      {!avatarOverlayActive && (
+        <Dialog
+          isOpen={isOpen}
+          onClose={resetAndClose}
+          maxWidth="4xl"
+          showCloseButton
+          headerContent={null}
+          zIndex={99999}
+          variant="default"
+          contentClassName="p-0"
+          overlayPaddingClassName="px-12 sm:px-16 py-12"
+          className={showDesktopFloatingDock ? 'lg:mr-[400px]' : ''}
+        >
+          {mainPanel}
+        </Dialog>
+      )}
 
-      {showDesktopFloatingDock && !isToolDialogOpen
+      {showDesktopFloatingDock && !isToolDialogOpen && !avatarOverlayActive
         ? ReactDOM.createPortal(
             <div
               className="pointer-events-none fixed right-12 sm:right-16 bottom-12 z-[100000] hidden lg:flex"

@@ -244,6 +244,27 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     }
   }, [isTTSPlaying]);
 
+  // Update WebSocket config when sessionId changes (e.g., when currentSession loads)
+  // This ensures voice approvals work correctly with the actual chat session ID
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+    console.log('🎤 [AudioRecorder] Updating session config with new sessionId:', sessionId);
+    ws.send(
+      JSON.stringify({
+        type: 'config',
+        sessionId,
+        agentId,
+        agentName,
+        language,
+        sampleRate,
+        continuousListening,
+        introViaClient: true,
+      })
+    );
+  }, [sessionId, agentId, agentName, language, sampleRate, continuousListening]);
+
   // Log helper
   const log = useCallback(
     (...args: any[]) => {
@@ -385,6 +406,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       // JSON message
       try {
         const msg = JSON.parse(event.data) as VoiceEvent;
+        console.log('[useAudioRecorder] Received voice event:', msg.type, msg.text || '');
         log('Voice event:', msg.type, msg);
         onEvent?.(msg);
 
@@ -408,10 +430,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
           case 'transcription':
             if (msg.text) {
+              console.log('[useAudioRecorder] Setting transcription:', msg.text);
               setTranscription(msg.text);
               // Update speaker segments if available
               const segments = msg.speakers || [];
               setSpeakerSegments(segments);
+              console.log('[useAudioRecorder] Calling onTranscription callback');
               onTranscription?.(msg.text, segments.length > 0 ? segments : undefined);
             }
             break;

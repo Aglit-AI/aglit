@@ -180,6 +180,39 @@ export const pl = {
         noItems: 'Brak elementów',
         tryDifferentSearch: 'Spróbuj innego wyszukiwania',
       },
+      toolDetail: {
+        approvalRequired: 'Wymagana zgoda',
+        timestamp: 'Znacznik czasu:',
+        duration: 'Czas trwania:',
+        tabs: {
+          request: 'Żądanie',
+          response: 'Odpowiedź',
+        },
+        viewModes: {
+          formatted: 'Sformatowany',
+          curl: 'cURL',
+          liveStream: 'Transmisja na żywo',
+        },
+        stream: {
+          before: 'Przed',
+          after: 'Po',
+          beforeFrameEmpty: 'Klatka przed pojawi się po wykonaniu narzędzia',
+          afterFrameEmpty: 'Klatka po niedostępna',
+        },
+        preparingPreview: 'Przygotowywanie podglądu…',
+        noArguments: 'Brak argumentów',
+        errorOccurred: 'Wystąpił błąd',
+        approval: {
+          agentModeOn: 'Tryb agenta włączony',
+          approveAll: 'Zatwierdź wszystko',
+          clickToDisable: 'Kliknij, aby wyłączyć',
+          agentMode: '(Tryb agenta)',
+          approving: 'Zatwierdzanie…',
+          approve: 'Zatwierdź',
+          rejecting: 'Odrzucanie…',
+          reject: 'Odrzuć',
+        },
+      },
     },
     builder: {
       agents: {
@@ -396,17 +429,20 @@ export const pl = {
         deviceAuthorized: 'Twoje urządzenie jest teraz autoryzowane do dostępu zdalnego.',
         closeWindow: 'Możesz zamknąć to okno i wrócić do aplikacji.',
         verifyDevice: 'Zweryfikuj to urządzenie',
-        enterCodeDescription: 'Wprowadź jednorazowy kod wyświetlony w aplikacji desktopowej, aby kontynuować.',
+        enterCodeDescription:
+          'Wprowadź jednorazowy kod wyświetlony w aplikacji desktopowej, aby kontynuować.',
         sixDigitCode: '6-cyfrowy kod',
         sendNewCode: 'Wyślij nowy kod',
         sending: 'Wysyłanie...',
         deviceName: 'Nazwa urządzenia',
         deviceNamePlaceholder: 'Przyjazna nazwa tego urządzenia',
-        deviceNameHelp: 'Ta nazwa pojawia się w aplikacji desktopowej podczas zatwierdzania urządzeń zdalnych.',
+        deviceNameHelp:
+          'Ta nazwa pojawia się w aplikacji desktopowej podczas zatwierdzania urządzeń zdalnych.',
         verifyAndConnect: 'Zweryfikuj i połącz',
         verifying: 'Weryfikacja...',
         waitingForCode: 'Oczekiwanie na kod z aplikacji desktopowej...',
-        needCode: 'Potrzebujesz kodu? Otwórz aplikację Aglit na komputerze i poszukaj okna dialogowego zatwierdzenia dostępu zdalnego.',
+        needCode:
+          'Potrzebujesz kodu? Otwórz aplikację Aglit na komputerze i poszukaj okna dialogowego zatwierdzenia dostępu zdalnego.',
         invalidCode: 'Nieprawidłowy kod. Spróbuj ponownie.',
         codeExpired: 'Kod wygasł. Poproś o nowy.',
         verificationFailed: 'Nie można zweryfikować kodu. Spróbuj ponownie.',
@@ -537,7 +573,8 @@ export const pl = {
       waitingForSetting: 'Oczekiwanie na włączenie ustawienia...',
       browserAutomation: {
         title: 'Konfiguracja automatyzacji przeglądarki',
-        instructions: 'W Chrome przejdź do Widok → Programista i kliknij „Zezwalaj na JavaScript z Apple Events", aby włączyć (powinien pojawić się znacznik wyboru).',
+        instructions:
+          'W Chrome przejdź do Widok → Programista i kliknij „Zezwalaj na JavaScript z Apple Events", aby włączyć (powinien pojawić się znacznik wyboru).',
         pressSetup: 'Naciśnij „Konfiguruj" poniżej, aby otworzyć Chrome i znaleźć to menu.',
         imageAlt: 'Menu programisty Chrome pokazujące opcję Zezwalaj na JavaScript z Apple Events',
         waiting: 'Oczekiwanie na włączenie ustawienia...',

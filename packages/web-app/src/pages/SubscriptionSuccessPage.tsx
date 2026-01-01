@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
+
+import { useTypedTranslation } from '../i18n';
 
 // Extend window interface for electronAPI
 declare global {
@@ -12,7 +13,7 @@ declare global {
 }
 
 const SubscriptionSuccessPage: React.FC = () => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [searchParams] = useSearchParams();
   const plan = searchParams.get('plan') || 'Premium';
 

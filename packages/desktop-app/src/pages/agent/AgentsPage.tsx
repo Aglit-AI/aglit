@@ -1,6 +1,6 @@
 /* eslint-disable max-lines */
 import { AGENT_INTERFACE_REFERENCE } from '@/generated/agent-interface-reference';
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
@@ -542,7 +542,7 @@ type ExecutableTool = Pick<MCPTool, 'name'> & Partial<MCPTool>;
 // Memoized Agent Card Component for performance
 
 export function AgentsPage() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toast = useToast();
   usePerformanceMonitor('AgentsPage');
   const queryClient = useQueryClient();

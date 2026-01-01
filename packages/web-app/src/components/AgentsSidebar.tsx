@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { useAuth } from '../hooks/useAuth';
-import { useTranslation } from '../i18n';
+import { useTypedTranslation } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
 import {
   fetchRemoteSessionJson,
@@ -45,7 +45,7 @@ const ROOT_AGENT_FALLBACK: Agent = {
 };
 
 export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const { user } = useAuth();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [isLoading, setIsLoading] = useState(false);

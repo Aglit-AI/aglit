@@ -180,6 +180,39 @@ export const hi = {
         completed: 'पूर्ण',
         failed: 'विफल',
       },
+      toolDetail: {
+        approvalRequired: 'स्वीकृति आवश्यक',
+        timestamp: 'टाइमस्टैम्प:',
+        duration: 'अवधि:',
+        tabs: {
+          request: 'अनुरोध',
+          response: 'प्रतिक्रिया',
+        },
+        viewModes: {
+          formatted: 'फॉर्मेटेड',
+          curl: 'cURL',
+          liveStream: 'लाइव स्ट्रीम',
+        },
+        stream: {
+          before: 'पहले',
+          after: 'बाद में',
+          beforeFrameEmpty: 'टूल चलने के बाद पहले का फ्रेम दिखाई देगा',
+          afterFrameEmpty: 'बाद का फ्रेम उपलब्ध नहीं है',
+        },
+        preparingPreview: 'पूर्वावलोकन तैयार हो रहा है…',
+        noArguments: 'कोई तर्क नहीं',
+        errorOccurred: 'एक त्रुटि हुई',
+        approval: {
+          agentModeOn: 'एजेंट मोड चालू',
+          approveAll: 'सभी स्वीकृत करें',
+          clickToDisable: 'अक्षम करने के लिए क्लिक करें',
+          agentMode: '(एजेंट मोड)',
+          approving: 'स्वीकृत हो रहा है…',
+          approve: 'स्वीकृत करें',
+          rejecting: 'अस्वीकार हो रहा है…',
+          reject: 'अस्वीकार करें',
+        },
+      },
     },
     builder: {
       agents: {
@@ -396,7 +429,8 @@ export const hi = {
         deviceAuthorized: 'आपका डिवाइस अब रिमोट एक्सेस के लिए अधिकृत है।',
         closeWindow: 'आप इस विंडो को बंद करके अपने ऐप पर वापस जा सकते हैं।',
         verifyDevice: 'इस डिवाइस को सत्यापित करें',
-        enterCodeDescription: 'जारी रखने के लिए अपने डेस्कटॉप ऐप पर दिखाया गया वन-टाइम कोड दर्ज करें।',
+        enterCodeDescription:
+          'जारी रखने के लिए अपने डेस्कटॉप ऐप पर दिखाया गया वन-टाइम कोड दर्ज करें।',
         sixDigitCode: '6 अंकों का कोड',
         sendNewCode: 'नया कोड भेजें',
         sending: 'भेजा जा रहा है…',
@@ -531,7 +565,8 @@ export const hi = {
     dialogs: {
       browserAutomation: {
         title: 'ब्राउज़र ऑटोमेशन सेटअप',
-        instructions: 'Chrome में, व्यू → डेवलपर पर जाएं और इसे सक्षम करने के लिए "Apple Events से JavaScript की अनुमति दें" पर क्लिक करें (चेकमार्क दिखाई देना चाहिए)।',
+        instructions:
+          'Chrome में, व्यू → डेवलपर पर जाएं और इसे सक्षम करने के लिए "Apple Events से JavaScript की अनुमति दें" पर क्लिक करें (चेकमार्क दिखाई देना चाहिए)।',
         pressSetup: 'Chrome खोलने और यह मेनू खोजने के लिए नीचे "सेटअप" दबाएं।',
         imageAlt: 'Chrome डेवलपर मेनू Apple Events से JavaScript की अनुमति दें विकल्प दिखा रहा है',
         waiting: 'सेटिंग सक्षम होने की प्रतीक्षा में...',

@@ -180,6 +180,39 @@ export const zh = {
         noItems: '暂无项目',
         tryDifferentSearch: '尝试不同的搜索词',
       },
+      toolDetail: {
+        approvalRequired: '需要批准',
+        timestamp: '时间戳:',
+        duration: '持续时间:',
+        tabs: {
+          request: '请求',
+          response: '响应',
+        },
+        viewModes: {
+          formatted: '格式化',
+          curl: 'cURL',
+          liveStream: '实时流',
+        },
+        stream: {
+          before: '执行前',
+          after: '执行后',
+          beforeFrameEmpty: '工具执行后将显示执行前的画面',
+          afterFrameEmpty: '执行后的画面不可用',
+        },
+        preparingPreview: '正在准备预览…',
+        noArguments: '无参数',
+        errorOccurred: '发生错误',
+        approval: {
+          agentModeOn: '智能体模式已开启',
+          approveAll: '全部批准',
+          clickToDisable: '点击禁用',
+          agentMode: '(智能体模式)',
+          approving: '正在批准…',
+          approve: '批准',
+          rejecting: '正在拒绝…',
+          reject: '拒绝',
+        },
+      },
     },
     builder: {
       agents: {
@@ -527,7 +560,8 @@ export const zh = {
     dialogs: {
       browserAutomation: {
         title: '浏览器自动化设置',
-        instructions: '在 Chrome 中，转到"查看"→"开发者"，然后点击"允许来自 Apple Events 的 JavaScript"以启用（应该会出现勾选标记）。',
+        instructions:
+          '在 Chrome 中，转到"查看"→"开发者"，然后点击"允许来自 Apple Events 的 JavaScript"以启用（应该会出现勾选标记）。',
         pressSetup: '点击下方的"设置"以打开 Chrome 并找到此菜单。',
         imageAlt: 'Chrome 开发者菜单显示允许来自 Apple Events 的 JavaScript 选项',
         waiting: '等待设置启用...',

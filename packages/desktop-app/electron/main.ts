@@ -16,6 +16,7 @@ import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
+import { setupAvatarModeHandlers } from './avatar-overlay';
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
@@ -3822,6 +3823,9 @@ async function initializeServices() {
           // Initialize BrowserView handlers
           setupBrowserViewHandlers();
 
+          // Note: Avatar Overlay mode handlers are initialized earlier in createWindow()
+          // to ensure they're available before the renderer tries to use them
+
           // Initialize auto-updater IPC handlers
           setupAutoUpdaterHandlers();
 
@@ -4054,6 +4058,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   }
 
   // Services are now initialized before window creation
+
+  // Initialize Avatar Overlay mode handlers (must be before renderer tries to use them)
+  setupAvatarModeHandlers(mainWindow);
 
   // Configure external link handling - open all links in native browser
   mainWindow.webContents.setWindowOpenHandler(({ url }: { url: string }) => {

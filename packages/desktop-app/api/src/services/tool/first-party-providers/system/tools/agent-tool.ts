@@ -68,7 +68,16 @@ type AgentAction =
   | 'configure_chatgpt'
   // Evaluation actions (merged from p1_system_evaluation)
   | 'get_evaluation'
-  | 'clear_evaluation';
+  | 'clear_evaluation'
+  // Prompt set & evaluation run actions
+  | 'create_prompt_set'
+  | 'list_prompt_sets'
+  | 'get_prompt_set'
+  | 'archive_prompt_set'
+  | 'evaluate'
+  | 'get_evaluation_run'
+  | 'list_evaluation_runs'
+  | 'cancel_evaluation';
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -86,7 +95,8 @@ interface AgentToolInput {
   // For test action
   agentConfig?: AgentConfig;
   updates?: Partial<AgentConfig>;
-  prompts?: string[];
+  /** Test prompts for the agent test action */
+  prompts?: string[] | Array<{ text: string }>;
   sessionId?: string;
   maxPrompts?: number;
   waitSeconds?: number;
@@ -115,6 +125,17 @@ interface AgentToolInput {
   includeAddressed?: boolean;
   limit?: number;
   evaluationIds?: string[];
+  // For prompt set actions (prompts already defined above with union type)
+  description?: string;
+  includeArchived?: boolean;
+  promptSetId?: string;
+  // For evaluation run actions
+  promptSetVersionId?: string;
+  runMode?: 'all' | 'failed_only' | 'unevaluated_only';
+  existingRunId?: string;
+  waitSecondsBetweenPrompts?: number;
+  runId?: string;
+  status?: string[];
   // Agent config fields for create/update
   [key: string]: any;
 }
@@ -266,6 +287,23 @@ export class AgentTool extends BaseAgentBuilderTool {
           return await this.getEvaluation(args);
         case 'clear_evaluation':
           return await this.clearEvaluation(args);
+        // Prompt set & evaluation run actions
+        case 'create_prompt_set':
+          return await this.createPromptSet(args);
+        case 'list_prompt_sets':
+          return await this.listPromptSets(args);
+        case 'get_prompt_set':
+          return await this.getPromptSet(args);
+        case 'archive_prompt_set':
+          return await this.archivePromptSet(args);
+        case 'evaluate':
+          return await this.evaluate(args);
+        case 'get_evaluation_run':
+          return await this.getEvaluationRun(args);
+        case 'list_evaluation_runs':
+          return await this.listEvaluationRuns(args);
+        case 'cancel_evaluation':
+          return await this.cancelEvaluation(args);
         default:
           // TypeScript will error here if any AgentAction is not handled
           return assertNever(action);
@@ -819,7 +857,9 @@ export class AgentTool extends BaseAgentBuilderTool {
 
     resolvedConfig = this.normalizeAgentConfig(resolvedConfig, memoryText);
 
-    const collectedPrompts = this.collectPrompts(prompts, resolvedConfig, filterTags);
+    // Normalize prompts to string[] format for test action
+    const normalizedPrompts = prompts?.map(p => (typeof p === 'string' ? p : p.text));
+    const collectedPrompts = this.collectPrompts(normalizedPrompts, resolvedConfig, filterTags);
     if (collectedPrompts.length === 0) {
       const tagInfo = filterTags?.length ? ` with tags [${filterTags.join(', ')}]` : '';
       return {
@@ -1877,6 +1917,336 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to clear evaluation: ${message}`);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // PROMPT SET & EVALUATION RUN ACTIONS
+  // ─────────────────────────────────────────────────────────────
+
+  private async createPromptSet(args: AgentToolInput): Promise<CallToolResult> {
+    try {
+      const { PromptSetStorageService } =
+        await import('../../../../agent/prompt-set-storage-service');
+      const storageService = container.resolve(PromptSetStorageService);
+
+      const { name, description, prompts } = args;
+
+      if (!name) {
+        return this.createErrorResult('name is required for create_prompt_set action');
+      }
+
+      if (!prompts || prompts.length === 0) {
+        return this.createErrorResult('prompts is required for create_prompt_set action');
+      }
+
+      // Normalize prompts to { text: string }[] format
+      const normalizedPrompts = prompts.map(p => (typeof p === 'string' ? { text: p } : p));
+
+      const promptSet = await storageService.createPromptSetVersion({
+        name,
+        description,
+        prompts: normalizedPrompts,
+      });
+
+      return this.createSuccessResult(
+        {
+          action: 'create_prompt_set',
+          promptSet,
+        },
+        'system',
+        `Created prompt set "${name}" v${promptSet.version} with ${promptSet.totalPrompts} prompts`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to create prompt set: ${message}`);
+    }
+  }
+
+  private async listPromptSets(args: AgentToolInput): Promise<CallToolResult> {
+    try {
+      const { PromptSetStorageService } =
+        await import('../../../../agent/prompt-set-storage-service');
+      const storageService = container.resolve(PromptSetStorageService);
+
+      const { name, includeArchived, limit } = args;
+
+      const promptSets = await storageService.listPromptSetVersions({
+        name,
+        includeArchived,
+        limit,
+      });
+
+      return this.createSuccessResult(
+        {
+          action: 'list_prompt_sets',
+          promptSets,
+          total: promptSets.length,
+        },
+        'system',
+        `Found ${promptSets.length} prompt sets`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to list prompt sets: ${message}`);
+    }
+  }
+
+  private async getPromptSet(args: AgentToolInput): Promise<CallToolResult> {
+    try {
+      const { PromptSetStorageService } =
+        await import('../../../../agent/prompt-set-storage-service');
+      const storageService = container.resolve(PromptSetStorageService);
+
+      const { promptSetId } = args;
+
+      if (!promptSetId) {
+        return this.createErrorResult('promptSetId is required for get_prompt_set action');
+      }
+
+      const promptSet = await storageService.getPromptSetVersion(promptSetId);
+
+      return this.createSuccessResult(
+        {
+          action: 'get_prompt_set',
+          promptSet,
+          found: !!promptSet,
+        },
+        'system',
+        promptSet
+          ? `Retrieved prompt set "${promptSet.name}" v${promptSet.version}`
+          : `Prompt set not found: ${promptSetId}`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to get prompt set: ${message}`);
+    }
+  }
+
+  private async archivePromptSet(args: AgentToolInput): Promise<CallToolResult> {
+    try {
+      const { PromptSetStorageService } =
+        await import('../../../../agent/prompt-set-storage-service');
+      const storageService = container.resolve(PromptSetStorageService);
+
+      const { promptSetId } = args;
+
+      if (!promptSetId) {
+        return this.createErrorResult('promptSetId is required for archive_prompt_set action');
+      }
+
+      const archived = await storageService.archivePromptSetVersion(promptSetId);
+
+      return this.createSuccessResult(
+        {
+          action: 'archive_prompt_set',
+          promptSetId,
+          archived,
+        },
+        'system',
+        archived ? `Archived prompt set: ${promptSetId}` : `Prompt set not found: ${promptSetId}`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to archive prompt set: ${message}`);
+    }
+  }
+
+  private async evaluate(args: AgentToolInput): Promise<CallToolResult> {
+    try {
+      const { PromptSetStorageService } =
+        await import('../../../../agent/prompt-set-storage-service');
+      const { EvaluationRunnerService } =
+        await import('../../../../agent/evaluation-runner-service');
+      const storageService = container.resolve(PromptSetStorageService);
+      const runnerService = container.resolve(EvaluationRunnerService);
+
+      const {
+        agentId,
+        promptSetVersionId,
+        runMode = 'all',
+        existingRunId,
+        provider,
+        waitSecondsBetweenPrompts,
+        concurrency = 1,
+      } = args;
+
+      if (!agentId) {
+        return this.createErrorResult('agentId is required for evaluate action');
+      }
+
+      if (!promptSetVersionId && !existingRunId) {
+        return this.createErrorResult('promptSetVersionId is required for evaluate action');
+      }
+
+      // Get or create the evaluation run first
+      let run;
+      if (existingRunId) {
+        run = await storageService.getEvaluationRun(existingRunId);
+        if (!run) {
+          return this.createErrorResult(`Evaluation run not found: ${existingRunId}`);
+        }
+      } else {
+        const agent = await this.agentManagementService!.getAgent(agentId);
+        if (!agent) {
+          return this.createErrorResult(`Agent not found: ${agentId}`);
+        }
+        run = await storageService.createEvaluationRun({
+          agentId,
+          agentVersion: agent.version,
+          promptSetVersionId: promptSetVersionId || '',
+          provider: provider || 'claude',
+        });
+      }
+
+      // Start the evaluation in the background (fire-and-forget)
+      // This allows the tool to return immediately with the run ID
+      const effectiveConcurrency = Math.max(1, Math.min(concurrency as number, 10));
+      runnerService
+        .runEvaluation({
+          agentId,
+          promptSetVersionId: promptSetVersionId || run.promptSetVersionId,
+          runMode: runMode as 'all' | 'failed_only' | 'unevaluated_only',
+          existingRunId: run.id,
+          provider: provider || run.provider,
+          waitSecondsBetweenPrompts: waitSecondsBetweenPrompts ?? 10,
+          concurrency: effectiveConcurrency,
+          onProgress: (updatedRun, currentPrompt) => {
+            console.log(
+              `📊 [Evaluation] Progress: ${currentPrompt}/${updatedRun.totalPrompts} - ${updatedRun.status} (concurrency: ${effectiveConcurrency})`
+            );
+          },
+        })
+        .then(finalRun => {
+          console.log(
+            `✅ [Evaluation] Run ${finalRun.id} completed: ${finalRun.evaluatedCount} evaluated, ${finalRun.erroredCount} errored`
+          );
+        })
+        .catch(error => {
+          console.error(`❌ [Evaluation] Run ${run!.id} failed:`, error);
+        });
+
+      return this.createSuccessResult(
+        {
+          action: 'evaluate',
+          run,
+          concurrency: effectiveConcurrency,
+          message: `Evaluation started with concurrency=${effectiveConcurrency}. Use get_evaluation_run with runId="${run.id}" to check progress.`,
+        },
+        'system',
+        `Started evaluation run ${run.id} with ${run.totalPrompts} prompts (concurrency: ${effectiveConcurrency}). Check status with get_evaluation_run.`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to run evaluation: ${message}`);
+    }
+  }
+
+  private async getEvaluationRun(args: AgentToolInput): Promise<CallToolResult> {
+    try {
+      const { PromptSetStorageService } =
+        await import('../../../../agent/prompt-set-storage-service');
+      const storageService = container.resolve(PromptSetStorageService);
+
+      const { runId } = args;
+
+      if (!runId) {
+        return this.createErrorResult('runId is required for get_evaluation_run action');
+      }
+
+      const run = await storageService.getEvaluationRun(runId);
+
+      return this.createSuccessResult(
+        {
+          action: 'get_evaluation_run',
+          run,
+          found: !!run,
+        },
+        'system',
+        run
+          ? `Retrieved evaluation run ${run.id} (${run.status})`
+          : `Evaluation run not found: ${runId}`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to get evaluation run: ${message}`);
+    }
+  }
+
+  private async listEvaluationRuns(args: AgentToolInput): Promise<CallToolResult> {
+    try {
+      const { PromptSetStorageService } =
+        await import('../../../../agent/prompt-set-storage-service');
+      const storageService = container.resolve(PromptSetStorageService);
+
+      const { agentId, promptSetVersionId, status, limit } = args;
+
+      const runs = await storageService.listEvaluationRuns({
+        agentId,
+        promptSetVersionId,
+        status: status as any,
+        limit,
+      });
+
+      // Strip the results array from each run to reduce payload size
+      // Full results can be fetched via get_evaluation_run
+      const runSummaries = runs.map(run => ({
+        ...run,
+        results: [], // Don't include full results in list view
+      }));
+
+      return this.createSuccessResult(
+        {
+          action: 'list_evaluation_runs',
+          runs: runSummaries,
+          total: runs.length,
+        },
+        'system',
+        `Found ${runs.length} evaluation runs`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to list evaluation runs: ${message}`);
+    }
+  }
+
+  private async cancelEvaluation(args: AgentToolInput): Promise<CallToolResult> {
+    try {
+      const { PromptSetStorageService } =
+        await import('../../../../agent/prompt-set-storage-service');
+      const storageService = container.resolve(PromptSetStorageService);
+
+      const { runId } = args;
+      if (!runId) {
+        return this.createErrorResult('runId is required');
+      }
+
+      const run = await storageService.getEvaluationRun(runId);
+      if (!run) {
+        return this.createErrorResult(`Evaluation run not found: ${runId}`);
+      }
+
+      if (run.status !== 'running' && run.status !== 'paused') {
+        return this.createErrorResult(`Cannot cancel run with status: ${run.status}`);
+      }
+
+      const updatedRun = await storageService.updateEvaluationRun(runId, {
+        status: 'cancelled',
+        completedAt: new Date().toISOString(),
+      });
+
+      return this.createSuccessResult(
+        {
+          action: 'cancel_evaluation',
+          run: { ...updatedRun, results: [] }, // Don't include full results
+          message: `Evaluation run ${runId} cancelled`,
+        },
+        'system',
+        `Cancelled evaluation run ${runId}`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to cancel evaluation: ${message}`);
     }
   }
 }

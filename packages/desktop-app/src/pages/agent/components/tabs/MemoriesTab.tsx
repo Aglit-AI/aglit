@@ -1,4 +1,4 @@
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useMemo, useState } from 'react';
 
@@ -96,7 +96,7 @@ function MemoryDialog({
   memories,
   agentId,
 }: MemoryDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toast = useToast();
   const [isCreating, setIsCreating] = useState(false);
   const [newContent, setNewContent] = useState('');

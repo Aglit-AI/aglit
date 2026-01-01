@@ -18,6 +18,7 @@ import sys
 import os
 import time
 import wave
+import base64
 from typing import Optional, Dict, Any, Tuple
 import numpy as np
 
@@ -222,6 +223,70 @@ def transcribe_with_onnx(audio_path: str, model_size: str = "tiny", language: Op
     }
 
 
+def transcribe_from_bytes(audio_bytes: bytes, model_size: str = "tiny", language: Optional[str] = None, sample_rate: int = 16000) -> Dict[str, Any]:
+    """Transcribe directly from PCM bytes (16-bit, mono) - skips file I/O."""
+    global _processor_cache, _model_cache
+
+    if not TRANSFORMERS_AVAILABLE:
+        return {"error": "Transformers backend required for direct audio transcription"}
+
+    try:
+        start = time.time()
+
+        hf_model_name = f"UsefulSensors/moonshine-{model_size}"
+        device = get_device()
+
+        # Load model and processor (cached)
+        if hf_model_name not in _processor_cache:
+            log(f"Loading processor: {hf_model_name}")
+            _processor_cache[hf_model_name] = AutoProcessor.from_pretrained(hf_model_name)
+        if hf_model_name not in _model_cache:
+            log(f"Loading model: {hf_model_name} on {device}")
+            model = MoonshineForConditionalGeneration.from_pretrained(hf_model_name)
+            model = model.to(device)
+            _model_cache[hf_model_name] = model
+
+        processor = _processor_cache[hf_model_name]
+        model = _model_cache[hf_model_name]
+
+        # Convert PCM bytes to float32 array
+        audio_array = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        duration = len(audio_array) / sample_rate
+
+        # Apply audio preprocessing if available
+        if PREPROCESSING_AVAILABLE:
+            audio_array = preprocess_audio(audio_array, sr=sample_rate, verbose=False)
+
+        # Process
+        inputs = processor(audio_array, sampling_rate=16000, return_tensors="pt")
+        inputs = {k: v.to(device) for k, v in inputs.items()}
+
+        with torch.no_grad():
+            generated_ids = model.generate(**inputs, max_new_tokens=256)
+
+        text = processor.batch_decode(generated_ids, skip_special_tokens=True)[0]
+
+        elapsed = time.time() - start
+        log(f"Direct transcribed {duration:.1f}s in {elapsed:.2f}s: '{text[:50]}'" if len(text) > 50 else f"Direct transcribed {duration:.1f}s in {elapsed:.2f}s: '{text}'")
+
+        return {
+            "text": text.strip(),
+            "language": language or "en",
+            "duration": duration,
+            "elapsed": elapsed,
+            "segments": [{
+                "start": 0,
+                "end": duration,
+                "text": text.strip(),
+            }] if text.strip() else [],
+        }
+    except Exception as e:
+        log(f"Direct transcription error: {e}")
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return {"error": str(e)}
+
+
 def transcribe(audio_path: str, model_size: str = "tiny", language: Optional[str] = None) -> Dict[str, Any]:
     """Transcribe audio file (prefers transformers over ONNX)."""
     try:
@@ -321,17 +386,32 @@ def main() -> int:
             print(json.dumps({"id": request_id, "shutdown": True}), flush=True)
             break
 
+        model = request.get("model", "tiny")
+        language = request.get("language")
+        sample_rate = request.get("sample_rate", 16000)
+
+        # Check for direct audio data (base64 encoded PCM) - faster, skips file I/O
+        audio_data = request.get("audio_data")
+        if audio_data:
+            try:
+                audio_bytes = base64.b64decode(audio_data)
+                result = transcribe_from_bytes(audio_bytes, model, language, sample_rate)
+                result["id"] = request_id
+                print(json.dumps(result), flush=True)
+                continue
+            except Exception as e:
+                print(json.dumps({"id": request_id, "error": f"Failed to decode audio_data: {e}"}), flush=True)
+                continue
+
+        # Fallback to file-based transcription
         audio_path = request.get("audio_path")
         if not audio_path:
-            print(json.dumps({"id": request_id, "error": "Missing audio_path"}), flush=True)
+            print(json.dumps({"id": request_id, "error": "Missing audio_path or audio_data"}), flush=True)
             continue
 
         if not os.path.exists(audio_path):
             print(json.dumps({"id": request_id, "error": f"File not found: {audio_path}"}), flush=True)
             continue
-
-        model = request.get("model", "tiny")
-        language = request.get("language")
 
         result = transcribe(audio_path, model, language)
         result["id"] = request_id

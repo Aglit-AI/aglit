@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import type { ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { ExternalLink, Share2 } from 'lucide-react';
 
@@ -33,7 +34,7 @@ export function RemoteChatLinkCard({
   extraActions,
   showOpenButton = true,
 }: RemoteChatLinkCardProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const trimmedUrl = (url ?? '').trim();
   const shareReady = isReady && trimmedUrl.length > 0;
   const effectiveLabel = label ?? t('common.publish.remoteChatLink');

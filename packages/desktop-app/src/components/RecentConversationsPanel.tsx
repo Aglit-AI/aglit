@@ -1,4 +1,4 @@
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 
 import React, { memo } from 'react';
 
@@ -225,7 +225,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   includeActiveSessions = true,
   hideHeader = false,
 }: RecentConversationsPanelProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const resolvedTitle = title ?? t('chat.chats');
   const resolvedEmptyStateMessage = emptyStateMessage ?? t('chat.noRecentSessions');
   const { connectionState } = useActiveSessionsConnectionState();

@@ -7,7 +7,7 @@ import {
   getLanguagePreference,
   getSystemLanguage,
   setLanguagePreference,
-  useTranslation,
+  useTypedTranslation,
 } from '@/i18n';
 import { type ProviderSetupStatus, fetchProviderSetupStatus } from '@/utils/setupChecks';
 
@@ -32,7 +32,9 @@ import {
   Earth,
   Globe,
   Mic,
+  Sparkles,
   Speaker,
+  Square,
   Trash2,
 } from 'lucide-react';
 
@@ -42,6 +44,7 @@ import { systemTools } from '../../generated/tool-client';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import { useUserContext } from '../../hooks/useUser';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
+import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getAssetPath } from '../../utils/assets';
 import { Dialog } from '../Dialog';
@@ -59,11 +62,17 @@ export const SettingsDialog = memo(function SettingsDialog({
   isOpen,
   onClose,
 }: SettingsDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const { defaultTab } = useSettingsStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
-  const { agentModeEnabled, setAgentModeEnabled, ttsModel } = useProviderSettingsStore();
+  const {
+    agentModeEnabled,
+    setAgentModeEnabled,
+    avatarOverlayEnabled,
+    setAvatarOverlayEnabled,
+    ttsModel,
+  } = useProviderSettingsStore();
 
   // Local state
   const [user, setUser] = useState<UserType | null>(null);
@@ -88,6 +97,11 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = useState(true);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [isStoppingAllSessions, setIsStoppingAllSessions] = useState(false);
+
+  // Active sessions from store
+  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
+  const activeSessionCount = useMemo(() => Object.keys(activeSessions).length, [activeSessions]);
 
   // Language preference state
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
@@ -883,6 +897,41 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </button>
                   </div>
                 </div>
+
+                {/* Avatar Overlay Mode Card */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center">
+                      <Sparkles size={16} className="text-purple-400" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Avatar Overlay Mode</p>
+                      <p className="text-[11px] text-slate-400">
+                        Float the avatar over other apps with a game-style dialog box
+                      </p>
+                    </div>
+                  </div>
+                  <div
+                    className="flex items-center justify-between"
+                    title="When enabled, a small avatar with a chat box will float on top of all other apps. The main app window will minimize."
+                  >
+                    <span className="text-xs text-slate-400 cursor-help">
+                      Enable floating overlay
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAvatarOverlayEnabled(!avatarOverlayEnabled)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                        ${avatarOverlayEnabled ? 'bg-purple-500' : 'bg-slate-600/50'}`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          avatarOverlayEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1096,6 +1145,72 @@ export const SettingsDialog = memo(function SettingsDialog({
                     className="w-full px-3 py-1.5 text-xs font-medium text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-colors"
                   >
                     Clear All Sessions
+                  </button>
+                </div>
+
+                {/* Stop All Active Sessions */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-red-500/10 flex items-center justify-center">
+                      <Square size={16} className="text-red-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Stop All Sessions</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {activeSessionCount === 0
+                          ? 'No active sessions'
+                          : `${activeSessionCount} active session${activeSessionCount === 1 ? '' : 's'}`}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={activeSessionCount === 0 || isStoppingAllSessions}
+                    onClick={async () => {
+                      if (activeSessionCount === 0) return;
+                      setIsStoppingAllSessions(true);
+                      try {
+                        const sessionIds = Object.keys(activeSessions);
+                        const apiUrl = getApiUrl();
+                        const failures: string[] = [];
+
+                        await Promise.all(
+                          sessionIds.map(async sessionId => {
+                            try {
+                              const response = await fetch(
+                                `${apiUrl}/chats/${encodeURIComponent(sessionId)}/stop`,
+                                { method: 'POST' }
+                              );
+                              if (!response.ok) {
+                                failures.push(sessionId);
+                              }
+                            } catch {
+                              failures.push(sessionId);
+                            }
+                          })
+                        );
+
+                        if (failures.length === 0) {
+                          alert(
+                            `Stopped ${sessionIds.length} session${sessionIds.length === 1 ? '' : 's'}.`
+                          );
+                        } else if (failures.length < sessionIds.length) {
+                          alert(
+                            `Stopped ${sessionIds.length - failures.length} session(s). ${failures.length} failed.`
+                          );
+                        } else {
+                          alert('Failed to stop sessions. Check console for details.');
+                        }
+                      } catch (error) {
+                        console.error('Failed to stop all sessions:', error);
+                        alert('Failed to stop sessions. Check console for details.');
+                      } finally {
+                        setIsStoppingAllSessions(false);
+                      }
+                    }}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isStoppingAllSessions ? 'Stopping...' : 'Stop All Sessions'}
                   </button>
                 </div>
 

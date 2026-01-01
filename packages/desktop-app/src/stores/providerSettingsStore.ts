@@ -36,6 +36,9 @@ interface ProviderSettingsState {
   // Global agent mode setting (auto-approve tools for all agents)
   agentModeEnabled: boolean;
 
+  // Avatar overlay mode (floating desktop-wide avatar window)
+  avatarOverlayEnabled: boolean;
+
   isLoading: boolean;
   isInitialized: boolean;
   error: string | null;
@@ -53,6 +56,9 @@ interface ProviderSettingsState {
 
   /** Update agent mode setting */
   setAgentModeEnabled: (enabled: boolean) => Promise<void>;
+
+  /** Update avatar overlay mode setting */
+  setAvatarOverlayEnabled: (enabled: boolean) => Promise<void>;
 }
 
 export const useProviderSettingsStore = create<ProviderSettingsState>((set, get) => ({
@@ -87,6 +93,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>((set, get)
 
   // Global agent mode setting - default off
   agentModeEnabled: false,
+
+  // Avatar overlay mode - default off
+  avatarOverlayEnabled: false,
 
   isLoading: false,
   isInitialized: false,
@@ -125,6 +134,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>((set, get)
         customEndpoints: (settings as any).customEndpoints ?? [],
         // Agent mode setting
         agentModeEnabled: (settings as any).agentModeEnabled ?? false,
+        // Avatar overlay mode setting
+        avatarOverlayEnabled: (settings as any).avatarOverlayEnabled ?? false,
         isLoading: false,
         isInitialized: true,
         error: null,
@@ -168,6 +179,33 @@ export const useProviderSettingsStore = create<ProviderSettingsState>((set, get)
       console.error('[ProviderSettingsStore] Failed to update agent mode setting:', err);
       // Revert on failure
       set({ agentModeEnabled: !enabled });
+    }
+  },
+
+  setAvatarOverlayEnabled: async (enabled: boolean) => {
+    try {
+      // Update local state immediately for responsiveness
+      set({ avatarOverlayEnabled: enabled });
+
+      // Persist to backend
+      const response = await fetch('/api/system/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ avatarOverlayEnabled: enabled }),
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to save avatar overlay mode setting');
+      }
+
+      // Dispatch event so other components can react (Electron main process will listen)
+      window.dispatchEvent(
+        new CustomEvent('aglit-avatar-overlay-updated', { detail: { enabled } })
+      );
+    } catch (err) {
+      console.error('[ProviderSettingsStore] Failed to update avatar overlay mode setting:', err);
+      // Revert on failure
+      set({ avatarOverlayEnabled: !enabled });
     }
   },
 }));

@@ -1,6 +1,7 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
-import { useTranslation } from 'react-i18next';
 
 import { ChevronDown, ChevronUp, RefreshCw, X } from 'lucide-react';
 
@@ -40,7 +41,7 @@ const formatTimestamp = (timestamp: number | null): string => {
 };
 
 export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [metrics, setMetrics] = useState<ToolMetricRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

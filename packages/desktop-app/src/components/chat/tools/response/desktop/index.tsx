@@ -1,8 +1,9 @@
 /**
  * Desktop tool response components - macOS desktop automation
  */
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import {
   AppWindow,
@@ -48,7 +49,7 @@ function getFramePath(meta?: Record<string, unknown>, preferBefore = false): str
 
 // p1_desktop_view
 export const DesktopViewResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
@@ -73,7 +74,7 @@ DesktopViewResponse.displayName = 'DesktopViewResponse';
 
 // p1_desktop_click
 export const DesktopClickResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const x = args.x as number | undefined;
   const y = args.y as number | undefined;
   const framePath = getFramePath(_meta, true); // prefer beforeFrame to show where clicked
@@ -104,7 +105,7 @@ DesktopClickResponse.displayName = 'DesktopClickResponse';
 
 // p1_desktop_type
 export const DesktopTypeResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const text = args.text as string | undefined;
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
@@ -135,7 +136,7 @@ DesktopTypeResponse.displayName = 'DesktopTypeResponse';
 
 // p1_desktop_scroll
 export const DesktopScrollResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const direction = args.direction as string | undefined;
   const framePath = getFramePath(_meta, true); // prefer beforeFrame to show scroll start
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
@@ -165,7 +166,7 @@ DesktopScrollResponse.displayName = 'DesktopScrollResponse';
 
 // p1_desktop_open
 export const DesktopOpenResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
@@ -195,7 +196,7 @@ DesktopOpenResponse.displayName = 'DesktopOpenResponse';
 
 // p1_desktop_close
 export const DesktopCloseResponse = memo(({ args, isError }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   return (
     <div className="space-y-2">
@@ -214,7 +215,7 @@ DesktopCloseResponse.displayName = 'DesktopCloseResponse';
 
 // p1_desktop_screenshot
 export const DesktopScreenshotResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
@@ -241,7 +242,7 @@ DesktopScreenshotResponse.displayName = 'DesktopScreenshotResponse';
 
 // p1_desktop_drag
 export const DesktopDragResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const startX = (args.startX || args.start_x) as number | undefined;
   const startY = (args.startY || args.start_y) as number | undefined;
   const endX = (args.endX || args.end_x) as number | undefined;
@@ -272,7 +273,7 @@ DesktopDragResponse.displayName = 'DesktopDragResponse';
 
 // p1_desktop_focus_window
 export const DesktopFocusWindowResponse = memo(({ args, isError }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   return (
     <div className="space-y-2">
@@ -291,7 +292,7 @@ DesktopFocusWindowResponse.displayName = 'DesktopFocusWindowResponse';
 
 // p1_desktop_get_cursor_position
 export const DesktopGetCursorPositionResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ x?: number; y?: number }>(_meta?.result, _meta);
   return (
     <div className="space-y-2">
@@ -311,7 +312,7 @@ DesktopGetCursorPositionResponse.displayName = 'DesktopGetCursorPositionResponse
 
 // p1_desktop_move_cursor
 export const DesktopMoveCursorResponse = memo(({ args, isError }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const x = args.x as number | undefined;
   const y = args.y as number | undefined;
   return (
@@ -331,7 +332,7 @@ DesktopMoveCursorResponse.displayName = 'DesktopMoveCursorResponse';
 
 // p1_desktop_get_displays
 export const DesktopGetDisplaysResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ displays?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.displays) ? result.displays.length : 0;
   return (
@@ -347,7 +348,7 @@ DesktopGetDisplaysResponse.displayName = 'DesktopGetDisplaysResponse';
 
 // p1_desktop_list_open_applications
 export const DesktopListOpenApplicationsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ applications?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.applications) ? result.applications.length : 0;
   return (
@@ -363,7 +364,7 @@ DesktopListOpenApplicationsResponse.displayName = 'DesktopListOpenApplicationsRe
 
 // p1_desktop_menu_structure
 export const DesktopMenuStructureResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const result = extractTypedOutput<{ menus?: unknown[] }>(_meta?.result, _meta);
   const menuCount = Array.isArray(result?.menus) ? result.menus.length : 0;
@@ -389,7 +390,7 @@ DesktopMenuStructureResponse.displayName = 'DesktopMenuStructureResponse';
 
 // p1_desktop_select_menu
 export const DesktopSelectMenuResponse = memo(({ args, isError }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const menuPath = args.menuPath as string[] | undefined;
   return (
     <div className="space-y-2">
@@ -407,7 +408,7 @@ DesktopSelectMenuResponse.displayName = 'DesktopSelectMenuResponse';
 
 // p1_desktop_set_bounds
 export const DesktopSetBoundsResponse = memo(({ args, isError }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   return (
     <div className="space-y-2">
@@ -430,7 +431,7 @@ DesktopSetBoundsResponse.displayName = 'DesktopSetBoundsResponse';
 
 // p1_desktop_start_recording
 export const DesktopStartRecordingResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const sessionId = _meta?.sessionId as string | undefined;
   return (
     <div className="space-y-2">
@@ -452,7 +453,7 @@ DesktopStartRecordingResponse.displayName = 'DesktopStartRecordingResponse';
 
 // p1_desktop_stop_recording
 export const DesktopStopRecordingResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const filePath = _meta?.filePath as string | undefined;
   return (
     <div className="space-y-2">
@@ -470,7 +471,7 @@ DesktopStopRecordingResponse.displayName = 'DesktopStopRecordingResponse';
 
 // p1_desktop (action=open/close/focus/list) - legacy app actions
 export const DesktopAppResponse = memo((props: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = props.args.action as string | undefined;
   if (action === 'open') {
     return <DesktopOpenResponse {...props} />;
@@ -515,7 +516,7 @@ DesktopAppResponse.displayName = 'DesktopAppResponse';
 
 // p1_desktop (action=view/screenshot/update_bounds/close/get_menu/select_menu/etc) - window actions
 export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = props.args.action as string | undefined;
   if (action === 'view') {
     return <DesktopViewResponse {...props} />;
@@ -587,7 +588,7 @@ DesktopWindowResponse.displayName = 'DesktopWindowResponse';
 
 // p1_desktop (action=click/type/scroll/drag/move_cursor/etc) - input actions
 export const DesktopInputResponse = memo((props: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = props.args.action as string | undefined;
   if (action === 'click') {
     return <DesktopClickResponse {...props} />;

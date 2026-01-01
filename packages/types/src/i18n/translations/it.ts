@@ -180,6 +180,39 @@ export const it = {
         noItems: 'Nessun elemento',
         tryDifferentSearch: 'Prova un termine di ricerca diverso',
       },
+      toolDetail: {
+        approvalRequired: 'Approvazione richiesta',
+        timestamp: 'Timestamp:',
+        duration: 'Durata:',
+        tabs: {
+          request: 'Richiesta',
+          response: 'Risposta',
+        },
+        viewModes: {
+          formatted: 'Formattato',
+          curl: 'cURL',
+          liveStream: 'Streaming live',
+        },
+        stream: {
+          before: 'Prima',
+          after: 'Dopo',
+          beforeFrameEmpty: "Il frame precedente apparirà dopo l'esecuzione dello strumento",
+          afterFrameEmpty: 'Frame successivo non disponibile',
+        },
+        preparingPreview: "Preparazione dell'anteprima…",
+        noArguments: 'Nessun argomento',
+        errorOccurred: 'Si è verificato un errore',
+        approval: {
+          agentModeOn: 'Modalità agente attiva',
+          approveAll: 'Approva tutto',
+          clickToDisable: 'Clicca per disattivare',
+          agentMode: '(Modalità agente)',
+          approving: 'Approvazione…',
+          approve: 'Approva',
+          rejecting: 'Rifiuto…',
+          reject: 'Rifiuta',
+        },
+      },
     },
     builder: {
       agents: {
@@ -398,17 +431,20 @@ export const it = {
         deviceAuthorized: 'Il tuo dispositivo è ora autorizzato per Accesso Remoto.',
         closeWindow: 'Puoi chiudere questa finestra e tornare alla tua app.',
         verifyDevice: 'Verifica questo dispositivo',
-        enterCodeDescription: 'Inserisci il codice monouso mostrato sulla tua app desktop per continuare.',
+        enterCodeDescription:
+          'Inserisci il codice monouso mostrato sulla tua app desktop per continuare.',
         sixDigitCode: 'Codice a 6 cifre',
         sendNewCode: 'Invia nuovo codice',
         sending: 'Invio in corso…',
         deviceName: 'Nome dispositivo',
         deviceNamePlaceholder: 'Nome descrittivo per questo dispositivo',
-        deviceNameHelp: "Questo nome appare nell'app desktop quando si approvano dispositivi remoti.",
+        deviceNameHelp:
+          "Questo nome appare nell'app desktop quando si approvano dispositivi remoti.",
         verifyAndConnect: 'Verifica e connetti',
         verifying: 'Verifica in corso…',
         waitingForCode: 'In attesa di un codice dalla tua app desktop…',
-        needCode: "Hai bisogno del codice? Apri l'app desktop Aglit e cerca la finestra di approvazione Accesso Remoto.",
+        needCode:
+          "Hai bisogno del codice? Apri l'app desktop Aglit e cerca la finestra di approvazione Accesso Remoto.",
         invalidCode: 'Codice non valido. Riprova.',
         codeExpired: 'Codice scaduto. Richiedine uno nuovo.',
         verificationFailed: 'Impossibile verificare il codice. Riprova.',
@@ -539,10 +575,12 @@ export const it = {
       waitingForSetting: "In attesa che l'impostazione venga abilitata...",
       browserAutomation: {
         title: 'Configurazione automazione browser',
-        instructions: 'In Chrome, vai su Visualizza → Sviluppo e clicca su "Consenti JavaScript da Apple Events" per abilitarlo (dovrebbe apparire un segno di spunta).',
+        instructions:
+          'In Chrome, vai su Visualizza → Sviluppo e clicca su "Consenti JavaScript da Apple Events" per abilitarlo (dovrebbe apparire un segno di spunta).',
         pressSetup: 'Premi "Configura" qui sotto per aprire Chrome e trovare questo menu.',
-        imageAlt: 'Menu sviluppatore Chrome che mostra l\'opzione Consenti JavaScript da Apple Events',
-        waiting: 'In attesa dell\'abilitazione dell\'impostazione...',
+        imageAlt:
+          "Menu sviluppatore Chrome che mostra l'opzione Consenti JavaScript da Apple Events",
+        waiting: "In attesa dell'abilitazione dell'impostazione...",
       },
       remoteDevice: {
         title: 'Approva dispositivo remoto',
@@ -595,7 +633,7 @@ export const it = {
         enableAnywhereAccess: 'Abilita "Accesso Remoto" e assicurati che 2FA sia attivo',
         verifyDevice: 'Verifica questo dispositivo',
         enterCode: 'Inserisci il codice a 6 cifre mostrato sul tuo desktop.',
-        enterOneTimeCode: "Inserisci il codice monouso mostrato sulla tua app desktop.",
+        enterOneTimeCode: 'Inserisci il codice monouso mostrato sulla tua app desktop.',
         closeDialog: 'Chiudi finestra',
         howToEnable: 'Come abilitare Accesso Remoto...',
       },

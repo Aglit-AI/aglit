@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { ListChecks } from 'lucide-react';
 
@@ -21,7 +22,7 @@ interface AddTodosToolOutput {
 
 /** Response preview for p1_system_add_todos - shows the added todos */
 export const AddTodosResponse = memo(({ result, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   // Extract typed output from execution._meta.result (first-party tools nest data here)
   const typedResult = extractTypedOutput<AddTodosToolOutput>(result, _meta);
   const success = !isError && typedResult !== null;

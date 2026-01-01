@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { Terminal } from 'lucide-react';
 
@@ -8,7 +9,7 @@ import { ToolRequestProps } from '../../shared';
 
 /** Request preview for p1_terminal (action=open) */
 export const OpenTerminalRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const reason = args.x_aglit_tool_reason;
   const workingDirectory = args.cwd || args.working_directory || args.workingDirectory;
   const shell = args.shell;

@@ -423,7 +423,9 @@ export interface SessionMetadata {
 }
 
 /**
- * Entry in the conversation.jsonl log file
+ * Entry in the conversation.jsonl log file.
+ * Note: The file format uses camelCase for some fields (toolName, toolUseId, isError)
+ * but snake_case for others. Both variants are supported for backwards compatibility.
  */
 export interface ConversationLogEntry {
   role: 'user' | 'assistant' | 'system' | 'tool';
@@ -432,10 +434,16 @@ export interface ConversationLogEntry {
   hidden_from_conversation?: boolean;
   hiddenFromConversation?: boolean;
   // Tool-specific fields (when role === 'tool')
+  // snake_case variants (original schema)
   tool_name?: string; // Name of the tool executed
   tool_use_id?: string; // Unique ID for this tool execution
-  arguments?: Record<string, any>; // Tool arguments
   is_error?: boolean; // Whether the tool execution resulted in an error
+  // camelCase variants (used in actual conversation.jsonl files)
+  toolName?: string; // Name of the tool executed (camelCase variant)
+  toolUseId?: string; // Unique ID for this tool execution (camelCase variant)
+  isError?: boolean; // Whether the tool execution resulted in an error (camelCase variant)
+  // Shared fields
+  arguments?: Record<string, unknown>; // Tool arguments
   metadata?: {
     toolUse?: string; // Tool name if this message triggered tool use
     sessionId?: string;
@@ -449,6 +457,22 @@ export interface ConversationLogEntry {
     /** Message type: 'thought' for LLM output, 'message' for final answer */
     messageType?: 'thought' | 'message';
   };
+}
+
+/**
+ * Arguments for the p1_system finalize action.
+ * Used when extracting results from completed sessions.
+ */
+export interface SystemFinalizeArguments {
+  action: 'finalize';
+  finalMessage: string;
+  summary: string;
+  feedback: string;
+  overallScore: number;
+  followUpSuggestions: string[];
+  bugs: SessionBugReport[];
+  memories?: string;
+  x_aglit_tool_reason?: string;
 }
 
 /**

@@ -25,6 +25,10 @@ os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 # Configure ONNX runtime - single thread to avoid memory pressure
 os.environ['OMP_NUM_THREADS'] = '1'
 
+# CoreML with partial support (43% of nodes) has overhead - using CPU for now
+# TODO: Re-enable when kokoro-onnx has better CoreML support
+# os.environ['ONNX_PROVIDER'] = 'CoreMLExecutionProvider'
+
 # Try to load espeakng-loader for multilingual support
 try:
     import espeakng_loader
@@ -87,7 +91,13 @@ def initialize_model() -> bool:
     start = time.time()
     kokoro = Kokoro(model_path, voices_path)
     elapsed = time.time() - start
-    log(f"Model loaded in {elapsed:.2f}s")
+
+    # Log which execution provider is being used
+    try:
+        providers = kokoro.sess.get_providers()
+        log(f"Model loaded in {elapsed:.2f}s using providers: {providers}")
+    except Exception:
+        log(f"Model loaded in {elapsed:.2f}s")
 
     return True
 

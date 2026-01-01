@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { AlertTriangle, X } from 'lucide-react';
 
@@ -16,7 +17,7 @@ const ErrorToast = memo(function ErrorToast({
   autoClose = true,
   duration = 5000,
 }: ErrorToastProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
 
   useEffect(() => {
     if (autoClose) {

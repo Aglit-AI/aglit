@@ -366,8 +366,6 @@ export interface AvatarModelInfo {
   isDefault?: boolean;
   /** Description of the avatar's appearance and personality */
   description?: string;
-  /** Default TTS voice ID for this avatar (e.g., 'af_bella', 'af_heart') */
-  defaultVoice?: string;
   /** Category of the avatar */
   category?: 'system' | 'user';
 }
@@ -384,8 +382,6 @@ export interface AvatarSceneInfo {
 
 /** Avatar ID used by the root agent */
 export const ROOT_AGENT_AVATAR_ID = 'aglit';
-/** TTS voice ID used by the root agent (blended voice for less breathy sound) */
-export const ROOT_AGENT_VOICE_ID = 'af_nicole:0.8+am_adam:0.2';
 /** Default avatar ID for new agents */
 export const DEFAULT_NEW_AGENT_AVATAR_ID = 'avatar-sample-a';
 /** Default TTS voice ID for new agents */
@@ -399,22 +395,6 @@ export const AVATAR_MODELS: AvatarModelInfo[] = [
     isDefault: false, // Root agent uses this, but not default for new agents
     description:
       'Primary Aglit assistant avatar with blue hair and white sweater. Professional and friendly appearance.',
-    defaultVoice: 'af_nicole:0.8+am_adam:0.2', // Blended voice - same as kokoro DEFAULT_VOICE
-    category: 'system',
-  },
-  // Mini avatar from: https://booth.pm/en/items/4188754
-  // License permits commercial use per terms:
-  // 【 OK / 許可 】
-  // ・色の変更や模様の書き込みなど、データ改変
-  // ・動画、配信、VirtualCast、VRchat、clusterなどでの使用
-  // ・商用利用（ご連絡をいただけると嬉しいです）
-  {
-    id: 'mini',
-    name: 'Mini',
-    path: '/models/MINI.vrm',
-    description:
-      'Compact, stylized avatar with a cute chibi design. Great for casual and playful interactions.',
-    defaultVoice: 'af_bella',
     category: 'system',
   },
   // VRoid AvatarSample_A - CC0 licensed
@@ -426,7 +406,6 @@ export const AVATAR_MODELS: AvatarModelInfo[] = [
     isDefault: true, // Default for new agents
     description:
       'A friendly female avatar with casual clothing. Clean anime style suitable for any assistant.',
-    defaultVoice: 'af_bella',
     category: 'system',
   },
   // VRoid AvatarSample_C - CC0 licensed
@@ -437,7 +416,6 @@ export const AVATAR_MODELS: AvatarModelInfo[] = [
     path: '/models/AvatarSample_C.vrm',
     description:
       'A friendly male avatar with casual clothing. Clean anime style suitable for any assistant.',
-    defaultVoice: 'am_adam',
     category: 'system',
   },
   // Modified AvatarSample_C with long hair - programmatically generated
@@ -447,7 +425,6 @@ export const AVATAR_MODELS: AvatarModelInfo[] = [
     path: '/models/AvatarSample_C_longhair.vrm',
     description:
       'Male avatar with long flowing hair extending to waist. Experimental LLM-generated modification.',
-    defaultVoice: 'am_adam',
     category: 'system',
   },
 ];
@@ -474,14 +451,6 @@ export function getAvatarForNewAgent(): AvatarModelInfo {
     AVATAR_MODELS.find(m => m.isDefault) ??
     AVATAR_MODELS[0]
   );
-}
-
-/**
- * Get the default voice for a specific avatar
- */
-export function getDefaultVoiceForAvatar(avatarId: string | null | undefined): string {
-  const avatar = getAvatarModel(avatarId);
-  return avatar?.defaultVoice ?? DEFAULT_NEW_AGENT_VOICE_ID;
 }
 
 export function getAvatarScene(id: string | null | undefined): AvatarSceneInfo | undefined {

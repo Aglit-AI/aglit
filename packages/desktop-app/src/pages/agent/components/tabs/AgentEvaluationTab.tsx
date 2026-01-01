@@ -10,6 +10,7 @@ import { useSessionNavigationStore } from '../../../../stores/sessionNavigationS
 import { EvaluationDetailsDialog } from './EvaluationDetailsDialog';
 import { EvaluationFeedbackTable } from './EvaluationFeedbackTable';
 import { EvaluationTrendCard } from './EvaluationTrendCard';
+import { PromptSetEvaluationsTable } from './PromptSetEvaluationsTable';
 
 interface AgentEvaluationProps {
   agent: Agent;
@@ -924,29 +925,43 @@ export function AgentEvaluation({
     return (
       <>
         {dialogs}
-        <div className="flex flex-col items-center justify-center py-16 px-6">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-800/60 ring-1 ring-slate-700/50 mb-6">
-            <BarChart3 className="h-8 w-8 text-slate-500" />
+        <div className="space-y-6 py-8">
+          <div className="flex flex-col items-center justify-center py-16 px-6">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-800/60 ring-1 ring-slate-700/50 mb-6">
+              <BarChart3 className="h-8 w-8 text-slate-500" />
+            </div>
+            <h3 className="text-lg font-semibold text-slate-200 mb-2">
+              No session evaluations yet
+            </h3>
+            <p className="text-sm text-slate-400 text-center max-w-md mb-6">
+              Session evaluations will appear here once your agent completes sessions. Each session
+              is automatically scored based on task completion, tool usage, and overall performance.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full max-w-2xl">
+              <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
+                <p className="text-2xl font-semibold text-sky-100 mb-1">0</p>
+                <p className="text-xs text-slate-500">Total Sessions</p>
+              </div>
+              <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
+                <p className="text-2xl font-semibold text-sky-100 mb-1">—</p>
+                <p className="text-xs text-slate-500">Avg Score</p>
+              </div>
+              <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
+                <p className="text-2xl font-semibold text-sky-100 mb-1">—</p>
+                <p className="text-xs text-slate-500">Completion Rate</p>
+              </div>
+            </div>
           </div>
-          <h3 className="text-lg font-semibold text-slate-200 mb-2">No evaluations yet</h3>
-          <p className="text-sm text-slate-400 text-center max-w-md mb-6">
-            Evaluations will appear here once your agent completes sessions. Each session is
-            automatically scored based on task completion, tool usage, and overall performance.
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full max-w-2xl">
-            <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
-              <p className="text-2xl font-semibold text-sky-100 mb-1">0</p>
-              <p className="text-xs text-slate-500">Total Sessions</p>
-            </div>
-            <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
-              <p className="text-2xl font-semibold text-sky-100 mb-1">—</p>
-              <p className="text-xs text-slate-500">Avg Score</p>
-            </div>
-            <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
-              <p className="text-2xl font-semibold text-sky-100 mb-1">—</p>
-              <p className="text-xs text-slate-500">Completion Rate</p>
-            </div>
-          </div>
+
+          <PromptSetEvaluationsTable
+            agentId={agent.id}
+            agentVersion={
+              versionHistory?.currentVersion
+                ? parseInt(versionHistory.currentVersion.replace(/^v/, ''), 10)
+                : undefined
+            }
+            onViewSession={handleViewSession}
+          />
         </div>
       </>
     );
@@ -1010,6 +1025,16 @@ export function AgentEvaluation({
             </div>
           </div>
         )}
+
+        <PromptSetEvaluationsTable
+          agentId={agent.id}
+          agentVersion={
+            versionHistory?.currentVersion
+              ? parseInt(versionHistory.currentVersion.replace(/^v/, ''), 10)
+              : undefined
+          }
+          onViewSession={handleViewSession}
+        />
 
         <EvaluationFeedbackTable
           entries={paginatedEvaluations}

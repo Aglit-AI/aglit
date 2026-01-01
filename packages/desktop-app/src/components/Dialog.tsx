@@ -1,8 +1,8 @@
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
+import { useTypedTranslation } from '@/i18n';
 
 import React, { memo } from 'react';
 import ReactDOM from 'react-dom';
-import { useTranslation } from 'react-i18next';
 
 import { Sparkles, X } from 'lucide-react';
 
@@ -43,7 +43,7 @@ export const Dialog = memo(function Dialog({
   overlayPaddingClassName,
   zIndex = 100002,
 }: DialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   useEscapeToClose(isOpen, onClose);
 
   // Prevent body scroll while dialog is open
@@ -168,7 +168,7 @@ export const ConfirmDialog = memo(function ConfirmDialog({
   cancelText,
   variant = 'primary',
 }: ConfirmDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const resolvedConfirmText = confirmText ?? t('common.action.confirm');
   const resolvedCancelText = cancelText ?? t('common.action.cancel');
 

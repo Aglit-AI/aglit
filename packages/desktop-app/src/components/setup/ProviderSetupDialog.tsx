@@ -9,6 +9,7 @@ import {
 } from '@/components/terminal/InteractiveTerminal';
 import modelsDoc from '@/content/models/models.md?raw';
 import { useToastStore } from '@/hooks/useToast';
+import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore as providerSettingsStore } from '@/stores/providerSettingsStore';
 import { getAssetPath } from '@/utils/assets';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
@@ -22,7 +23,6 @@ import { ProviderSetupStatus } from '@/utils/setupChecks';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { Provider, getProviderModels, providerDisplayLabel } from '@aglit-ai/types';
 import { ArrowRight, Check, Globe, Loader2, ShieldAlert } from 'lucide-react';
@@ -42,7 +42,7 @@ interface ProviderSetupDialogProps {
 }
 
 export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   usePerformanceMonitor('ProviderSetupDialog');
   useWhyDidYouUpdate('ProviderSetupDialog', { isOpen });
   const {
@@ -393,7 +393,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
 }
 
 export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   usePerformanceMonitor('VisionProviderSetupDialog');
   useWhyDidYouUpdate('VisionProviderSetupDialog', { isOpen });
   const {
@@ -728,7 +728,7 @@ function ProviderStep({
   onCustomConfigChange,
   capability = 'chat',
 }: ProviderStepProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [currentPage, setCurrentPage] = useState(0);
 
   const getAvailableModels = (provider: Provider): string[] => {

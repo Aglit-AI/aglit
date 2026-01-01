@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useAuth } from '../hooks/useAuth';
-import { useTranslation } from '../i18n';
+import { useTypedTranslation } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
 import {
   fetchRemoteSessionJson,
@@ -92,7 +92,7 @@ function ActiveIndicator() {
 }
 
 export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const { user } = useAuth();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [isLoading, setIsLoading] = useState(false);

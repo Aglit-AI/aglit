@@ -1,6 +1,7 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
-import { useTranslation } from 'react-i18next';
 
 import { GradientButton } from '../../components/GradientButton';
 import { executeTool } from '../../hooks/useToolsAPI';
@@ -12,7 +13,7 @@ interface ToolProvidersModalProps {
 }
 
 export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [providers, setProviders] = useState<ApiToolProvider[]>([]);
   const [status, setStatus] = useState<ApiToolProviderStatusSummary | null>(null);
   const [loading, setLoading] = useState(false);

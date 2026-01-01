@@ -1,6 +1,7 @@
 import { typedApi } from '@/api/desktop-api';
 import { Dialog } from '@/components/Dialog';
 import { useStandaloneTerminalStream } from '@/components/terminal/useStandaloneTerminalStream';
+import { useTypedTranslation } from '@/i18n';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import {
   getDefaultModelForProvider,
@@ -10,7 +11,6 @@ import { ProviderSetupStatus } from '@/utils/setupChecks';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { Loader2 } from 'lucide-react';
 
@@ -25,7 +25,7 @@ export function GeminiAutoSetupDialog({
   onClose,
   onTerminalFinished,
 }: GeminiAutoSetupDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   usePerformanceMonitor('GeminiAutoSetupDialog');
   useWhyDidYouUpdate('GeminiAutoSetupDialog', { isOpen });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);

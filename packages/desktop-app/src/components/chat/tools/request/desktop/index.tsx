@@ -1,8 +1,9 @@
 /**
  * Desktop tool request components - macOS desktop automation
  */
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import {
   AppWindow,
@@ -29,7 +30,7 @@ import { ToolRequestProps } from '../../shared';
 
 // p1_desktop_view
 export const DesktopViewRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
@@ -48,7 +49,7 @@ DesktopViewRequest.displayName = 'DesktopViewRequest';
 
 // p1_desktop_click
 export const DesktopClickRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const x = args.x as number | undefined;
   const y = args.y as number | undefined;
@@ -80,7 +81,7 @@ DesktopClickRequest.displayName = 'DesktopClickRequest';
 
 // p1_desktop_type
 export const DesktopTypeRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const text = args.text as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -105,7 +106,7 @@ DesktopTypeRequest.displayName = 'DesktopTypeRequest';
 
 // p1_desktop_scroll
 export const DesktopScrollRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const direction = args.direction as string | undefined;
   const amount = args.amount as number | undefined;
@@ -132,7 +133,7 @@ DesktopScrollRequest.displayName = 'DesktopScrollRequest';
 
 // p1_desktop_open
 export const DesktopOpenRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
@@ -151,7 +152,7 @@ DesktopOpenRequest.displayName = 'DesktopOpenRequest';
 
 // p1_desktop_close
 export const DesktopCloseRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
@@ -170,7 +171,7 @@ DesktopCloseRequest.displayName = 'DesktopCloseRequest';
 
 // p1_desktop_screenshot
 export const DesktopScreenshotRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
@@ -189,7 +190,7 @@ DesktopScreenshotRequest.displayName = 'DesktopScreenshotRequest';
 
 // p1_desktop_drag
 export const DesktopDragRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const startX = (args.startX || args.start_x) as number | undefined;
   const startY = (args.startY || args.start_y) as number | undefined;
   const endX = (args.endX || args.end_x) as number | undefined;
@@ -214,7 +215,7 @@ DesktopDragRequest.displayName = 'DesktopDragRequest';
 
 // p1_desktop_focus_window
 export const DesktopFocusWindowRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const windowTitle = args.windowTitle as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -236,7 +237,7 @@ DesktopFocusWindowRequest.displayName = 'DesktopFocusWindowRequest';
 
 // p1_desktop_get_cursor_position
 export const DesktopGetCursorPositionRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
@@ -252,7 +253,7 @@ DesktopGetCursorPositionRequest.displayName = 'DesktopGetCursorPositionRequest';
 
 // p1_desktop_move_cursor
 export const DesktopMoveCursorRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const x = args.x as number | undefined;
   const y = args.y as number | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -273,7 +274,7 @@ DesktopMoveCursorRequest.displayName = 'DesktopMoveCursorRequest';
 
 // p1_desktop_get_displays
 export const DesktopGetDisplaysRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
@@ -289,7 +290,7 @@ DesktopGetDisplaysRequest.displayName = 'DesktopGetDisplaysRequest';
 
 // p1_desktop_list_open_applications
 export const DesktopListOpenApplicationsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
@@ -305,7 +306,7 @@ DesktopListOpenApplicationsRequest.displayName = 'DesktopListOpenApplicationsReq
 
 // p1_desktop_menu_structure
 export const DesktopMenuStructureRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
@@ -325,7 +326,7 @@ DesktopMenuStructureRequest.displayName = 'DesktopMenuStructureRequest';
 
 // p1_desktop_select_menu
 export const DesktopSelectMenuRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const menuPath = args.menuPath as string[] | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
@@ -351,7 +352,7 @@ DesktopSelectMenuRequest.displayName = 'DesktopSelectMenuRequest';
 
 // p1_desktop_set_bounds
 export const DesktopSetBoundsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   const width = args.width as number | undefined;
   const height = args.height as number | undefined;
@@ -378,7 +379,7 @@ DesktopSetBoundsRequest.displayName = 'DesktopSetBoundsRequest';
 
 // p1_desktop_start_recording
 export const DesktopStartRecordingRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const display = args.display as number | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
@@ -400,7 +401,7 @@ DesktopStartRecordingRequest.displayName = 'DesktopStartRecordingRequest';
 
 // p1_desktop_stop_recording
 export const DesktopStopRecordingRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <div className="space-y-2">
@@ -416,7 +417,7 @@ DesktopStopRecordingRequest.displayName = 'DesktopStopRecordingRequest';
 
 // p1_desktop (action=open/close/focus/list) - legacy app actions
 export const DesktopAppRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   if (action === 'open') {
     return <DesktopOpenRequest args={args} />;
@@ -460,7 +461,7 @@ DesktopAppRequest.displayName = 'DesktopAppRequest';
 
 // p1_desktop (action=view/screenshot/update_bounds/close/get_menu/select_menu/etc) - window actions
 export const DesktopWindowRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   if (action === 'view') {
     return <DesktopViewRequest args={args} />;
@@ -545,7 +546,7 @@ DesktopWindowRequest.displayName = 'DesktopWindowRequest';
 
 // p1_desktop (action=click/type/scroll/drag/move_cursor/etc) - input actions
 export const DesktopInputRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   if (action === 'click') {
     return <DesktopClickRequest args={args} />;

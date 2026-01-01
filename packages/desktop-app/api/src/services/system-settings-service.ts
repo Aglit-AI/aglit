@@ -31,6 +31,14 @@ export interface SystemSettings {
    * Default: false (tools require explicit approval)
    */
   agentModeEnabled?: boolean;
+  /**
+   * When enabled, the avatar will float in a small desktop-wide overlay window
+   * with a game-style chat box, staying on top of all other applications.
+   * The main app window minimizes when this mode is active.
+   *
+   * Default: false
+   */
+  avatarOverlayEnabled?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   updatedAt?: string;
@@ -153,6 +161,15 @@ export class SystemSettingsService {
    */
   async isAgentModeEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('agentModeEnabled');
+    return setting === true;
+  }
+
+  /**
+   * Check if avatar overlay mode is enabled (floating desktop-wide avatar).
+   * Default: false
+   */
+  async isAvatarOverlayEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('avatarOverlayEnabled');
     return setting === true;
   }
 
@@ -293,6 +310,14 @@ export class SystemSettingsService {
         result.agentModeEnabled = result.agentModeEnabled === true;
       } else {
         result.agentModeEnabled = undefined;
+      }
+    }
+
+    if ('avatarOverlayEnabled' in result) {
+      if (typeof result.avatarOverlayEnabled === 'boolean') {
+        result.avatarOverlayEnabled = result.avatarOverlayEnabled === true;
+      } else {
+        result.avatarOverlayEnabled = undefined;
       }
     }
 

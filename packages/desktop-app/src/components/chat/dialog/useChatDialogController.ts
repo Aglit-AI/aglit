@@ -56,6 +56,142 @@ import { ensureAskPrefix } from '../../../utils/messagePrefix';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 
+// Event types that should be forwarded to the avatar overlay
+const AVATAR_OVERLAY_EVENT_TYPES = new Set([
+  'text_delta',
+  'tool_start',
+  'tool_complete',
+  'tool_error',
+  'thinking',
+  'session_stop',
+  'session_paused',
+  'turn_complete',
+  'live_stream_event',
+  'live_stream_snapshot',
+]);
+
+// Tool names that have coordinate data for border drawing
+const BORDER_DRAWING_TOOLS = new Set([
+  'p1_desktop_click',
+  'p1_desktop_type',
+  'p1_desktop_view_application',
+  'p1_desktop_scroll',
+  'p1_browser_click',
+  'p1_browser_type',
+  'p1_browser_navigate',
+]);
+
+/**
+ * Extract screen coordinates from tool arguments for border drawing.
+ * Returns bounds if the tool has coordinate data, null otherwise.
+ */
+const extractToolBounds = (
+  toolName: string,
+  args: Record<string, any> | undefined
+): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  action: 'view' | 'click' | 'type';
+} | null => {
+  if (!args || !BORDER_DRAWING_TOOLS.has(toolName)) {
+    return null;
+  }
+
+  // Determine action type based on tool name
+  let action: 'view' | 'click' | 'type' = 'view';
+  if (toolName.includes('click')) {
+    action = 'click';
+  } else if (toolName.includes('type')) {
+    action = 'type';
+  }
+
+  // For click/type tools, create a small box around the click point
+  if (typeof args.x === 'number' && typeof args.y === 'number') {
+    // These could be window coordinates - we'd need screen coordinates
+    // For now, create a 50x50 box around the point (this is approximate)
+    const screenX = args.screenX ?? args.x;
+    const screenY = args.screenY ?? args.y;
+    return {
+      x: screenX - 25,
+      y: screenY - 25,
+      width: 50,
+      height: 50,
+      action,
+    };
+  }
+
+  // For view/screenshot tools with window bounds
+  if (args.windowBounds && typeof args.windowBounds === 'object') {
+    const bounds = args.windowBounds;
+    if (
+      typeof bounds.x === 'number' &&
+      typeof bounds.y === 'number' &&
+      typeof bounds.width === 'number' &&
+      typeof bounds.height === 'number'
+    ) {
+      return { ...bounds, action };
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Forward session events to the avatar overlay window if active.
+ * Uses the Electron IPC bridge to communicate with the overlay.
+ * Also draws borders for tool executions with coordinate data.
+ */
+const forwardEventToAvatarOverlay = (
+  sessionId: string,
+  eventType: string,
+  payload: unknown
+): void => {
+  // Only forward relevant event types
+  if (!AVATAR_OVERLAY_EVENT_TYPES.has(eventType)) {
+    return;
+  }
+
+  // Check if avatar mode API is available
+  const electronAPI = (window as any).electronAPI;
+  if (!electronAPI?.avatarMode) {
+    return;
+  }
+
+  // Forward the event to the avatar overlay
+  if (electronAPI.avatarMode.forwardSessionEvent) {
+    electronAPI.avatarMode.forwardSessionEvent(sessionId, eventType, payload);
+  }
+
+  // Draw borders for tool_start events with coordinate data
+  if (eventType === 'tool_start' && electronAPI.avatarMode.drawBorder) {
+    const event = payload as {
+      data?: { toolName?: string; name?: string; arguments?: Record<string, any> };
+    };
+    const toolData = event?.data;
+    const toolName = toolData?.toolName || toolData?.name || '';
+    const args = toolData?.arguments;
+
+    const bounds = extractToolBounds(toolName, args);
+    if (bounds) {
+      electronAPI.avatarMode.drawBorder({
+        ...bounds,
+        toolName,
+        duration: 3000, // Show border for 3 seconds
+      });
+    }
+  }
+
+  // Clear borders on session stop
+  if (
+    (eventType === 'session_stop' || eventType === 'turn_complete') &&
+    electronAPI.avatarMode.clearBorders
+  ) {
+    electronAPI.avatarMode.clearBorders();
+  }
+};
+
 // Debug logging utility - sends logs to main.log via API endpoint
 const debugLogToMain = (
   message: string,
@@ -1323,6 +1459,9 @@ export function useChatDialogController({
   );
   const [forkedFromSessionId, setForkedFromSessionId] = useState<string | null>(forkSessionId);
   const [streamingOutput, setStreamingOutput] = useState('');
+  // Buffer for throttled streaming output updates (reduces UI flashing)
+  const streamingBufferRef = useRef('');
+  const streamingThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   // Track local abort state to immediately suppress active UI when stop is pressed
   // This avoids the flash where store hasn't updated yet but local state has
@@ -1517,7 +1656,18 @@ export function useChatDialogController({
   }, [deferredLiveStreamMap]);
 
   const updateStreamingOutput = useCallback((updater: (prev: string) => string) => {
-    setStreamingOutput(prev => updater(prev));
+    setStreamingOutput(prev => {
+      const next = updater(prev);
+      // Also clear the buffer when resetting streaming output
+      if (next === '') {
+        streamingBufferRef.current = '';
+        if (streamingThrottleRef.current) {
+          clearTimeout(streamingThrottleRef.current);
+          streamingThrottleRef.current = null;
+        }
+      }
+      return next;
+    });
   }, []);
 
   const liveStreamsRunning = useMemo(() => {
@@ -2760,6 +2910,9 @@ export function useChatDialogController({
 
       recordServerTiming(event, trackedSessionId);
 
+      // Forward relevant events to avatar overlay if active
+      forwardEventToAvatarOverlay(trackedSessionId, event.type, event);
+
       if (event.type === 'queued_messages_updated' || event.type === 'todos_updated') {
         const payload = (event as Record<string, any>)?.data ?? {};
         const items = Array.isArray(payload?.items)
@@ -3516,14 +3669,35 @@ export function useChatDialogController({
         return;
       }
 
-      if (event.type === 'output' || event.type === 'error_output') {
-        const chunk =
-          typeof event.data === 'string'
-            ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+      // Handle clean text deltas from LLM streaming (for chat mode UI rendering)
+      // This is separate from raw 'output' events which contain CLI debug output
+      // Uses throttling to reduce UI flashing - buffers updates and flushes every 80ms
+      if (event.type === 'text_delta') {
+        const delta =
+          typeof event.delta === 'string'
+            ? event.delta.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
             : '';
-        if (chunk) {
-          updateStreamingOutput(prev => (prev ? `${prev}${chunk}` : chunk));
+        if (delta) {
+          // Accumulate in buffer
+          streamingBufferRef.current += delta;
+
+          // Throttle UI updates to reduce flashing
+          if (!streamingThrottleRef.current) {
+            streamingThrottleRef.current = setTimeout(() => {
+              const bufferedText = streamingBufferRef.current;
+              if (bufferedText) {
+                setStreamingOutput(bufferedText);
+              }
+              streamingThrottleRef.current = null;
+            }, 80); // Update UI every 80ms for smooth feel
+          }
         }
+        return;
+      }
+
+      if (event.type === 'output' || event.type === 'error_output') {
+        // Raw CLI output - skip updating streamingOutput to avoid duplicate/noisy content
+        // The text_delta events provide clean text for UI rendering instead
         return;
       }
 

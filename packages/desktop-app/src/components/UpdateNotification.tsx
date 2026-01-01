@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { AlertCircle, CheckCircle, Download, RotateCw, X } from 'lucide-react';
 
@@ -40,7 +41,7 @@ const UpdateNotification = memo(function UpdateNotification({
   autoClose = false,
   duration = 10000,
 }: UpdateNotificationProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [isVisible, setIsVisible] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
 

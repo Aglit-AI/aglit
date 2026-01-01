@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react';
-import { useTranslation } from 'react-i18next';
 
+import { useTypedTranslation } from '../i18n';
 import { Globe, Plug, Smartphone, Terminal, X } from './icons';
 
 export type ToolBuilderType = 'browser' | 'shell' | 'app' | 'mcp';
@@ -23,7 +23,7 @@ type ToolOption = {
 };
 
 export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModalProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
 
   if (!isOpen) {
     return null;

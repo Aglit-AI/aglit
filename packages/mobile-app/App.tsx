@@ -99,7 +99,7 @@ import {
   getDeviceLanguage,
   getLanguagePreference,
   setLanguagePreference,
-  useTranslation,
+  useTypedTranslation,
 } from './i18n';
 
 if (Platform.OS !== 'web') {
@@ -1086,7 +1086,7 @@ const LogoBadge = ({ variant = 'hero' }: { variant?: LogoBadgeVariant }) => (
 );
 
 export default function App(): React.JSX.Element {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const renderCount = useRef(0);
   const accessTokenRef = useRef<string | null>(null);
   const [accessTokenVersion, setAccessTokenVersion] = useState(0);

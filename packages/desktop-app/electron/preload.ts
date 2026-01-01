@@ -235,6 +235,73 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   },
 
+  // Avatar Overlay Mode API
+  avatarMode: {
+    enable: (agentId: string, sessionId: string) =>
+      ipcRenderer.invoke('avatar-mode:enable', { agentId, sessionId }),
+    disable: () => ipcRenderer.invoke('avatar-mode:disable'),
+    getState: () => ipcRenderer.invoke('avatar-mode:get-state'),
+    drawBorder: (bounds: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      action?: 'view' | 'click' | 'type';
+      toolName?: string;
+      duration?: number;
+    }) => ipcRenderer.invoke('avatar-mode:draw-border', bounds),
+    clearBorders: () => ipcRenderer.invoke('avatar-mode:clear-borders'),
+    forwardSessionEvent: (sessionId: string, eventType: string, payload: unknown) =>
+      ipcRenderer.send('avatar-mode:forward-event', { sessionId, eventType, payload }),
+    onStateChange: (
+      callback: (state: {
+        isActive: boolean;
+        agentId: string | null;
+        sessionId: string | null;
+      }) => void
+    ) => {
+      ipcRenderer.on('avatar-mode:state-changed', (_event, state) => callback(state));
+      return () => {
+        ipcRenderer.removeAllListeners('avatar-mode:state-changed');
+      };
+    },
+    onUserMessage: (callback: (data: { sessionId: string; message: string }) => void) => {
+      ipcRenderer.on('avatar-overlay:user-message', (_event, data) => callback(data));
+      return () => {
+        ipcRenderer.removeAllListeners('avatar-overlay:user-message');
+      };
+    },
+    onVoiceCommand: (
+      callback: (data: { sessionId: string; command: 'start' | 'stop' }) => void
+    ) => {
+      ipcRenderer.on('avatar-overlay:voice-command', (_event, data) => callback(data));
+      return () => {
+        ipcRenderer.removeAllListeners('avatar-overlay:voice-command');
+      };
+    },
+    onOverlayClosed: (callback: (data: { sessionId: string }) => void) => {
+      ipcRenderer.on('avatar-overlay:closed', (_event, data) => callback(data));
+      return () => {
+        ipcRenderer.removeAllListeners('avatar-overlay:closed');
+      };
+    },
+    onToolAction: (
+      callback: (data: {
+        sessionId: string;
+        action: 'approve' | 'reject';
+        toolExecutionId: string;
+        tool?: unknown;
+        reason?: string;
+        targetSessionId: string;
+      }) => void
+    ) => {
+      ipcRenderer.on('avatar-overlay:tool-action', (_event, data) => callback(data));
+      return () => {
+        ipcRenderer.removeAllListeners('avatar-overlay:tool-action');
+      };
+    },
+  },
+
   // OAuth event listener
   on: (channel: string, callback: (...args: any[]) => void) => {
     ipcRenderer.on(channel, (_event, ...args) => callback(...args));

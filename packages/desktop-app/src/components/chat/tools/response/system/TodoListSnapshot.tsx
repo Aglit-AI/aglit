@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { CheckCircle2, Circle, CircleDot, XCircle } from 'lucide-react';
 
@@ -18,7 +19,7 @@ interface TodoListSnapshotProps {
 
 /** Renders a snapshot of the todo list as it was at a point in time */
 export const TodoListSnapshot = memo(({ todos, maxItems = 10 }: TodoListSnapshotProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const displayTodos = todos.slice(0, maxItems);
   const hasMore = todos.length > maxItems;
 
@@ -83,7 +84,7 @@ interface TodoItemRowProps {
 
 /** Renders a single todo item row with status icon and content */
 const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const StatusIcon = () => {
     switch (item.status) {
       case 'completed':

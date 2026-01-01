@@ -302,6 +302,47 @@ class MoonshineServer {
     });
   }
 
+  /**
+   * Transcribe directly from PCM buffer (16-bit, mono, 16kHz) - faster, skips file I/O
+   */
+  async transcribeBuffer(
+    audioBuffer: Buffer,
+    model: string = 'base',
+    language?: string,
+    sampleRate: number = 16000
+  ): Promise<MoonshineResponse> {
+    if (!this.isReady || !this.process) {
+      await this.start();
+    }
+
+    const id = randomUUID();
+    const audioData = audioBuffer.toString('base64');
+    const request = {
+      id,
+      audio_data: audioData,
+      model,
+      language,
+      sample_rate: sampleRate,
+    };
+
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pendingRequests.delete(id);
+        reject(new Error('Transcription request timeout'));
+      }, 60000);
+
+      this.pendingRequests.set(id, { resolve, reject, timeout });
+
+      try {
+        this.process!.stdin!.write(JSON.stringify(request) + '\n');
+      } catch (e: any) {
+        clearTimeout(timeout);
+        this.pendingRequests.delete(id);
+        reject(new Error(`Failed to send request: ${e.message}`));
+      }
+    });
+  }
+
   async ping(): Promise<boolean> {
     if (!this.isReady || !this.process) {
       return false;
@@ -1081,6 +1122,50 @@ export async function transcribeAudio(
   const result = await runPythonScript<WhisperTranscriptionResult>({ args });
   console.log(`🎤 [STTBridge] transcribeAudio result:`, JSON.stringify(result));
   return result;
+}
+
+/**
+ * Transcribe audio directly from PCM buffer - faster, skips file I/O
+ * Buffer should be 16-bit PCM, mono, 16kHz
+ */
+export async function transcribeAudioBuffer(
+  audioBuffer: Buffer,
+  options: TranscribeOptions = {}
+): Promise<WhisperInvocationResult<WhisperTranscriptionResult>> {
+  console.log(`🎤 [STTBridge] transcribeAudioBuffer (direct) size: ${audioBuffer.length} bytes`);
+
+  if (!USE_PERSISTENT_SERVER) {
+    return { error: 'Buffer transcription requires persistent Moonshine server' };
+  }
+
+  try {
+    const server = getMoonshineServer();
+    const response = await server.transcribeBuffer(
+      audioBuffer,
+      options.model || 'base',
+      options.language,
+      16000 // sample rate
+    );
+
+    if (response.error) {
+      console.warn(`⚠️ [STTBridge] Moonshine buffer error: ${response.error}`);
+      return { error: response.error };
+    }
+
+    const result: WhisperTranscriptionResult = {
+      text: response.text || '',
+      language: response.language,
+      segments: response.segments || [],
+    };
+
+    console.log(
+      `🎤 [STTBridge] transcribeAudioBuffer result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`
+    );
+    return { data: result };
+  } catch (error: any) {
+    console.error(`❌ [STTBridge] Buffer transcription error: ${error.message}`);
+    return { error: error.message };
+  }
 }
 
 export async function transcribeAudioStreaming(

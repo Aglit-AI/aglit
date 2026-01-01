@@ -4,10 +4,10 @@
  * Quick voice settings panel for avatar mode.
  * Provides controls for voice speed and personality during conversation.
  */
+import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useCallback, useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { Settings, Sparkles, Volume2, X } from 'lucide-react';
 
@@ -28,7 +28,7 @@ interface VoiceSettingsPanelProps {
 export const VoiceSettingsPanel = memo(function VoiceSettingsPanel({
   agentId: _agentId,
 }: VoiceSettingsPanelProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 

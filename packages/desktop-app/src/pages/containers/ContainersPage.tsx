@@ -1,5 +1,5 @@
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -25,6 +25,7 @@ import {
   Trash2,
 } from 'lucide-react';
 
+import { typedApi } from '../../api/desktop-api';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
@@ -47,7 +48,6 @@ import {
   type TerminalStreamStatus,
 } from '../../components/terminal/InteractiveTerminal';
 import { systemTools } from '../../generated/tool-client';
-import { typedApi } from '../../api/desktop-api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
@@ -290,7 +290,7 @@ const primaryContainerCategory = (profile: ContainerProfile): string =>
   profile.categories?.[0] || 'Uncategorized';
 
 export function ContainersPage() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [profiles, setProfiles] = useState<ContainerProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
@@ -620,7 +620,9 @@ export function ContainersPage() {
       return (
         <div className="space-y-4">
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.containers.form.profileName')}</label>
+            <label className="block text-sm font-semibold text-neutral-100">
+              {t('profiles.containers.form.profileName')}
+            </label>
             <input
               type="text"
               value={creationDetails.name}
@@ -648,7 +650,9 @@ export function ContainersPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.containers.form.usageNotes')}</label>
+            <label className="block text-sm font-semibold text-neutral-100">
+              {t('profiles.containers.form.usageNotes')}
+            </label>
             <textarea
               value={creationDetails.usageNotes}
               onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
@@ -664,7 +668,9 @@ export function ContainersPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.containers.form.categories')}</label>
+            <label className="block text-sm font-semibold text-neutral-100">
+              {t('profiles.containers.form.categories')}
+            </label>
             <input
               type="text"
               value={creationDetails.categories}
@@ -674,7 +680,9 @@ export function ContainersPage() {
               placeholder={t('profiles.containers.form.categoriesPlaceholder')}
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
-            <p className="text-xs text-neutral-500">{t('profiles.containers.form.categoriesHint')}</p>
+            <p className="text-xs text-neutral-500">
+              {t('profiles.containers.form.categoriesHint')}
+            </p>
           </div>
         </div>
       );
@@ -684,7 +692,9 @@ export function ContainersPage() {
       return (
         <div className="space-y-4">
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">{t('profiles.containers.form.runtime')}</label>
+            <label className="block text-sm font-semibold text-neutral-100">
+              {t('profiles.containers.form.runtime')}
+            </label>
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
@@ -709,9 +719,7 @@ export function ContainersPage() {
                 Docker
               </button>
             </div>
-            <p className="text-xs text-neutral-500">
-              {t('profiles.containers.form.runtimeHint')}
-            </p>
+            <p className="text-xs text-neutral-500">{t('profiles.containers.form.runtimeHint')}</p>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
@@ -821,7 +829,10 @@ export function ContainersPage() {
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const result = await systemTools.terminalProfile({ action: 'list' as const }, 'Loading terminal profiles');
+      const result = await systemTools.terminalProfile(
+        { action: 'list' as const },
+        'Loading terminal profiles'
+      );
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load profiles');
       }
@@ -862,7 +873,12 @@ export function ContainersPage() {
 
     try {
       const result = await systemTools.terminalProfile(
-        { action: 'create' as const, name: candidateName, description: '', securitySettings: defaultSecurity },
+        {
+          action: 'create' as const,
+          name: candidateName,
+          description: '',
+          securitySettings: defaultSecurity,
+        },
         'Quick creating terminal profile'
       );
 
@@ -965,7 +981,9 @@ export function ContainersPage() {
           if (!opts?.suppressToast) {
             toast.success(
               requiresContainerForLaunch
-                ? t('profiles.status.launchedInContainer', { runtime: runtimeForLaunch === 'docker' ? 'Docker' : 'Podman' })
+                ? t('profiles.status.launchedInContainer', {
+                    runtime: runtimeForLaunch === 'docker' ? 'Docker' : 'Podman',
+                  })
                 : t('profiles.status.launched')
             );
           }
@@ -1017,10 +1035,7 @@ export function ContainersPage() {
             }
           }
         } else {
-          console.error(
-            'Failed to launch container profile:',
-            response.error || 'Unknown error'
-          );
+          console.error('Failed to launch container profile:', response.error || 'Unknown error');
           toast.error(response.message || t('profiles.status.launchFailed'));
         }
       } catch (error) {
@@ -1608,7 +1623,9 @@ export function ContainersPage() {
     ? [
         {
           id: 'launch',
-          label: launchingProfiles.has(selectedProfile.id) ? t('common.status.launching') : t('common.action.launch'),
+          label: launchingProfiles.has(selectedProfile.id)
+            ? t('common.status.launching')
+            : t('common.action.launch'),
           variant: 'primary',
           icon: <Terminal size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
@@ -1666,7 +1683,9 @@ export function ContainersPage() {
             void handleDeleteProfile(selectedProfile.id);
           },
           disabled: isSelectedProfileManaged || profileInfoSaving || securitySaving,
-          tooltip: isSelectedProfileManaged ? t('profiles.status.cannotDeleteManagedTooltip') : undefined,
+          tooltip: isSelectedProfileManaged
+            ? t('profiles.status.cannotDeleteManagedTooltip')
+            : undefined,
         },
       ]
     : [];
@@ -1689,9 +1708,7 @@ export function ContainersPage() {
       <div className="flex h-full flex-col gap-4">
         <SearchListLayout selectedId={selectedProfileId} onBack={() => setSelectedProfileId(null)}>
           <SearchList
-            titleAction={
-              <DocsButton onClick={handleOpenContainerDocs} />
-            }
+            titleAction={<DocsButton onClick={handleOpenContainerDocs} />}
             headerActions={
               <button
                 onClick={() => setShowSettingsModal(true)}
@@ -1939,7 +1956,9 @@ export function ContainersPage() {
                 className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_25px_rgba(225,29,72,0.45)] transition-all duration-200 hover:shadow-[0_0_35px_rgba(225,29,72,0.65)] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Trash2 size={16} />
-                {isClosingAllContainers ? t('common.status.closing') : t('profiles.containers.settings.closeAllButton')}
+                {isClosingAllContainers
+                  ? t('common.status.closing')
+                  : t('profiles.containers.settings.closeAllButton')}
               </button>
             </div>
 

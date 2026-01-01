@@ -1,6 +1,7 @@
 // Additional system response components - inline for efficiency
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import {
   Bot,
@@ -207,7 +208,7 @@ const TaskCard = ({
   task: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
 }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const name = typeof task.name === 'string' ? task.name : undefined;
   const description = typeof task.description === 'string' ? task.description : undefined;
   const status = typeof task.status === 'string' ? task.status : undefined;
@@ -280,7 +281,7 @@ const BrowserProfileCard = ({
   profile: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
 }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const name = typeof profile.name === 'string' ? profile.name : undefined;
   const description = typeof profile.description === 'string' ? profile.description : undefined;
   const id = typeof profile.id === 'string' ? profile.id : undefined;
@@ -358,7 +359,7 @@ const BrowserProfileCard = ({
 };
 
 const BrowserSessionCard = ({ session }: { session: Record<string, unknown> }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const sessionId = typeof session.sessionId === 'string' ? session.sessionId : undefined;
   const profileId =
     typeof session.browserProfileId === 'string' ? session.browserProfileId : undefined;
@@ -386,7 +387,7 @@ const BrowserSessionCard = ({ session }: { session: Record<string, unknown> }) =
 };
 
 const BrowserResourceCard = ({ resource }: { resource: Record<string, unknown> }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const resourceId = typeof resource.resourceId === 'string' ? resource.resourceId : undefined;
   const sessionId = typeof resource.sessionId === 'string' ? resource.sessionId : undefined;
   const url = typeof resource.url === 'string' ? resource.url : undefined;
@@ -424,7 +425,7 @@ const TerminalProfileCard = ({
   profile: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
 }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const name = typeof profile.name === 'string' ? profile.name : undefined;
   const description = typeof profile.description === 'string' ? profile.description : undefined;
   const id = typeof profile.id === 'string' ? profile.id : undefined;
@@ -486,7 +487,7 @@ const TerminalProfileCard = ({
 };
 
 const TerminalSessionCard = ({ session }: { session: Record<string, unknown> }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const sessionId =
     typeof session.sessionId === 'string'
       ? session.sessionId
@@ -530,7 +531,7 @@ const TerminalSessionCard = ({ session }: { session: Record<string, unknown> }) 
 };
 
 const TerminalResourceCard = ({ resource }: { resource: Record<string, unknown> }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const resourceId = typeof resource.resourceId === 'string' ? resource.resourceId : undefined;
   const sessionId = typeof resource.sessionId === 'string' ? resource.sessionId : undefined;
   const windowId = typeof resource.windowId === 'string' ? resource.windowId : undefined;
@@ -564,7 +565,7 @@ const DesktopAppProfileCard = ({
   profile: Record<string, unknown>;
   accent?: 'slate' | 'emerald' | 'blue' | 'rose';
 }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const name = typeof profile.name === 'string' ? profile.name : undefined;
   const description = typeof profile.description === 'string' ? profile.description : undefined;
   const id = typeof profile.id === 'string' ? profile.id : undefined;
@@ -658,7 +659,7 @@ const DesktopAppProfileCard = ({
 };
 
 const DesktopSessionCard = ({ session }: { session: Record<string, unknown> }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const sessionId =
     typeof session.sessionId === 'string'
       ? session.sessionId
@@ -698,7 +699,7 @@ const DesktopSessionCard = ({ session }: { session: Record<string, unknown> }) =
 };
 
 const DesktopAppResourceCard = ({ resource }: { resource: Record<string, unknown> }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const resourceId = typeof resource.resourceId === 'string' ? resource.resourceId : undefined;
   const sessionId = typeof resource.sessionId === 'string' ? resource.sessionId : undefined;
   const appId = typeof resource.appId === 'string' ? resource.appId : undefined;
@@ -759,7 +760,7 @@ const extractToolScript = (args: Record<string, unknown>): string | null => {
 
 // p1_system_finalize_message
 export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const finalMessage = args.finalMessage as string | undefined;
   const summary = args.summary as string | undefined;
   const displayText = finalMessage || summary;
@@ -794,7 +795,7 @@ FinalizeMessageResponse.displayName = 'FinalizeMessageResponse';
 
 // p1_avatar with action: speak (legacy: p1_system_speak, p1_system with action: speak)
 export const SpeakResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const text = args.text as string | undefined;
   const result = extractTypedOutput<{ success?: boolean; duration?: number; audioPath?: string }>(
     _meta?.result,
@@ -828,7 +829,7 @@ SpeakResponse.displayName = 'SpeakResponse';
 
 // p1_system_execute_tool
 export const ExecuteToolResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toolName = args.toolName as string | undefined;
   const output = extractTypedOutput<{
     result?: unknown;
@@ -869,7 +870,7 @@ ExecuteToolResponse.displayName = 'ExecuteToolResponse';
 
 // p1_system_execute_tools
 export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const tools = args.tools as unknown[] | undefined;
   const count = Array.isArray(tools) ? tools.length : 0;
   const output = extractTypedOutput<{
@@ -922,7 +923,7 @@ ExecuteToolsResponse.displayName = 'ExecuteToolsResponse';
 
 // p1_system_list_tools
 export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{ tools?: unknown[]; count?: number }>(result, _meta);
   const tools = Array.isArray(output?.tools) ? output?.tools : [];
   const toolCount = output?.count ?? tools.length;
@@ -978,7 +979,7 @@ ListToolsResponse.displayName = 'ListToolsResponse';
 
 // p1_system_list_tool_names
 export const ListToolNamesResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{ tools?: string[]; count?: number }>(result, _meta);
   const tools = Array.isArray(output?.tools) ? output?.tools : [];
   const count = output?.count ?? tools.length;
@@ -1014,7 +1015,7 @@ ListToolNamesResponse.displayName = 'ListToolNamesResponse';
 
 // p1_system_list_agents
 export const ListAgentsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{
     agents?: unknown[];
     total?: number;
@@ -1059,7 +1060,7 @@ ListAgentsResponse.displayName = 'ListAgentsResponse';
 
 // p1_system_get_agent
 export const GetAgentResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{
     agent?: unknown;
     agentId?: string;
@@ -1167,7 +1168,7 @@ GetAgentResponse.displayName = 'GetAgentResponse';
 // p1_system_create_or_update_agent
 export const CreateOrUpdateAgentResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const agentId = args.agentId as string | undefined;
     const name = args.name as string | undefined;
     const output = extractTypedOutput<{
@@ -1297,7 +1298,7 @@ CreateOrUpdateAgentResponse.displayName = 'CreateOrUpdateAgentResponse';
 
 // Used for p1_system_create_or_update_agent with delete=true (operation: 'deleted')
 export const DeleteAgentResponse = memo(({ args, isError }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   return (
     <BaseResponsePreview
@@ -1315,7 +1316,7 @@ DeleteAgentResponse.displayName = 'DeleteAgentResponse';
 
 // p1_system_preview_agent
 export const PreviewAgentResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{
     success?: boolean;
     agents?: unknown[];
@@ -1361,7 +1362,7 @@ PreviewAgentResponse.displayName = 'PreviewAgentResponse';
 
 // p1_system_get_agent_versions
 export const GetAgentVersionsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{
     versions?: unknown[];
     currentVersion?: number;
@@ -1427,7 +1428,7 @@ GetAgentVersionsResponse.displayName = 'GetAgentVersionsResponse';
 // p1_system_get_agent_version
 export const GetAgentVersionResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const output = extractTypedOutput<{
       version?: number;
       agent?: unknown;
@@ -1476,7 +1477,7 @@ GetAgentVersionResponse.displayName = 'GetAgentVersionResponse';
 // p1_system_compare_agent_versions
 export const CompareAgentVersionsResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const output = extractTypedOutput<{
       delta?: { added?: unknown; removed?: unknown; changed?: unknown };
       success?: boolean;
@@ -1531,7 +1532,7 @@ CompareAgentVersionsResponse.displayName = 'CompareAgentVersionsResponse';
 
 // p1_system_update_system
 export const UpdateSystemResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
   const result = extractTypedOutput<{
     success?: boolean;
@@ -1570,7 +1571,7 @@ UpdateSystemResponse.displayName = 'UpdateSystemResponse';
 
 // Browser profile responses
 export const ListBrowserProfilesResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<{ profiles?: unknown[]; success?: boolean }>(
     result,
     _meta
@@ -1611,7 +1612,7 @@ export const ListBrowserProfilesResponse = memo(({ isError, result, _meta }: Too
 ListBrowserProfilesResponse.displayName = 'ListBrowserProfilesResponse';
 
 export const GetBrowserProfileResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<{ profile?: unknown; success?: boolean }>(result, _meta);
   const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
   const hasError = typedResult?.success === false || isError;
@@ -1631,7 +1632,7 @@ GetBrowserProfileResponse.displayName = 'GetBrowserProfileResponse';
 
 export const CreateOrUpdateBrowserProfileResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       operation?: string;
@@ -1670,7 +1671,7 @@ CreateOrUpdateBrowserProfileResponse.displayName = 'CreateOrUpdateBrowserProfile
 
 export const DeleteBrowserProfileResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       operation?: string;
@@ -1703,7 +1704,7 @@ DeleteBrowserProfileResponse.displayName = 'DeleteBrowserProfileResponse';
 
 export const LaunchBrowserProfileResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       session?: unknown;
@@ -1748,7 +1749,7 @@ LaunchBrowserProfileResponse.displayName = 'LaunchBrowserProfileResponse';
 
 export const GetBrowserProfileSessionsResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -1793,7 +1794,7 @@ GetBrowserProfileSessionsResponse.displayName = 'GetBrowserProfileSessionsRespon
 
 export const GetBrowserProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ resources?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -1837,7 +1838,7 @@ GetBrowserProfileResourcesResponse.displayName = 'GetBrowserProfileResourcesResp
 
 export const CloseBrowserProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ closedCount?: number; success?: boolean }>(
       result,
       _meta
@@ -1865,7 +1866,7 @@ CloseBrowserProfileResourcesResponse.displayName = 'CloseBrowserProfileResources
 // Terminal profile responses
 export const ListTerminalProfilesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ profiles?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -1909,7 +1910,7 @@ export const ListTerminalProfilesResponse = memo(
 ListTerminalProfilesResponse.displayName = 'ListTerminalProfilesResponse';
 
 export const GetTerminalProfileResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<{ profile?: unknown; success?: boolean }>(result, _meta);
   const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
   const hasError = typedResult?.success === false || isError;
@@ -1929,7 +1930,7 @@ GetTerminalProfileResponse.displayName = 'GetTerminalProfileResponse';
 
 export const CreateOrUpdateTerminalProfileResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       operation?: string;
@@ -1970,7 +1971,7 @@ CreateOrUpdateTerminalProfileResponse.displayName = 'CreateOrUpdateTerminalProfi
 
 export const DeleteTerminalProfileResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       operation?: string;
@@ -2003,7 +2004,7 @@ DeleteTerminalProfileResponse.displayName = 'DeleteTerminalProfileResponse';
 
 export const LaunchTerminalProfileResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       session?: unknown;
@@ -2040,7 +2041,7 @@ LaunchTerminalProfileResponse.displayName = 'LaunchTerminalProfileResponse';
 
 export const GetTerminalProfileSessionsResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -2085,7 +2086,7 @@ GetTerminalProfileSessionsResponse.displayName = 'GetTerminalProfileSessionsResp
 
 export const GetTerminalProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ resources?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -2129,7 +2130,7 @@ GetTerminalProfileResourcesResponse.displayName = 'GetTerminalProfileResourcesRe
 
 export const CloseTerminalProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ closedCount?: number; success?: boolean }>(
       result,
       _meta
@@ -2157,7 +2158,7 @@ CloseTerminalProfileResourcesResponse.displayName = 'CloseTerminalProfileResourc
 // Desktop app profile responses
 export const ListDesktopAppProfilesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ profiles?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -2202,7 +2203,7 @@ ListDesktopAppProfilesResponse.displayName = 'ListDesktopAppProfilesResponse';
 
 export const GetDesktopAppProfileResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ profile?: unknown; success?: boolean }>(result, _meta);
     const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
     const hasError = typedResult?.success === false || isError;
@@ -2225,7 +2226,7 @@ GetDesktopAppProfileResponse.displayName = 'GetDesktopAppProfileResponse';
 
 export const CreateOrUpdateDesktopAppProfileResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       operation?: string;
@@ -2266,7 +2267,7 @@ CreateOrUpdateDesktopAppProfileResponse.displayName = 'CreateOrUpdateDesktopAppP
 
 export const DeleteDesktopAppProfileResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       operation?: string;
@@ -2299,7 +2300,7 @@ DeleteDesktopAppProfileResponse.displayName = 'DeleteDesktopAppProfileResponse';
 
 export const GetDesktopAppProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ resources?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -2343,7 +2344,7 @@ GetDesktopAppProfileResourcesResponse.displayName = 'GetDesktopAppProfileResourc
 
 export const CloseDesktopAppProfileResourcesResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       closedCount?: number;
       closedResources?: string[];
@@ -2378,7 +2379,7 @@ CloseDesktopAppProfileResourcesResponse.displayName = 'CloseDesktopAppProfileRes
 
 // Session management responses
 export const ListBrowserSessionsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
     result,
     _meta
@@ -2422,7 +2423,7 @@ ListBrowserSessionsResponse.displayName = 'ListBrowserSessionsResponse';
 
 export const CloseBrowserSessionResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       session?: unknown;
@@ -2455,7 +2456,7 @@ export const CloseBrowserSessionResponse = memo(
 CloseBrowserSessionResponse.displayName = 'CloseBrowserSessionResponse';
 
 export const ListDesktopSessionsResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
     result,
     _meta
@@ -2499,7 +2500,7 @@ ListDesktopSessionsResponse.displayName = 'ListDesktopSessionsResponse';
 
 export const CloseDesktopSessionResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       sessionId?: string;
@@ -2531,7 +2532,7 @@ CloseDesktopSessionResponse.displayName = 'CloseDesktopSessionResponse';
 
 export const ListTerminalSessionsResponse = memo(
   ({ isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{ sessions?: unknown[]; success?: boolean }>(
       result,
       _meta
@@ -2578,7 +2579,7 @@ ListTerminalSessionsResponse.displayName = 'ListTerminalSessionsResponse';
 
 export const CloseTerminalSessionResponse = memo(
   ({ isError, result, _meta, args }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<{
       success?: boolean;
       session?: unknown;
@@ -2612,7 +2613,7 @@ CloseTerminalSessionResponse.displayName = 'CloseTerminalSessionResponse';
 
 // Publishing responses
 export const CreateApiKeyResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{
     agentId?: string;
     keyId?: string;
@@ -2645,7 +2646,7 @@ export const CreateApiKeyResponse = memo(({ isError, result, _meta }: ToolRespon
 CreateApiKeyResponse.displayName = 'CreateApiKeyResponse';
 
 export const PublishPublicChatResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{
     success?: boolean;
     agentId?: string;
@@ -2680,7 +2681,7 @@ export const PublishPublicChatResponse = memo(({ isError, result, _meta }: ToolR
 PublishPublicChatResponse.displayName = 'PublishPublicChatResponse';
 
 export const UnpublishPublicChatResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{ success?: boolean; agentId?: string; status?: string }>(
     result,
     _meta
@@ -2706,7 +2707,7 @@ export const UnpublishPublicChatResponse = memo(({ isError, result, _meta }: Too
 UnpublishPublicChatResponse.displayName = 'UnpublishPublicChatResponse';
 
 export const PublishLocalAgentResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -2745,7 +2746,7 @@ export const PublishLocalAgentResponse = memo(({ isError, result, _meta }: ToolR
 PublishLocalAgentResponse.displayName = 'PublishLocalAgentResponse';
 
 export const UnpublishLocalAgentResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{
     success?: boolean;
     operation?: string;
@@ -2778,7 +2779,7 @@ UnpublishLocalAgentResponse.displayName = 'UnpublishLocalAgentResponse';
 // Tools and MCP responses
 export const CreateOrUpdateToolResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const output = extractTypedOutput<{
       success?: boolean;
       operation?: string;
@@ -2859,7 +2860,7 @@ CreateOrUpdateToolResponse.displayName = 'CreateOrUpdateToolResponse';
 
 // p1_tool (action=test)
 export const TestToolResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toolId = args.toolId as string | undefined;
   const output = extractTypedOutput<{
     success?: boolean;
@@ -2925,7 +2926,7 @@ export const TestToolResponse = memo(({ args, isError, result, _meta }: ToolResp
 TestToolResponse.displayName = 'TestToolResponse';
 
 export const TestAgentResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const agentId = args.agentId as string | undefined;
   const output = extractTypedOutput<{
     sessionId?: string;
@@ -2975,7 +2976,7 @@ export const TestAgentResponse = memo(({ args, isError, result, _meta }: ToolRes
 TestAgentResponse.displayName = 'TestAgentResponse';
 
 export const ViewSessionResponse = memo(({ isError }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   return (
     <div className="space-y-2">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
@@ -2990,7 +2991,7 @@ export const ViewSessionResponse = memo(({ isError }: ToolResponseProps) => {
 ViewSessionResponse.displayName = 'ViewSessionResponse';
 
 export const IntegrateWithMcpResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const name = args.name as string | undefined;
   const result = extractTypedOutput<{ tools?: unknown[] }>(_meta?.result, _meta);
   const toolCount = Array.isArray(result?.tools) ? result.tools.length : 0;
@@ -3015,7 +3016,7 @@ export const IntegrateWithMcpResponse = memo(({ args, isError, _meta }: ToolResp
 IntegrateWithMcpResponse.displayName = 'IntegrateWithMcpResponse';
 
 export const SearchMcpServersResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ servers?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.servers) ? result.servers.length : 0;
   return (
@@ -3033,7 +3034,7 @@ SearchMcpServersResponse.displayName = 'SearchMcpServersResponse';
 
 // Evaluation responses
 export const GetEvaluationResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ evaluations?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.evaluations) ? result.evaluations.length : 0;
   return (
@@ -3050,7 +3051,7 @@ export const GetEvaluationResponse = memo(({ isError, _meta }: ToolResponseProps
 GetEvaluationResponse.displayName = 'GetEvaluationResponse';
 
 export const ClearEvaluationResponse = memo(({ args, isError }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const evaluationIds = args.evaluationIds as string[] | undefined;
   const count = Array.isArray(evaluationIds) ? evaluationIds.length : 0;
   return (
@@ -3071,7 +3072,7 @@ ClearEvaluationResponse.displayName = 'ClearEvaluationResponse';
 // Task management responses
 export const CreateOrUpdateTaskResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
-    const { t } = useTranslation();
+    const { t } = useTypedTranslation();
     const output = extractTypedOutput<{
       success?: boolean;
       operation?: string;
@@ -3127,7 +3128,7 @@ export const CreateOrUpdateTaskResponse = memo(
 CreateOrUpdateTaskResponse.displayName = 'CreateOrUpdateTaskResponse';
 
 export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<{ tasks?: unknown[]; success?: boolean }>(result, _meta);
   const tasks = Array.isArray(typedResult?.tasks) ? typedResult?.tasks : [];
   const count = tasks.length;
@@ -3160,7 +3161,7 @@ export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseP
 ListTasksResponse.displayName = 'ListTasksResponse';
 
 export const ViewTaskResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<{ task?: unknown; success?: boolean }>(result, _meta);
   const task = typedResult?.task ? toTaskRecord(typedResult.task) : null;
   const name =
@@ -3183,7 +3184,7 @@ export const ViewTaskResponse = memo(({ args, isError, result, _meta }: ToolResp
 ViewTaskResponse.displayName = 'ViewTaskResponse';
 
 export const DeleteTaskResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const output = extractTypedOutput<{ success?: boolean; taskId?: string; operation?: string }>(
     result,
     _meta

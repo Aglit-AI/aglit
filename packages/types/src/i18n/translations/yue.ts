@@ -180,6 +180,39 @@ export const yue = {
         noItems: '冇項目',
         tryDifferentSearch: '試下用其他搜尋字詞',
       },
+      toolDetail: {
+        approvalRequired: '需要批准',
+        timestamp: '時間戳:',
+        duration: '持續時間:',
+        tabs: {
+          request: '請求',
+          response: '回應',
+        },
+        viewModes: {
+          formatted: '格式化',
+          curl: 'cURL',
+          liveStream: '即時串流',
+        },
+        stream: {
+          before: '執行前',
+          after: '執行後',
+          beforeFrameEmpty: '工具執行後會顯示執行前嘅畫面',
+          afterFrameEmpty: '執行後嘅畫面唔可用',
+        },
+        preparingPreview: '準備緊預覽…',
+        noArguments: '冇參數',
+        errorOccurred: '發生咗錯誤',
+        approval: {
+          agentModeOn: '代理程式模式開啟',
+          approveAll: '全部批准',
+          clickToDisable: '撳嚟停用',
+          agentMode: '(代理程式模式)',
+          approving: '批准緊…',
+          approve: '批准',
+          rejecting: '拒絕緊…',
+          reject: '拒絕',
+        },
+      },
     },
     builder: {
       agents: {
@@ -527,7 +560,8 @@ export const yue = {
     dialogs: {
       browserAutomation: {
         title: '瀏覽器自動化設定',
-        instructions: '喺 Chrome 入面，去「顯示」→「開發者」，然後撳「允許來自 Apple Events 嘅 JavaScript」去啟用（應該會出現剔號）。',
+        instructions:
+          '喺 Chrome 入面，去「顯示」→「開發者」，然後撳「允許來自 Apple Events 嘅 JavaScript」去啟用（應該會出現剔號）。',
         pressSetup: '撳下面嘅「設定」去開 Chrome 同搵呢個選單。',
         imageAlt: 'Chrome 開發者選單顯示允許來自 Apple Events 嘅 JavaScript 選項',
         waiting: '等緊設定啟用...',

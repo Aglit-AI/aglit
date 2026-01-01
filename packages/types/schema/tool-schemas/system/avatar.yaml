@@ -403,9 +403,6 @@ p1_avatar:
             path:
               type: string
               description: Path to the VRM model file
-            defaultVoice:
-              type: string
-              description: Default TTS voice ID for this avatar
             category:
               type: string
               enum: [system, user]
@@ -425,8 +422,6 @@ p1_avatar:
           description:
             type: string
           path:
-            type: string
-          defaultVoice:
             type: string
           category:
             type: string

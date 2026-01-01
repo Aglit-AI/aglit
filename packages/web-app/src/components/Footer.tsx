@@ -1,7 +1,7 @@
-import { useTranslation } from 'react-i18next';
+import { useTypedTranslation } from '../i18n';
 
 export function Footer() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   return (
     <footer className="relative z-10 flex-shrink-0 border-t border-blue-400/10 py-5  bg-slate-950/85 backdrop-blur-md">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">

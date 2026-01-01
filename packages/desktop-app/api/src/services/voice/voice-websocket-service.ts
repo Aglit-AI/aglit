@@ -43,6 +43,7 @@ import * as path from 'path';
 import { randomUUID, createCipheriv, createDecipheriv, randomBytes } from 'crypto';
 import {
   transcribeAudio,
+  transcribeAudioBuffer,
   transcribeAudioStreaming,
   transcribeAudioWithDiarization,
   TranscribeOptions,
@@ -75,8 +76,8 @@ function voiceLog(...args: any[]) {
 // Energy thresholds: Higher = less sensitive to noise, lower = more sensitive
 const VAD_SILENCE_THRESHOLD = Number(process.env.AGLIT_VAD_SILENCE_THRESHOLD) || 0.012; // Energy below this = silence
 const VAD_SPEECH_THRESHOLD = Number(process.env.AGLIT_VAD_SPEECH_THRESHOLD) || 0.03; // Energy above this = speech
-const VAD_SILENCE_DURATION_MS = Number(process.env.AGLIT_VAD_SILENCE_MS) || 1500; // Wait 1.5s of silence before processing
-const VAD_MIN_SPEECH_DURATION_MS = Number(process.env.AGLIT_VAD_MIN_SPEECH_MS) || 500; // Minimum 0.5 seconds of speech to process
+const VAD_SILENCE_DURATION_MS = Number(process.env.AGLIT_VAD_SILENCE_MS) || 700; // Wait 0.7s of silence before processing (was 1.5s)
+const VAD_MIN_SPEECH_DURATION_MS = Number(process.env.AGLIT_VAD_MIN_SPEECH_MS) || 250; // Minimum 0.25s of speech to process (was 0.5s)
 const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 2; // 16-bit PCM
 // Max audio duration before forcing a flush (shorter = faster transcription, longer = better context)
@@ -765,7 +766,7 @@ class VoiceWebSocketService {
         }
         this.stopSilenceCheck(session);
       }
-    }, 75);
+    }, 50); // Check every 50ms for faster response (was 75ms)
   }
 
   /**
@@ -907,31 +908,6 @@ class VoiceWebSocketService {
       // Clean up streaming session if we didn't use its result
       this.cleanupStreamingSession(session);
 
-      // Write to temp WAV file for batch transcription
-      const tempDir = os.tmpdir();
-      const timestamp = Date.now();
-      const audioPath = path.join(tempDir, `voice-ws-${session.id}-${timestamp}.wav`);
-      await this.writeWavFile(audioPath, trimmedAudio, session.config.sampleRate || SAMPLE_RATE);
-
-      // Debug: Save a copy for analysis
-      // Enable via AGLIT_SAVE_VOICE_DEBUG=1 (defaults to enabled in dev, disabled in prod)
-      const isDev = process.env.NODE_ENV !== 'production' && !process.env.AGLIT_IS_PACKAGED;
-      const saveDebugAudio =
-        process.env.AGLIT_SAVE_VOICE_DEBUG === '1' ||
-        (isDev && process.env.AGLIT_SAVE_VOICE_DEBUG !== '0');
-      if (saveDebugAudio) {
-        try {
-          const baseDir = isDev ? '.aglit-ai-dev' : '.aglit-ai';
-          const debugAudioDir = path.join(os.homedir(), baseDir, 'logs', 'voice-debug');
-          fs.mkdirSync(debugAudioDir, { recursive: true });
-          const debugPath = path.join(debugAudioDir, `voice-${timestamp}.wav`);
-          fs.copyFileSync(audioPath, debugPath);
-          voiceLog(`🎤 [VoiceWS] Saved debug audio: ${debugPath}`);
-        } catch (e) {
-          // Ignore debug save errors
-        }
-      }
-
       // Transcribe with Whisper (with or without diarization)
       this.sendJson(session.ws, { type: 'processing', stage: 'stt' });
 
@@ -943,7 +919,38 @@ class VoiceWebSocketService {
       let transcription = '';
       let speakerSegments: SpeakerTranscription[] = [];
 
-      if (!session.config.diarize && STREAMING_STT_ENABLED) {
+      // For diarization or streaming STT, we need file I/O
+      // For basic transcription, use direct buffer (faster, no file I/O)
+      const needsFileIO = session.config.diarize || STREAMING_STT_ENABLED;
+      let audioPath: string | null = null;
+
+      if (needsFileIO) {
+        // Write to temp WAV file for diarization/streaming
+        const tempDir = os.tmpdir();
+        const timestamp = Date.now();
+        audioPath = path.join(tempDir, `voice-ws-${session.id}-${timestamp}.wav`);
+        await this.writeWavFile(audioPath, trimmedAudio, session.config.sampleRate || SAMPLE_RATE);
+
+        // Debug: Save a copy for analysis
+        const isDev = process.env.NODE_ENV !== 'production' && !process.env.AGLIT_IS_PACKAGED;
+        const saveDebugAudio =
+          process.env.AGLIT_SAVE_VOICE_DEBUG === '1' ||
+          (isDev && process.env.AGLIT_SAVE_VOICE_DEBUG !== '0');
+        if (saveDebugAudio) {
+          try {
+            const baseDir = isDev ? '.aglit-ai-dev' : '.aglit-ai';
+            const debugAudioDir = path.join(os.homedir(), baseDir, 'logs', 'voice-debug');
+            fs.mkdirSync(debugAudioDir, { recursive: true });
+            const debugPath = path.join(debugAudioDir, `voice-${timestamp}.wav`);
+            fs.copyFileSync(audioPath, debugPath);
+            voiceLog(`🎤 [VoiceWS] Saved debug audio: ${debugPath}`);
+          } catch (e) {
+            // Ignore debug save errors
+          }
+        }
+      }
+
+      if (!session.config.diarize && STREAMING_STT_ENABLED && audioPath) {
         const collectedSegments: string[] = [];
         const streamResult = await transcribeAudioStreaming(audioPath, transcribeOptions, {
           onSegment: segment => {
@@ -972,7 +979,7 @@ class VoiceWebSocketService {
             transcription = batchResult.data.text.trim();
           }
         }
-      } else if (session.config.diarize) {
+      } else if (session.config.diarize && audioPath) {
         // Use diarization to identify speakers
         const result = await transcribeAudioWithDiarization(audioPath, transcribeOptions);
 
@@ -999,10 +1006,12 @@ class VoiceWebSocketService {
           console.log(`🎤 [VoiceWS] Diarization found ${result.data.speaker_count} speakers`);
         }
       } else {
-        // Basic transcription without diarization
-        const result = await transcribeAudio(audioPath, transcribeOptions);
+        // Basic transcription - use direct buffer (fastest path, no file I/O)
+        // Normalize audio before transcription
+        const normalizedAudio = this.normalizeAudio(trimmedAudio);
+        const result = await transcribeAudioBuffer(normalizedAudio, transcribeOptions);
         voiceLog(
-          `🎤 [VoiceWS] Whisper result:`,
+          `🎤 [VoiceWS] Direct buffer result:`,
           JSON.stringify(result.data),
           'error:',
           result.error
@@ -1012,21 +1021,17 @@ class VoiceWebSocketService {
         } else if (result.error) {
           this.sendJson(session.ws, { type: 'error', message: result.error });
           session.isProcessing = false;
-          // Clean up temp file
-          try {
-            fs.unlinkSync(audioPath);
-          } catch (e) {
-            /* Ignore */
-          }
           return;
         }
       }
 
-      // Clean up temp file
-      try {
-        fs.unlinkSync(audioPath);
-      } catch (e) {
-        // Ignore
+      // Clean up temp file if we created one
+      if (audioPath) {
+        try {
+          fs.unlinkSync(audioPath);
+        } catch (e) {
+          // Ignore
+        }
       }
 
       // Filter out empty transcriptions only - allow single characters like "no", letters, etc.

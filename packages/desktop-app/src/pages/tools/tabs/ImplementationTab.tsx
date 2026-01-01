@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useMemo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { FolderOpen, RefreshCw } from 'lucide-react';
 
@@ -26,7 +27,7 @@ export function ImplementationTab({
   isLoading = false,
   loadError = null,
 }: ImplementationTabProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const isCustomTool = Boolean(tool.isCustom && formState && onFormChange);
 
   if (!isCustomTool || !formState || !onFormChange) {

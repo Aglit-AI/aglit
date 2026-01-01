@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { DetailHeader } from './DetailHeader';
 import { DetailPanelProps, TabConfig } from './types';
@@ -78,7 +79,7 @@ export function DetailPanel<T>({
   activeTabId,
   onTabChange,
 }: DetailPanelProps<T>) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [internalActiveTab, setInternalActiveTab] = useState(tabs.length > 0 ? tabs[0].id : '');
 
   useEffect(() => {

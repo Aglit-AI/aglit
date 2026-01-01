@@ -1,8 +1,9 @@
 /**
  * App tool request components - Apple app integrations
  */
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import {
   Bell,
@@ -48,7 +49,7 @@ const TagList = ({ items }: { items: string[] }) => {
 
 // p1_app_execute_applescript
 export const ExecuteApplescriptRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const script = args.script as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
@@ -66,7 +67,7 @@ ExecuteApplescriptRequest.displayName = 'ExecuteApplescriptRequest';
 
 // p1_app_calendar
 export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const eventTitle = (args.eventTitle || args.title) as string | undefined;
@@ -126,7 +127,7 @@ CalendarRequest.displayName = 'CalendarRequest';
 
 // p1_app_reminders
 export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const title = args.title as string | undefined;
@@ -199,7 +200,7 @@ RemindersRequest.displayName = 'RemindersRequest';
 
 // p1_app_notes
 export const NotesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const folder = args.folder as string | undefined;
@@ -255,7 +256,7 @@ NotesRequest.displayName = 'NotesRequest';
 
 // p1_app_mail
 export const MailRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const to = formatList(args.to as string[] | string | undefined);
@@ -316,7 +317,7 @@ MailRequest.displayName = 'MailRequest';
 
 // p1_app_messages
 export const MessagesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const message = args.message as string | undefined;
@@ -358,7 +359,7 @@ MessagesRequest.displayName = 'MessagesRequest';
 
 // p1_app_contacts
 export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const searchQuery = args.searchQuery as string | undefined;
@@ -418,7 +419,7 @@ ContactsRequest.displayName = 'ContactsRequest';
 
 // p1_app_photos
 export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const limit =
@@ -472,7 +473,7 @@ PhotosRequest.displayName = 'PhotosRequest';
 
 // p1_app_maps (LEGACY - no schema exists, kept for reference)
 export const MapsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const action = args.action as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   const startAddress = args.startAddress as string | undefined;
@@ -529,7 +530,7 @@ MapsRequest.displayName = 'MapsRequest';
 
 // p1_app_make_call
 export const MakeCallRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <BaseRequestPreview

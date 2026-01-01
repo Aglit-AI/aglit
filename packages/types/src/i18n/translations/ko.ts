@@ -180,6 +180,39 @@ export const ko = {
         noItems: '항목이 없습니다',
         tryDifferentSearch: '다른 검색어를 시도해 보세요',
       },
+      toolDetail: {
+        approvalRequired: '승인 필요',
+        timestamp: '타임스탬프:',
+        duration: '실행 시간:',
+        tabs: {
+          request: '요청',
+          response: '응답',
+        },
+        viewModes: {
+          formatted: '포맷',
+          curl: 'cURL',
+          liveStream: '라이브 스트림',
+        },
+        stream: {
+          before: '실행 전',
+          after: '실행 후',
+          beforeFrameEmpty: '도구 실행 후 실행 전 프레임이 표시됩니다',
+          afterFrameEmpty: '실행 후 프레임을 사용할 수 없습니다',
+        },
+        preparingPreview: '미리보기 준비 중…',
+        noArguments: '인수 없음',
+        errorOccurred: '오류가 발생했습니다',
+        approval: {
+          agentModeOn: '에이전트 모드 켜짐',
+          approveAll: '모두 승인',
+          clickToDisable: '비활성화하려면 클릭',
+          agentMode: '(에이전트 모드)',
+          approving: '승인 중…',
+          approve: '승인',
+          rejecting: '거부 중…',
+          reject: '거부',
+        },
+      },
     },
     builder: {
       agents: {
@@ -404,7 +437,8 @@ export const ko = {
         verifyAndConnect: '인증 및 연결',
         verifying: '확인 중…',
         waitingForCode: '데스크톱 앱에서 코드를 기다리는 중…',
-        needCode: '코드가 필요하신가요? Aglit 데스크톱 앱을 열고 Anywhere Access 승인 대화 상자를 확인하세요.',
+        needCode:
+          '코드가 필요하신가요? Aglit 데스크톱 앱을 열고 Anywhere Access 승인 대화 상자를 확인하세요.',
         invalidCode: '잘못된 코드입니다. 다시 시도해 주세요.',
         codeExpired: '코드가 만료되었습니다. 새 코드를 요청하세요.',
         verificationFailed: '코드를 확인할 수 없습니다. 다시 시도해 주세요.',
@@ -529,7 +563,8 @@ export const ko = {
     dialogs: {
       browserAutomation: {
         title: '브라우저 자동화 설정',
-        instructions: 'Chrome에서 보기 → 개발자로 이동하여 "Apple Events에서 JavaScript 허용"을 클릭하여 활성화하세요 (체크 표시가 나타나야 함).',
+        instructions:
+          'Chrome에서 보기 → 개발자로 이동하여 "Apple Events에서 JavaScript 허용"을 클릭하여 활성화하세요 (체크 표시가 나타나야 함).',
         pressSetup: '아래의 "설정"을 눌러 Chrome을 열고 이 메뉴를 찾으세요.',
         imageAlt: 'Chrome 개발자 메뉴에 Apple Events에서 JavaScript 허용 옵션 표시',
         waiting: '설정이 활성화되기를 기다리는 중...',

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { APP_CHAT_BASE_URL } from '../config';
-import { useTranslation } from '../i18n';
+import { useTypedTranslation } from '../i18n';
 import {
   getRemoteSessionId,
   getRemoteSessionToken,
@@ -133,7 +133,7 @@ export function AnywhereAccessSetupDialog({
   userEmail,
   screenshotSrc,
 }: AnywhereAccessSetupDialogProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [step, setStep] = useState<DialogStep>('connecting');
   const [challenge, setChallenge] = useState<TwoFactorChallengePayload | null>(null);
   const [twoFactorCode, setTwoFactorCode] = useState('');

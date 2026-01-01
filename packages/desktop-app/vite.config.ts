@@ -176,6 +176,12 @@ export default defineConfig(async ({ mode }) => {
       minify: mode === 'production' ? 'esbuild' : false, // Minify production builds
       target: 'esnext',
       rollupOptions: {
+        // Multiple entry points for main app and overlay windows
+        input: {
+          main: path.resolve(__dirname, 'index.html'),
+          'avatar-overlay': path.resolve(__dirname, 'avatar-overlay.html'),
+          'screen-overlay': path.resolve(__dirname, 'screen-overlay.html'),
+        },
         output: {
           // Obfuscate chunk names in production
           manualChunks:

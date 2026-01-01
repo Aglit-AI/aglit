@@ -664,16 +664,53 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const effectiveAgentProviderSettings =
         agentConfig?.providerSettings ?? persistedProviderSettings ?? undefined;
 
-      // Provider/Model Precedence: agent config > system settings > error
-      // The backend is the source of truth - provider is determined by agentId, not passed by frontend.
+      // Read session-config.json to check for explicit provider override (set by ChatTool)
+      // This must happen before provider determination so session-level overrides take precedence
+      const sessionPath = storageManager.getFullFilePath([
+        'agents',
+        agentId,
+        'sessions',
+        actualSessionId,
+      ]);
+      const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+      let sessionConfigProvider: Provider | undefined;
+      let sessionConfigModel: string | undefined;
+      if (fs.existsSync(sessionConfigPath)) {
+        try {
+          const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
+          const parsed = JSON.parse(rawConfig) as {
+            providerSettings?: { chatProvider?: string; chatModel?: string };
+          };
+          if (parsed.providerSettings?.chatProvider) {
+            sessionConfigProvider = normalizeProvider(
+              parsed.providerSettings.chatProvider
+            ) as Provider;
+            sessionConfigModel = parsed.providerSettings.chatModel || undefined;
+            verboseLog(
+              `ℹ️ [ProviderInvocationRouter] Found session-config provider override: ${sessionConfigProvider}`
+            );
+          }
+        } catch {
+          // Ignore parse errors - will use agent/system defaults
+        }
+      }
+
+      // Provider/Model Precedence: session-config > agent config > system settings > error
+      // Session-config is set by ChatTool when a specific provider is requested
       const agentProvider = effectiveAgentProviderSettings?.chatProvider as Provider | undefined;
       const agentModel = effectiveAgentProviderSettings?.chatModel;
       const systemDefaultModel = await getSystemDefaultModel();
       const systemDefaultProvider = await getSystemDefaultProvider();
 
       let effectiveProviderForAgent: Provider;
-      let providerSource: 'agent' | 'system' | null = null;
-      if (agentProvider) {
+      let providerSource: 'session' | 'agent' | 'system' | null = null;
+      if (sessionConfigProvider) {
+        effectiveProviderForAgent = sessionConfigProvider;
+        providerSource = 'session';
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using session-config provider override: ${effectiveProviderForAgent}`
+        );
+      } else if (agentProvider) {
         effectiveProviderForAgent = normalizeProvider(agentProvider) as Provider;
         providerSource = 'agent';
         verboseLog(
@@ -695,8 +732,45 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // Model must come from the same source as the provider to avoid mismatches.
+      // When using session-config provider override, only use session-config model if it's
+      // compatible with the provider (Codex models start with 'gpt-', Claude with 'claude-', etc.)
       let effectiveModelForAgent: string | null = null;
-      if (providerSource === 'agent' && agentModel) {
+      const isModelCompatibleWithProvider = (
+        model: string | undefined,
+        provider: Provider
+      ): boolean => {
+        if (!model) return false;
+        const modelLower = model.toLowerCase();
+        switch (provider) {
+          case 'codex':
+            return modelLower.startsWith('gpt-') || modelLower.includes('codex');
+          case 'claude':
+            return modelLower.startsWith('claude-');
+          case 'gemini':
+            return modelLower.startsWith('gemini');
+          case 'qwen':
+            return modelLower.startsWith('qwen') || modelLower.startsWith('qwq');
+          case 'ollama':
+            return true; // Ollama can use any model name
+          default:
+            return true;
+        }
+      };
+      if (
+        providerSource === 'session' &&
+        sessionConfigModel &&
+        isModelCompatibleWithProvider(sessionConfigModel, effectiveProviderForAgent)
+      ) {
+        effectiveModelForAgent = sessionConfigModel;
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using session-config model: ${sessionConfigModel}`
+        );
+      } else if (providerSource === 'session') {
+        // Session-config provider override but no compatible model - let the provider use its default
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Session-config provider ${effectiveProviderForAgent} - using provider default model`
+        );
+      } else if (providerSource === 'agent' && agentModel) {
         effectiveModelForAgent = agentModel;
         verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent model: ${agentModel}`);
       } else if (providerSource === 'system' && systemDefaultModel) {
@@ -798,20 +872,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const agentVersion = agentConfig?.version ?? null;
       void agentVersion; // currently unused in simplified handler
 
-      // Ensure session directory
-      const sessionPath = storageManager.getFullFilePath([
-        'agents',
-        agentId,
-        'sessions',
-        actualSessionId,
-      ]);
+      // Ensure session directory (sessionPath was defined earlier for provider override check)
       if (!fs.existsSync(sessionPath)) {
         fs.mkdirSync(sessionPath, { recursive: true });
       }
 
       // Append session context, if any
       // Also extract autoApproveTools (agent mode) to cache for tool approval checks
-      const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+      // (sessionConfigPath was defined earlier for provider override check)
       let sessionContextValue: string | null = null;
       let sessionAutoApproveTools: boolean | undefined;
 
@@ -1198,6 +1266,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               }
               assistantOutputBuffer += chunk;
               verboseLog('📤 [ProviderInvocationRouter] Assistant chunk:', chunk.slice(0, 200));
+
+              // Emit text_delta SSE event for real-time UI updates
+              // This allows the frontend to render partial text as it streams in
+              safeWrite({
+                type: 'text_delta',
+                delta: chunk,
+                timestamp: Date.now(),
+              });
             };
 
             const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {

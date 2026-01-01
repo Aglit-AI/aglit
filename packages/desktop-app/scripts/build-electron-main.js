@@ -11,6 +11,8 @@ const outDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'electron')
 const entryPoints = {
   main: path.join(electronDir, 'main.ts'),
   preload: path.join(electronDir, 'preload.ts'),
+  'preload-avatar-overlay': path.join(electronDir, 'preload-avatar-overlay.ts'),
+  'preload-screen-overlay': path.join(electronDir, 'preload-screen-overlay.ts'),
 };
 
 for (const [name, entry] of Object.entries(entryPoints)) {

@@ -1,4 +1,4 @@
-import { useTranslation } from '@/i18n';
+import { useTypedTranslation } from '@/i18n';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -269,7 +269,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   onUpdateWebhookTrigger,
   onRemoveWebhookTrigger,
 }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toast = useToast();
   const [webhookConfig, setWebhookConfig] = useState<{
     enabled: boolean;
@@ -852,7 +852,7 @@ const readNestedValue = (value: Record<string, any>, path: string) => {
 };
 
 const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toast = useToast();
   const [tools, setTools] = useState<ActionToolOption[]>([]);
   const [toolSearch, setToolSearch] = useState('');
@@ -1376,7 +1376,7 @@ function findFirstToolNode(form: WorkflowFormState): ToolActionNode | null {
 }
 
 export function TasksPage() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const { data: tasks = [], isLoading, error } = useTasks();
   const createTaskMutation = useCreateTask();
   const cancelTaskMutation = useCancelTask();

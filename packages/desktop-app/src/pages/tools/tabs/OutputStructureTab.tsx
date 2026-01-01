@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { DetailSectionCard } from '../../../components/DetailSectionCard';
 import { SchemaEditor } from '../schema/SchemaEditor';
@@ -12,7 +13,7 @@ interface OutputStructureTabProps {
 }
 
 export function OutputStructureTab({ tool, formState, onFormChange }: OutputStructureTabProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const isCustomTool = tool.isCustom && formState && onFormChange;
   const [viewMode, setViewMode] = useState<'visual' | 'json'>('visual');
 

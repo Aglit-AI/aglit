@@ -180,6 +180,39 @@ export const ja = {
         noItems: 'アイテムがありません',
         tryDifferentSearch: '別の検索語をお試しください',
       },
+      toolDetail: {
+        approvalRequired: '承認が必要です',
+        timestamp: 'タイムスタンプ:',
+        duration: '実行時間:',
+        tabs: {
+          request: 'リクエスト',
+          response: 'レスポンス',
+        },
+        viewModes: {
+          formatted: 'フォーマット',
+          curl: 'cURL',
+          liveStream: 'ライブストリーム',
+        },
+        stream: {
+          before: '実行前',
+          after: '実行後',
+          beforeFrameEmpty: 'ツール実行後に実行前のフレームが表示されます',
+          afterFrameEmpty: '実行後のフレームは利用できません',
+        },
+        preparingPreview: 'プレビューを準備中…',
+        noArguments: '引数なし',
+        errorOccurred: 'エラーが発生しました',
+        approval: {
+          agentModeOn: 'エージェントモード有効',
+          approveAll: 'すべて承認',
+          clickToDisable: 'クリックして無効化',
+          agentMode: '(エージェントモード)',
+          approving: '承認中…',
+          approve: '承認',
+          rejecting: '拒否中…',
+          reject: '拒否',
+        },
+      },
     },
     builder: {
       agents: {
@@ -396,17 +429,20 @@ export const ja = {
         deviceAuthorized: 'このデバイスはどこでもアクセスの認証が完了しました。',
         closeWindow: 'このウィンドウを閉じてアプリに戻ることができます。',
         verifyDevice: 'このデバイスを認証',
-        enterCodeDescription: '続行するには、デスクトップアプリに表示されているワンタイムコードを入力してください。',
+        enterCodeDescription:
+          '続行するには、デスクトップアプリに表示されているワンタイムコードを入力してください。',
         sixDigitCode: '6桁のコード',
         sendNewCode: '新しいコードを送信',
         sending: '送信中…',
         deviceName: 'デバイス名',
         deviceNamePlaceholder: 'このデバイスのわかりやすい名前',
-        deviceNameHelp: 'この名前は、リモートデバイスを承認する際にデスクトップアプリに表示されます。',
+        deviceNameHelp:
+          'この名前は、リモートデバイスを承認する際にデスクトップアプリに表示されます。',
         verifyAndConnect: '認証して接続',
         verifying: '認証中…',
         waitingForCode: 'デスクトップアプリからのコードを待っています…',
-        needCode: 'コードが必要ですか？Aglitデスクトップアプリを開いて、どこでもアクセスの承認ダイアログを確認してください。',
+        needCode:
+          'コードが必要ですか？Aglitデスクトップアプリを開いて、どこでもアクセスの承認ダイアログを確認してください。',
         invalidCode: '無効なコードです。もう一度お試しください。',
         codeExpired: 'コードの有効期限が切れました。新しいコードをリクエストしてください。',
         verificationFailed: 'コードを認証できませんでした。もう一度お試しください。',
@@ -537,7 +573,8 @@ export const ja = {
       waitingForSetting: '設定が有効になるのを待っています...',
       browserAutomation: {
         title: 'ブラウザ自動化設定',
-        instructions: 'Chromeで「表示」→「開発者」を開き、「AppleEventsからのJavaScriptを許可」をクリックして有効にします（チェックマークが表示されます）。',
+        instructions:
+          'Chromeで「表示」→「開発者」を開き、「AppleEventsからのJavaScriptを許可」をクリックして有効にします（チェックマークが表示されます）。',
         pressSetup: '下の「セットアップ」を押してChromeを開き、このメニューを見つけてください。',
         imageAlt: 'AppleEventsからのJavaScriptを許可オプションを表示するChrome開発者メニュー',
         waiting: '設定が有効になるのを待っています...',

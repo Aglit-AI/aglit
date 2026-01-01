@@ -1,5 +1,6 @@
+import { type TranslationKey, useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import { Database, Loader2, RefreshCcw, RotateCcw, ShieldOff } from 'lucide-react';
 
@@ -22,7 +23,7 @@ interface McpConfigManagerProps {
 }
 
 // Translation keys for each provider
-const PROVIDER_KEYS: Record<McpProvider, { nameKey: string; descKey: string }> = {
+const PROVIDER_KEYS: Record<McpProvider, { nameKey: TranslationKey; descKey: TranslationKey }> = {
   'claude-desktop': {
     nameKey: 'common.mcp.claudeDesktopName',
     descKey: 'common.mcp.claudeDesktopDesc',
@@ -42,7 +43,7 @@ export function McpConfigManager({
   className = '',
   showRestoreUpload = true,
 }: McpConfigManagerProps) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const { info } = useToast();
   const [backups, setBackups] = useState<McpBackupEntry[]>([]);
   const [loading, setLoading] = useState(false);

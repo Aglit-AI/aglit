@@ -1,5 +1,6 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 
 import type { LiveStream } from '@aglit-ai/types';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreVertical } from 'lucide-react';
@@ -413,7 +414,7 @@ const SettingsTab = memo(function SettingsTab({
   stream: LiveStream;
   browserProfileId?: string;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toast = useToast();
   const [launching, setLaunching] = useState(false);
 

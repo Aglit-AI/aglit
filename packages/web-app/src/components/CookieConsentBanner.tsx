@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
+import { useTypedTranslation } from '../i18n';
 import { type ConsentStatus, getConsentStatus, setConsentStatus } from '../utils/analytics';
 
 export function CookieConsentBanner() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const [status, setStatus] = useState<ConsentStatus>('pending');
   const [visible, setVisible] = useState(false);
 

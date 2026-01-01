@@ -1,8 +1,18 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Clock, Info, Plus, RefreshCw, RotateCcw, Save, Settings, Shield, Trash2 } from 'lucide-react';
-
-import { useTranslation } from '@/i18n';
+import {
+  Clock,
+  Info,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Settings,
+  Shield,
+  Trash2,
+} from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
 import {
@@ -14,9 +24,9 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
+import { SessionHistoryTab } from '../../components/shared/SessionHistoryTab';
 import { systemTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
-import { SessionHistoryTab } from '../../components/shared/SessionHistoryTab';
 import { AppAccessSettingsTab } from './components/tabs/AppAccessSettingsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 
@@ -42,7 +52,7 @@ interface DesktopAppProfile extends BaseListItem {
 }
 
 export function AppsPage() {
-  const { t } = useTranslation();
+  const { t } = useTypedTranslation();
   const toast = useToast();
   const [profiles, setProfiles] = useState<DesktopAppProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -90,8 +100,12 @@ export function AppsPage() {
         return {
           ...profile,
           tags: [
-            ...(isManaged ? [{ id: 'managed', name: t('profiles.apps.system'), color: 'sky' }] : []),
-            ...(isFullAccess ? [{ id: 'full', name: t('profiles.apps.fullAccess'), color: 'emerald' }] : []),
+            ...(isManaged
+              ? [{ id: 'managed', name: t('profiles.apps.system'), color: 'sky' }]
+              : []),
+            ...(isFullAccess
+              ? [{ id: 'full', name: t('profiles.apps.fullAccess'), color: 'emerald' }]
+              : []),
           ],
         };
       });
@@ -148,7 +162,9 @@ export function AppsPage() {
     });
   }, [profiles, searchQuery]);
 
-  const filters: FilterPill[] = [{ id: 'all', label: t('common.action.all'), count: filteredProfiles.length }];
+  const filters: FilterPill[] = [
+    { id: 'all', label: t('common.action.all'), count: filteredProfiles.length },
+  ];
 
   // Group profiles
   const profileSections = useMemo(() => {
@@ -301,12 +317,14 @@ export function AppsPage() {
       } else {
         // Close resources for all profiles
         for (const profile of profiles) {
-          await systemTools.desktopProfile(
-            { action: 'close_resources', profileId: profile.id },
-            'Closing desktop app profile resources'
-          ).catch((error: unknown) => {
-            console.warn(`Failed to close apps for profile ${profile.id}:`, error);
-          });
+          await systemTools
+            .desktopProfile(
+              { action: 'close_resources', profileId: profile.id },
+              'Closing desktop app profile resources'
+            )
+            .catch((error: unknown) => {
+              console.warn(`Failed to close apps for profile ${profile.id}:`, error);
+            });
         }
       }
 
