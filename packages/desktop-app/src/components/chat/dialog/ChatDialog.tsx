@@ -703,7 +703,12 @@ interface TTSPhoneme {
 const extractSpeakAudioInfo = (
   value: unknown,
   visited: Set<unknown> = new Set()
-): { audioPath: string; playedLocally: boolean; streamed?: boolean; phonemes?: TTSPhoneme[] } | null => {
+): {
+  audioPath: string;
+  playedLocally: boolean;
+  streamed?: boolean;
+  phonemes?: TTSPhoneme[];
+} | null => {
   if (!value) {
     return null;
   }
@@ -776,7 +781,12 @@ const extractSpeakAudioInfo = (
 
 const resolveSpeakAudioFromExecution = (
   execution: ToolExecutionRecord
-): { audioPath: string; playedLocally: boolean; streamed?: boolean; phonemes?: TTSPhoneme[] } | null => {
+): {
+  audioPath: string;
+  playedLocally: boolean;
+  streamed?: boolean;
+  phonemes?: TTSPhoneme[];
+} | null => {
   const rawResolvedId =
     typeof execution.metadata?.resolvedToolId === 'string'
       ? execution.metadata.resolvedToolId
@@ -1719,6 +1729,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 agentName?: string;
                 introductionPhrases?: string[];
                 examplePhrases?: string[];
+                skipMinimize?: boolean;
               }
             ) => Promise<{ success: boolean; windowKey?: string }>;
           };
@@ -1734,7 +1745,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         'mode:',
         mode,
         'sessionId:',
-        sessionId ?? 'pending'
+        sessionId ?? 'pending',
+        'skipMinimize:',
+        !!initialSession
       );
       electronAPI.avatarMode
         .enable(agentId, sessionId ?? null, mode, {
@@ -1743,6 +1756,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             ? [suggestedPhrases.introductionPhrase, ...(agent?.introductionPhrases ?? [])]
             : agent?.introductionPhrases,
           examplePhrases: examplePhrases,
+          // Don't minimize main window when opening existing sessions from sidebar
+          skipMinimize: !!initialSession,
         })
         .then(result => {
           if (result.success) {
@@ -1763,7 +1778,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // No Electron overlay support, show the dialog
       setAvatarOverlayActive(false);
     }
-  }, [windowed, isOpen, agentId, sessionId]);
+  }, [windowed, isOpen, agentId, sessionId, initialSession]);
 
   // When sessionId becomes available, update the overlay window
   useEffect(() => {
@@ -2804,7 +2819,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       playedSpeakAudioRef.current.add(execution.id);
       // Set phoneme schedule for lip sync before playing audio
       if (audioInfo.phonemes && audioInfo.phonemes.length > 0) {
-        console.log('[ChatDialog] Setting phoneme schedule:', audioInfo.phonemes.length, 'phonemes');
+        console.log(
+          '[ChatDialog] Setting phoneme schedule:',
+          audioInfo.phonemes.length,
+          'phonemes'
+        );
         setCurrentPhonemeSchedule(audioInfo.phonemes);
       }
       void playTTSAudioFromUrl(audioInfo.audioPath);
@@ -4560,7 +4579,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           console.warn('[ChatDialog] Failed to pop out to overlay:', err);
         });
     }
-  }, [agentId, sessionId, mode, agent?.name, agent?.introductionPhrases, suggestedPhrases?.introductionPhrase, examplePhrases]);
+  }, [
+    agentId,
+    sessionId,
+    mode,
+    agent?.name,
+    agent?.introductionPhrases,
+    suggestedPhrases?.introductionPhrase,
+    examplePhrases,
+  ]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -6038,112 +6065,114 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
             {/* Mic toggle button with device selector dropdown - only in avatar/voice mode */}
-            {isAvatarMode && <div className="relative">
-              {(() => {
-                const selectedDeviceLabel = audioDevices.find(
-                  d => d.deviceId === selectedAudioDeviceId
-                )?.label;
-                const micStatus = isMicMuted
-                  ? 'Unmute microphone'
-                  : recordingState === 'recording'
-                    ? 'Mute microphone'
-                    : recordingState === 'connecting'
-                      ? 'Connecting...'
-                      : 'Unmute microphone';
-                const tooltip = selectedDeviceLabel
-                  ? `${micStatus}\n🎤 ${selectedDeviceLabel}`
-                  : micStatus;
-                // Audio-reactive styling
-                const isRecording = recordingState === 'recording' && !isMicMuted;
-                const audioIntensity = Math.min(1, micAudioLevel * 3); // Amplify for visibility
-                const glowOpacity = isRecording ? 0.2 + audioIntensity * 0.4 : 0;
-                const iconScale = isRecording ? 1 + audioIntensity * 0.2 : 1;
-                // Use MicOff icon and red styling when muted
-                const MicIcon = isMicMuted ? MicOff : Mic;
-                return (
-                  <button
-                    ref={headerMicButtonRef}
-                    onClick={handleHeaderMicToggle}
-                    className={`p-1.5 rounded-lg transition-colors flex items-center gap-0.5 ${
-                      isMicMuted
-                        ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
-                        : recordingState === 'recording'
-                          ? 'text-green-400 hover:bg-green-500/30'
-                          : recordingState === 'connecting'
-                            ? 'bg-yellow-500/20 text-yellow-400 animate-pulse'
-                            : 'bg-slate-700/50 text-slate-400 hover:bg-green-500/20 hover:text-green-400'
-                    }`}
-                    style={{
-                      backgroundColor: isMicMuted
-                        ? 'rgba(239, 68, 68, 0.2)' // red-500 with opacity
-                        : isRecording
-                          ? `rgba(34, 197, 94, ${glowOpacity})`
-                          : undefined,
-                      boxShadow:
-                        isRecording && audioIntensity > 0.1
-                          ? `0 0 ${8 + audioIntensity * 12}px rgba(34, 197, 94, ${audioIntensity * 0.6})`
-                          : undefined,
-                    }}
-                    title={tooltip}
-                  >
-                    <MicIcon
-                      size={14}
-                      style={{ transform: `scale(${iconScale})`, transition: 'transform 50ms' }}
-                    />
-                    {/* Dropdown arrow for device selection - always visible */}
-                    <ChevronDown
-                      size={10}
-                      className="text-slate-500 hover:text-slate-300 cursor-pointer"
-                      onClick={e => {
-                        e.stopPropagation();
-                        loadAudioDevices();
-                        setShowAudioDeviceMenu(prev => !prev);
+            {isAvatarMode && (
+              <div className="relative">
+                {(() => {
+                  const selectedDeviceLabel = audioDevices.find(
+                    d => d.deviceId === selectedAudioDeviceId
+                  )?.label;
+                  const micStatus = isMicMuted
+                    ? 'Unmute microphone'
+                    : recordingState === 'recording'
+                      ? 'Mute microphone'
+                      : recordingState === 'connecting'
+                        ? 'Connecting...'
+                        : 'Unmute microphone';
+                  const tooltip = selectedDeviceLabel
+                    ? `${micStatus}\n🎤 ${selectedDeviceLabel}`
+                    : micStatus;
+                  // Audio-reactive styling
+                  const isRecording = recordingState === 'recording' && !isMicMuted;
+                  const audioIntensity = Math.min(1, micAudioLevel * 3); // Amplify for visibility
+                  const glowOpacity = isRecording ? 0.2 + audioIntensity * 0.4 : 0;
+                  const iconScale = isRecording ? 1 + audioIntensity * 0.2 : 1;
+                  // Use MicOff icon and red styling when muted
+                  const MicIcon = isMicMuted ? MicOff : Mic;
+                  return (
+                    <button
+                      ref={headerMicButtonRef}
+                      onClick={handleHeaderMicToggle}
+                      className={`p-1.5 rounded-lg transition-colors flex items-center gap-0.5 ${
+                        isMicMuted
+                          ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+                          : recordingState === 'recording'
+                            ? 'text-green-400 hover:bg-green-500/30'
+                            : recordingState === 'connecting'
+                              ? 'bg-yellow-500/20 text-yellow-400 animate-pulse'
+                              : 'bg-slate-700/50 text-slate-400 hover:bg-green-500/20 hover:text-green-400'
+                      }`}
+                      style={{
+                        backgroundColor: isMicMuted
+                          ? 'rgba(239, 68, 68, 0.2)' // red-500 with opacity
+                          : isRecording
+                            ? `rgba(34, 197, 94, ${glowOpacity})`
+                            : undefined,
+                        boxShadow:
+                          isRecording && audioIntensity > 0.1
+                            ? `0 0 ${8 + audioIntensity * 12}px rgba(34, 197, 94, ${audioIntensity * 0.6})`
+                            : undefined,
                       }}
-                    />
-                  </button>
-                );
-              })()}
-              {/* Device selection menu */}
-              {showAudioDeviceMenu && (
-                <div
-                  ref={audioDeviceMenuRef}
-                  className="absolute top-full right-0 mt-1 w-56 bg-slate-800 border border-slate-600 rounded-lg shadow-xl z-50 py-1 max-h-48 overflow-y-auto"
-                >
-                  <div className="px-3 py-1.5 text-xs font-medium text-slate-400 border-b border-slate-700">
-                    Select Microphone
+                      title={tooltip}
+                    >
+                      <MicIcon
+                        size={14}
+                        style={{ transform: `scale(${iconScale})`, transition: 'transform 50ms' }}
+                      />
+                      {/* Dropdown arrow for device selection - always visible */}
+                      <ChevronDown
+                        size={10}
+                        className="text-slate-500 hover:text-slate-300 cursor-pointer"
+                        onClick={e => {
+                          e.stopPropagation();
+                          loadAudioDevices();
+                          setShowAudioDeviceMenu(prev => !prev);
+                        }}
+                      />
+                    </button>
+                  );
+                })()}
+                {/* Device selection menu */}
+                {showAudioDeviceMenu && (
+                  <div
+                    ref={audioDeviceMenuRef}
+                    className="absolute top-full right-0 mt-1 w-56 bg-slate-800 border border-slate-600 rounded-lg shadow-xl z-50 py-1 max-h-48 overflow-y-auto"
+                  >
+                    <div className="px-3 py-1.5 text-xs font-medium text-slate-400 border-b border-slate-700">
+                      Select Microphone
+                    </div>
+                    {audioDevices.length === 0 ? (
+                      <div className="px-3 py-2 text-sm text-slate-500">No devices found</div>
+                    ) : (
+                      audioDevices.map(device => {
+                        const isSelected = device.deviceId === selectedAudioDeviceId;
+                        const isVirtual = /virtual|sync|loopback|blackhole|aggregate/i.test(
+                          device.label
+                        );
+                        return (
+                          <button
+                            key={device.deviceId}
+                            onClick={() => handleAudioDeviceSelect(device.deviceId)}
+                            className={`w-full px-3 py-2 text-left text-sm transition-colors flex items-center gap-2 ${
+                              isSelected
+                                ? 'bg-green-500/20 text-green-300'
+                                : 'text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            <span
+                              className={`w-2 h-2 rounded-full ${isSelected ? 'bg-green-400' : 'bg-transparent'}`}
+                            />
+                            <span className="truncate flex-1">{device.label}</span>
+                            {isVirtual && (
+                              <span className="text-xs text-amber-400/70 shrink-0">virtual</span>
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
-                  {audioDevices.length === 0 ? (
-                    <div className="px-3 py-2 text-sm text-slate-500">No devices found</div>
-                  ) : (
-                    audioDevices.map(device => {
-                      const isSelected = device.deviceId === selectedAudioDeviceId;
-                      const isVirtual = /virtual|sync|loopback|blackhole|aggregate/i.test(
-                        device.label
-                      );
-                      return (
-                        <button
-                          key={device.deviceId}
-                          onClick={() => handleAudioDeviceSelect(device.deviceId)}
-                          className={`w-full px-3 py-2 text-left text-sm transition-colors flex items-center gap-2 ${
-                            isSelected
-                              ? 'bg-green-500/20 text-green-300'
-                              : 'text-slate-300 hover:bg-slate-700'
-                          }`}
-                        >
-                          <span
-                            className={`w-2 h-2 rounded-full ${isSelected ? 'bg-green-400' : 'bg-transparent'}`}
-                          />
-                          <span className="truncate flex-1">{device.label}</span>
-                          {isVirtual && (
-                            <span className="text-xs text-amber-400/70 shrink-0">virtual</span>
-                          )}
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              )}
-            </div>}
+                )}
+              </div>
+            )}
             {/* Expand to main window - transfers session to main app */}
             <button
               onClick={() => {

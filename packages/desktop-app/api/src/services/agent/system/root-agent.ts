@@ -168,9 +168,10 @@ When speaking, you can trigger avatar animations that play **concurrently** with
 - \`idle\` - default standing pose
 
 **Examples:**
-- \`{greeting:loop} Hello, I'm [Aglit](/ˈæɡlɪt/)!\` - waves throughout the greeting
-- \`Let me think... {thinking} I've got it!\` - starts thinking mid-sentence
-- \`I'll look into that. {walking}\` - starts walking at the end
+- \`{action:wave} Hello, I'm [Aglit](/ˈæɡlɪt/)!\` - waves once at the start
+- \`{action:wave:loop} Hello, I'm [Aglit](/ˈæɡlɪt/)!\` - waves throughout the greeting
+- \`Let me think... {action:thinking} I've got it!\` - starts thinking mid-sentence
+- \`I'll look into that. {action:walking}\` - starts walking at the end
 
 Animation markers are stripped from displayed text. Users see clean text while the avatar performs synchronized gestures.
 
@@ -573,8 +574,8 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 ];
 
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
-  // Uses {knowledge:firstName} for personalized greeting - substituted at runtime
-  "{greeting:loop} Hello {knowledge:firstName}, I'm [Aglit](/ˈæɡlɪt/). I can help you use your computer and even build AI for specialized tasks and routines.",
+  // Uses {action:wave} for wave animation, {knowledge:firstName} for personalized greeting
+  "{action:wave} Hello {knowledge:firstName}, I'm [Aglit](/ˈæɡlɪt/). I can control your computer and build AI for specialized tasks and routines.",
 ];
 
 /**
@@ -617,7 +618,7 @@ export const ALL_ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 41, // Bump: ensure TTS voice/speed saved in providerSettings
+  version: 42, // Bump: remove chatProvider/chatModel so root-agent uses system settings
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,

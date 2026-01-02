@@ -26,6 +26,7 @@ interface SessionOverlayAPI {
       sessionId: string | null;
       mode?: ChatDialogMode;
       agentName?: string;
+      examplePhraseTagFilter?: string | string[];
     }) => void
   ) => () => void;
   getState: () => Promise<{
@@ -34,6 +35,7 @@ interface SessionOverlayAPI {
     sessionId: string | null;
     mode?: ChatDialogMode;
     agentName?: string;
+    examplePhraseTagFilter?: string | string[];
   }>;
 }
 
@@ -47,6 +49,9 @@ export function SessionOverlayApp() {
   const [agentId, setAgentId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [mode, setMode] = useState<ChatDialogMode>('speak');
+  const [examplePhraseTagFilter, setExamplePhraseTagFilter] = useState<
+    string | string[] | undefined
+  >();
 
   // Handle minimize (X button minimizes to dock instead of closing)
   const handleMinimize = useCallback(() => {
@@ -79,6 +84,9 @@ export function SessionOverlayApp() {
       if (state.mode) {
         setMode(state.mode);
       }
+      if (state.examplePhraseTagFilter !== undefined) {
+        setExamplePhraseTagFilter(state.examplePhraseTagFilter);
+      }
       console.log('[SessionOverlay] Initialized:', state);
     });
 
@@ -93,6 +101,9 @@ export function SessionOverlayApp() {
       if (state.mode) {
         setMode(state.mode);
       }
+      if (state.examplePhraseTagFilter !== undefined) {
+        setExamplePhraseTagFilter(state.examplePhraseTagFilter);
+      }
       console.log('[SessionOverlay] Got initial state:', state);
     });
 
@@ -102,11 +113,17 @@ export function SessionOverlayApp() {
   }, []);
 
   // Loading state - only show if we don't have agentId yet
+  // Uses inline styles to ensure visibility even if Tailwind CSS hasn't loaded
   if (!agentId) {
     return (
       <div
-        className="w-full h-full flex flex-col items-center justify-center"
         style={{
+          width: '100%',
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
           background:
             'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
           borderRadius: '16px',
@@ -114,7 +131,7 @@ export function SessionOverlayApp() {
           boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
         }}
       >
-        <div className="text-slate-400 text-sm">Initializing...</div>
+        <div style={{ color: 'rgba(148, 163, 184, 0.8)', fontSize: '14px' }}>Initializing...</div>
       </div>
     );
   }
@@ -135,6 +152,7 @@ export function SessionOverlayApp() {
         initialSession={sessionId ? ({ id: sessionId } as any) : null}
         allowSessionActions={false}
         hideHeader={true}
+        examplePhraseTagFilter={examplePhraseTagFilter}
       />
     </div>
   );

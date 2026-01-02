@@ -658,6 +658,7 @@ export const Sidebar = memo(function Sidebar({
       {/* Session Viewer Dialog */}
       {chatDialogState.agentId && (
         <ChatDialog
+          key={chatDialogState.session?.id ?? 'new-session'}
           isOpen={chatDialogState.isOpen}
           onClose={() =>
             setChatDialogState({

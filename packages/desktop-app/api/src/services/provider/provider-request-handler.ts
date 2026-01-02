@@ -727,13 +727,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
       let sessionConfigProvider: Provider | undefined;
       let sessionConfigModel: string | undefined;
+      let sessionConfigProviderSource: string | undefined;
       if (fs.existsSync(sessionConfigPath)) {
         try {
           const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
           const parsed = JSON.parse(rawConfig) as {
             providerSettings?: { chatProvider?: string; chatModel?: string };
+            providerSource?: string;
           };
-          if (parsed.providerSettings?.chatProvider) {
+          sessionConfigProviderSource =
+            typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
+          if (parsed.providerSettings?.chatProvider && sessionConfigProviderSource === 'session') {
             sessionConfigProvider = normalizeProvider(
               parsed.providerSettings.chatProvider
             ) as Provider;
@@ -1019,6 +1023,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               visionProvider: effectiveVisionProvider,
               visionModel: effectiveVisionModel,
             },
+            providerSource,
+            visionProviderSource,
             ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
             ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
             ...(securitySnapshot ? { securitySnapshot } : {}),

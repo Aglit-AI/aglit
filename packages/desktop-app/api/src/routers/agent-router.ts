@@ -43,7 +43,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   // MCP-compliant tools execution endpoint with optional streaming
   const executeToolHandler = (req: any, res: any) => {
-    verboseLog('🔧 [AgentRouter] Direct tool execution via /agents/:agentId/tools/execute endpoint');
+    verboseLog(
+      '🔧 [AgentRouter] Direct tool execution via /agents/:agentId/tools/execute endpoint'
+    );
     return agentManagementService.executeAgentTool(req, res);
   };
 
@@ -89,14 +91,17 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           );
         }
 
-        // Determine provider: agent config > system settings > error
+        // Determine provider: request > agent config > system settings > error
         let normalizedProvider: Provider;
+        let providerSource: 'session' | 'agent' | 'system';
         if (provider) {
           normalizedProvider = normalizeProvider(provider) as Provider;
+          providerSource = 'session';
         } else if (agentConfig?.providerSettings?.chatProvider) {
           normalizedProvider = normalizeProvider(
             agentConfig.providerSettings.chatProvider
           ) as Provider;
+          providerSource = 'agent';
         } else {
           // Try system settings
           try {
@@ -104,6 +109,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
             const systemProvider = systemSettings.providerSettings?.chatProvider;
             if (systemProvider) {
               normalizedProvider = normalizeProvider(systemProvider) as Provider;
+              providerSource = 'system';
             } else {
               return res.status(400).json({
                 error:
@@ -140,6 +146,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
             agentId,
             normalizedProvider,
             normalizedModel,
+            providerSource,
             agentVersion,
             sessionContext
           );
@@ -182,6 +189,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
             visionProvider: normalizedProvider,
             visionModel: normalizedModel,
           },
+          providerSource,
+          visionProviderSource: providerSource,
           createdAt: now,
           updatedAt: now,
           context: sessionContext,
@@ -212,7 +221,11 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   baseRouter.registerRoutes([
     // Tool execution endpoints
     { path: '/:agentId/tools/execute', method: 'POST', handler: executeToolHandler },
-    { path: '/:agentId/v:version/tools/execute', method: 'POST', handler: executeVersionedToolHandler },
+    {
+      path: '/:agentId/v:version/tools/execute',
+      method: 'POST',
+      handler: executeVersionedToolHandler,
+    },
     { path: '/:agentId/latest/tools/execute', method: 'POST', handler: executeLatestToolHandler },
     // Session initialization
     { path: '/:agentId/sessions/init', method: 'POST', handler: initializeSessionHandler },

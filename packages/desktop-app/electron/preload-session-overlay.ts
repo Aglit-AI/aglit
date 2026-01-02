@@ -118,6 +118,14 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
     return ipcRenderer.invoke('session-overlay:resize', { width, height });
   },
 
+  // Update session ID for this overlay window (used when session is created lazily)
+  updateSession: (sessionId: string): Promise<{ success: boolean }> => {
+    if (!currentAgentId) {
+      return Promise.resolve({ success: false });
+    }
+    return ipcRenderer.invoke('avatar-mode:update-session', { agentId: currentAgentId, sessionId });
+  },
+
   // Request to start voice input
   startVoiceInput: () => {
     ipcRenderer.send('session-overlay:start-voice');
@@ -215,6 +223,11 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
 
   closeStreamDock: (): Promise<{ success: boolean }> => {
     return ipcRenderer.invoke('stream-dock:close');
+  },
+
+  // Toggle click-through for stream dock (true = clicks pass through to apps below)
+  setStreamDockIgnoreMouse: (ignore: boolean): Promise<{ success: boolean }> => {
+    return ipcRenderer.invoke('stream-dock:set-ignore-mouse', ignore);
   },
 
   // Listen for stream dock updates (when parent sends new stream list)

@@ -10,11 +10,7 @@ import {
   isContainerPrewarmEnabled,
 } from '../../config/container-prewarm-config';
 import { resolveSharedCliPaths } from './container-paths';
-import {
-  ContainerBackendManager,
-  ContainerRuntime,
-  ContainerSession,
-} from './container-service';
+import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
 import { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import { SessionManager } from './session-manager';
 type FsDirent = import('fs').Dirent;
@@ -27,6 +23,7 @@ interface WarmSessionRecord {
   agentVersionKey: string;
   lastProvider: Provider | null;
   lastModel: string | null;
+  lastProviderSource: 'session' | 'agent' | 'system' | null;
   container: ContainerSession;
   workingDirectory: string;
   createdAt: number;
@@ -201,6 +198,7 @@ export class WarmSessionManager {
     agentId: string,
     provider: Provider,
     model: string | null,
+    providerSource: 'session' | 'agent' | 'system',
     agentVersion?: string | number | null,
     context?: string | null
   ): Promise<WarmSessionRecord | null> {
@@ -230,6 +228,7 @@ export class WarmSessionManager {
 
     record.lastProvider = provider;
     record.lastModel = normalizedModel;
+    record.lastProviderSource = providerSource;
     record.reserved = true;
 
     const sessionConfigPath = path.join(record.workingDirectory, 'session-config.json');
@@ -256,6 +255,7 @@ export class WarmSessionManager {
       await this.writeWarmSessionConfig(record, {
         provider,
         model: normalizedModel,
+        providerSource,
         createdAt: createdAtIso,
         updatedAt: updatedAtIso,
         agentVersion: record.agentVersion ?? null,
@@ -673,6 +673,7 @@ export class WarmSessionManager {
         agentVersionKey: this.normalizeAgentVersion(agentVersionValue),
         lastProvider: null,
         lastModel: null,
+        lastProviderSource: null,
         container: containerSession,
         workingDirectory: sessionPath,
         createdAt: Number.isFinite(createdAtMs) ? createdAtMs : Date.now(),
@@ -893,6 +894,7 @@ export class WarmSessionManager {
       agentVersionKey,
       lastProvider: null,
       lastModel: null,
+      lastProviderSource: null,
       container: containerSession,
       workingDirectory: sessionPath,
       createdAt: Date.now(),
@@ -954,17 +956,13 @@ export class WarmSessionManager {
     if (!this.sessionOrchestratorService) {
       try {
         if (container.isRegistered('ChatOrchestratorService')) {
-          this.sessionOrchestratorService = container.resolve<ChatOrchestratorService>(
-            'ChatOrchestratorService'
-          );
+          this.sessionOrchestratorService =
+            container.resolve<ChatOrchestratorService>('ChatOrchestratorService');
         } else {
           this.sessionOrchestratorService = container.resolve(ChatOrchestratorService);
         }
       } catch (error) {
-        console.warn(
-          '⚠️ [WarmSessionManager] Failed to resolve ChatOrchestratorService:',
-          error
-        );
+        console.warn('⚠️ [WarmSessionManager] Failed to resolve ChatOrchestratorService:', error);
         throw error;
       }
     }
@@ -1106,6 +1104,14 @@ export class WarmSessionManager {
         visionProvider: lastProvider ?? null,
         visionModel: normalizedModel,
       },
+      providerSource:
+        typeof existingConfig.providerSource === 'string'
+          ? existingConfig.providerSource
+          : (record.lastProviderSource ?? null),
+      visionProviderSource:
+        typeof existingConfig.visionProviderSource === 'string'
+          ? existingConfig.visionProviderSource
+          : (record.lastProviderSource ?? null),
       createdAt: createdAtIso,
       updatedAt: updatedAtIso,
       prewarmed: false,
@@ -1123,6 +1129,7 @@ export class WarmSessionManager {
     overrides: {
       provider?: string | null;
       model?: string | null;
+      providerSource?: 'session' | 'agent' | 'system' | null;
       prewarmed?: boolean;
       createdAt?: string;
       updatedAt?: string;
@@ -1134,6 +1141,8 @@ export class WarmSessionManager {
     let existing: {
       provider?: string | null;
       model?: string | null;
+      providerSource?: 'session' | 'agent' | 'system' | null;
+      visionProviderSource?: 'session' | 'agent' | 'system' | null;
       prewarmed?: boolean;
       createdAt?: string;
       updatedAt?: string;
@@ -1180,6 +1189,13 @@ export class WarmSessionManager {
       visionProvider: chatProvider,
       visionModel: chatModel,
     };
+    if (overrides.providerSource !== undefined) {
+      config.providerSource = overrides.providerSource;
+      config.visionProviderSource = overrides.providerSource;
+    } else if (!('providerSource' in config)) {
+      config.providerSource = existing.providerSource ?? null;
+      config.visionProviderSource = existing.visionProviderSource ?? null;
+    }
 
     if (overrides.prewarmed !== undefined) {
       config.prewarmed = overrides.prewarmed;

@@ -214,6 +214,18 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
       throw new Error(result.error || 'Failed to load agents');
     }
     const rawAgents = result.data.agents ?? [];
+    // Debug: Check root agent examplePhrases in raw response
+    const rawRootAgent = (rawAgents as Array<{ id?: string; examplePhrases?: unknown[] }>).find(
+      a => a.id === 'root-agent'
+    );
+    if (rawRootAgent) {
+      console.log(
+        '[AgentStore] Raw root agent examplePhrases count:',
+        rawRootAgent.examplePhrases?.length ?? 0
+      );
+      const sample = rawRootAgent.examplePhrases?.slice(0, 2);
+      console.log('[AgentStore] Sample phrases:', JSON.stringify(sample));
+    }
     const agents: Agent[] = (rawAgents as Array<{ id?: string; [key: string]: unknown }>)
       .filter(
         (agent): agent is { id: string; [key: string]: unknown } =>

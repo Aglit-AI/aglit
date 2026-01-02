@@ -735,6 +735,9 @@ export function showStreamDock(
 
   streamDock.setAlwaysOnTop(true, 'floating');
 
+  // Enable click-through by default - renderer will toggle based on mouse position
+  streamDock.setIgnoreMouseEvents(true, { forward: true });
+
   // Flag to prevent circular updates during synchronized dragging
   let isDraggingFromDock = false;
 
@@ -1256,6 +1259,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     'session-overlay:update-streams',
     'stream-dock:hide',
     'stream-dock:close',
+    'stream-dock:set-ignore-mouse',
     'session-overlay:is-focused',
     'session-overlay:toggle-fullscreen',
   ];
@@ -1286,7 +1290,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         agentName,
         introductionPhrases,
         examplePhrases,
-        examplePhraseTagFilter,
+        skipMinimize,
       }: {
         agentId: string;
         sessionId?: string | null;
@@ -1294,7 +1298,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         agentName?: string;
         introductionPhrases?: string[];
         examplePhrases?: string[];
-        examplePhraseTagFilter?: string | string[];
+        skipMinimize?: boolean;
       }
     ) => {
       try {
@@ -1306,12 +1310,12 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           mode ?? 'speak',
           agentName,
           introductionPhrases,
-          examplePhrases,
-          examplePhraseTagFilter
+          examplePhrases
         );
 
         // Minimize the main window when the overlay is successfully enabled
-        if (result.success && mainWindow && !mainWindow.isDestroyed()) {
+        // Skip minimizing when opening existing sessions from sidebar (skipMinimize=true)
+        if (result.success && mainWindow && !mainWindow.isDestroyed() && !skipMinimize) {
           mainWindow.minimize();
         }
 
@@ -1538,6 +1542,32 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       return closeStreamDock(sender.windowKey);
     } catch (error) {
       console.error('[SessionOverlay] IPC stream-dock:close error:', error);
+      return { success: false };
+    }
+  });
+
+  // Toggle click-through for stream dock (called from renderer on mouse enter/leave)
+  ipcMain.handle('stream-dock:set-ignore-mouse', (_event, ignore: boolean) => {
+    try {
+      const sender = findSenderWindowState(_event.sender);
+      if (sender?.streamDockWindow && !sender.streamDockWindow.isDestroyed()) {
+        sender.streamDockWindow.setIgnoreMouseEvents(ignore, { forward: true });
+        return { success: true };
+      }
+      // Also check if sender IS the stream dock window
+      for (const ws of state.windows.values()) {
+        if (
+          ws.streamDockWindow &&
+          !ws.streamDockWindow.isDestroyed() &&
+          ws.streamDockWindow.webContents === _event.sender
+        ) {
+          ws.streamDockWindow.setIgnoreMouseEvents(ignore, { forward: true });
+          return { success: true };
+        }
+      }
+      return { success: false };
+    } catch (error) {
+      console.error('[SessionOverlay] IPC stream-dock:set-ignore-mouse error:', error);
       return { success: false };
     }
   });

@@ -33,11 +33,18 @@ interface StreamDockAPI {
     dialogType: string,
     dialogProps?: Record<string, unknown>
   ) => Promise<{ success: boolean }>;
+  setStreamDockIgnoreMouse?: (ignore: boolean) => Promise<{ success: boolean }>;
 }
 
 function getStreamDockAPI(): StreamDockAPI | null {
   const api = (window as { avatarOverlayAPI?: StreamDockAPI }).avatarOverlayAPI;
   return api ?? null;
+}
+
+// Toggle click-through mode for the stream dock window
+function setIgnoreMouse(ignore: boolean): void {
+  const api = getStreamDockAPI();
+  void api?.setStreamDockIgnoreMouse?.(ignore);
 }
 
 interface StreamInfo {
@@ -93,8 +100,13 @@ export function StreamDockApp() {
 
   // Show streams vertically stacked - floating style (no header)
   // pt-8 adds space below the main window's header
+  // Mouse handlers toggle click-through for the drag region
   return (
-    <div className="stream-dock-container w-full h-full flex flex-col gap-2 px-1 pt-8 pb-1 drag-region cursor-grab active:cursor-grabbing">
+    <div
+      className="stream-dock-container w-full h-full flex flex-col gap-2 px-1 pt-8 pb-1 drag-region cursor-grab active:cursor-grabbing"
+      onMouseEnter={() => setIgnoreMouse(false)}
+      onMouseLeave={() => setIgnoreMouse(true)}
+    >
       {streamIds.map(streamId => (
         <MemoizedStreamDockItem
           key={streamId}
@@ -165,6 +177,8 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
         boxShadow: '0 2px 8px rgba(0, 0, 0, 0.3)',
       }}
       onClick={handleClick}
+      onMouseEnter={() => setIgnoreMouse(false)}
+      onMouseLeave={() => setIgnoreMouse(true)}
     >
       <LiveStreamWindow
         event={liveEntry}

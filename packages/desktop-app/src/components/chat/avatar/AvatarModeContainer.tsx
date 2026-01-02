@@ -379,7 +379,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
             setDialogText(data.text);
           }
 
-          // Schedule animations from TTS markers (e.g., {greeting:loop}, {wave})
+          // Schedule animations from TTS markers (e.g., {action:wave}, {action:nod:loop})
           if (data?.animations && data.animations.length > 0) {
             console.log('[SpeechQueue] Scheduling animations:', data.animations);
             const animTimers: NodeJS.Timeout[] = [];
@@ -420,19 +420,26 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     })();
   }, [speechQueue, agentId, sessionId]);
 
-  // Clear isPlayingIntro when TTS playback actually finishes
+  // Clear isPlayingIntro and dialogText when TTS playback actually finishes
   // This is separate from the speech queue processor because onPlayTTS returns
   // after queuing audio, not after playback completes
   const wasTTSPlayingRef = useRef(false);
   useEffect(() => {
     if (isTTSPlaying) {
       wasTTSPlayingRef.current = true;
-    } else if (wasTTSPlayingRef.current && isPlayingIntro) {
-      // TTS just finished playing and we were in intro mode
-      setIsPlayingIntro(false);
+    } else if (wasTTSPlayingRef.current) {
+      // TTS just finished playing
+      if (isPlayingIntro) {
+        setIsPlayingIntro(false);
+      }
       wasTTSPlayingRef.current = false;
+      // Clear dialogText when speech finishes AND queue is empty
+      // This allows currentToolReason to show in the fallback chain
+      if (speechQueue.length === 0) {
+        setDialogText(null);
+      }
     }
-  }, [isTTSPlaying, isPlayingIntro]);
+  }, [isTTSPlaying, isPlayingIntro, speechQueue.length]);
 
   // Restore persisted scene state when opening a saved session
   const hasRestoredSceneRef = useRef<string | null>(null);
@@ -524,6 +531,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
   // Preserve last displayed text to avoid flash of empty content during transitions
   // (e.g., when streamingText clears but TTS queue hasn't processed yet)
+  // The dialog should persist until a NEW user message arrives, not just until TTS finishes
   const lastDisplayedTextRef = useRef<string>('');
   if (displayDialogText && !approvalJustCleared) {
     lastDisplayedTextRef.current = displayDialogText;
@@ -532,14 +540,23 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   if (approvalJustCleared) {
     lastDisplayedTextRef.current = '';
   }
+  // Clear the ref when a new user message arrives (new conversation turn)
+  // This allows the dialog to show a clean state while waiting for the new response
+  const hasNewUserMessage = isProcessing || isLoading || userMessageQueue.length > 0;
+  const prevHasNewUserMessageRef = useRef(false);
+  if (hasNewUserMessage && !prevHasNewUserMessageRef.current) {
+    // New user message just arrived - clear the last displayed text
+    // so we don't show stale content while processing
+    lastDisplayedTextRef.current = '';
+  }
+  prevHasNewUserMessageRef.current = hasNewUserMessage;
+
   // Use current text if available, otherwise fall back to last displayed text
-  // Only show last text if we're still processing (TTS playing or queue non-empty)
+  // Keep showing last text until a new conversation turn begins (user sends message)
   // Skip fallback if approval just cleared (prevents flash of old intro text)
   const effectiveDialogText =
     displayDialogText ||
-    (!approvalJustCleared && (isTTSPlaying || speechQueue.length > 0)
-      ? lastDisplayedTextRef.current
-      : '');
+    (!approvalJustCleared && !hasNewUserMessage ? lastDisplayedTextRef.current : '');
 
   const shouldRenderDialog = Boolean(effectiveDialogText || showApprovalActions);
 
@@ -583,8 +600,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     // Don't override animations when tool execution animation is active
     if (toolExecutionState.isActive) return;
 
-    // NOTE: Greeting animation is now controlled by {greeting:loop} marker in the intro phrase,
-    // triggered via the TTS animation timeline. No hardcoded greeting animation here.
+    // NOTE: Wave animation is triggered by {action:wave} marker in the intro phrase,
+    // via the TTS animation timeline. No hardcoded greeting animation here.
 
     // Check if streamingText is actual content (not JSON system messages)
     const hasRealStreamingText =
@@ -652,7 +669,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   // NOTE: Intro phrases are pre-generated at agent creation time, not at component mount.
 
   // Entrance animation when avatar loads
-  // NOTE: Greeting animation is now controlled by {greeting:loop} marker in the intro phrase text,
+  // NOTE: Wave animation is triggered by {action:wave} marker in the intro phrase text,
   // not hardcoded here. The TTS response includes an animation timeline that triggers animations.
   useEffect(() => {
     if (isLoaded && phase === 'entering') {
@@ -670,25 +687,35 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   // Separate effect to handle intro phrases (including late-arriving ones)
   // This queues the intro when phrases are available and avatar is loaded
   // Uses module-level Map to track across HMR and component remounts
+  // Uses a small delay to let state stabilize (fixes race condition with overlay window)
   useEffect(() => {
     const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId) : false;
     console.log(
       `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} phrases=${introductionPhrases.length} agentId=${agentId}`
     );
 
-    // Only run if:
-    // 1. Avatar is loaded
-    // 2. No existing messages (new session)
-    // 3. Haven't queued an intro yet (use module-level Map to persist across remounts)
-    // 4. Phrases are available
-    // 5. Agent ID is available
-    if (
-      isLoaded &&
-      !hasExistingMessages &&
-      !alreadyQueued &&
-      introductionPhrases.length > 0 &&
-      agentId
-    ) {
+    // Early exit if already queued or missing required data
+    if (alreadyQueued || introductionPhrases.length === 0 || !agentId || !isLoaded) {
+      return;
+    }
+
+    // Use a small delay to let state stabilize across windows
+    // This fixes race condition where hasExistingMessages flickers during overlay init
+    const timer = setTimeout(() => {
+      const stillNotQueued = agentId ? !wasIntroQueued(agentId, sessionId) : true;
+      if (!stillNotQueued) {
+        console.log('[AvatarMode] Intro already queued by another window/effect');
+        return;
+      }
+
+      // Re-check hasExistingMessages after delay (it may have stabilized)
+      // Note: We can't access the latest hasExistingMessages here due to closure,
+      // but the delay allows the parent component to stabilize and re-trigger this effect
+      if (hasExistingMessages) {
+        console.log('[AvatarMode] Skipping intro - has existing messages');
+        return;
+      }
+
       const phrase = getRandomIntroPhrase();
       console.log('[AvatarMode] Got random phrase:', phrase?.slice(0, 30));
       if (phrase) {
@@ -697,7 +724,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         console.log('[AvatarMode] Queuing intro:', phrase.slice(0, 30));
         queueSpeech(phrase, 'intro');
       }
-    }
+    }, 150); // 150ms delay to let state stabilize
+
+    return () => clearTimeout(timer);
   }, [
     isLoaded,
     hasExistingMessages,

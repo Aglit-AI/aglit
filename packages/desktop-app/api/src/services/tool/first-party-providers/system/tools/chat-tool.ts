@@ -9,10 +9,31 @@ type ViewInput = Extract<P1ChatInput, { action: 'view' }>;
 
 // All valid actions handled by ChatTool
 // Note: get_config, update_config, publish, unpublish are routed at SystemToolsProvider level
-type ChatAction = 'send_message' | 'queue_message' | 'view' | 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors' | 'set_agent_mode' | 'set_voice_mode';
+type ChatAction =
+  | 'send_message'
+  | 'queue_message'
+  | 'view'
+  | 'list'
+  | 'get'
+  | 'search'
+  | 'rename'
+  | 'delete'
+  | 'delete_all'
+  | 'refresh'
+  | 'errors'
+  | 'set_agent_mode'
+  | 'set_voice_mode';
 
 // History actions delegated to ChatHistoryTool
-type HistoryAction = 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors';
+type HistoryAction =
+  | 'list'
+  | 'get'
+  | 'search'
+  | 'rename'
+  | 'delete'
+  | 'delete_all'
+  | 'refresh'
+  | 'errors';
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -32,7 +53,10 @@ import {
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
 import { inferMimeTypeFromPath } from '../../file/file-tool-service';
-import { updateSessionAgentMode, updateSessionVoiceMode } from '../../../../chat/chat-history-service';
+import {
+  updateSessionAgentMode,
+  updateSessionVoiceMode,
+} from '../../../../chat/chat-history-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
@@ -86,7 +110,9 @@ export class ChatTool extends ChatInvocationTool {
     const action = (args as any).action as ChatAction | undefined;
 
     if (!action) {
-      return this.createErrorResult('action is required. Valid actions: send_message, view, list, get, search, rename, delete, delete_all, refresh, errors.');
+      return this.createErrorResult(
+        'action is required. Valid actions: send_message, view, list, get, search, rename, delete, delete_all, refresh, errors.'
+      );
     }
 
     // Exhaustive switch ensures all actions are handled
@@ -99,9 +125,15 @@ export class ChatTool extends ChatInvocationTool {
       case 'view':
         return this.viewChat(args as ViewInput, context);
       case 'set_agent_mode':
-        return this.setAgentMode(args as { sessionId?: string; autoApproveTools?: boolean }, context);
+        return this.setAgentMode(
+          args as { sessionId?: string; autoApproveTools?: boolean },
+          context
+        );
       case 'set_voice_mode':
-        return this.setVoiceMode(args as { sessionId?: string; agentId?: string; voiceMode?: boolean }, context);
+        return this.setVoiceMode(
+          args as { sessionId?: string; agentId?: string; voiceMode?: boolean },
+          context
+        );
 
       // History actions delegated to ChatHistoryTool
       case 'list':
@@ -142,7 +174,12 @@ export class ChatTool extends ChatInvocationTool {
       pendingMessageService.queue(sessionId, message);
 
       return {
-        content: [{ type: 'text', text: `Message queued for session ${sessionId}. It will be injected into the next tool response.` }],
+        content: [
+          {
+            type: 'text',
+            text: `Message queued for session ${sessionId}. It will be injected into the next tool response.`,
+          },
+        ],
         isError: false,
         _meta: {
           sessionId,
@@ -486,7 +523,16 @@ export class ChatTool extends ChatInvocationTool {
    * Note: send_messages action is not yet in schema, using untyped args
    */
   private async sendMessages(
-    args: { chats?: Array<{ agent_id?: string; session_id?: string; provider?: string; initial_text: string; attachments?: AttachmentArg[]; context?: string }> },
+    args: {
+      chats?: Array<{
+        agent_id?: string;
+        session_id?: string;
+        provider?: string;
+        initial_text: string;
+        attachments?: AttachmentArg[];
+        context?: string;
+      }>;
+    },
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const chats = args.chats;
@@ -582,10 +628,7 @@ export class ChatTool extends ChatInvocationTool {
   /**
    * View chat history
    */
-  private async viewChat(
-    args: ViewInput,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  private async viewChat(args: ViewInput, context?: ToolExecutionContext): Promise<CallToolResult> {
     // View action gets agent_id from context since it's not in the schema
     const agentId = this.resolveAgentId(undefined, context);
     if (!agentId) {
@@ -688,6 +731,8 @@ export class ChatTool extends ChatInvocationTool {
         visionProvider: visionProvider ?? null,
         visionModel: visionModel ?? null,
       },
+      providerSource: 'session',
+      visionProviderSource: 'session',
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
     };

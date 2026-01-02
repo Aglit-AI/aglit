@@ -343,6 +343,13 @@ const updateConversationLogEntry = (
  */
 const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = ['avatarModel', 'ttsVoice', 'ttsSpeed'] as const;
 
+/**
+ * Fields in providerSettings that should be DELETED from root-agent stored settings.
+ * The root-agent should always inherit chatProvider/chatModel from system settings,
+ * never storing its own override. This prevents stale provider settings from persisting.
+ */
+const ROOT_AGENT_SYSTEM_INHERITED_FIELDS = ['chatProvider', 'chatModel'] as const;
+
 @singleton()
 export class AgentManagementService {
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
@@ -797,6 +804,10 @@ export class AgentManagementService {
           ];
         }
       }
+      // Remove system-inherited fields so root-agent uses system settings instead
+      for (const field of ROOT_AGENT_SYSTEM_INHERITED_FIELDS) {
+        delete mergedProviderSettings[field];
+      }
 
       // Merge: use new defaults but preserve user overrides
       const mergedAgent: AgentConfig = {
@@ -1185,6 +1196,12 @@ export class AgentManagementService {
     }
     DefaultAgentService.getAllAgents().forEach(agent => {
       agentMap.set(agent.id, agent);
+      // Debug: Log root agent example phrases count
+      if (agent.id === 'root-agent') {
+        console.log(
+          `[AgentManagement] Root agent from DefaultAgentService - examplePhrases count: ${agent.examplePhrases?.length ?? 0}`
+        );
+      }
     });
     Array.from(this.userCreatedAgents.values()).forEach(agent => {
       if (agent.deletedAt) {
@@ -1921,6 +1938,10 @@ export class AgentManagementService {
             )[field];
           }
         }
+        // Remove system-inherited fields so root-agent uses system settings instead
+        for (const field of ROOT_AGENT_SYSTEM_INHERITED_FIELDS) {
+          delete (mergedProviderSettings as Record<string, unknown>)[field];
+        }
 
         baseAgent = {
           ...existingAgent,
@@ -1943,6 +1964,17 @@ export class AgentManagementService {
         {},
       assets: normalizedAssets,
     };
+
+    // For root-agent, ensure system-inherited fields are removed from providerSettings
+    // This must happen AFTER the merge since updates.providerSettings could re-add them
+    if (this.isRootAgent(agentId) && updatedAgent.providerSettings) {
+      const cleanedProviderSettings = { ...updatedAgent.providerSettings };
+      for (const field of ROOT_AGENT_SYSTEM_INHERITED_FIELDS) {
+        delete (cleanedProviderSettings as Record<string, unknown>)[field];
+      }
+      updatedAgent.providerSettings =
+        Object.keys(cleanedProviderSettings).length > 0 ? cleanedProviderSettings : undefined;
+    }
 
     // Skip validation for remote access only updates on default agents
     const remoteAccessOnlyFields = [
@@ -3235,11 +3267,22 @@ export class AgentManagementService {
     agentConfig: AgentConfig
   ): Promise<void> {
     try {
+      let systemChatProvider: string | undefined;
+      let systemChatModel: string | null | undefined;
       let systemVisionProvider: string | undefined;
       let systemVisionModel: string | null | undefined;
       if (this.systemSettingsService) {
         try {
           const settings = await this.systemSettingsService.getSettings();
+          systemChatProvider =
+            typeof settings.providerSettings?.chatProvider === 'string'
+              ? settings.providerSettings.chatProvider
+              : undefined;
+          systemChatModel =
+            typeof settings.providerSettings?.chatModel === 'string' ||
+            settings.providerSettings?.chatModel === null
+              ? (settings.providerSettings?.chatModel as string | null | undefined)
+              : undefined;
           systemVisionProvider =
             typeof settings.providerSettings?.visionProvider === 'string'
               ? settings.providerSettings.visionProvider
@@ -3250,6 +3293,8 @@ export class AgentManagementService {
               ? (settings.providerSettings?.visionModel as string | null | undefined)
               : undefined;
         } catch {
+          systemChatProvider = undefined;
+          systemChatModel = undefined;
           systemVisionProvider = undefined;
           systemVisionModel = undefined;
         }
@@ -3277,11 +3322,25 @@ export class AgentManagementService {
       const resolvedChatProvider =
         (existingProviderSettings.chatProvider as string | undefined) ||
         agentConfig.providerSettings?.chatProvider ||
+        systemChatProvider ||
         'claude';
       const resolvedChatModel =
         (existingProviderSettings.chatModel as string | undefined) ||
         agentConfig.providerSettings?.chatModel ||
+        systemChatModel ||
         null;
+      const resolvedProviderSource =
+        typeof existing?.providerSource === 'string'
+          ? existing.providerSource
+          : agentConfig.providerSettings?.chatProvider
+            ? 'agent'
+            : 'system';
+      const resolvedVisionProviderSource =
+        typeof existing?.visionProviderSource === 'string'
+          ? existing.visionProviderSource
+          : agentConfig.providerSettings?.visionProvider
+            ? 'agent'
+            : 'system';
       const snapshotToolIds =
         Array.isArray(existing?.toolIds) && (existing.toolIds as unknown[]).length > 0
           ? (existing.toolIds as string[])
@@ -3385,6 +3444,8 @@ export class AgentManagementService {
             systemVisionModel ??
             null,
         },
+        providerSource: resolvedProviderSource,
+        visionProviderSource: resolvedVisionProviderSource,
         ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
         ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
         ...(securitySnapshot ? { securitySnapshot } : {}),
