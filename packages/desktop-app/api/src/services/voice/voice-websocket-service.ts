@@ -62,19 +62,17 @@ import {
 } from '../tool/first-party-providers/system/tools/kokoro-bridge';
 import { prewarmWhisper } from '../stt-bridge';
 import { container } from 'tsyringe';
-import type { VoiceApprovalHandler } from './voice-approval-handler';
-import type { VoiceInterruptHandler } from './voice-interrupt-handler';
+import type { VoiceIntentHandler, VoiceIntentResult } from './voice-intent-handler';
 import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
 import { filterGibberish } from './gibberish-filter';
 import { loadConversationHistory } from '../tool/first-party-providers/system/tools/chat-history-service';
 
-// Debug file logging for voice websocket
+// Debug file logging for voice websocket (file only - no console spam)
 const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-ws.log');
 function voiceLog(...args: any[]) {
   const timestamp = new Date().toISOString();
   const message = `[${timestamp}] ${args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ')}\n`;
-  console.log(...args);
   try {
     fs.mkdirSync(path.dirname(VOICE_LOG_PATH), { recursive: true });
     fs.appendFileSync(VOICE_LOG_PATH, message);
@@ -92,7 +90,10 @@ const VAD_MIN_SPEECH_DURATION_MS = Number(process.env.AGLIT_VAD_MIN_SPEECH_MS) |
 const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 2; // 16-bit PCM
 // Max audio duration before forcing a flush (shorter = faster transcription, longer = better context)
-const MAX_AUDIO_DURATION_SECONDS = Number(process.env.AGLIT_VAD_MAX_DURATION_S) || 10; // Allow longer utterances
+// Low-latency mode is ON by default; set AGLIT_VOICE_LOW_LATENCY=0 to revert to quality-first.
+const LOW_LATENCY_STT = process.env.AGLIT_VOICE_LOW_LATENCY !== '0';
+const MAX_AUDIO_DURATION_SECONDS =
+  Number(process.env.AGLIT_VAD_MAX_DURATION_S) || (LOW_LATENCY_STT ? 3 : 5); // Shorter chunks to cut latency
 const MAX_AUDIO_BUFFER_BYTES = MAX_AUDIO_DURATION_SECONDS * SAMPLE_RATE * BYTES_PER_SAMPLE; // e.g., 10s = 320,000 bytes
 
 // Utterance buffering configuration
@@ -113,6 +114,16 @@ const STREAMING_STT_ENABLED = process.env.AGLIT_VOICE_STREAMING_STT !== '0';
 // E2E encryption constants (must match client)
 const AES_GCM_NONCE_LENGTH = 12;
 const AES_GCM_TAG_LENGTH = 16;
+
+// Low-latency STT tuning: set default beam/best_of for whisper_server when not provided
+if (LOW_LATENCY_STT) {
+  if (!process.env.AGLIT_STT_BEAM_SIZE) {
+    process.env.AGLIT_STT_BEAM_SIZE = '2';
+  }
+  if (!process.env.AGLIT_STT_BEST_OF) {
+    process.env.AGLIT_STT_BEST_OF = '2';
+  }
+}
 
 export interface VoiceWebSocketConfig {
   /** Chat session ID - REQUIRED for voice approval and context */
@@ -184,6 +195,10 @@ interface VoiceSession {
   ttsDisabled?: boolean;
   /** Incrementing token to cancel queued TTS */
   ttsGenerationId?: number;
+  /** Mic is muted - skip audio processing */
+  micMuted?: boolean;
+  /** TTS is playing - suppress interrupt detection */
+  ttsPlaying?: boolean;
   /** Utterance buffer - accumulates transcription segments across pauses */
   utteranceBuffer: string[];
   /** When the first segment of the current utterance arrived */
@@ -200,58 +215,35 @@ class VoiceWebSocketService {
   private activeTtsStreams = new Set<string>();
   private wss: WebSocketServer | null = null;
   private _debugSampleCount = 0;
-  private _voiceApprovalHandler: VoiceApprovalHandler | null = null;
+  private _voiceIntentHandler: VoiceIntentHandler | null = null;
 
   /**
-   * Lazily resolve the voice approval handler.
-   * This avoids circular dependencies during module initialization.
+   * Lazily resolve the unified voice intent handler.
+   * Consolidates approval handling, interrupt validation, and other intents
+   * into a single LLM call to reduce quota usage.
    */
-  private getVoiceApprovalHandler(): VoiceApprovalHandler | null {
-    if (this._voiceApprovalHandler) {
-      return this._voiceApprovalHandler;
+  private getVoiceIntentHandler(): VoiceIntentHandler | null {
+    if (this._voiceIntentHandler) {
+      return this._voiceIntentHandler;
     }
 
     try {
       // Dynamically import to avoid circular dependencies
-      const { VoiceApprovalHandler: Handler } = require('./voice-approval-handler');
+      const { VoiceIntentHandler: Handler } = require('./voice-intent-handler');
       const { ToolApprovalService: TAS } = require('../agent/tool-approval-service');
       const AgentManagementService = container.resolve('AgentManagementService') as any;
       const ToolApprovalServiceInstance = container.resolve(TAS) as any;
       const ToolsProviderService = container.resolve('ToolsProviderService') as any;
 
-      this._voiceApprovalHandler = new Handler(
+      this._voiceIntentHandler = new Handler(
         AgentManagementService,
         ToolApprovalServiceInstance,
         ToolsProviderService
       );
-      return this._voiceApprovalHandler;
+      return this._voiceIntentHandler;
     } catch (error) {
       // Services not yet available - this is expected during early initialization
-      voiceLog('⚠️ [VoiceWS] Voice approval handler not available yet:', error);
-      return null;
-    }
-  }
-
-  private _voiceInterruptHandler: VoiceInterruptHandler | null = null;
-
-  /**
-   * Lazily resolve the voice interrupt handler.
-   * Used to validate if an interrupt transcription is a real stop command.
-   */
-  private getVoiceInterruptHandler(): VoiceInterruptHandler | null {
-    if (this._voiceInterruptHandler) {
-      return this._voiceInterruptHandler;
-    }
-
-    try {
-      const { VoiceInterruptHandler: Handler } = require('./voice-interrupt-handler');
-      const AgentManagementService = container.resolve('AgentManagementService') as any;
-      const ToolsProviderService = container.resolve('ToolsProviderService') as any;
-
-      this._voiceInterruptHandler = new Handler(AgentManagementService, ToolsProviderService);
-      return this._voiceInterruptHandler;
-    } catch (error) {
-      voiceLog('⚠️ [VoiceWS] Voice interrupt handler not available yet:', error);
+      voiceLog('⚠️ [VoiceWS] Voice intent handler not available yet:', error);
       return null;
     }
   }
@@ -482,8 +474,8 @@ class VoiceWebSocketService {
 
     // Binary message (audio data)
     if (Buffer.isBuffer(data)) {
-      // Log first few binary messages to verify audio is arriving
-      if (!session.frameCount || session.frameCount < 3) {
+      // Log first few binary messages to verify audio is arriving (skip if muted)
+      if (!session.micMuted && (!session.frameCount || session.frameCount < 3)) {
         console.log(`🎤 [VoiceWS] Received binary audio: ${data.length} bytes`);
       }
       this.handleAudioData(session, data);
@@ -543,7 +535,6 @@ class VoiceWebSocketService {
           serverLoop: msg.serverLoop === true,
         };
         this.chatSessionIndex.set(session.config.sessionId, session.id);
-        console.log(`🎤 [VoiceWS] Config updated:`, session.config);
         this.sendJson(session.ws, { type: 'config_ack', config: session.config });
         break;
       }
@@ -559,6 +550,39 @@ class VoiceWebSocketService {
         this.sendJson(session.ws, { type: 'pong', timestamp: Date.now() });
         break;
 
+      case 'mic_stop':
+        // Client muted mic - stop processing audio, clear buffers
+        session.micMuted = true;
+        // Clear any accumulated audio to prevent processing stale data
+        session.audioBuffer = [];
+        session.utteranceBuffer = [];
+        session.isSpeaking = false;
+        session.speechStartTime = null;
+        if (session.utteranceTimeoutId) {
+          clearTimeout(session.utteranceTimeoutId);
+          session.utteranceTimeoutId = null;
+        }
+        this.sendJson(session.ws, { type: 'mic_stop_ack' });
+        break;
+
+      case 'mic_start':
+        // Client unmuted mic - resume processing
+        session.micMuted = false;
+        this.sendJson(session.ws, { type: 'mic_start_ack' });
+        break;
+
+      case 'tts_start':
+        // Client started TTS playback - suppress interrupt detection
+        session.ttsPlaying = true;
+        this.sendJson(session.ws, { type: 'tts_start_ack' });
+        break;
+
+      case 'tts_stop':
+        // Client stopped TTS playback - resume normal interrupt detection
+        session.ttsPlaying = false;
+        this.sendJson(session.ws, { type: 'tts_stop_ack' });
+        break;
+
       default:
         console.warn(`⚠️ [VoiceWS] Unknown message type: ${msg.type}`);
     }
@@ -569,6 +593,11 @@ class VoiceWebSocketService {
    * Supports continuous listening and interruption (barge-in)
    */
   private handleAudioData(session: VoiceSession, audioData: Buffer): void {
+    // Skip audio processing if mic is muted
+    if (session.micMuted) {
+      return;
+    }
+
     // Decrypt audio if E2E encryption is enabled
     let decryptedData = audioData;
     if (session.e2eEnabled && session.encryptionKey) {
@@ -593,27 +622,24 @@ class VoiceWebSocketService {
     const isSpeech = energy > VAD_SPEECH_THRESHOLD;
     const isSilence = energy < VAD_SILENCE_THRESHOLD;
 
-    // Debug: Log energy levels periodically
     if (!session.lastEnergy) session.lastEnergy = 0;
-    if (session.frameCount && session.frameCount % 50 === 0) {
-      console.log(
-        `🎤 [VoiceWS] Energy: ${energy.toFixed(4)} | Speech threshold: ${VAD_SPEECH_THRESHOLD} | isSpeech: ${isSpeech} | frames: ${session.frameCount}`
-      );
-    }
     session.lastEnergy = energy;
 
     // Handle interruption: user speaking while STT is processing
-    // Note: Client tracks if assistant is speaking (TTS playing) and should
-    // send 'interrupt' command or stop sending audio during TTS playback
-    if (isSpeech && session.isProcessing) {
+    // During TTS: require higher energy threshold to avoid echo/bleedthrough
+    const ttsEnergyThreshold = 0.02; // Higher threshold during TTS playback
+    const effectiveSpeech = session.ttsPlaying ? energy > ttsEnergyThreshold : isSpeech;
+
+    if (effectiveSpeech && session.isProcessing) {
       // Collect interrupt audio
       session.interruptBuffer.push(decryptedData);
 
       // If we have significant speech during processing, trigger interrupt
-      if (session.interruptBuffer.length > 5) {
-        // ~100ms of speech
-        console.log(`🎤 [VoiceWS] Interrupt detected! User speaking during processing`);
-        this.sendJson(session.ws, { type: 'interrupt', timestamp: Date.now() });
+      // Require more frames (~400ms) to avoid false positives from noise
+      if (session.interruptBuffer.length > 20) {
+        if (!session.ttsPlaying) {
+          this.sendJson(session.ws, { type: 'interrupt', timestamp: Date.now() });
+        }
 
         // Mark this audio as coming from an interrupt for later intent validation
         session.isFromInterrupt = true;
@@ -629,6 +655,15 @@ class VoiceWebSocketService {
 
         // Start silence checking for the new utterance
         this.startSilenceCheck(session);
+      }
+      return;
+    }
+
+    // During TTS playback, skip regular audio accumulation (only process potential interrupts above)
+    if (session.ttsPlaying) {
+      // Clear any accumulated buffers during TTS
+      if (session.interruptBuffer.length > 0 && !effectiveSpeech) {
+        session.interruptBuffer = [];
       }
       return;
     }
@@ -817,13 +852,9 @@ class VoiceWebSocketService {
         // Check minimum speech duration
         if (speechDuration >= VAD_MIN_SPEECH_DURATION_MS) {
           this.sendJson(session.ws, { type: 'vad_end', timestamp: Date.now() });
-          console.log(
-            `🎤 [VoiceWS] Speech ended (duration: ${speechDuration}ms, silence: ${silenceDuration}ms)`
-          );
           this.processAccumulatedAudio(session);
         } else {
           // Too short, discard
-          console.log(`🎤 [VoiceWS] Speech too short (${speechDuration}ms), discarding`);
           session.isSpeaking = false;
           session.audioBuffer = [];
           session.totalAudioBytes = 0;
@@ -974,156 +1005,114 @@ class VoiceWebSocketService {
       }
 
       // The main LLM handles transcription interpretation with full context.
-      // We only use intent classification for tool approval commands.
+      // We use the unified voice intent handler for approvals, interrupts, and other commands.
       const effectiveTranscription = transcription;
-
-      // Check for pending tool approvals FIRST - route to voice approval handler if present
-      voiceLog(
-        `🔍 [VoiceWS] Voice approval check: sessionId=${chatSessionId || 'MISSING'}, agentId=${agentId || 'MISSING'}, transcription="${transcription.substring(0, 50)}"`
-      );
-
-      if (chatSessionId && agentId) {
-        const approvalHandler = this.getVoiceApprovalHandler();
-        const hasPending = approvalHandler?.hasPendingApprovals(chatSessionId);
-        voiceLog(
-          `🔍 [VoiceWS] Approval handler: available=${!!approvalHandler}, hasPendingApprovals=${hasPending}`
-        );
-
-        if (approvalHandler && hasPending) {
-          voiceLog(
-            `🎤 [VoiceWS] Pending approvals detected for session ${chatSessionId}, checking for direct commands`
-          );
-
-          // Raw keyword matching - skip intent classification for simple commands
-          const normalizedText = trimmed
-            .toLowerCase()
-            .replace(/[.,!?]/g, '')
-            .trim();
-          let directAction: 'approve' | 'reject' | 'approve_all' | null = null;
-
-          // Match exact keywords (handles speech recognition variations)
-          if (
-            ['approve', 'approved', 'yes', 'ok', 'okay', 'go ahead', 'do it', 'proceed'].includes(
-              normalizedText
-            )
-          ) {
-            directAction = 'approve';
-          } else if (
-            ['approve all', 'approved all', 'yes to all', 'approve everything'].includes(
-              normalizedText
-            )
-          ) {
-            directAction = 'approve_all';
-          } else if (
-            ['reject', 'rejected', 'no', 'cancel', 'stop', 'deny', 'denied'].includes(
-              normalizedText
-            )
-          ) {
-            directAction = 'reject';
-          }
-
-          if (directAction) {
-            voiceLog(`🎤 [VoiceWS] Direct approval command detected: ${directAction}`);
-            try {
-              const approvalResult = await approvalHandler.processDirectApproval(
-                chatSessionId,
-                directAction
-              );
-
-              // Send approval result to client
-              this.sendJson(session.ws, {
-                type: 'voice_approval_result',
-                action: approvalResult.action,
-                spokenResponse: approvalResult.spokenResponse,
-                result: approvalResult.result,
-                originalTranscription: transcription,
-                timestamp: Date.now(),
-              });
-
-              voiceLog(
-                `🎤 [VoiceWS] Direct approval handled: ${approvalResult.action}`,
-                approvalResult.spokenResponse
-              );
-
-              session.isProcessing = false;
-              return;
-            } catch (approvalError) {
-              voiceLog('⚠️ [VoiceWS] Error handling direct approval:', approvalError);
-              // Fall through to intent classification
-            }
-          }
-
-          // No direct match - use intent classification for complex commands
-          try {
-            const approvalResult = await approvalHandler.handleVoiceApproval(
-              session.id,
-              transcription,
-              chatSessionId,
-              agentId
-            );
-
-            if (approvalResult.handled) {
-              // Send approval result to client instead of transcription
-              this.sendJson(session.ws, {
-                type: 'voice_approval_result',
-                action: approvalResult.action,
-                spokenResponse: approvalResult.spokenResponse,
-                result: approvalResult.result,
-                originalTranscription: transcription,
-                timestamp: Date.now(),
-              });
-
-              voiceLog(
-                `🎤 [VoiceWS] Voice approval handled: ${approvalResult.action}`,
-                approvalResult.spokenResponse
-              );
-
-              session.isProcessing = false;
-              return; // Don't send transcription to client - approval was handled
-            } else {
-              voiceLog(
-                `🎤 [VoiceWS] Voice approval not handled, falling through to normal transcription`
-              );
-              // Fall through to send transcription normally
-            }
-          } catch (approvalError) {
-            voiceLog('⚠️ [VoiceWS] Error handling voice approval:', approvalError);
-            // Fall through to send transcription normally
-          }
-        }
-      }
 
       // Check if this transcription came from an interrupt
       const wasFromInterrupt = session.isFromInterrupt;
       session.isFromInterrupt = false; // Reset flag
 
-      if (wasFromInterrupt && chatSessionId) {
-        const interruptHandler = this.getVoiceInterruptHandler();
-        if (interruptHandler) {
-          // Run interrupt validation in background - don't block
-          interruptHandler
-            .validateInterrupt(transcription, chatSessionId)
-            .then(result => {
-              if (result.isInterrupt && result.confidence === 'high') {
-                voiceLog(
-                  `🎤 [VoiceWS] Interrupt validated as STOP command: "${transcription}" (intent: ${result.intent})`
-                );
-                // Send stop command event to client
-                this.sendJson(session.ws, {
-                  type: 'session_stop_command',
-                  transcription,
-                  intent: result.intent,
-                  timestamp: Date.now(),
-                });
-              } else {
-                voiceLog(
-                  `🎤 [VoiceWS] Interrupt NOT a stop command: "${transcription}" (intent: ${result.intent || 'other'})`
-                );
+      // Use unified voice intent handler for all command classification
+      // This consolidates approvals, interrupts, and new session commands into a single handler
+      voiceLog(
+        `🔍 [VoiceWS] Intent check: sessionId=${chatSessionId || 'MISSING'}, agentId=${agentId || 'MISSING'}, fromInterrupt=${wasFromInterrupt}, transcription="${transcription.substring(0, 50)}"`
+      );
+
+      if (chatSessionId && agentId) {
+        const intentHandler = this.getVoiceIntentHandler();
+        if (intentHandler) {
+          try {
+            const intentResult = await intentHandler.classifyIntent(
+              transcription,
+              chatSessionId,
+              agentId,
+              {
+                execute: true, // Actually perform the action if recognized
+                fromInterrupt: wasFromInterrupt,
+                voiceSessionId: session.id,
               }
-            })
-            .catch(err => {
-              voiceLog('⚠️ [VoiceWS] Interrupt validation failed:', err);
-            });
+            );
+
+            voiceLog(
+              `🎤 [VoiceWS] Intent result: ${intentResult.intent} (confidence: ${intentResult.confidence}, handled: ${intentResult.handled})`
+            );
+
+            // Handle different intents
+            switch (intentResult.intent) {
+              case 'approve':
+              case 'reject':
+              case 'approve_all':
+                if (intentResult.handled) {
+                  // Send approval result to client
+                  this.sendJson(session.ws, {
+                    type: 'voice_approval_result',
+                    action: intentResult.intent,
+                    spokenResponse: intentResult.spokenResponse,
+                    result: intentResult.result,
+                    originalTranscription: transcription,
+                    timestamp: Date.now(),
+                  });
+
+                  voiceLog(
+                    `🎤 [VoiceWS] Voice approval handled: ${intentResult.intent}`,
+                    intentResult.spokenResponse
+                  );
+
+                  session.isProcessing = false;
+                  return; // Don't send transcription to client - approval was handled
+                }
+                break;
+
+              case 'stop':
+                if (intentResult.handled || intentResult.confidence === 'high') {
+                  voiceLog(`🎤 [VoiceWS] Stop command detected: "${transcription}"`);
+
+                  // If TTS was playing, NOW we send the interrupt (we validated it's a real stop intent)
+                  if (session.ttsPlaying) {
+                    voiceLog(`🎤 [VoiceWS] Validated stop intent during TTS - sending interrupt`);
+                    this.sendJson(session.ws, { type: 'interrupt', timestamp: Date.now() });
+                  }
+
+                  // Send stop command event to client
+                  this.sendJson(session.ws, {
+                    type: 'session_stop_command',
+                    transcription,
+                    intent: intentResult.intent,
+                    spokenResponse: intentResult.spokenResponse,
+                    timestamp: Date.now(),
+                  });
+
+                  session.isProcessing = false;
+                  return; // Don't send transcription - stop command was handled
+                }
+                break;
+
+              case 'ignore':
+                // Noise/gibberish - discard silently
+                voiceLog(
+                  `🎤 [VoiceWS] Ignoring noise/gibberish: "${transcription.substring(0, 30)}..."`
+                );
+                session.isProcessing = false;
+                return; // Don't send - this is noise
+
+              case 'message':
+              default:
+                // During TTS playback, ignore non-command transcriptions (likely echo/bleedthrough)
+                if (session.ttsPlaying && wasFromInterrupt) {
+                  voiceLog(
+                    `🎤 [VoiceWS] Ignoring non-command transcription during TTS: "${transcription.substring(0, 30)}..."`
+                  );
+                  session.isProcessing = false;
+                  return; // Don't send - this is probably TTS echo, not user speech
+                }
+                // Regular message - fall through to send transcription
+                voiceLog(`🎤 [VoiceWS] Regular message, falling through to transcription`);
+                break;
+            }
+          } catch (intentError) {
+            voiceLog('⚠️ [VoiceWS] Error handling voice intent:', intentError);
+            // Fall through to send transcription normally
+          }
         }
       }
 
@@ -1163,7 +1152,6 @@ class VoiceWebSocketService {
    */
   private async processAccumulatedAudio(session: VoiceSession): Promise<void> {
     if (session.isProcessing) {
-      console.log('⚠️ [VoiceWS] Already processing, skipping');
       return;
     }
 
@@ -1281,7 +1269,7 @@ class VoiceWebSocketService {
       this.sendJson(session.ws, { type: 'processing', stage: 'stt' });
 
       const transcribeOptions: TranscribeOptions = {
-        model: VOICE_WHISPER_MODEL,
+        model: LOW_LATENCY_STT ? 'tiny' : VOICE_WHISPER_MODEL,
         language: session.config.language,
       };
 
@@ -1294,7 +1282,8 @@ class VoiceWebSocketService {
 
       // For diarization or streaming STT, we need file I/O
       // For basic transcription, use direct buffer (faster, no file I/O)
-      const needsFileIO = session.config.diarize || STREAMING_STT_ENABLED;
+      const streamingEnabled = STREAMING_STT_ENABLED && !LOW_LATENCY_STT;
+      const needsFileIO = session.config.diarize || streamingEnabled;
       let audioPath: string | null = null;
 
       if (needsFileIO) {
@@ -1330,7 +1319,7 @@ class VoiceWebSocketService {
         }
       }
 
-      if (!session.config.diarize && STREAMING_STT_ENABLED && audioPath) {
+      if (!session.config.diarize && streamingEnabled && audioPath) {
         const collectedSegments: string[] = [];
         const streamResult = await transcribeAudioStreaming(audioPath, transcribeOptions, {
           onSegment: segment => {
@@ -1765,21 +1754,29 @@ class VoiceWebSocketService {
 
     voiceLog(`⏱️ [VoiceWS] Calling invokeSession... (+${Date.now() - invocationStartTime}ms)`);
     const invokeStart = Date.now();
-    const invocationStarted = await invokeSession({
+    const invocationPromise = invokeSession({
       agentId,
       sessionId: chatSessionId,
       query: text,
       voiceMode: true, // Enable voice mode so LLM uses speak tool for responses
       streamId,
-    });
-    voiceLog(
-      `⏱️ [VoiceWS] invokeSession returned: ${invocationStarted} (${Date.now() - invokeStart}ms)`
-    );
-
-    if (!invocationStarted) {
-      this.clearProviderSubscription(session);
-      return;
-    }
+    })
+      .then(invocationStarted => {
+        voiceLog(
+          `⏱️ [VoiceWS] invokeSession returned: ${invocationStarted} (${
+            Date.now() - invokeStart
+          }ms)`
+        );
+        if (!invocationStarted) {
+          this.clearProviderSubscription(session);
+        }
+        return invocationStarted;
+      })
+      .catch(error => {
+        voiceLog('❌ [VoiceWS] invokeSession error:', error);
+        this.clearProviderSubscription(session);
+        return false;
+      });
 
     const waitStart = Date.now();
     const registeredStreamId = await this.waitForStreamRegistration(streamId, chatSessionId);
@@ -1799,6 +1796,9 @@ class VoiceWebSocketService {
     if (!subscribed) {
       this.clearProviderSubscription(session);
     }
+
+    // Fire-and-forget: we already subscribed; log final status when ready
+    void invocationPromise;
   }
 
   /**

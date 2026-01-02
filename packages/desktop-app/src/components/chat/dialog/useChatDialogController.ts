@@ -25,6 +25,7 @@ import type {
 } from '@aglit-ai/types';
 import { isValidToolId } from '@aglit-ai/types';
 import { sanitizeBugReports } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
 import {
@@ -1382,7 +1383,16 @@ export function useChatDialogController({
 
   // Track locked streams to prevent status regression
   const liveStreamHydrationStateRef = useRef<
-    Record<string, { inflight: boolean; lastHydratedAt: number; hydratedOnce: boolean }>
+    Record<
+      string,
+      {
+        inflight: boolean;
+        lastHydratedAt: number;
+        hydratedOnce: boolean;
+        hasVisualFrames?: boolean;
+        hasVisualCandidates?: boolean;
+      }
+    >
   >({});
   const [hydratingSession, setHydratingSession] = useState(false);
   const [stopLatchActive, setStopLatchActive] = useState(false);
@@ -2207,6 +2217,28 @@ export function useChatDialogController({
       const forceRefresh = options.force === true;
       const now = Date.now();
       const hydrationState = liveStreamHydrationStateRef.current[targetSessionId];
+      const storeStreams = useLiveStreamStore.getState().streams[targetSessionId];
+      const storeEntries = storeStreams ? Object.values(storeStreams) : [];
+      const storeHasRunningStream = storeEntries.some(entry => entry.status === 'running');
+      const storeHasFrames = storeEntries.some(entry => (entry.frames?.length ?? 0) > 0);
+      const storeHasVisualFrames = storeEntries.some(entry =>
+        (entry.frames ?? []).some(frame => frame.type === 'visual')
+      );
+      const storeHasVisualCandidates = storeEntries.some(entry => {
+        const appId = (entry.appId || '').toLowerCase();
+        if (!appId) {
+          return false;
+        }
+        if (appId === WELL_KNOWN_APP_IDS.TERMINAL || appId === WELL_KNOWN_APP_IDS.FILE) {
+          return false;
+        }
+        return true;
+      });
+      const storeLooksHealthy =
+        storeEntries.length > 0 &&
+        (storeHasRunningStream ||
+          storeHasVisualFrames ||
+          (!storeHasVisualCandidates && storeHasFrames));
 
       if (
         forceRefresh &&
@@ -2230,15 +2262,15 @@ export function useChatDialogController({
       }
 
       const hasHydratedOnce = hydrationState?.hydratedOnce === true;
+      const lastHydrationHadVisualFrames = hydrationState?.hasVisualFrames === true;
+      const lastHydrationHadVisualCandidates = hydrationState?.hasVisualCandidates === true;
 
       if (!forceRefresh && hasHydratedOnce) {
-        const storeStreams = useLiveStreamStore.getState().streams[targetSessionId];
-        if (storeStreams && Object.keys(storeStreams).length > 0) {
-          // Don't skip if any stream is still running - terminal events may still be arriving
-          const hasRunningStream = Object.values(storeStreams).some(s => s.status === 'running');
-          if (!hasRunningStream) {
-            return;
-          }
+        const haveVisualCoverage =
+          storeHasVisualFrames || lastHydrationHadVisualFrames || !lastHydrationHadVisualCandidates;
+        if (storeLooksHealthy && haveVisualCoverage) {
+          // Skip only when we already have running streams or confirmed visual coverage.
+          return;
         }
       }
 
@@ -2246,8 +2278,13 @@ export function useChatDialogController({
         inflight: true,
         lastHydratedAt: hydrationState?.lastHydratedAt ?? 0,
         hydratedOnce: hydrationState?.hydratedOnce ?? false,
+        hasVisualFrames: hydrationState?.hasVisualFrames ?? storeHasVisualFrames,
+        hasVisualCandidates: hydrationState?.hasVisualCandidates ?? storeHasVisualCandidates,
       };
 
+      let hydrationSucceeded = false;
+      let hydrationHasVisualFrames = false;
+      let hydrationHasVisualCandidates = false;
       try {
         // Use chatAPI for context-aware routing (handles public chat without agentId)
         const response = await chatAPI.getLiveStreamSnapshots(targetSessionId, targetAgentId);
@@ -2388,6 +2425,19 @@ export function useChatDialogController({
         }
 
         if (snapshotEntries.length > 0) {
+          hydrationHasVisualFrames =
+            hydrationHasVisualFrames ||
+            snapshotEntries.some(entry =>
+              (entry.frames ?? []).some(frame => frame.type === 'visual')
+            );
+          hydrationHasVisualCandidates =
+            hydrationHasVisualCandidates ||
+            snapshotEntries.some(entry => {
+              const appId = (entry.appId || '').toLowerCase();
+              if (!appId) return false;
+              return appId !== WELL_KNOWN_APP_IDS.TERMINAL && appId !== WELL_KNOWN_APP_IDS.FILE;
+            });
+
           const hasRunningEntry = snapshotEntries.some(
             entry => entry.status !== 'ended' && entry.status !== 'error'
           );
@@ -2395,6 +2445,7 @@ export function useChatDialogController({
           snapshotEntries.forEach(entry => {
             useLiveStreamStore.getState().updateStream(targetSessionId, entry, targetAgentId);
           });
+          hydrationSucceeded = true;
 
           if (hasRunningEntry) {
             // Clear any stale "ended" flag so live events aren't dropped for active sessions
@@ -2414,6 +2465,17 @@ export function useChatDialogController({
         }
 
         if (events.length > 0) {
+          hydrationHasVisualFrames =
+            hydrationHasVisualFrames ||
+            events.some(ev => (ev.frames ?? []).some(frame => frame.type === 'visual'));
+          hydrationHasVisualCandidates =
+            hydrationHasVisualCandidates ||
+            events.some(ev => {
+              const appId = (ev.appId || '').toLowerCase();
+              if (!appId) return false;
+              return appId !== WELL_KNOWN_APP_IDS.TERMINAL && appId !== WELL_KNOWN_APP_IDS.FILE;
+            });
+
           events
             .sort((a, b) => {
               const aTime = typeof a.timestamp === 'number' ? a.timestamp : 0;
@@ -2426,6 +2488,7 @@ export function useChatDialogController({
               }
               useLiveStreamStore.getState().ingestEvent(targetSessionId, event, targetAgentId);
             });
+          hydrationSucceeded = true;
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -2433,10 +2496,30 @@ export function useChatDialogController({
           console.warn('⚠️ Failed to hydrate live stream snapshots:', error);
         }
       } finally {
+        const postStoreEntries = Object.values(
+          useLiveStreamStore.getState().streams[targetSessionId] || {}
+        );
+        const postHasVisualFrames = postStoreEntries.some(entry =>
+          (entry.frames ?? []).some(frame => frame.type === 'visual')
+        );
+        const postHasVisualCandidates = postStoreEntries.some(entry => {
+          const appId = (entry.appId || '').toLowerCase();
+          if (!appId) return false;
+          return appId !== WELL_KNOWN_APP_IDS.TERMINAL && appId !== WELL_KNOWN_APP_IDS.FILE;
+        });
+
         liveStreamHydrationStateRef.current[targetSessionId] = {
           inflight: false,
           lastHydratedAt: Date.now(),
-          hydratedOnce: true,
+          hydratedOnce: hydrationState?.hydratedOnce === true || Boolean(hydrationSucceeded),
+          hasVisualFrames:
+            hydrationState?.hasVisualFrames === true ||
+            hydrationHasVisualFrames ||
+            postHasVisualFrames,
+          hasVisualCandidates:
+            hydrationState?.hasVisualCandidates === true ||
+            hydrationHasVisualCandidates ||
+            postHasVisualCandidates,
         };
       }
     },

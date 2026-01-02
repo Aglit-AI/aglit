@@ -163,9 +163,12 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           : 'Session ended');
 
   // Header classes based on variant
+  // Preview uses semi-transparent bg for glass effect with backdrop-blur
+  // Full uses opaque bg since there's no backdrop-blur
+  // No rounded corners needed - container's overflow-hidden handles clipping
   const headerClasses = isPreview
-    ? 'flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0 rounded-t-xl'
-    : 'flex flex-col border-b border-slate-800/70 bg-slate-900/95 px-4 py-3 cursor-default select-none rounded-t-2xl';
+    ? 'flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-1.5 shrink-0'
+    : 'flex flex-col border-b border-slate-800/70 bg-slate-900 px-4 py-2 cursor-default select-none';
 
   // Use appIcon from props, or try to get it from stream
   const displayIcon = appIcon ?? stream?.appIcon;

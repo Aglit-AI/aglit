@@ -48,7 +48,13 @@ interface UseVoicePlaybackResult {
  * - Handles AudioContext initialization (user gesture required)
  */
 export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoicePlaybackResult {
-  const { volume: initialVolume = 1, debug = false, onPlaybackStart, onPlaybackEnd, disabled = false } = options;
+  const {
+    volume: initialVolume = 1,
+    debug = false,
+    onPlaybackStart,
+    onPlaybackEnd,
+    disabled = false,
+  } = options;
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
@@ -377,8 +383,6 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
 
   // Stop playback
   const stopPlayback = useCallback(() => {
-    log('Stopping playback');
-
     // Stop audio level updates
     if (animationFrameRef.current) {
       cancelAnimationFrame(animationFrameRef.current);

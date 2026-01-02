@@ -854,9 +854,10 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
   // Container classes
   // Full variant: height is controlled by parent Dialog, no max-h needed
+  // Preview: rounded-xl, Full: rounded-3xl to match Dialog component
   const containerClasses = isPreview
-    ? `relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col ${className ?? ''}`
-    : `flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70 ${className ?? ''}`;
+    ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col ${className ?? ''}`
+    : `flex flex-col overflow-hidden rounded-3xl border border-slate-800/70 ${className ?? ''}`;
 
   return (
     <div

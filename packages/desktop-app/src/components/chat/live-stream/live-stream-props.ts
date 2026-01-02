@@ -207,5 +207,5 @@ export const PREVIEW_HEIGHT_SIDE_COMPACT = 170;
 /** Height of the borderless preview (no header/footer, just content) */
 export const PREVIEW_HEIGHT_BORDERLESS = 160;
 
-/** Height of the preview header */
-export const PREVIEW_HEADER_HEIGHT = 40;
+/** Height of the preview header (py-1.5 = 6px * 2 + content) */
+export const PREVIEW_HEADER_HEIGHT = 36;

@@ -57,6 +57,11 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
     ipcRenderer.send('session-overlay:minimize');
   },
 
+  // Toggle mouse event capture (for click-through behavior)
+  setIgnoreMouse: (ignore: boolean) => {
+    ipcRenderer.invoke('session-overlay:set-ignore-mouse', ignore);
+  },
+
   // Send a user message (works with or without sessionId)
   sendMessage: (message: string) => {
     ipcRenderer.send('session-overlay:send-message', {
@@ -98,6 +103,17 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
     ipcRenderer.on('session-overlay:session-event', handler);
     return () => {
       ipcRenderer.removeListener('session-overlay:session-event', handler);
+    };
+  },
+
+  // Listen for focus changes (for pausing/resuming voice when window loses/gains focus)
+  onFocusChange: (callback: (focused: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, data: { focused: boolean }) => {
+      callback(data.focused);
+    };
+    ipcRenderer.on('session-overlay:focus', handler);
+    return () => {
+      ipcRenderer.removeListener('session-overlay:focus', handler);
     };
   },
 

@@ -3915,6 +3915,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       experimentalFeatures: false,
       webviewTag: false, // Disable unless specifically needed
       nativeWindowOpen: false, // Prevent new window creation
+      // Accept first mouse click when window is inactive (macOS)
+      // Allows clicking from overlay to main window in one click
+      acceptFirstMouse: true,
       // Add proper Content Security Policy
       additionalArguments: ['--enable-features=ElectronSerialChooser,ElectronWebUSB'],
     },

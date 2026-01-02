@@ -99,6 +99,8 @@ interface UseAudioRecorderOptions {
   deviceId?: string;
   /** Enable debug logging */
   debug?: boolean;
+  /** Disable audio recording entirely (e.g., when overlay window handles audio) */
+  disabled?: boolean;
   /** Whether TTS is currently playing (pause capture to avoid echo) */
   isTTSPlaying?: boolean;
   /** Enable intent classification for ASR correction and noise filtering (avatar mode) */
@@ -209,6 +211,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     language, // No default - let Whisper auto-detect
     deviceId: requestedDeviceId,
     debug = false,
+    disabled = false, // When true, all recording/connection is blocked
     isTTSPlaying = false,
     enableIntentClassification = false,
     serverLoop = false,
@@ -257,10 +260,25 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const MAX_RECONNECT_ATTEMPTS = 5;
   const RECONNECT_DELAY_MS = 1000;
 
-  // Sync TTS playing state to ref
+  // Sync TTS playing state to ref and notify server
   useEffect(() => {
     const wasTTSPlaying = isTTSPlayingRef.current;
     isTTSPlayingRef.current = isTTSPlaying;
+
+    // Notify server of TTS state change so it can suppress interrupt detection
+    const ws = wsRef.current;
+    if (ws?.readyState === WebSocket.OPEN) {
+      if (isTTSPlaying && !wasTTSPlaying) {
+        // TTS just started - tell server to ignore audio (suppress interrupts)
+        ws.send(JSON.stringify({ type: 'tts_start' }));
+        log('📢 Sent tts_start to server');
+      } else if (!isTTSPlaying && wasTTSPlaying) {
+        // TTS just ended - tell server to resume listening
+        ws.send(JSON.stringify({ type: 'tts_stop' }));
+        log('📢 Sent tts_stop to server');
+      }
+    }
+
     if (!isTTSPlaying) {
       bargeInSentRef.current = false;
       ttsStartTimeRef.current = 0;
@@ -274,6 +292,35 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       ttsEndTimeRef.current = 0; // Clear end time when TTS starts
     }
   }, [isTTSPlaying]);
+
+  // Clean up when disabled - disconnect everything
+  useEffect(() => {
+    if (disabled) {
+      if (debug) console.log('🎤 [AudioRecorder] Audio recording disabled - cleaning up');
+      // Stop any active recording
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach(track => track.stop());
+        mediaStreamRef.current = null;
+      }
+      // Disconnect worklet
+      if (workletNodeRef.current) {
+        workletNodeRef.current.disconnect();
+        workletNodeRef.current = null;
+      }
+      // Close WebSocket
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      // Close audio context
+      if (audioContextRef.current) {
+        audioContextRef.current.close().catch(() => {});
+        audioContextRef.current = null;
+      }
+      setIsWebSocketConnected(false);
+      setRecordingState('idle');
+    }
+  }, [disabled, debug]);
 
   // Update WebSocket config when sessionId changes (e.g., when currentSession loads)
   // This ensures voice approvals work correctly with the actual chat session ID
@@ -540,7 +587,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
           case 'interrupt':
             // User interrupted the assistant - notify callback to stop TTS playback
-            log('Interrupt detected - user speaking over assistant');
             onEvent?.({ type: 'interrupt', timestamp: msg.timestamp });
             setRecordingState('recording');
             break;
@@ -639,6 +685,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   // Connect WebSocket (independent of mic)
   // Call this when avatar mode starts, before starting mic capture
   const connectWebSocket = useCallback(async (): Promise<void> => {
+    // Skip if disabled (e.g., overlay window handles audio)
+    if (disabled) {
+      log('Audio recording disabled - skipping WebSocket connection');
+      return;
+    }
+
     // Already connected or connecting
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       log('WebSocket already connected');
@@ -747,9 +799,16 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         setIsWebSocketConnected(false);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event: CloseEvent) => {
         log('WebSocket closed');
         setIsWebSocketConnected(false);
+
+        // Don't reconnect if closed for deduplication (replaced by another connection)
+        if (event.code === 4000) {
+          log('Closed for deduplication - not reconnecting');
+          shouldReconnectRef.current = false;
+          return;
+        }
 
         // Auto-reconnect if we should stay connected
         if (shouldReconnectRef.current && reconnectAttemptsRef.current < MAX_RECONNECT_ATTEMPTS) {
@@ -781,6 +840,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     sampleRate,
     enableIntentClassification,
     serverLoop,
+    disabled,
     log,
     getWebSocketUrl,
     handleWebSocketMessage,
@@ -843,7 +903,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
         // Filter audio during TTS playback to avoid echo
         if (isTTSPlayingRef.current) {
-          // Only filter very quiet audio during TTS to allow barge-in with quieter mics
+          // During TTS playback, filter very quiet audio to reduce processing of echo/bleedthrough
+          // But still send louder audio to the server for intent validation
           if (energy < 0.02) {
             return;
           }
@@ -851,10 +912,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
             return;
           }
-          if (!bargeInSentRef.current) {
-            bargeInSentRef.current = true;
-            onEvent?.({ type: 'interrupt', timestamp: now });
-          }
+          // Don't send client-side interrupt events - let the server validate intent
+          // Server will send 'interrupt' or 'session_stop_command' after validating
         }
 
         // Filter echo tail after TTS ends - speakers may still be reverberating
@@ -902,6 +961,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   // Start recording (mic capture)
   // If WebSocket not connected, connects it first
   const startRecording = useCallback(async () => {
+    // Skip if disabled (e.g., overlay window handles audio)
+    if (disabled) {
+      log('Audio recording disabled - skipping startRecording');
+      return;
+    }
+
     // Validate agentId before starting
     if (!agentId || agentId.trim().length === 0) {
       console.error(
@@ -1037,8 +1102,9 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             const energy = computePcmEnergy(pcmData);
 
             if (isTTSPlayingRef.current) {
-              // Only filter very quiet audio during TTS to allow barge-in with quieter mics
-              // Use higher threshold (0.02) to avoid false positives from ambient noise or TTS bleedthrough
+              // During TTS playback, filter very quiet audio to reduce processing of echo/bleedthrough
+              // But still send louder audio to the server for intent validation
+              // The server's voice-intent-handler will determine if user wants to interrupt
               if (energy < 0.02) {
                 return;
               }
@@ -1046,13 +1112,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
               const now = Date.now();
               const timeSinceTTSStart = now - ttsStartTimeRef.current;
               if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
-                // Still in grace period - don't trigger barge-in yet
+                // Still in grace period - don't process yet
                 return;
               }
-              if (!bargeInSentRef.current) {
-                bargeInSentRef.current = true;
-                onEvent?.({ type: 'interrupt', timestamp: now });
-              }
+              // Don't send client-side interrupt events - let the server validate intent
+              // Server will send 'interrupt' or 'session_stop_command' after validating
+              // that the user's speech is a real command and not noise/echo
             }
             // Use wsRef.current to get the latest WS connection
             const currentWs = wsRef.current;
@@ -1105,6 +1170,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   }, [
     agentId,
     sampleRate,
+    disabled,
     log,
     cleanupMic,
     connectWebSocket,

@@ -137,9 +137,10 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
     return `${app}: ${windowTitle}`;
   }, [appName, windowName]);
 
+  // Preview: rounded-xl, Full: rounded-3xl to match Dialog component
   const containerClasses = isPreview
-    ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col'
-    : 'flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70';
+    ? 'relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col'
+    : 'flex flex-col overflow-hidden rounded-3xl border border-slate-800/70';
 
   const containerStyle: CSSProperties = {
     ...(isPreview
@@ -233,7 +234,11 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
       )}
       <div
         className="flex min-h-0 flex-1 flex-col gap-2 px-3 pb-3 pt-2 text-xs text-slate-200"
-        style={{ minHeight: borderless ? undefined : `calc(${previewHeight - 10}px - ${PREVIEW_HEADER_HEIGHT}px)` }}
+        style={{
+          minHeight: borderless
+            ? undefined
+            : `calc(${previewHeight - 10}px - ${PREVIEW_HEADER_HEIGHT}px)`,
+        }}
       >
         {loading && !conversation ? (
           <div className="flex flex-1 items-center justify-center text-[11px] text-slate-400">

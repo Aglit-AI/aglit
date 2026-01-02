@@ -3839,121 +3839,126 @@ export const ChatTimeline = memo(function ChatTimeline({
     const useSwipeableCarousel = isNarrowWidth || isCompactExampleCarousel;
 
     return (
-      <div className="flex w-full h-full flex-col items-center justify-center gap-2 px-4 py-3 pb-24 sm:pb-6 text-center text-slate-300 sm:px-6 sm:py-6 sm:gap-4 overflow-y-auto">
-        {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
-          <div ref={exampleCarouselContainerRef} className="w-full max-w-2xl px-2 sm:px-0 mx-auto">
-            {useSwipeableCarousel ? (
-              /* Swipeable horizontal carousel with dots - used when narrow or compact */
-              /* Each "page" shows 3 phrases stacked vertically (rows) */
-              <>
-                <div
-                  ref={compactCarouselRef}
-                  className="flex w-full gap-4 overflow-x-auto px-1 py-1 [contain:content] snap-x snap-mandatory scroll-smooth scrollbar-hide"
-                  role="group"
-                  aria-label="Example phrases carousel"
-                >
-                  {Array.from({ length: swipeablePageCount }, (_, pageIndex) => {
-                    const startIdx = pageIndex * 3;
-                    const pageItems = trimmedExamplePhrases.slice(startIdx, startIdx + 3);
-                    return (
+      <div className="flex w-full h-full flex-col items-center justify-start px-4 py-3 text-center text-slate-300 sm:px-6 sm:py-6 overflow-y-auto">
+        <div className="flex flex-col items-center gap-2 sm:gap-4 my-auto w-full">
+          {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
+            <div
+              ref={exampleCarouselContainerRef}
+              className="w-full max-w-2xl px-2 sm:px-0 mx-auto"
+            >
+              {useSwipeableCarousel ? (
+                /* Swipeable horizontal carousel with dots - used when narrow or compact */
+                /* Each "page" shows 3 phrases stacked vertically (rows) */
+                <>
+                  <div
+                    ref={compactCarouselRef}
+                    className="flex w-full gap-4 overflow-x-auto px-1 py-1 [contain:content] snap-x snap-mandatory scroll-smooth scrollbar-hide"
+                    role="group"
+                    aria-label="Example phrases carousel"
+                  >
+                    {Array.from({ length: swipeablePageCount }, (_, pageIndex) => {
+                      const startIdx = pageIndex * 3;
+                      const pageItems = trimmedExamplePhrases.slice(startIdx, startIdx + 3);
+                      return (
+                        <div
+                          key={pageIndex}
+                          className="flex w-full shrink-0 snap-center flex-col gap-2"
+                        >
+                          {pageItems.map((phrase, idx) => (
+                            <button
+                              key={`${startIdx + idx}-${phrase}`}
+                              type="button"
+                              onClick={() => handlePhraseSelect(phrase)}
+                              className="w-full rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words text-left"
+                            >
+                              "{phrase}"
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Dot indicators and swipe hint - only show when more than 3 phrases (more than 1 page) */}
+                  {swipeablePageCount > 1 ? (
+                    <div className="flex flex-col items-center gap-0.5">
                       <div
-                        key={pageIndex}
-                        className="flex w-full shrink-0 snap-center flex-col gap-2"
+                        className="flex items-center gap-1.5"
+                        role="tablist"
+                        aria-label="Carousel indicators"
                       >
-                        {pageItems.map((phrase, idx) => (
-                          <button
-                            key={`${startIdx + idx}-${phrase}`}
-                            type="button"
-                            onClick={() => handlePhraseSelect(phrase)}
-                            className="w-full rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words text-left"
-                          >
-                            "{phrase}"
-                          </button>
+                        {Array.from({ length: swipeablePageCount }, (_, index) => (
+                          <span
+                            key={index}
+                            role="tab"
+                            aria-selected={index === compactCarouselPageIndex}
+                            className={`h-1.5 w-1.5 rounded-full transition-all duration-200 ${
+                              index === compactCarouselPageIndex
+                                ? 'bg-sky-400 w-2 h-2'
+                                : 'bg-slate-600'
+                            }`}
+                          />
                         ))}
                       </div>
-                    );
-                  })}
-                </div>
-
-                {/* Dot indicators and swipe hint - only show when more than 3 phrases (more than 1 page) */}
-                {swipeablePageCount > 1 ? (
-                  <div className="flex flex-col items-center gap-0.5">
-                    <div
-                      className="flex items-center gap-1.5"
-                      role="tablist"
-                      aria-label="Carousel indicators"
-                    >
-                      {Array.from({ length: swipeablePageCount }, (_, index) => (
-                        <span
-                          key={index}
-                          role="tab"
-                          aria-selected={index === compactCarouselPageIndex}
-                          className={`h-1.5 w-1.5 rounded-full transition-all duration-200 ${
-                            index === compactCarouselPageIndex
-                              ? 'bg-sky-400 w-2 h-2'
-                              : 'bg-slate-600'
-                          }`}
-                        />
-                      ))}
+                      <span className="text-[10px] text-slate-500">Swipe to view more</span>
                     </div>
-                    <span className="text-[10px] text-slate-500">Swipe to view more</span>
+                  ) : null}
+                </>
+              ) : (
+                /* Default vertical layout with arrow buttons - used when wide enough */
+                <div className="flex w-full items-center justify-center gap-3">
+                  {trimmedExamplePhrases.length > visibleExampleCount ? (
+                    <button
+                      type="button"
+                      onClick={handleExamplePrev}
+                      disabled={!canStepPrev}
+                      aria-disabled={!canStepPrev}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
+                      aria-label="Previous example phrases"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                  ) : null}
+
+                  <div className="flex flex-1 flex-col items-center gap-2">
+                    {visibleExamplePhrases.map(({ phrase, key }) =>
+                      phrase ? (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => onExamplePhraseSelect?.(phrase)}
+                          className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                        >
+                          "{phrase}"
+                        </button>
+                      ) : (
+                        <span
+                          key={key}
+                          className="invisible w-full rounded-lg border border-transparent px-4 py-2"
+                          aria-hidden="true"
+                        />
+                      )
+                    )}
                   </div>
-                ) : null}
-              </>
-            ) : (
-              /* Default vertical layout with arrow buttons - used when wide enough */
-              <div className="flex w-full items-center justify-center gap-3">
-                {trimmedExamplePhrases.length > visibleExampleCount ? (
-                  <button
-                    type="button"
-                    onClick={handleExamplePrev}
-                    disabled={!canStepPrev}
-                    aria-disabled={!canStepPrev}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
-                    aria-label="Previous example phrases"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                ) : null}
 
-                <div className="flex flex-1 flex-col items-center gap-2">
-                  {visibleExamplePhrases.map(({ phrase, key }) =>
-                    phrase ? (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => onExamplePhraseSelect?.(phrase)}
-                        className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
-                      >
-                        "{phrase}"
-                      </button>
-                    ) : (
-                      <span
-                        key={key}
-                        className="invisible w-full rounded-lg border border-transparent px-4 py-2"
-                        aria-hidden="true"
-                      />
-                    )
-                  )}
+                  {trimmedExamplePhrases.length > visibleExampleCount ? (
+                    <button
+                      type="button"
+                      onClick={handleExampleNext}
+                      disabled={!canStepNext}
+                      aria-disabled={!canStepNext}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
+                      aria-label="Next example phrases"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  ) : null}
                 </div>
-
-                {trimmedExamplePhrases.length > visibleExampleCount ? (
-                  <button
-                    type="button"
-                    onClick={handleExampleNext}
-                    disabled={!canStepNext}
-                    aria-disabled={!canStepNext}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
-                    aria-label="Next example phrases"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                ) : null}
-              </div>
-            )}
-          </div>
-        ) : null}
-        {pendingApprovalBanner || thinkingBanner}
+              )}
+            </div>
+          ) : null}
+          {pendingApprovalBanner || thinkingBanner}
+        </div>
       </div>
     );
   }

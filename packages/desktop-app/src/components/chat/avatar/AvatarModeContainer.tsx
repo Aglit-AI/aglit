@@ -278,13 +278,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   const [choicePage, setChoicePage] = useState(0);
   const CHOICES_PER_PAGE = 3;
 
-  // Debug: Log props on mount and key changes
-  useEffect(() => {
-    console.log(
-      `🎯 [AvatarMode] Props: streamingText=${streamingText?.length ?? 0} chars, voiceTranscription=${voiceTranscription ?? 'null'}, agentId=${agentId}`
-    );
-  }, [streamingText, voiceTranscription, agentId]);
-
   // =========== USER MESSAGE QUEUE ===========
   // Queue of user messages that fade away after a delay
   const [userMessageQueue, setUserMessageQueue] = useState<UserMessageItem[]>([]);
@@ -839,27 +832,16 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     wasStreamingRef.current = isStreaming;
   }, [streamingText, queueSpeech, disableSpeechQueue]);
 
-  // =========== BARGE-IN SUPPORT (VAD-style) ===========
-  // Stop TTS when user starts speaking - allows natural interruption
-  // IMPORTANT: In avatar mode with continuous listening, isRecording is always true.
-  // We use micAudioLevel (not audioLevel) to detect actual user speech during TTS playback.
-  // audioLevel switches to ttsAudioLevel when TTS is playing, which would incorrectly trigger barge-in.
-  const BARGE_IN_AUDIO_THRESHOLD = 0.05; // Minimum audio level to trigger barge-in
-  useEffect(() => {
-    // Only trigger barge-in if user is actually speaking (has mic audio above threshold)
-    const userActuallySpeaking = isRecording && micAudioLevel > BARGE_IN_AUDIO_THRESHOLD;
-    if (userActuallySpeaking && isTTSPlaying) {
-      console.log(
-        '[AvatarModeContainer] Barge-in detected! micAudioLevel:',
-        micAudioLevel.toFixed(3)
-      );
-      // Stop current playback
-      onStopTTS?.();
-      // Clear the speech queue - user interrupted, start fresh
-      setSpeechQueue([]);
-      isProcessingSpeechRef.current = false;
-    }
-  }, [isRecording, micAudioLevel, isTTSPlaying, onStopTTS]);
+  // =========== BARGE-IN SUPPORT ===========
+  // Barge-in is now handled server-side via the voice intent handler.
+  // The server validates that the user's speech is a real command (not noise/echo)
+  // before sending an 'interrupt' event. This prevents false positives from:
+  // - Background noise
+  // - TTS audio bleeding into the mic
+  // - Ambient sounds that exceed the old 0.05 threshold
+  //
+  // The client receives 'interrupt' events from useAudioRecorder and handles them
+  // in the onEvent callback. See ChatDialog's voiceRecorderOptions.onEvent.
 
   // =========== USER MESSAGE QUEUE MANAGEMENT ===========
   // Add new user messages to the queue immediately when they arrive
@@ -1207,7 +1189,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                     {/* Dialog text - assistant response only */}
                     <div
                       ref={dialogScrollRef}
-                      className="text-white/95 text-sm leading-relaxed h-[80px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent"
+                      className="text-white/95 text-sm leading-relaxed h-[80px] overflow-hidden line-clamp-4"
                     >
                       {effectiveDialogText}
                     </div>

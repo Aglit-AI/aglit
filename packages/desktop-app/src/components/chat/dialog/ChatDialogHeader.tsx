@@ -1,6 +1,6 @@
 import { memo } from 'react';
 
-import { Bot, Maximize2, MoreVertical } from 'lucide-react';
+import { Bot, Maximize2, Mic, MicOff, MoreVertical } from 'lucide-react';
 
 import { DocsButton } from '../../DocsButton';
 import { GradientButton } from '../../GradientButton';
@@ -20,6 +20,10 @@ type ChatDialogHeaderProps = {
   chatTitle?: string;
   onOpenSettings?: () => void;
   onExpand?: () => void;
+  // Mic button props for public chat avatar mode
+  isAvatarMode?: boolean;
+  isMicMuted?: boolean;
+  onMicClick?: () => void;
 };
 
 export const ChatDialogHeader = memo(function ChatDialogHeader({
@@ -36,6 +40,9 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
   chatTitle,
   onOpenSettings,
   onExpand,
+  isAvatarMode = false,
+  isMicMuted = false,
+  onMicClick,
 }: ChatDialogHeaderProps) {
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
@@ -132,6 +139,26 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
                     aria-label={settingsLabel}
                   >
                     <MoreVertical className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+                {/* Mic button for public chat avatar mode - green when listening, red when muted */}
+                {isPublicChat && isAvatarMode && onMicClick ? (
+                  <button
+                    type="button"
+                    onClick={onMicClick}
+                    className={`flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                      isMicMuted
+                        ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/40'
+                        : 'bg-green-500/20 text-green-400 hover:bg-green-500/30 border border-green-500/40'
+                    }`}
+                    title={isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
+                    aria-label={isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
+                  >
+                    {isMicMuted ? (
+                      <MicOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Mic className="h-3.5 w-3.5" />
+                    )}
                   </button>
                 ) : null}
               </div>

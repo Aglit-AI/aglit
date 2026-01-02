@@ -162,9 +162,48 @@ function createAvatarWindow(
   avatarWindow.setAlwaysOnTop(true, 'floating');
 
   // Track focus changes for microphone routing
+  // Send events to renderer so it can pause/resume voice recording
   avatarWindow.on('focus', () => {
     state.focusedWindowKey = windowKey;
-    console.log(`[SessionOverlay] Window focused: ${windowKey}`);
+
+    // Notify other windows they lost focus
+    for (const [key, ws] of state.windows) {
+      if (key !== windowKey && !ws.window.isDestroyed()) {
+        ws.window.webContents.send('session-overlay:focus', { focused: false });
+      }
+    }
+
+    // Bring focused window and its companions to top
+    const windowState = state.windows.get(windowKey);
+
+    if (!avatarWindow.isDestroyed()) {
+      avatarWindow.webContents.send('session-overlay:focus', { focused: true });
+    }
+
+    // Toggle alwaysOnTop to force z-order refresh on macOS
+    console.log(
+      '[SessionOverlay] Focus handler - windowState:',
+      !!windowState,
+      'streamDock:',
+      !!windowState?.streamDockWindow
+    );
+    if (windowState?.streamDockWindow && !windowState.streamDockWindow.isDestroyed()) {
+      const dock = windowState.streamDockWindow;
+      console.log('[SessionOverlay] Raising stream dock to top');
+      dock.setAlwaysOnTop(false);
+      dock.setAlwaysOnTop(true, 'floating');
+    } else {
+      console.log('[SessionOverlay] No stream dock found for this window');
+    }
+    if (windowState?.dialogPanelWindow && !windowState.dialogPanelWindow.isDestroyed()) {
+      const dialog = windowState.dialogPanelWindow;
+      dialog.setAlwaysOnTop(false);
+      dialog.setAlwaysOnTop(true, 'floating');
+    }
+    if (!avatarWindow.isDestroyed()) {
+      avatarWindow.setAlwaysOnTop(false);
+      avatarWindow.setAlwaysOnTop(true, 'floating');
+    }
   });
 
   avatarWindow.on('blur', () => {
@@ -183,6 +222,10 @@ function createAvatarWindow(
         }
         if (!anyFocused) {
           state.focusedWindowKey = null;
+          // No overlay is focused - notify this window to pause voice
+          if (!avatarWindow.isDestroyed()) {
+            avatarWindow.webContents.send('session-overlay:focus', { focused: false });
+          }
         }
       }, 100);
     }
@@ -730,13 +773,16 @@ export function showStreamDock(
       height: dockHeight,
     });
     windowState.streamDockWindow.webContents.send('stream-dock:update', { streams, streamData });
-    windowState.streamDockWindow.show();
+    // Use showInactive() to prevent stealing focus from other windows
+    windowState.streamDockWindow.showInactive();
     console.log('[SessionOverlay] Updated stream dock:', { streams: streams.length });
     return { success: true };
   }
 
-  // Create new stream dock window (non-focusable to prevent stealing focus)
+  // Create new stream dock window as child of main window
+  // Child windows automatically follow parent's z-order
   const streamDock = new BrowserWindow({
+    parent: mainWindow,
     width: STREAM_DOCK_WIDTH,
     height: dockHeight,
     x: dockX,
@@ -931,7 +977,8 @@ export function showDialogOverlay(
       dialogType,
       dialogProps,
     });
-    windowState.dialogPanelWindow.show();
+    // Use showInactive() to prevent stealing focus from other windows
+    windowState.dialogPanelWindow.showInactive();
     console.log(`[SessionOverlay] Updated dialog panel: ${dialogType}`);
     return { success: true };
   }
@@ -1285,6 +1332,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     'stream-dock:hide',
     'stream-dock:close',
     'stream-dock:set-ignore-mouse',
+    'session-overlay:set-ignore-mouse',
     'session-overlay:is-focused',
     'session-overlay:toggle-fullscreen',
   ];
@@ -1596,6 +1644,23 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       return { success: false };
     } catch (error) {
       console.error('[SessionOverlay] IPC stream-dock:set-ignore-mouse error:', error);
+      return { success: false };
+    }
+  });
+
+  // Toggle click-through for session overlay (called from renderer on mouse enter/leave)
+  ipcMain.handle('session-overlay:set-ignore-mouse', (_event, ignore: boolean) => {
+    try {
+      // Find the overlay window that sent this event
+      for (const [_key, ws] of state.windows) {
+        if (!ws.window.isDestroyed() && ws.window.webContents === _event.sender) {
+          ws.window.setIgnoreMouseEvents(ignore, { forward: true });
+          return { success: true };
+        }
+      }
+      return { success: false };
+    } catch (error) {
+      console.error('[SessionOverlay] IPC session-overlay:set-ignore-mouse error:', error);
       return { success: false };
     }
   });

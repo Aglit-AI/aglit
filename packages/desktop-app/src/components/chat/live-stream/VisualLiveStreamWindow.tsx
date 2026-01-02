@@ -1125,9 +1125,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
+  // Preview: rounded-xl, Full: rounded-3xl to match Dialog component
   const containerClasses = isPreview
-    ? `relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
-    : 'flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70 max-h-[85vh]';
+    ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
+    : 'flex flex-col overflow-hidden rounded-3xl border border-slate-800/70 max-h-[85vh]';
 
   const imageAnnotationOverlays = useMemo<ImageAnnotationOverlay[]>(() => {
     if (!isImageHighlightingAnnotation(currentAction)) {

@@ -108,11 +108,12 @@ export function StreamDockApp() {
     return null;
   }
 
-  // Show streams vertically stacked - floating style (no header)
+  // Show streams vertically stacked - floating style with header/footer
   // pt-8 adds space below the main window's header for dragging
   // The container itself is always click-through - only stream items capture clicks
+  // overflow-y-auto enables scrolling when there are many streams
   return (
-    <div className="stream-dock-container w-full h-full flex flex-col gap-2 px-1 pt-8 pb-1">
+    <div className="stream-dock-container w-full h-full flex flex-col gap-2 px-1 pt-8 pb-1 overflow-y-auto">
       {streamIds.map(streamId => (
         <MemoizedStreamDockItem
           key={streamId}
@@ -163,7 +164,8 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
       <div
         className="w-full flex-shrink-0 rounded-md overflow-hidden flex items-center justify-center"
         style={{
-          aspectRatio: '16/9',
+          height: '160px',
+          minHeight: '160px',
           background: 'rgba(15, 23, 42, 0.9)',
           border: '1px solid rgba(148, 163, 184, 0.2)',
         }}
@@ -177,7 +179,9 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
     <div
       className="stream-dock-item w-full flex-shrink-0 rounded-md overflow-hidden cursor-pointer hover:ring-2 hover:ring-blue-500/50 transition-all"
       style={{
-        aspectRatio: '16/9',
+        // Match PREVIEW_HEIGHT_SIDE_COMPACT (170px) which LiveStreamWindow expects
+        height: '160px',
+        minHeight: '160px',
         background: 'rgba(15, 23, 42, 0.95)',
         border: '1px solid rgba(148, 163, 184, 0.25)',
         boxShadow: '0 2px 8px rgba(0, 0, 0, 0.3)',
@@ -192,7 +196,6 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
         placement="side"
         showControls={false}
         compact={true}
-        borderless
       />
     </div>
   );

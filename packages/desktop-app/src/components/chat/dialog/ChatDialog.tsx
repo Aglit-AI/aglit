@@ -2525,31 +2525,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const playTTSAudioFromUrl = useCallback(
     async (audioPath: string) => {
-      const t0 = performance.now();
-      console.log('[playTTSAudioFromUrl] Called with:', audioPath.slice(0, 50));
       if (Date.now() < bargeInUntilRef.current) return;
 
       const resolved =
         resolveSessionAssetSrc([audioPath]) ??
         (audioPath.startsWith('/session-assets/') ? audioPath : null);
       if (!resolved) {
-        console.log('[playTTSAudioFromUrl] Could not resolve path');
         return;
       }
 
       try {
         const audioBuffer = await fetchArrayBufferWithSignedHeaders(resolved);
-        const fetchElapsed = performance.now() - t0;
-        console.log(
-          '[playTTSAudioFromUrl] Fetched',
-          audioBuffer.byteLength,
-          'bytes in',
-          fetchElapsed.toFixed(0),
-          'ms'
-        );
         queueTTSAudio(audioBuffer);
-        const elapsed = performance.now() - t0;
-        console.log('[playTTSAudioFromUrl] Total:', elapsed.toFixed(0), 'ms');
       } catch (err) {
         console.error('[playTTSAudioFromUrl] Error:', err);
       }
@@ -2693,7 +2680,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId, // Required prop - validation is done in handleMicrophoneClick
     agentName: agent?.name ?? agentId, // For intent classification context
     deviceId: selectedAudioDeviceId, // User-selected microphone
-    debug: true,
+    debug: false,
+    // Disable audio in main window when overlay handles it
+    disabled: !windowed && hasElectronOverlay,
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
     enableIntentClassification: isAvatarMode, // ASR correction + noise filtering in avatar mode
     serverLoop: voiceServerLoopEnabled,
@@ -2778,7 +2767,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Session abort is controlled by intent validation on the backend
       // (voice-interrupt-handler.ts validates if user actually wants to stop)
       if (event.type === 'interrupt') {
-        console.log('🛑 Interrupt detected - stopping TTS (session continues)');
         bargeInUntilRef.current = Date.now() + 2000;
         autoSpeakQueueRef.current = [];
         autoSpeakBufferRef.current = '';
@@ -3035,6 +3023,47 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     disconnectWebSocket,
   ]);
 
+  // Focus-based voice pause/resume for overlay windows
+  // Only the focused overlay window should have active voice recording
+  useEffect(() => {
+    if (!windowed) return; // Only applies to overlay windows
+
+    const api = (
+      window as {
+        avatarOverlayAPI?: { onFocusChange?: (cb: (focused: boolean) => void) => () => void };
+      }
+    ).avatarOverlayAPI;
+
+    if (!api?.onFocusChange) return;
+
+    const unsubscribe = api.onFocusChange((focused: boolean) => {
+      if (!isAvatarMode) return; // Only manage voice when in avatar mode
+
+      if (focused) {
+        // Window gained focus - resume voice if not already connected
+        if (!isWebSocketConnected && recordingState === 'idle') {
+          startRecording().catch(console.error);
+        }
+      } else {
+        // Window lost focus - pause voice
+        if (isWebSocketConnected || recordingState !== 'idle') {
+          stopRecording();
+          disconnectWebSocket();
+        }
+      }
+    });
+
+    return unsubscribe;
+  }, [
+    windowed,
+    isAvatarMode,
+    isWebSocketConnected,
+    recordingState,
+    startRecording,
+    stopRecording,
+    disconnectWebSocket,
+  ]);
+
   // Sync llmResponse from voice server loop to voiceAssistantResponse for avatar display
   useEffect(() => {
     if (llmResponse && isAvatarMode) {
@@ -3089,16 +3118,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // TTS is now generated on-demand (takes ~0.5s per phrase after warmup)
 
   useEffect(() => {
-    console.log(
-      '[ChatDialog] isTTSPlaying changed:',
-      isTTSPlaying,
-      'ttsAudioLevel:',
-      ttsAudioLevel.toFixed(2)
-    );
     if (!isTTSPlaying) {
       fillerActiveRef.current = false;
     }
-  }, [isTTSPlaying, ttsAudioLevel]);
+  }, [isTTSPlaying]);
 
   useEffect(() => {
     if (!isAvatarMode || fillerPhrases.length === 0) {
@@ -3133,26 +3156,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     fillerTimerRef.current = window.setTimeout(() => {
       fillerTimerRef.current = null;
       if (!shouldConsiderFiller) {
-        console.log('🎯 [Filler] Timer fired but shouldConsiderFiller=false, skipping');
         return;
       }
       const elapsed = Date.now() - fillerCooldownRef.current;
       if (elapsed < FILLER_COOLDOWN_MS) {
-        console.log(
-          `🎯 [Filler] Timer fired but cooldown not expired (${elapsed}ms < ${FILLER_COOLDOWN_MS}ms), skipping`
-        );
         return;
       }
       const phrase = pickFillerPhrase();
       if (!phrase || !agentId) {
         return;
       }
-      console.log(
-        `🎯 [Filler] TRIGGERING: "${phrase}" | cooldown age: ${elapsed}ms | isTTSPlaying: ${isTTSPlaying}`
-      );
       fillerCooldownRef.current = Date.now();
       fillerActiveRef.current = true;
-      const triggerTime = Date.now();
       void executeTool({
         toolName: 'p1_avatar',
         args: {
@@ -3165,17 +3180,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         x_aglit_tool_reason: 'UI: Voice filler playback',
         agentId,
       }).then(result => {
-        const execTime = Date.now() - triggerTime;
-        console.log(
-          `🎯 [Filler] executeTool returned in ${execTime}ms, success: ${result.success}`
-        );
         if (!result.success || !result.data) {
           fillerActiveRef.current = false;
           return;
         }
         const data = result.data as { audioPath?: string; streamed?: boolean };
         if (data.audioPath && data.streamed !== true) {
-          console.log(`🎯 [Filler] Playing audio: ${data.audioPath}`);
           void playTTSAudioFromUrl(data.audioPath);
         } else {
           fillerActiveRef.current = false;
@@ -3742,7 +3752,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Called when avatar finishes walking in and is ready for intro phrase
   // The intro phrase selection and TTS is now handled inside AvatarModeContainer
   const handleAvatarIntroReady = useCallback(() => {
-    console.log('🎭 [ChatDialog] handleAvatarIntroReady called');
     // Intro phrases are now handled in AvatarModeContainer
   }, []);
 
@@ -5040,6 +5049,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ) : null;
 
   // Floating stream dock for windowed mode (left side of overlay)
+  // Debounced to prevent spam from frequent visibleStreams updates
+  const lastStreamDockUpdateRef = useRef<{ streamIds: string[]; showing: boolean }>({
+    streamIds: [],
+    showing: false,
+  });
   useEffect(() => {
     if (!windowed) return;
 
@@ -5057,7 +5071,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     if (!api) return;
 
-    if (dockStreamsAvailable && visibleStreams.length > 0) {
+    const shouldShow = dockStreamsAvailable && visibleStreams.length > 0;
+    const currentStreamIds = visibleStreams.map(s => s.streamId).sort();
+    const lastStreamIds = lastStreamDockUpdateRef.current.streamIds;
+
+    // Skip update if nothing changed (same streams, same show state)
+    if (
+      lastStreamDockUpdateRef.current.showing === shouldShow &&
+      currentStreamIds.length === lastStreamIds.length &&
+      currentStreamIds.every((id, i) => id === lastStreamIds[i])
+    ) {
+      return;
+    }
+
+    // Update tracking ref
+    lastStreamDockUpdateRef.current = { streamIds: currentStreamIds, showing: shouldShow };
+
+    if (shouldShow) {
       // Show/update the floating dock with current streams and their data
       const streamInfos = visibleStreams.map(s => ({
         streamId: s.streamId,
@@ -5159,6 +5189,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onOpenSettings={() => handleOpenSettingsDialog()}
           chatTitle={sessionTitle}
           onExpand={hasElectronOverlay ? handlePopOutToOverlay : undefined}
+          isAvatarMode={isAvatarMode}
+          isMicMuted={isMicMuted}
+          onMicClick={handleHeaderMicToggle}
         />
       ) : null}
 
@@ -5248,6 +5281,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     }
                     return sceneState as any;
                   })()}
+                  initialDialogContent={currentSession?.sessionContext?.lastDialogContent}
                   avatarModelOverride={agent?.providerSettings?.avatarModel}
                   avatarSceneOverride={agent?.providerSettings?.avatarScene}
                   compact={windowed}

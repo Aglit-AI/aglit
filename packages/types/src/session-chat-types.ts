@@ -140,6 +140,8 @@ export interface SessionContext {
   voiceMode?: boolean;
   /** Scene state for avatar mode (3D objects, background, lighting) */
   sceneState?: SessionSceneState;
+  /** Last displayed dialog content in avatar mode (for persistence across session reopen) */
+  lastDialogContent?: string | null;
 }
 
 /**
