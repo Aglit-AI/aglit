@@ -265,7 +265,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       disableStdin: !interactiveRef.current,
       cursorBlink: Boolean(interactiveRef.current),
       scrollback: 2000, // Reduced from 100k to save memory
-      fontSize: isCompact ? 11 : 13,
+      fontSize: isCompact ? 9 : 13,
       fontFamily:
         '"Cascadia Code", "Fira Code", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
       allowTransparency: true,
@@ -317,10 +317,13 @@ export const TerminalStreamView = memo(function TerminalStreamView({
           }
         }) as { dispose: () => void } | null;
       } catch (error) {
-        console.warn('[TerminalStreamView] Failed to initialize WebGL addon; using canvas renderer', {
-          streamId: resolvedStreamId,
-          error,
-        });
+        console.warn(
+          '[TerminalStreamView] Failed to initialize WebGL addon; using canvas renderer',
+          {
+            streamId: resolvedStreamId,
+            error,
+          }
+        );
         webglAddon = null;
         webglContextLossDisposable = null;
       }
@@ -340,7 +343,10 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       try {
         fitAddon.fit();
       } catch (fitError) {
-        console.warn('[TerminalStreamView] Initial fit failed', { streamId: resolvedStreamId, fitError });
+        console.warn('[TerminalStreamView] Initial fit failed', {
+          streamId: resolvedStreamId,
+          fitError,
+        });
       } finally {
         revertSize?.();
       }

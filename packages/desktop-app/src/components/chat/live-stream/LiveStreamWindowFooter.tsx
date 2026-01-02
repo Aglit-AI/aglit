@@ -24,7 +24,10 @@ export const LiveStreamWindowFooter = memo(function LiveStreamWindowFooter({
   const isPreview = variant === 'preview';
 
   return (
-    <StreamFooter className={`truncate ${isPreview ? 'rounded-b-xl' : 'rounded-b-2xl'}`}>
+    <StreamFooter
+      className={`truncate ${isPreview ? 'rounded-b-xl' : 'min-h-[36px] rounded-b-2xl'}`}
+      style={isPreview ? { height: `${PREVIEW_FOOTER_HEIGHT}px` } : undefined}
+    >
       <span title={text ?? undefined}>{text ?? '\u00A0'}</span>
     </StreamFooter>
   );

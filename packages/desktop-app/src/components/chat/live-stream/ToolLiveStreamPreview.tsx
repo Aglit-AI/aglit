@@ -1,9 +1,10 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { type ReactNode, memo, useEffect, useMemo, useState } from 'react';
 
 import { LiveStream } from '@aglit-ai/types';
 import { Loader2, Terminal } from 'lucide-react';
 
 import { SecureImage } from '../../shared/SecureMedia';
+import { StreamFooter } from '../../shared/StreamFooter';
 import { TerminalStreamView } from './TerminalStreamView';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
@@ -206,9 +207,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         : 'No frame available yet';
 
   const headerClassName =
-    headerVariant === 'compact'
-      ? 'px-3 py-1.5 text-[10px]'
-      : 'px-4 py-2 text-[11px]';
+    headerVariant === 'compact' ? 'px-3 py-1.5 text-[10px]' : 'px-4 py-2 text-[11px]';
   const streamLabelTextClass = headerVariant === 'compact' ? 'text-[10px]' : 'text-[11px]';
 
   return (
@@ -296,7 +295,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           <div className="px-4 py-6 text-center text-sm text-slate-400/80">{emptyLabel}</div>
         ) : null}
       </div>
-      {footer ? <div className="border-t border-slate-700/60 px-4 py-2 text-xs">{footer}</div> : null}
+      {footer ? <StreamFooter>{footer}</StreamFooter> : null}
     </div>
   );
 });

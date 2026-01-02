@@ -178,9 +178,11 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const basePreviewHeight = isSidePlacement ? sideHeight : PREVIEW_HEIGHT;
   // In borderless mode, use a smaller fixed height with no header/footer overhead
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
+  // Container uses previewHeight - 10, so body calculation must account for this
+  const containerHeight = previewHeight - 10;
   const previewBodyHeight = borderless
-    ? previewHeight
-    : previewHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
+    ? containerHeight
+    : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
   // Internal mode state - only used in full variant
   const [mode, setMode] = useState<LiveStreamInteractionMode>('replay');
