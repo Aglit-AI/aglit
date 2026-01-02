@@ -299,6 +299,8 @@ interface ChatFollowUpPanelProps {
   onMicrophoneClick: () => void;
   recordingState: RecordingState;
   audioLevel?: number;
+  /** Whether avatar mode is active - keeps voice button red even when mic is muted */
+  isAvatarMode?: boolean;
   onSendClick: () => void;
   followUpDisabled: boolean;
   followUpHelperText?: string;
@@ -356,6 +358,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
   onMicrophoneClick,
   recordingState,
   audioLevel = 0,
+  isAvatarMode = false,
   onSendClick,
   followUpDisabled,
   followUpHelperText,
@@ -799,6 +802,7 @@ export const ChatFollowUpPanel = memo(function ChatFollowUpPanel({
               recordingState={recordingState}
               audioLevel={audioLevel}
               size={32}
+              isAvatarMode={isAvatarMode}
             />
           </div>
 

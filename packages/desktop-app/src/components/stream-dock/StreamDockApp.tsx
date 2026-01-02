@@ -172,6 +172,7 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
         placement="side"
         showControls={false}
         compact={true}
+        borderless
       />
     </div>
   );

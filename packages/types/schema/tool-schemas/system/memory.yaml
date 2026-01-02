@@ -20,19 +20,10 @@ p1_memory:
         type: string
         enum: [list, get, create, update, delete]
         description: The operation to perform
-        x_enum_presentation:
-          list: List memories.
-          get: Get a memory by ID.
-          create: Create a new memory.
-          update: Update an existing memory.
-          delete: Delete a memory.
       type:
         type: string
         enum: [app, website]
-        description: Memory type - app (for applications) or website (for domains)
-        x_enum_presentation:
-          app: App memories (keyed by bundle ID).
-          website: Website memories (keyed by domain).
+        description: Memory type - app (bundle ID) or website (domain)
       agentId:
         type: string
         description: ID of the agent

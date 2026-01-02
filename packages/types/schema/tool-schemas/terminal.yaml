@@ -29,11 +29,6 @@ p1_terminal:
         type: string
         enum: [open, type, list, close]
         description: The action to perform
-        x_enum_presentation:
-          open: Open a new terminal session.
-          type: Send text or keystrokes to a session.
-          list: List sessions or show a session buffer.
-          close: Close a terminal session.
       text:
         type: string
         description: The command or keystrokes to send (type action). Use absolute paths for reliability

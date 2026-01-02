@@ -155,8 +155,10 @@ def transcribe(audio_path: str, model_size: str = "base", language: Optional[str
         audio_array, sr = fast_load_audio(audio_path, target_sr=16000)
         duration = len(audio_array) / sr
 
-        # Apply audio preprocessing
-        if PREPROCESSING_AVAILABLE:
+        # Apply audio preprocessing ONLY for English
+        # Preprocessing (high-pass, denoise, pre-emphasis) can corrupt tonal languages
+        # like Chinese, Korean, and Japanese, causing Whisper to hallucinate English
+        if PREPROCESSING_AVAILABLE and language == 'en':
             audio_array = preprocess_audio(audio_array, sr=sr, verbose=False)
 
         # Transcribe
@@ -173,21 +175,31 @@ def transcribe(audio_path: str, model_size: str = "base", language: Optional[str
             ),
         )
 
-        # Collect segments
+        # Collect segments with confidence scores
         segments = []
         full_text = []
         for segment in segments_iter:
-            segments.append({
+            seg_data = {
                 "start": segment.start,
                 "end": segment.end,
                 "text": segment.text.strip(),
-            })
+            }
+            # Include confidence scores for filtering
+            if hasattr(segment, 'no_speech_prob'):
+                seg_data["no_speech_prob"] = segment.no_speech_prob
+            if hasattr(segment, 'avg_logprob'):
+                seg_data["avg_logprob"] = segment.avg_logprob
+            segments.append(seg_data)
             full_text.append(segment.text.strip())
 
         text = " ".join(full_text)
         elapsed = time.time() - start
 
-        log(f"Transcribed {duration:.1f}s audio in {elapsed:.2f}s: '{text[:50]}...'" if len(text) > 50 else f"Transcribed {duration:.1f}s audio in {elapsed:.2f}s: '{text}'")
+        detected_lang = info.language if info else "unknown"
+        lang_prob = info.language_probability if info else 0
+        log(f"Transcribed {duration:.1f}s audio in {elapsed:.2f}s: detected_lang={detected_lang} (prob={lang_prob:.2f})")
+        if len(text) > 50:
+            log(f"  Text: '{text[:50]}...'")
 
         return {
             "text": text,
@@ -285,6 +297,8 @@ def main() -> int:
 
         model = request.get("model", "base")
         language = request.get("language")
+
+        log(f"Transcribe request: model={model}, language={language or 'AUTO-DETECT'}, path={audio_path}")
 
         result = transcribe(audio_path, model, language)
         result["id"] = request_id

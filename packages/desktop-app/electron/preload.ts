@@ -245,6 +245,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         agentName?: string;
         introductionPhrases?: string[];
         examplePhrases?: string[];
+        examplePhraseTagFilter?: string | string[];
       }
     ) =>
       ipcRenderer.invoke('avatar-mode:enable', {
@@ -254,6 +255,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         agentName: initialData?.agentName,
         introductionPhrases: initialData?.introductionPhrases,
         examplePhrases: initialData?.examplePhrases,
+        examplePhraseTagFilter: initialData?.examplePhraseTagFilter,
       }),
     updateSession: (agentId: string, sessionId: string) =>
       ipcRenderer.invoke('avatar-mode:update-session', { agentId, sessionId }),

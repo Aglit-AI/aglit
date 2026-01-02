@@ -6,7 +6,7 @@ import ReactDOM from 'react-dom';
 
 import { Sparkles, X } from 'lucide-react';
 
-type DialogVariant = 'default' | 'chromeless';
+type DialogVariant = 'default' | 'chromeless' | 'floating-window';
 
 interface DialogProps {
   isOpen: boolean;
@@ -101,10 +101,16 @@ export const Dialog = memo(function Dialog({
   const containerBaseClasses =
     variant === 'default'
       ? 'bg-slate-950 border border-slate-800/70 rounded-3xl shadow-[0_18px_64px_rgba(0,0,0,0.55)]'
-      : 'bg-transparent border-none shadow-none rounded-none';
+      : variant === 'floating-window'
+        ? 'bg-slate-900 border-2 border-slate-600/80 rounded-xl shadow-[0_25px_80px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.1)]'
+        : 'bg-transparent border-none shadow-none rounded-none';
 
   const overlayBaseClasses =
-    variant === 'default' ? 'bg-black/80 backdrop-blur-sm' : 'bg-transparent backdrop-blur-none';
+    variant === 'default'
+      ? 'bg-black/80 backdrop-blur-sm'
+      : variant === 'floating-window'
+        ? 'bg-black/40 backdrop-blur-none'
+        : 'bg-transparent backdrop-blur-none';
 
   const overlayPadding = overlayPaddingClassName ?? 'p-2 sm:p-4';
 

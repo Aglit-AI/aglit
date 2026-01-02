@@ -86,18 +86,6 @@ p1_model:
             test,
           ]
         description: The action to perform
-        x_enum_presentation:
-          list_providers: List all registered model providers.
-          get_provider: Get a specific provider by ID.
-          register_provider: Register a new model provider.
-          update_provider: Update a provider configuration.
-          delete_provider: Delete a model provider.
-          list_models: List models for a provider.
-          get_model: Get a specific model by ID.
-          register_model: Register a new model for a provider.
-          update_model: Update a model configuration.
-          delete_model: Delete a model.
-          test: Test a provider/model configuration.
       # Provider params
       providerId:
         type: string

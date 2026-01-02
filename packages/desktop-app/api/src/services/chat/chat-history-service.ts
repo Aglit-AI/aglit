@@ -1,6 +1,8 @@
 import {
   AgentConfig,
   ConversationLogEntry,
+  HIDDEN_SESSION_ID,
+  isHiddenAgentId,
   ProviderModelSettings,
   SessionBugReport,
   SessionConversation,
@@ -352,7 +354,11 @@ export class ChatHistoryService {
       agents = [agentId];
     } else {
       const entries = await fsPromises.readdir(agentsPath, { withFileTypes: true });
-      agents = entries.filter(e => e.isDirectory()).map(e => e.name);
+      agents = entries
+        .filter(e => e.isDirectory())
+        // Filter out ephemeral/hidden agents (e.g., voice-intent-classifier-*)
+        .filter(e => !isHiddenAgentId(e.name))
+        .map(e => e.name);
     }
 
     // Scan all agents in parallel
@@ -372,7 +378,7 @@ export class ChatHistoryService {
 
         const entries = await fsPromises.readdir(sessionsPath, { withFileTypes: true });
         const sessionDirs = entries
-          .filter(e => e.isDirectory() && e.name !== 'hidden')
+          .filter(e => e.isDirectory() && e.name !== HIDDEN_SESSION_ID)
           .map(e => e.name);
 
         // Parse all sessions for this agent in parallel

@@ -198,6 +198,14 @@ export async function ensureWorkerRunning(): Promise<void> {
     worker.stdout?.on('data', (chunk: string) => {
       console.log(`[StreamingSTT:stdout] ${chunk.slice(0, 200)}`);
       pendingLines += chunk;
+
+      // Prevent unbounded memory growth (max 1MB)
+      const MAX_PENDING_LINES_SIZE = 1024 * 1024;
+      if (pendingLines.length > MAX_PENDING_LINES_SIZE) {
+        console.warn('[StreamingSTT] pendingLines exceeded limit, truncating');
+        pendingLines = pendingLines.slice(-MAX_PENDING_LINES_SIZE / 2);
+      }
+
       const lines = pendingLines.split('\n');
       pendingLines = lines.pop() ?? '';
 
@@ -267,7 +275,7 @@ export function createStreamingSession(
       sendToWorker({
         cmd: 'start',
         id: sessionId,
-        language: options.language || 'en',
+        language: options.language, // Allow auto-detection if not specified
       });
     })
     .catch(err => {

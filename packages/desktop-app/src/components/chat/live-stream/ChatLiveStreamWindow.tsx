@@ -10,6 +10,7 @@ import type { LiveStreamWindowBaseProps } from './live-stream-props';
 import {
   PREVIEW_HEADER_HEIGHT,
   PREVIEW_HEIGHT,
+  PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
 } from './live-stream-props';
@@ -57,12 +58,15 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
   className,
   zIndex,
   compact,
+  borderless = false,
 }: ChatLiveStreamWindowProps) {
   const { appName, windowName, windowId, sessionId, agentId, status } = event;
   const isPreview = variant === 'preview';
   const isSidePlacement = placement === 'side' || placement === 'bottom';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
-  const previewHeight = isSidePlacement ? sideHeight : PREVIEW_HEIGHT;
+  const basePreviewHeight = isSidePlacement ? sideHeight : PREVIEW_HEIGHT;
+  // In borderless mode, use a smaller fixed height with no header/footer overhead
+  const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
   const resolvedSessionId = windowId || sessionId || null;
 
   const [conversation, setConversation] = useState<SessionConversation | null>(null);
@@ -150,17 +154,19 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
   if (!resolvedSessionId || !agentId) {
     return (
       <div className={mergeStreamClassNames(containerClasses, className)} style={containerStyle}>
-        <LiveStreamWindowHeader
-          title={title}
-          variant={variant}
-          status={status}
-          showControls={showControls}
-          onClose={onClose}
-          onMinimize={onMinimize}
-          onExpand={onExpand}
-          stream={event}
-          supportsInteract={false}
-        />
+        {!borderless && (
+          <LiveStreamWindowHeader
+            title={title}
+            variant={variant}
+            status={status}
+            showControls={showControls}
+            onClose={onClose}
+            onMinimize={onMinimize}
+            onExpand={onExpand}
+            stream={event}
+            supportsInteract={false}
+          />
+        )}
         <div className="flex flex-1 items-center justify-center px-4 text-xs text-slate-400">
           Missing session context.
         </div>
@@ -171,17 +177,19 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
   if (!isPreview) {
     return (
       <div className={mergeStreamClassNames(containerClasses, className)} style={containerStyle}>
-        <LiveStreamWindowHeader
-          title={title}
-          variant={variant}
-          status={status}
-          showControls={showControls}
-          onClose={onClose}
-          onMinimize={onMinimize}
-          onExpand={onExpand}
-          stream={event}
-          supportsInteract={false}
-        />
+        {!borderless && (
+          <LiveStreamWindowHeader
+            title={title}
+            variant={variant}
+            status={status}
+            showControls={showControls}
+            onClose={onClose}
+            onMinimize={onMinimize}
+            onExpand={onExpand}
+            stream={event}
+            supportsInteract={false}
+          />
+        )}
         <div className="flex min-h-0 flex-1">
           <ChatDialog
             isOpen
@@ -210,20 +218,22 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
 
   return (
     <div className={mergeStreamClassNames(containerClasses, className)} style={containerStyle}>
-      <LiveStreamWindowHeader
-        title={title}
-        variant={variant}
-        status={status}
-        showControls={showControls}
-        onClose={onClose}
-        onMinimize={onMinimize}
-        onExpand={onExpand}
-        stream={event}
-        supportsInteract={false}
-      />
+      {!borderless && (
+        <LiveStreamWindowHeader
+          title={title}
+          variant={variant}
+          status={status}
+          showControls={showControls}
+          onClose={onClose}
+          onMinimize={onMinimize}
+          onExpand={onExpand}
+          stream={event}
+          supportsInteract={false}
+        />
+      )}
       <div
         className="flex min-h-0 flex-1 flex-col gap-2 px-3 pb-3 pt-2 text-xs text-slate-200"
-        style={{ minHeight: `calc(${previewHeight - 10}px - ${PREVIEW_HEADER_HEIGHT}px)` }}
+        style={{ minHeight: borderless ? undefined : `calc(${previewHeight - 10}px - ${PREVIEW_HEADER_HEIGHT}px)` }}
       >
         {loading && !conversation ? (
           <div className="flex flex-1 items-center justify-center text-[11px] text-slate-400">

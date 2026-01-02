@@ -10,6 +10,11 @@ interface UseVoicePlaybackOptions {
   onPlaybackStart?: () => void;
   /** Called when playback ends */
   onPlaybackEnd?: () => void;
+  /**
+   * When true, audio is discarded instead of played.
+   * Useful for disabling audio in background windows.
+   */
+  disabled?: boolean;
 }
 
 interface UseVoicePlaybackResult {
@@ -17,6 +22,8 @@ interface UseVoicePlaybackResult {
   isPlaying: boolean;
   /** Current audio level for lip sync (0-1) */
   audioLevel: number;
+  /** Timestamp when current audio buffer started playing (for phoneme sync) */
+  audioStartTime: number | null;
   /** Play audio from ArrayBuffer (WAV format) */
   playAudio: (audioData: ArrayBuffer) => Promise<void>;
   /** Queue audio for playback */
@@ -41,10 +48,11 @@ interface UseVoicePlaybackResult {
  * - Handles AudioContext initialization (user gesture required)
  */
 export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoicePlaybackResult {
-  const { volume: initialVolume = 1, debug = false, onPlaybackStart, onPlaybackEnd } = options;
+  const { volume: initialVolume = 1, debug = false, onPlaybackStart, onPlaybackEnd, disabled = false } = options;
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [audioStartTime, setAudioStartTime] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [volume, setVolumeState] = useState(initialVolume);
 
@@ -56,6 +64,11 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   const audioQueueRef = useRef<ArrayBuffer[]>([]);
   const isProcessingRef = useRef(false);
   const currentSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  // Throttle audio level updates to prevent excessive re-renders
+  const lastAudioLevelRef = useRef<number>(0);
+  const lastAudioLevelTimeRef = useRef<number>(0);
+  // Track disabled state for use in callbacks
+  const disabledRef = useRef(disabled);
 
   // Log helper
   const log = useCallback(
@@ -121,6 +134,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   }, [log, volume]);
 
   // Update audio level from analyser (for lip sync)
+  // Throttled to prevent excessive re-renders (~80ms minimum between state updates)
   const updateAudioLevel = useCallback(() => {
     if (!analyserRef.current) {
       if (debug) console.log('[VoicePlayback] updateAudioLevel: no analyser');
@@ -139,11 +153,22 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     }
     const rms = Math.sqrt(sum / dataArray.length) / 255;
 
-    // Ensure minimum audio level when playing to guarantee lip sync works
-    // even if analyser doesn't detect audio (e.g., due to audio routing issues)
-    const effectiveLevel = isProcessingRef.current ? Math.max(0.3, rms) : rms;
+    // Only apply minimum audio level when audio is ACTIVELY playing (buffer source exists)
+    // This allows mouth to close during gaps between queued audio segments
+    const isActivelyPlaying = currentSourceRef.current !== null;
+    const effectiveLevel = isActivelyPlaying ? Math.max(0.3, rms) : rms;
 
-    setAudioLevel(effectiveLevel);
+    // Throttle state updates: only update if enough time has passed or level changed significantly
+    const now = performance.now();
+    const timeSinceLastUpdate = now - lastAudioLevelTimeRef.current;
+    const levelDelta = Math.abs(effectiveLevel - lastAudioLevelRef.current);
+
+    // Update state if: 80ms+ passed, or level changed by >0.15 (significant change)
+    if (timeSinceLastUpdate >= 80 || levelDelta > 0.15) {
+      lastAudioLevelRef.current = effectiveLevel;
+      lastAudioLevelTimeRef.current = now;
+      setAudioLevel(effectiveLevel);
+    }
 
     // Continue animation loop while playing
     if (isProcessingRef.current) {
@@ -181,6 +206,30 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       gainNodeRef.current.gain.value = volume;
     }
   }, [volume]);
+
+  // Update disabled ref and stop playback when disabled changes to true
+  useEffect(() => {
+    disabledRef.current = disabled;
+    if (disabled) {
+      // Stop all playback when disabled (window lost focus)
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
+      if (currentSourceRef.current) {
+        try {
+          currentSourceRef.current.stop();
+        } catch (e) {
+          // Ignore
+        }
+        currentSourceRef.current = null;
+      }
+      audioQueueRef.current = [];
+      isProcessingRef.current = false;
+      setIsPlaying(false);
+      setAudioLevel(0);
+    }
+  }, [disabled]);
 
   // Process audio queue
   const processQueue = useCallback(async () => {
@@ -270,11 +319,13 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
 
         source.onended = () => {
           currentSourceRef.current = null;
+          setAudioStartTime(null); // Clear start time when buffer ends
           log('Audio playback ended');
           resolve();
         };
 
         source.start();
+        setAudioStartTime(Date.now()); // Record when audio starts for phoneme sync
         log('Playing audio buffer:', audioBuffer.duration.toFixed(2), 'seconds');
       });
     },
@@ -305,6 +356,11 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   // Queue audio for playback
   const queueAudio = useCallback(
     (audioData: ArrayBuffer) => {
+      // Discard audio when disabled (background window)
+      if (disabledRef.current) {
+        log('Audio discarded - playback disabled (window not focused)');
+        return;
+      }
       console.log(
         '[VoicePlayback] queueAudio called:',
         audioData.byteLength,
@@ -316,7 +372,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       audioQueueRef.current.push(audioData);
       processQueue();
     },
-    [processQueue]
+    [processQueue, log]
   );
 
   // Stop playback
@@ -359,6 +415,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   return {
     isPlaying,
     audioLevel,
+    audioStartTime,
     playAudio,
     queueAudio,
     stopPlayback,

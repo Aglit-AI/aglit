@@ -3839,11 +3839,11 @@ export const ChatTimeline = memo(function ChatTimeline({
     const useSwipeableCarousel = isNarrowWidth || isCompactExampleCarousel;
 
     return (
-      <div className="flex flex-1 min-h-0 w-full flex-col items-center justify-start gap-4 overflow-y-auto overscroll-contain px-4 py-6 text-center text-slate-300 sm:px-6">
+      <div className="flex w-full h-full flex-col items-center justify-end gap-4 px-4 py-6 text-center text-slate-300 sm:px-6 overflow-y-auto">
         {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
           <div
             ref={exampleCarouselContainerRef}
-            className="mt-4 w-full max-w-2xl px-2 sm:px-0 mx-auto"
+            className="w-full max-w-2xl px-2 sm:px-0 mx-auto"
           >
             {useSwipeableCarousel ? (
               /* Swipeable horizontal carousel with dots - used when narrow or compact */

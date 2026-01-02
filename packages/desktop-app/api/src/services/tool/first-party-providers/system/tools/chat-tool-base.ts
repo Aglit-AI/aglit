@@ -322,7 +322,6 @@ export abstract class ChatInvocationTool extends BaseTool {
    * then reads the response from the conversation log.
    */
   protected async invokeProvider(params: {
-    provider: ProviderIdentifier;
     agentId: string;
     sessionId: string;
     sessionPath: string;
@@ -336,7 +335,6 @@ export abstract class ChatInvocationTool extends BaseTool {
     const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
 
     const success = await invokeSession({
-      provider: params.provider,
       agentId: params.agentId,
       sessionId: params.sessionId,
       query: params.prompt,

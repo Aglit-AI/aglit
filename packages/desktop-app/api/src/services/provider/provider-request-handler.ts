@@ -22,6 +22,7 @@ import { readAgentMemories } from '../agent/agent-memory-storage';
 import {
   buildSystemPromptWithAssets,
   type OpenAppInfo,
+  type UserInfo,
   type VoicePersonality,
 } from '../agent/agent-system-prompt-service';
 import type { ToolApprovalService } from '../agent/tool-approval-service';
@@ -162,6 +163,56 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       console.warn('⚠️ [ProviderRequestHandler] Failed to get filtered open apps:', error);
       return [];
     }
+  };
+
+  /**
+   * Get user info for personalization in system prompts.
+   * Returns timezone/locale from the system, and user name/email if available.
+   */
+  const getUserInfo = async (): Promise<UserInfo> => {
+    const userInfo: UserInfo = {};
+
+    // Always available from the system
+    try {
+      const resolvedOptions = Intl.DateTimeFormat().resolvedOptions();
+      userInfo.timezone = resolvedOptions.timeZone;
+      userInfo.locale = resolvedOptions.locale;
+    } catch {
+      // Ignore errors
+    }
+
+    // Try to get user info from storage (OAuth sessions have user info)
+    // OAuth sessions are stored under 'oauth' namespace with 'sessions' key
+    try {
+      const oauthStorage = await storageManager.get<{
+        userSessions?: Record<
+          string,
+          {
+            session?: { isActive?: boolean };
+            user: {
+              firstName?: string;
+              lastName?: string;
+              email?: string;
+            };
+          }
+        >;
+      } | null>('oauth', 'sessions');
+
+      if (oauthStorage?.userSessions) {
+        // Find the active session's user info
+        const sessions = Object.values(oauthStorage.userSessions);
+        const activeSession = sessions.find(s => s?.session?.isActive) || sessions[0];
+        if (activeSession?.user) {
+          if (activeSession.user.firstName) userInfo.firstName = activeSession.user.firstName;
+          if (activeSession.user.lastName) userInfo.lastName = activeSession.user.lastName;
+          if (activeSession.user.email) userInfo.email = activeSession.user.email;
+        }
+      }
+    } catch {
+      // Ignore errors - user info is optional
+    }
+
+    return userInfo;
   };
 
   const getPersistedProviderSettings = async (
@@ -544,6 +595,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         reconnect,
         isRecoverySession,
         voiceMode,
+        hidden, // Hidden mode: skip all file I/O (for ephemeral invocations like intent classification)
       } = req.body ?? {};
 
       const queuedMessageId =
@@ -851,6 +903,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Fetch open applications filtered by security profile
       const openApps = await getFilteredOpenApps(agentId);
 
+      // Get user info for personalization
+      const userInfo = await getUserInfo();
+
       // Get voice personality from agent settings for voice mode
       const voicePersonality = (effectiveAgentProviderSettings as any)?.voicePersonality as
         | VoicePersonality
@@ -863,6 +918,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             openApps: openApps.length > 0 ? openApps : null,
             voiceMode: voiceMode === true,
             voicePersonality: voicePersonality ?? 'casual',
+            userInfo,
           })
         : undefined;
       // systemPromptForSession = chatContextBuilder.appendToolCatalog(
@@ -873,17 +929,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       void agentVersion; // currently unused in simplified handler
 
       // Ensure session directory (sessionPath was defined earlier for provider override check)
-      if (!fs.existsSync(sessionPath)) {
+      // Skip for hidden mode (ephemeral invocations)
+      if (!hidden && !fs.existsSync(sessionPath)) {
         fs.mkdirSync(sessionPath, { recursive: true });
       }
 
       // Append session context, if any
       // Also extract autoApproveTools (agent mode) to cache for tool approval checks
       // (sessionConfigPath was defined earlier for provider override check)
+      // Skip for hidden mode (ephemeral invocations)
       let sessionContextValue: string | null = null;
       let sessionAutoApproveTools: boolean | undefined;
 
-      if (fs.existsSync(sessionConfigPath)) {
+      if (!hidden && fs.existsSync(sessionConfigPath)) {
         try {
           const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
           const parsed = JSON.parse(rawConfig) as {
@@ -909,82 +967,85 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Write or update session-config.json with the resolved provider settings
       // This ensures the UI displays the correct provider that was actually used
-      try {
-        let existingConfig: Record<string, any> = {};
-        if (fs.existsSync(sessionConfigPath)) {
-          try {
-            const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
-            existingConfig = JSON.parse(rawConfig);
-          } catch (parseError) {
-            console.warn(
-              '⚠️ [ProviderInvocationRouter] Failed to parse existing session-config.json, will overwrite:',
-              parseError
-            );
+      // Skip for hidden mode (ephemeral invocations)
+      if (!hidden) {
+        try {
+          let existingConfig: Record<string, any> = {};
+          if (fs.existsSync(sessionConfigPath)) {
+            try {
+              const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
+              existingConfig = JSON.parse(rawConfig);
+            } catch (parseError) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Failed to parse existing session-config.json, will overwrite:',
+                parseError
+              );
+            }
           }
+
+          const snapshotToolIds =
+            Array.isArray(existingConfig.toolIds) && existingConfig.toolIds.length > 0
+              ? existingConfig.toolIds
+              : [
+                  ...new Set([
+                    ...(Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : []),
+                    ...ALWAYS_ENABLED_TOOL_IDS,
+                  ]),
+                ];
+          const snapshotProfiles =
+            existingConfig.profiles && typeof existingConfig.profiles === 'object'
+              ? existingConfig.profiles
+              : agentConfig?.securityConfig
+                ? {
+                    browserProfileId: agentConfig.securityConfig.browserProfileId,
+                    terminalProfileId: agentConfig.securityConfig.terminalProfileId,
+                    desktopAppProfileId: agentConfig.securityConfig.desktopAppProfileId,
+                  }
+                : undefined;
+          const securitySnapshot = await buildSecuritySnapshot(agentConfig ?? null, existingConfig);
+          const snapshotAgentVersion =
+            typeof existingConfig.agentVersion === 'number'
+              ? existingConfig.agentVersion
+              : typeof agentConfig?.version === 'number'
+                ? agentConfig.version
+                : undefined;
+
+          const now = new Date().toISOString();
+          const updatedConfig: Record<string, any> = {
+            ...existingConfig,
+            providerSettings: {
+              chatProvider: effectiveProviderForAgent,
+              chatModel: effectiveModelForAgent,
+              visionProvider: effectiveVisionProvider,
+              visionModel: effectiveVisionModel,
+            },
+            ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
+            ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
+            ...(securitySnapshot ? { securitySnapshot } : {}),
+            ...(snapshotAgentVersion !== undefined ? { agentVersion: snapshotAgentVersion } : {}),
+            updatedAt: now,
+            // Preserve createdAt if it exists, otherwise set it now
+            createdAt: existingConfig.createdAt || now,
+          };
+
+          // Preserve other fields like context, autoApproveTools, etc.
+          if (sessionContextValue !== undefined) {
+            updatedConfig.context = sessionContextValue;
+          }
+          if (sessionAutoApproveTools !== undefined) {
+            updatedConfig.autoApproveTools = sessionAutoApproveTools;
+          }
+
+          fs.writeFileSync(sessionConfigPath, JSON.stringify(updatedConfig, null, 2), 'utf-8');
+          console.log(
+            `✅ [ProviderInvocationRouter] Updated session-config.json with chat=${effectiveProviderForAgent}/${effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`
+          );
+        } catch (writeError) {
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to write session-config.json:',
+            writeError
+          );
         }
-
-        const snapshotToolIds =
-          Array.isArray(existingConfig.toolIds) && existingConfig.toolIds.length > 0
-            ? existingConfig.toolIds
-            : [
-                ...new Set([
-                  ...(Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : []),
-                  ...ALWAYS_ENABLED_TOOL_IDS,
-                ]),
-              ];
-        const snapshotProfiles =
-          existingConfig.profiles && typeof existingConfig.profiles === 'object'
-            ? existingConfig.profiles
-            : agentConfig?.securityConfig
-              ? {
-                  browserProfileId: agentConfig.securityConfig.browserProfileId,
-                  terminalProfileId: agentConfig.securityConfig.terminalProfileId,
-                  desktopAppProfileId: agentConfig.securityConfig.desktopAppProfileId,
-                }
-              : undefined;
-        const securitySnapshot = await buildSecuritySnapshot(agentConfig ?? null, existingConfig);
-        const snapshotAgentVersion =
-          typeof existingConfig.agentVersion === 'number'
-            ? existingConfig.agentVersion
-            : typeof agentConfig?.version === 'number'
-              ? agentConfig.version
-              : undefined;
-
-        const now = new Date().toISOString();
-        const updatedConfig: Record<string, any> = {
-          ...existingConfig,
-          providerSettings: {
-            chatProvider: effectiveProviderForAgent,
-            chatModel: effectiveModelForAgent,
-            visionProvider: effectiveVisionProvider,
-            visionModel: effectiveVisionModel,
-          },
-          ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
-          ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
-          ...(securitySnapshot ? { securitySnapshot } : {}),
-          ...(snapshotAgentVersion !== undefined ? { agentVersion: snapshotAgentVersion } : {}),
-          updatedAt: now,
-          // Preserve createdAt if it exists, otherwise set it now
-          createdAt: existingConfig.createdAt || now,
-        };
-
-        // Preserve other fields like context, autoApproveTools, etc.
-        if (sessionContextValue !== undefined) {
-          updatedConfig.context = sessionContextValue;
-        }
-        if (sessionAutoApproveTools !== undefined) {
-          updatedConfig.autoApproveTools = sessionAutoApproveTools;
-        }
-
-        fs.writeFileSync(sessionConfigPath, JSON.stringify(updatedConfig, null, 2), 'utf-8');
-        console.log(
-          `✅ [ProviderInvocationRouter] Updated session-config.json with chat=${effectiveProviderForAgent}/${effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`
-        );
-      } catch (writeError) {
-        console.warn(
-          '⚠️ [ProviderInvocationRouter] Failed to write session-config.json:',
-          writeError
-        );
       }
 
       // Cache autoApproveTools status for fast lookups during tool approval checks
@@ -1139,8 +1200,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       const userMessageTimestamp = Date.now();
 
-      // Log user message to conversation.jsonl (unless suppressed)
-      if (!suppressUserMessageLog) {
+      // Log user message to conversation.jsonl (unless suppressed or hidden mode)
+      if (!hidden && !suppressUserMessageLog) {
         const userLogEntry = {
           role: 'user',
           content: query,
@@ -1160,7 +1221,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             error
           );
         }
-      } else {
+      } else if (!hidden) {
         verboseLog(
           '🔇 [ProviderInvocationRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)'
         );
@@ -1250,13 +1311,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           .then((invocationHandle: ProviderInvocationHandle) => {
             const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);
             const toolUseDir = path.join(sessionPath, 'tool-use');
-            try {
-              fs.mkdirSync(toolUseDir, { recursive: true });
-            } catch (dirError) {
-              console.warn(
-                '⚠️ [ProviderInvocationRouter] Failed to ensure tool-use directory:',
-                dirError
-              );
+            // Skip for hidden mode (ephemeral invocations)
+            if (!hidden) {
+              try {
+                fs.mkdirSync(toolUseDir, { recursive: true });
+              } catch (dirError) {
+                console.warn(
+                  '⚠️ [ProviderInvocationRouter] Failed to ensure tool-use directory:',
+                  dirError
+                );
+              }
             }
 
             let assistantOutputBuffer = '';
@@ -1313,17 +1377,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   timestamp: new Date().toISOString(),
                   metadata,
                 };
-                try {
-                  fs.appendFileSync(
-                    conversationLogPath,
-                    JSON.stringify(assistantLogEntry) + '\n',
-                    'utf-8'
-                  );
-                } catch (error) {
-                  console.warn(
-                    '⚠️ [ProviderInvocationRouter] Failed to log assistant message:',
-                    error
-                  );
+                // Skip file I/O in hidden mode (ephemeral invocations)
+                if (!hidden) {
+                  try {
+                    fs.appendFileSync(
+                      conversationLogPath,
+                      JSON.stringify(assistantLogEntry) + '\n',
+                      'utf-8'
+                    );
+                  } catch (error) {
+                    console.warn(
+                      '⚠️ [ProviderInvocationRouter] Failed to log assistant message:',
+                      error
+                    );
+                  }
                 }
               },
               appendAssistantOutput,

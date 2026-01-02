@@ -27,8 +27,8 @@ os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['OMP_NUM_THREADS'] = '4'
 os.environ['OMP_WAIT_POLICY'] = 'PASSIVE'  # Reduce CPU spin-wait
 
-# Note: CoreML is slower for Kokoro (only 43% node coverage, lots of CPU fallback)
-# Stick with CPU + 4 threads which gives ~0.4s synthesis after warmup
+# CoreML provides ~1.45x speedup on Apple Silicon despite partial node coverage
+USE_COREML = True
 
 # Try to load espeakng-loader for multilingual support
 try:
@@ -47,6 +47,395 @@ except ModuleNotFoundError:
     KOKORO_AVAILABLE = False
     print(json.dumps({"error": "Kokoro not installed", "fatal": True}), flush=True)
     sys.exit(1)
+
+# Try to load Misaki G2P for pronunciation control syntax: [word](/phonemes/)
+MISAKI_AVAILABLE = False
+misaki_g2p = {}  # Language -> G2P instance cache
+try:
+    from misaki import en as misaki_en
+    # Initialize English G2P (most common)
+    misaki_g2p['en'] = misaki_en.G2P(trf=False, british=False, fallback=None)
+    MISAKI_AVAILABLE = True
+except ImportError:
+    pass  # Misaki not installed, pronunciation syntax won't work
+
+# Try to load additional language G2P modules
+try:
+    from misaki import ja as misaki_ja
+    misaki_g2p['ja'] = misaki_ja.G2P()
+except ImportError:
+    pass  # Japanese G2P not available (needs fugashi)
+
+try:
+    from misaki import ko as misaki_ko
+    misaki_g2p['ko'] = misaki_ko.G2P()
+except ImportError:
+    pass  # Korean G2P not available
+
+try:
+    from misaki import zh as misaki_zh
+    misaki_g2p['zh'] = misaki_zh.G2P()
+except ImportError:
+    pass  # Chinese G2P not available
+
+try:
+    from misaki import vi as misaki_vi
+    misaki_g2p['vi'] = misaki_vi.G2P()
+except ImportError:
+    pass  # Vietnamese G2P not available
+
+
+import re
+
+# IPA vowels for timing estimation (vowels take longer to pronounce)
+IPA_VOWELS = set('aɑæʌəɔoɒeɛiɪuʊyøœɐɜɞɘɵʉɨɶɤʏɚɝ')
+# Diphthongs and long vowels (even longer)
+IPA_DIPHTHONGS = {'aɪ', 'aʊ', 'eɪ', 'oʊ', 'ɔɪ', 'ɪə', 'eə', 'ʊə', 'aɪə', 'aʊə'}
+
+
+def parse_ipa_phonemes(phonemes_str: str) -> list[str]:
+    """
+    Parse IPA string into individual phonemes, handling diphthongs.
+    Skips stress markers (ˈˌ), syllable boundaries (.), and spaces.
+    """
+    result = []
+    i = 0
+    skip_chars = set('ˈˌ. ')  # Stress markers, syllable boundaries, spaces
+
+    while i < len(phonemes_str):
+        char = phonemes_str[i]
+
+        # Skip non-phoneme characters
+        if char in skip_chars:
+            i += 1
+            continue
+
+        # Check for diphthongs (2-3 character combinations)
+        for length in [3, 2]:
+            if i + length <= len(phonemes_str):
+                segment = phonemes_str[i:i+length]
+                # Clean segment of stress markers
+                clean = ''.join(c for c in segment if c not in skip_chars)
+                if clean in IPA_DIPHTHONGS:
+                    result.append(clean)
+                    i += length
+                    break
+        else:
+            # Single phoneme
+            result.append(char)
+            i += 1
+
+    return result
+
+
+def get_phoneme_timing(text: str, duration: float, lang: str) -> list[dict]:
+    """
+    Extract phonemes from text and estimate timing based on audio duration.
+
+    Uses Misaki G2P to convert text to IPA phonemes, then distributes
+    the audio duration proportionally (vowels take ~1.5x longer than consonants).
+
+    Args:
+        text: The text that was synthesized
+        duration: The actual audio duration in seconds
+        lang: Language code (e.g., 'en-us', 'ja', 'ko')
+
+    Returns:
+        List of dicts with 'phoneme', 'start', 'end' keys
+    """
+    if not MISAKI_AVAILABLE:
+        return []
+
+    # Get the appropriate G2P for the language
+    lang_key = lang.split('-')[0]  # 'en-us' -> 'en'
+    g2p = misaki_g2p.get(lang_key)
+
+    if not g2p:
+        return []
+
+    try:
+        # Convert text to phonemes
+        phonemes_str, _ = g2p(text)
+        if not phonemes_str:
+            return []
+
+        # Parse into individual phonemes
+        phonemes = parse_ipa_phonemes(phonemes_str)
+        if not phonemes:
+            return []
+
+        # Calculate timing weights
+        # Vowels: 1.5x weight, Diphthongs: 2.0x weight, Consonants: 1.0x weight
+        def get_weight(p: str) -> float:
+            if p in IPA_DIPHTHONGS:
+                return 2.0
+            elif p in IPA_VOWELS or any(c in IPA_VOWELS for c in p):
+                return 1.5
+            else:
+                return 1.0
+
+        weights = [get_weight(p) for p in phonemes]
+        total_weight = sum(weights)
+
+        if total_weight == 0:
+            return []
+
+        time_per_weight = duration / total_weight
+
+        # Build timing list
+        timing = []
+        current_time = 0.0
+        for phoneme, weight in zip(phonemes, weights):
+            phoneme_duration = time_per_weight * weight
+            timing.append({
+                "phoneme": phoneme,
+                "start": round(current_time, 4),
+                "end": round(current_time + phoneme_duration, 4)
+            })
+            current_time += phoneme_duration
+
+        return timing
+
+    except Exception as e:
+        log(f"Phoneme timing error: {e}")
+        return []
+
+def preprocess_ssml(text: str) -> str:
+    """
+    Convert SSML markup to Misaki G2P syntax.
+
+    Supported SSML tags:
+    - <speak>...</speak> - wrapper, just extract content
+    - <phoneme alphabet="ipa" ph="...">text</phoneme> - pronunciation
+    - <break time="500ms"/> - converted to punctuation pause
+    - <prosody>, <emphasis> - stripped, content preserved
+    - <say-as> - stripped, content preserved
+
+    This adds negligible latency (<1ms) since it's just regex processing.
+    The main bottleneck is always the TTS synthesis itself.
+    """
+    if not text or '<' not in text:
+        return text
+
+    result = text
+
+    # Extract content from <speak> wrapper
+    speak_match = re.search(r'<speak[^>]*>(.*?)</speak>', result, re.DOTALL | re.IGNORECASE)
+    if speak_match:
+        result = speak_match.group(1).strip()
+
+    # Convert <phoneme> tags to Misaki [word](/phonemes/) syntax
+    # Pattern: <phoneme alphabet="ipa" ph="phonemes">word</phoneme>
+    def phoneme_to_misaki(match):
+        ph = match.group(1) or match.group(2)  # ph attribute value
+        word = match.group(3)
+        if ph and word:
+            return f'[{word}](/{ph}/)'
+        return word or ''
+
+    # Match both attribute orders: alphabet="ipa" ph="..." or ph="..." alphabet="ipa"
+    result = re.sub(
+        r'<phoneme[^>]*?(?:ph=["\']([^"\']+)["\']|alphabet=["\'][^"\']+["\'])[^>]*?(?:ph=["\']([^"\']+)["\'])?[^>]*>([^<]*)</phoneme>',
+        phoneme_to_misaki,
+        result,
+        flags=re.IGNORECASE
+    )
+
+    # Convert <break> tags to punctuation (comma = short pause, period = longer)
+    # <break time="200ms"/> or <break strength="medium"/>
+    def break_to_punctuation(match):
+        time_ms = match.group(1)
+        strength = match.group(2)
+        if time_ms:
+            ms = int(time_ms)
+            if ms >= 500:
+                return '... '  # Long pause
+            elif ms >= 200:
+                return ', '    # Medium pause
+            else:
+                return ' '     # Short pause
+        elif strength:
+            strength = strength.lower()
+            if strength in ('strong', 'x-strong'):
+                return '... '
+            elif strength in ('medium', 'weak'):
+                return ', '
+        return ' '
+
+    result = re.sub(
+        r'<break[^>]*?(?:time=["\'](\d+)ms["\']|strength=["\']([^"\']+)["\'])[^>]*/?>',
+        break_to_punctuation,
+        result,
+        flags=re.IGNORECASE
+    )
+
+    # Strip remaining SSML tags but keep their content
+    # This handles: <prosody>, <emphasis>, <say-as>, <voice>, etc.
+    result = re.sub(r'</?(?:prosody|emphasis|say-as|voice|sub|lang|p|s)[^>]*>', '', result, flags=re.IGNORECASE)
+
+    # Clean up any remaining XML-style tags
+    result = re.sub(r'<[^>]+>', '', result)
+
+    # Clean up extra whitespace
+    result = re.sub(r'\s+', ' ', result).strip()
+
+    return result
+
+
+# Namespaced marker pattern: {namespace:value} or {namespace:value:option}
+# Examples: {action:wave}, {action:nod:loop}, {action:thinking:3.5}, {knowledge:weather}
+NAMESPACED_MARKER_REGEX = re.compile(r'\{(\w+):(\w+)(?::([^}]+))?\}')
+
+# Known marker namespaces
+MARKER_NAMESPACE_ACTION = 'action'      # Animation/action markers
+MARKER_NAMESPACE_KNOWLEDGE = 'knowledge'  # Knowledge injection markers
+MARKER_NAMESPACE_EMOTION = 'emotion'    # Emotion expression markers
+
+
+def parse_markers(text: str) -> tuple[str, dict[str, list[dict]]]:
+    """
+    Parse namespaced markers from text and return clean text + markers by namespace.
+
+    Marker format: {namespace:value} or {namespace:value:option}
+
+    Supported namespaces:
+      - action: Avatar animations
+        {action:wave}        - play animation once, starting at this position
+        {action:wave:loop}   - loop animation for entire speech duration
+        {action:wave:2.5}    - play animation for 2.5 seconds
+
+      - knowledge: Knowledge injection (passed through to LLM context)
+        {knowledge:weather}  - inject weather knowledge
+        {knowledge:calendar} - inject calendar knowledge
+
+      - emotion: Emotion expression
+        {emotion:happy}      - express emotion at this position
+
+    Returns: (clean_text, markers_by_namespace)
+      markers_by_namespace: {
+        "action": [{"name": "wave", "position": 0.25, "loop": False, "duration": None}],
+        "knowledge": [{"topic": "weather", "position": 0.0}],
+        "emotion": [{"name": "happy", "position": 0.5}]
+      }
+      position is 0.0-1.0 ratio through the text
+    """
+    if not text or '{' not in text:
+        return text, {}
+
+    markers: dict[str, list[dict]] = {}
+    clean_parts = []
+    last_end = 0
+    text_without_markers_len = len(NAMESPACED_MARKER_REGEX.sub('', text))
+
+    for match in NAMESPACED_MARKER_REGEX.finditer(text):
+        # Add text before this marker
+        clean_parts.append(text[last_end:match.start()])
+
+        namespace = match.group(1).lower()
+        value = match.group(2).lower()
+        option = match.group(3)
+
+        # Calculate position as ratio of clean text
+        clean_so_far = len(''.join(clean_parts))
+        position = clean_so_far / text_without_markers_len if text_without_markers_len > 0 else 0.0
+
+        # Initialize namespace list if needed
+        if namespace not in markers:
+            markers[namespace] = []
+
+        if namespace == MARKER_NAMESPACE_ACTION:
+            # Action/animation marker
+            marker = {
+                "name": value,
+                "position": position,  # 0.0 to 1.0
+                "loop": False,
+                "duration": None,
+            }
+            if option:
+                if option.lower() == 'loop':
+                    marker["loop"] = True
+                else:
+                    try:
+                        marker["duration"] = float(option)
+                    except ValueError:
+                        pass  # Invalid option, ignore
+            markers[namespace].append(marker)
+
+        elif namespace == MARKER_NAMESPACE_KNOWLEDGE:
+            # Knowledge injection marker
+            marker = {
+                "topic": value,
+                "position": position,
+                "context": option,  # Optional additional context
+            }
+            markers[namespace].append(marker)
+
+        elif namespace == MARKER_NAMESPACE_EMOTION:
+            # Emotion marker
+            marker = {
+                "name": value,
+                "position": position,
+                "intensity": None,
+            }
+            if option:
+                try:
+                    marker["intensity"] = float(option)
+                except ValueError:
+                    pass
+            markers[namespace].append(marker)
+
+        else:
+            # Generic marker for unknown namespaces
+            marker = {
+                "value": value,
+                "position": position,
+                "option": option,
+            }
+            markers[namespace].append(marker)
+
+        last_end = match.end()
+
+    # Add remaining text
+    clean_parts.append(text[last_end:])
+    clean_text = ''.join(clean_parts).strip()
+    clean_text = re.sub(r'\s+', ' ', clean_text)  # Normalize whitespace
+
+    return clean_text, markers
+
+
+def parse_animation_markers(text: str) -> tuple[str, list[dict]]:
+    """
+    Parse animation markers from text. Wrapper for backward compatibility.
+
+    Returns: (clean_text, animations)
+      animations: [{"name": "wave", "position": 0.25, "loop": False, "duration": None}]
+    """
+    clean_text, markers = parse_markers(text)
+    animations = markers.get(MARKER_NAMESPACE_ACTION, [])
+    return clean_text, animations
+
+
+def calculate_animation_times(animations: list[dict], audio_duration: float) -> list[dict]:
+    """
+    Convert animation position ratios to actual timestamps.
+
+    Input:  [{"name": "wave", "position": 0.0, "loop": True}]
+    Output: [{"name": "wave", "time": 0.0, "loop": True, "duration": 3.5}]
+    """
+    result = []
+    for anim in animations:
+        time = anim["position"] * audio_duration
+        entry = {
+            "name": anim["name"],
+            "time": round(time, 3),
+        }
+        if anim["loop"]:
+            entry["loop"] = True
+            entry["duration"] = round(audio_duration - time, 3)  # Loop until end
+        elif anim["duration"]:
+            entry["duration"] = anim["duration"]
+        result.append(entry)
+    return result
 
 
 def log(msg: str) -> None:
@@ -91,6 +480,20 @@ def initialize_model() -> bool:
     log(f"Loading model from {model_path}")
     start = time.time()
     kokoro = Kokoro(model_path, voices_path)
+
+    # Enable CoreML for ~1.45x speedup on Apple Silicon
+    if USE_COREML:
+        try:
+            import onnxruntime as ort
+            sess = ort.InferenceSession(
+                model_path,
+                providers=['CoreMLExecutionProvider', 'CPUExecutionProvider']
+            )
+            kokoro.sess = sess  # Replace with CoreML-enabled session
+            log("CoreML acceleration enabled")
+        except Exception as e:
+            log(f"CoreML not available, using CPU: {e}")
+
     elapsed = time.time() - start
 
     # Log which execution provider is being used
@@ -127,6 +530,40 @@ def get_voice_embedding(voice_spec: str):
         return voice_spec
 
 
+def preprocess_with_misaki(text: str, lang: str) -> tuple[str, bool]:
+    """
+    Preprocess text with Misaki G2P if available.
+    Handles pronunciation syntax: [word](/phonemes/)
+
+    Returns: (processed_text, is_phonemes)
+    """
+    if not MISAKI_AVAILABLE:
+        return text, False
+
+    # Check if text contains pronunciation syntax
+    if '[' not in text or '](/' not in text:
+        return text, False
+
+    # Get the appropriate G2P for the language
+    lang_key = lang.split('-')[0]  # 'en-us' -> 'en'
+    g2p = misaki_g2p.get(lang_key)
+
+    if not g2p:
+        # Only English G2P is initialized for now
+        if lang_key == 'en':
+            return text, False
+        # For other languages, skip G2P processing
+        return text, False
+
+    try:
+        phonemes, _ = g2p(text)
+        log(f"Misaki G2P: '{text[:30]}...' -> '{phonemes[:30]}...'")
+        return phonemes, True
+    except Exception as e:
+        log(f"Misaki G2P error: {e}")
+        return text, False
+
+
 def synthesize(
     text: str,
     output_path: str,
@@ -134,7 +571,7 @@ def synthesize(
     speed: float = DEFAULT_SPEED,
     lang: str = 'en-us'
 ) -> dict:
-    """Synthesize text to speech."""
+    """Synthesize text to speech with optional namespaced markers."""
     global kokoro
 
     if kokoro is None:
@@ -143,8 +580,29 @@ def synthesize(
     try:
         start = time.time()
 
+        # Step 1: Parse namespaced markers {action:wave}, {knowledge:weather}, etc.
+        text_no_markers, markers = parse_markers(text)
+        actions = markers.get(MARKER_NAMESPACE_ACTION, [])
+        knowledge = markers.get(MARKER_NAMESPACE_KNOWLEDGE, [])
+        emotions = markers.get(MARKER_NAMESPACE_EMOTION, [])
+
+        if actions:
+            log(f"Actions: {[a['name'] for a in actions]}")
+        if knowledge:
+            log(f"Knowledge: {[k['topic'] for k in knowledge]}")
+        if emotions:
+            log(f"Emotions: {[e['name'] for e in emotions]}")
+
+        # Step 2: Convert SSML to Misaki syntax (if SSML present)
+        preprocessed = preprocess_ssml(text_no_markers)
+        if preprocessed != text_no_markers:
+            log(f"SSML preprocessed: '{text_no_markers[:40]}...' -> '{preprocessed[:40]}...'")
+
+        # Step 3: Process Misaki G2P for pronunciation control [word](/phonemes/)
+        processed_text, is_phonemes = preprocess_with_misaki(preprocessed, lang)
+
         voice_emb = get_voice_embedding(voice)
-        samples, sr = kokoro.create(text, voice=voice_emb, speed=speed, lang=lang)
+        samples, sr = kokoro.create(processed_text, voice=voice_emb, speed=speed, lang=lang, is_phonemes=is_phonemes)
 
         sf.write(output_path, samples, sr)
 
@@ -153,11 +611,39 @@ def synthesize(
 
         log(f"Synthesized {duration:.1f}s audio in {elapsed:.2f}s: '{text[:50]}...' " if len(text) > 50 else f"Synthesized {duration:.1f}s audio in {elapsed:.2f}s: '{text}'")
 
-        return {
+        result = {
             "output_path": output_path,
             "duration": duration,
             "elapsed": elapsed,
         }
+
+        # Step 4: Calculate marker times based on actual audio duration
+        if actions:
+            result["animations"] = calculate_animation_times(actions, duration)
+            log(f"Animation timeline: {result['animations']}")
+
+        # Include knowledge markers for upstream processing (e.g., LLM context injection)
+        if knowledge:
+            result["knowledge"] = knowledge
+
+        # Include emotion markers for avatar expression control
+        if emotions:
+            result["emotions"] = emotions
+
+        # Include any other namespaced markers
+        other_namespaces = {k: v for k, v in markers.items()
+                          if k not in (MARKER_NAMESPACE_ACTION, MARKER_NAMESPACE_KNOWLEDGE, MARKER_NAMESPACE_EMOTION)}
+        if other_namespaces:
+            result["markers"] = other_namespaces
+
+        # Step 5: Extract phoneme timing for lip sync
+        # Use the original text (before marker removal) for G2P
+        phoneme_timing = get_phoneme_timing(text_no_markers, duration, lang)
+        if phoneme_timing:
+            result["phonemes"] = phoneme_timing
+            log(f"Phoneme timing: {len(phoneme_timing)} phonemes")
+
+        return result
     except Exception as e:
         log(f"Synthesis error: {e}")
         import traceback

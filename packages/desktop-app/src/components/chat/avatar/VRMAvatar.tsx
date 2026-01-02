@@ -34,6 +34,16 @@ type AvatarAnimation =
   | 'typing'
   | 'running';
 
+/** Phoneme timing for lip sync */
+export interface PhonemeScheduleEntry {
+  /** IPA phoneme (e.g., "ə", "oʊ", "h") */
+  phoneme: string;
+  /** Start time in seconds from audio start */
+  start: number;
+  /** End time in seconds from audio start */
+  end: number;
+}
+
 interface VRMAvatarProps {
   modelPath: string;
   emotion?: AvatarEmotion;
@@ -43,6 +53,10 @@ interface VRMAvatarProps {
   sceneState?: SceneState;
   /** Ref to current mimic frame data (updated at 30fps without triggering re-render) */
   mimicFrameRef?: React.RefObject<MotionFrame | null>;
+  /** Phoneme schedule for accurate lip sync (from TTS) */
+  phonemeSchedule?: PhonemeScheduleEntry[];
+  /** Timestamp when audio started playing (Date.now() value) */
+  audioStartTime?: number | null;
   onLoad?: () => void;
   onError?: (error: Error) => void;
   /** Progress callback for loading (0-100) */
@@ -56,6 +70,8 @@ interface AnimationRefs {
   isSpeaking: boolean;
   audioLevel: number;
   currentAnimation: AvatarAnimation;
+  phonemeSchedule: PhonemeScheduleEntry[] | null;
+  audioStartTime: number | null;
 }
 
 /**
@@ -365,6 +381,68 @@ const VISEMES_V1 = ['aa', 'ih', 'ou', 'ee', 'oh'];
 const VISEMES_V0_PRESET = ['a', 'i', 'u', 'e', 'o']; // presetName (most common)
 const VISEMES_V0_NAME = ['A', 'I', 'U', 'E', 'O']; // display name
 
+// IPA phoneme to VRM viseme mapping for phoneme-timed lip sync
+// Maps IPA symbols to the nearest VRM viseme shape
+const IPA_TO_VISEME: Record<string, string> = {
+  // Open vowels -> 'aa' (wide open mouth)
+  'ɑ': 'aa', 'æ': 'aa', 'ʌ': 'aa', 'a': 'aa', 'ɐ': 'aa',
+
+  // Schwa and reduced vowels -> 'aa' (relaxed, slightly open)
+  'ə': 'aa', 'ɜ': 'aa', 'ɚ': 'aa', 'ɝ': 'aa',
+
+  // Rounded back vowels -> 'oh' (rounded lips)
+  'ɔ': 'oh', 'o': 'oh', 'ɒ': 'oh',
+
+  // Front vowels -> 'ee' (spread lips)
+  'i': 'ee', 'e': 'ee', 'ɛ': 'ee', 'ɪ': 'ih',
+
+  // Back rounded vowels -> 'ou' (rounded, protruded)
+  'u': 'ou', 'ʊ': 'ou', 'ɵ': 'ou', 'ʉ': 'ou',
+
+  // Mid vowels
+  'ɘ': 'ih', 'ɤ': 'ih', 'ø': 'oh', 'œ': 'oh', 'y': 'ou', 'ʏ': 'ou',
+
+  // Diphthongs (use the most prominent vowel)
+  'aɪ': 'aa', 'aʊ': 'aa', 'eɪ': 'ee', 'oʊ': 'oh', 'ɔɪ': 'oh',
+  'ɪə': 'ih', 'eə': 'ee', 'ʊə': 'ou', 'aɪə': 'aa', 'aʊə': 'aa',
+
+  // Bilabial consonants -> 'closed' / minimal (lips together)
+  'p': 'ih', 'b': 'ih', 'm': 'ih',
+
+  // Labiodental consonants -> slight open (teeth on lip)
+  'f': 'ih', 'v': 'ih',
+
+  // Dental consonants
+  'θ': 'ih', 'ð': 'ih',
+
+  // Alveolar consonants
+  't': 'ih', 'd': 'ih', 'n': 'ih', 's': 'ih', 'z': 'ih', 'l': 'ih', 'ɾ': 'ih',
+
+  // Postalveolar consonants
+  'ʃ': 'ou', 'ʒ': 'ou', 'tʃ': 'ou', 'dʒ': 'ou',
+
+  // Retroflex
+  'ɹ': 'ih', 'ɻ': 'ih',
+
+  // Velar consonants
+  'k': 'ih', 'g': 'ih', 'ŋ': 'ih',
+
+  // Glottal
+  'h': 'aa', 'ʔ': 'ih',
+
+  // Approximants
+  'w': 'ou', 'j': 'ee', 'ɥ': 'ou',
+
+  // Japanese/Korean-specific (for multi-language support)
+  'ɯ': 'ou', 'ɰ': 'ih',
+
+  // Chinese-specific tones (ignored, just map the vowels)
+  'ü': 'ou',
+
+  // Default fallback
+  'O': 'oh', // Misaki outputs uppercase O sometimes
+};
+
 // Helper to parse hex color string to THREE.Color
 function parseHexColor(hex: string): THREE.Color {
   // Remove # prefix if present, handle 0x prefix
@@ -380,6 +458,8 @@ export const VRMAvatar = memo(function VRMAvatar({
   audioLevel = 0,
   sceneState,
   mimicFrameRef,
+  phonemeSchedule,
+  audioStartTime,
   onLoad,
   onError,
   onProgress,
@@ -393,9 +473,6 @@ export const VRMAvatar = memo(function VRMAvatar({
   const vrmRef = useRef<VRM | null>(null);
   const clockRef = useRef(new THREE.Clock());
   const animationFrameRef = useRef<number>(0);
-  const lastFrameTimeRef = useRef<number>(0);
-  // Target 30fps - balance between smooth animation and GPU savings
-  const TARGET_FRAME_TIME = 1000 / 30;
   const isLoadingRef = useRef(false);
   const currentModelPathRef = useRef<string | null>(null);
   const loadErrorRef = useRef<string | null>(null); // Track failed paths to prevent retry loops
@@ -427,6 +504,8 @@ export const VRMAvatar = memo(function VRMAvatar({
     isSpeaking: isSpeaking,
     audioLevel: audioLevel,
     currentAnimation: animation,
+    phonemeSchedule: phonemeSchedule ?? null,
+    audioStartTime: audioStartTime ?? null,
   });
 
   // Smoothed audio level for avatar movement (prevents jerky bouncing)
@@ -444,7 +523,9 @@ export const VRMAvatar = memo(function VRMAvatar({
     animationValuesRef.current.isSpeaking = isSpeaking;
     animationValuesRef.current.audioLevel = audioLevel;
     animationValuesRef.current.currentAnimation = animation;
-  }, [isSpeaking, audioLevel, animation]);
+    animationValuesRef.current.phonemeSchedule = phonemeSchedule ?? null;
+    animationValuesRef.current.audioStartTime = audioStartTime ?? null;
+  }, [isSpeaking, audioLevel, animation, phonemeSchedule, audioStartTime]);
 
   // Apply idle pose to bones (gets model out of T-pose when no FBX animation is playing)
   const applyIdlePose = useCallback((vrm: VRM) => {
@@ -796,18 +877,9 @@ export const VRMAvatar = memo(function VRMAvatar({
   }, [modelPath, onLoad, onError, onProgress, handleVRMLoaded]);
 
   // Animation loop - uses refs for frequently changing values
-  // Frame-limited to 30fps for performance
   const animate = useCallback(() => {
     // Always schedule next frame first to keep loop running
     animationFrameRef.current = requestAnimationFrame(animate);
-
-    // Frame limiting - skip if not enough time has passed
-    const now = performance.now();
-    const elapsed = now - lastFrameTimeRef.current;
-    if (elapsed < TARGET_FRAME_TIME) {
-      return;
-    }
-    lastFrameTimeRef.current = now - (elapsed % TARGET_FRAME_TIME);
 
     // Skip rendering if scene not ready yet
     if (!rendererRef.current || !sceneRef.current || !cameraRef.current) {
@@ -887,20 +959,61 @@ export const VRMAvatar = memo(function VRMAvatar({
       }
 
       // Apply lip sync when speaking using expressions (v3 API uses expressionManager)
-      // Cycle through visemes based on time, modulated by audio level
-      if (vrm.expressionManager && speaking) {
-        // Cycle through visemes at 8Hz
-        const visemeIndex = Math.floor((time * 8) % VISEMES_V1.length);
-        // Use audio level to modulate intensity
-        const baseIntensity = 0.3;
-        const audioIntensity = Math.min(0.8, level * 3);
-        const intensity = Math.max(baseIntensity, audioIntensity);
+      // Only animate when there's actual audio (level > 0.1) to close mouth during pauses
+      if (vrm.expressionManager && speaking && level > 0.1) {
+        // Get phoneme schedule and audio start time from animation values
+        const { phonemeSchedule: schedule, audioStartTime: startTime } = animationValuesRef.current;
 
         // Helper to check if expression exists
         const hasExpression = (name: string) => {
           const exprs = vrm.expressionManager?.expressions;
           if (!Array.isArray(exprs)) return false;
           return exprs.some(e => e.expressionName === name);
+        };
+
+        // Helper to apply a viseme with fallbacks
+        const applyViseme = (visemeName: string, intensity: number) => {
+          // Map our viseme names to VRM expression names (try v1, v0 preset, v0 name)
+          const visemeToV1: Record<string, string> = {
+            aa: 'aa',
+            ih: 'ih',
+            ou: 'ou',
+            ee: 'ee',
+            oh: 'oh',
+          };
+          const visemeToV0Preset: Record<string, string> = {
+            aa: 'Fcl_MTH_A',
+            ih: 'Fcl_MTH_I',
+            ou: 'Fcl_MTH_U',
+            ee: 'Fcl_MTH_E',
+            oh: 'Fcl_MTH_O',
+          };
+          const visemeToV0Name: Record<string, string> = {
+            aa: 'A',
+            ih: 'I',
+            ou: 'U',
+            ee: 'E',
+            oh: 'O',
+          };
+
+          const v1Name = visemeToV1[visemeName] || 'aa';
+          const v0Preset = visemeToV0Preset[visemeName] || 'Fcl_MTH_A';
+          const v0Name = visemeToV0Name[visemeName] || 'A';
+
+          if (hasExpression(v1Name)) {
+            vrm.expressionManager!.setValue(v1Name, intensity);
+          } else if (hasExpression(v0Preset)) {
+            vrm.expressionManager!.setValue(v0Preset, intensity);
+          } else if (hasExpression(v0Name)) {
+            vrm.expressionManager!.setValue(v0Name, intensity);
+          } else {
+            // Ultimate fallback
+            try {
+              vrm.expressionManager!.setValue('aa', intensity);
+            } catch {
+              /* ignore */
+            }
+          }
         };
 
         // Reset all visemes first
@@ -913,55 +1026,77 @@ export const VRMAvatar = memo(function VRMAvatar({
             }
           });
 
-          // Apply the current viseme
-          const v1Name = VISEMES_V1[visemeIndex];
-          const v0PresetName = VISEMES_V0_PRESET[visemeIndex];
-          const v0Name = VISEMES_V0_NAME[visemeIndex];
+          // Use phoneme-timed lip sync if we have schedule and start time
+          if (schedule && schedule.length > 0 && startTime) {
+            const audioElapsed = (Date.now() - startTime) / 1000;
 
-          // Throttled debug logging (once per second)
-          if (time - lipSyncDebugTimeRef.current > 1) {
-            lipSyncDebugTimeRef.current = time;
-            const hasExpr =
-              hasExpression(v1Name) || hasExpression(v0PresetName) || hasExpression(v0Name);
-            console.log('[VRMAvatar] LipSync active:', {
-              viseme: v1Name,
-              v0Preset: v0PresetName,
-              intensity: intensity.toFixed(2),
-              hasExpr,
-              audioLevel: level.toFixed(2),
-            });
-          }
+            // Find current phoneme based on elapsed time
+            const currentPhoneme = schedule.find(
+              p => audioElapsed >= p.start && audioElapsed < p.end
+            );
 
-          // Check which one exists and use it
-          if (hasExpression(v1Name)) {
-            vrm.expressionManager.setValue(v1Name, intensity);
-          } else if (hasExpression(v0PresetName)) {
-            vrm.expressionManager.setValue(v0PresetName, intensity);
-          } else if (hasExpression(v0Name)) {
-            vrm.expressionManager.setValue(v0Name, intensity);
+            if (currentPhoneme) {
+              // Map IPA phoneme to viseme
+              const viseme = IPA_TO_VISEME[currentPhoneme.phoneme] || 'aa';
+
+              // Calculate progress through phoneme for smooth transitions
+              const phonemeDuration = currentPhoneme.end - currentPhoneme.start;
+              const progress = (audioElapsed - currentPhoneme.start) / phonemeDuration;
+
+              // Ease in/out for smooth mouth movement
+              // Peak intensity at middle of phoneme, fade at edges
+              const eased = Math.sin(progress * Math.PI);
+              const intensity = Math.min(1, level * 2) * Math.max(0.3, eased);
+
+              // Throttled debug logging (once per second)
+              if (time - lipSyncDebugTimeRef.current > 1) {
+                lipSyncDebugTimeRef.current = time;
+                console.log('[VRMAvatar] Phoneme LipSync:', {
+                  phoneme: currentPhoneme.phoneme,
+                  viseme,
+                  elapsed: audioElapsed.toFixed(2),
+                  progress: progress.toFixed(2),
+                  intensity: intensity.toFixed(2),
+                });
+              }
+
+              applyViseme(viseme, intensity);
+            }
           } else {
-            // Fallback: try various mouth expressions
-            try {
-              vrm.expressionManager.setValue('aa', intensity);
-            } catch {
-              /* ignore */
+            // Fallback: Cycle through visemes based on time (original behavior)
+            const visemeIndex = Math.floor((time * 8) % VISEMES_V1.length);
+            const intensity = Math.min(1, level * 2);
+
+            const v1Name = VISEMES_V1[visemeIndex];
+            const v0PresetName = VISEMES_V0_PRESET[visemeIndex];
+            const v0Name = VISEMES_V0_NAME[visemeIndex];
+
+            // Throttled debug logging (once per second)
+            if (time - lipSyncDebugTimeRef.current > 1) {
+              lipSyncDebugTimeRef.current = time;
+              console.log('[VRMAvatar] Time-based LipSync (fallback):', {
+                viseme: v1Name,
+                intensity: intensity.toFixed(2),
+                audioLevel: level.toFixed(2),
+              });
             }
-            try {
-              vrm.expressionManager.setValue('a', intensity);
-            } catch {
-              /* ignore */
-            }
-            try {
-              vrm.expressionManager.setValue('A', intensity);
-            } catch {
-              /* ignore */
+
+            // Check which one exists and use it
+            if (hasExpression(v1Name)) {
+              vrm.expressionManager.setValue(v1Name, intensity);
+            } else if (hasExpression(v0PresetName)) {
+              vrm.expressionManager.setValue(v0PresetName, intensity);
+            } else if (hasExpression(v0Name)) {
+              vrm.expressionManager.setValue(v0Name, intensity);
+            } else {
+              applyViseme('aa', intensity);
             }
           }
         } catch (err) {
           console.error('[VRMAvatar] Error setting viseme:', err);
         }
       } else if (vrm.expressionManager) {
-        // Reset visemes when not speaking
+        // Reset visemes when not speaking OR when audio level is too low (pauses between segments)
         [...VISEMES_V1, ...VISEMES_V0_PRESET, ...VISEMES_V0_NAME].forEach(v => {
           try {
             vrm.expressionManager?.setValue(v, 0);

@@ -134,6 +134,85 @@ function checkCompleteness(transcription: string): 'complete' | 'incomplete' | '
 }
 
 /**
+ * Fast path acceptance for obvious direct commands/questions.
+ * Returns result with processedText = transcription for PROCESS patterns.
+ * Returns null for ambiguous cases that need LLM.
+ */
+function fastPathAccept(transcription: string): IntentClassificationResult | null {
+  const text = transcription.trim();
+  const completeness = checkCompleteness(text);
+
+  // Direct commands (open, search, find, etc.)
+  if (PROCESS_PATTERNS.commands.test(text)) {
+    return {
+      processedText: text,
+      shouldProcess: true,
+      confidence: 'high',
+      intent: 'command',
+      reason: 'Command pattern detected',
+      transcription,
+      completeness,
+    };
+  }
+
+  // Questions (what, where, how, etc.)
+  if (PROCESS_PATTERNS.questions.test(text)) {
+    return {
+      processedText: text,
+      shouldProcess: true,
+      confidence: 'high',
+      intent: 'question',
+      reason: 'Question pattern detected',
+      transcription,
+      completeness,
+    };
+  }
+
+  // Continuations (yes, no, okay, etc.)
+  if (PROCESS_PATTERNS.continuations.test(text)) {
+    return {
+      processedText: text,
+      shouldProcess: true,
+      confidence: 'high',
+      intent: 'continuation',
+      reason: 'Continuation pattern detected',
+      transcription,
+      completeness,
+    };
+  }
+
+  // Direct address patterns (hey, hi, hello)
+  if (PROCESS_PATTERNS.directAddress.test(text)) {
+    return {
+      processedText: text,
+      shouldProcess: true,
+      confidence: 'high',
+      intent: 'other',
+      reason: 'Greeting/direct address',
+      transcription,
+      completeness,
+    };
+  }
+
+  // Check if text is a clear, complete sentence (3+ words, ends with punctuation)
+  const words = text.split(/\s+/);
+  if (words.length >= 3 && /[.!?]$/.test(text)) {
+    return {
+      processedText: text,
+      shouldProcess: true,
+      confidence: 'medium',
+      intent: 'other',
+      reason: 'Complete sentence',
+      transcription,
+      completeness: 'complete',
+    };
+  }
+
+  // Not an obvious accept - might need LLM
+  return null;
+}
+
+/**
  * Fast path rejection for obvious noise/background patterns.
  * Returns result with empty processedText for IGNORE patterns.
  * Returns null to force LLM processing for everything else (needed for ASR correction).
@@ -399,19 +478,19 @@ NEW TRANSCRIPTION TO CLASSIFY:
 
 Classify this transcription.`;
 
-      // Execute classification
+      // Execute classification (await_response: true = synchronous, waits for LLM response)
       const chatResult = await this.toolsProviderService.executeTool(
         'p1_chat',
         {
           action: 'send_message',
           message: classificationRequest,
           agentId: hiddenAgent.id,
-          sessionId: 'hidden',
+          await_response: true, // Wait for the response instead of fire-and-forget
         },
         {
           id: `voice-intent:${sessionId}`,
           agentId: hiddenAgent.id,
-          sessionId: 'hidden',
+          sessionId: '', // No session - will create a new hidden one
         }
       );
 

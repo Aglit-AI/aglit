@@ -296,9 +296,9 @@ const renderFallbackGrid = (
 ): React.ReactElement => {
   const rows = flattenKeyValues(payload);
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-slate-300'}`}>
-        <span className="font-medium text-sm">{title}</span>
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-slate-400'}`}>
+        <span className="font-medium text-[10px]">{title}</span>
       </div>
       <KeyValueGrid rows={rows} />
     </div>

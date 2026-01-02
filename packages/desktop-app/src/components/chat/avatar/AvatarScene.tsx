@@ -2,7 +2,7 @@ import { memo, useMemo } from 'react';
 
 import { getAvatarScene, getDefaultAvatarScene } from '@aglit-ai/types';
 
-import { VRMAvatar } from './VRMAvatar';
+import { VRMAvatar, type PhonemeScheduleEntry } from './VRMAvatar';
 import type { SceneState, SpawnedObject } from './useAvatarController';
 
 type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
@@ -28,6 +28,10 @@ interface AvatarSceneProps {
   audioLevel?: number;
   sceneState?: SceneState;
   sceneId?: string | null;
+  /** Phoneme schedule for lip sync (from TTS) */
+  phonemeSchedule?: PhonemeScheduleEntry[];
+  /** Audio start time for phoneme sync (from useVoicePlayback) */
+  audioStartTime?: number | null;
   onLoad?: () => void;
   onError?: (error: Error) => void;
   onProgress?: (percent: number) => void;
@@ -231,6 +235,8 @@ export const AvatarScene = memo(function AvatarScene({
   audioLevel = 0,
   sceneState,
   sceneId,
+  phonemeSchedule,
+  audioStartTime,
   onLoad,
   onError,
   onProgress,
@@ -264,6 +270,8 @@ export const AvatarScene = memo(function AvatarScene({
       isSpeaking={isSpeaking}
       audioLevel={audioLevel}
       sceneState={resolvedSceneState}
+      phonemeSchedule={phonemeSchedule}
+      audioStartTime={audioStartTime}
       onLoad={onLoad}
       onError={onError}
       onProgress={onProgress}

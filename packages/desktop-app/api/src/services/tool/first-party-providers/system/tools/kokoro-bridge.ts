@@ -69,6 +69,45 @@ interface KokoroRequest {
   cmd?: 'ping' | 'shutdown';
 }
 
+/** Animation marker from TTS response (action namespace) */
+export interface TTSAnimation {
+  name: string;
+  time: number;
+  loop?: boolean;
+  duration?: number;
+}
+
+/** Knowledge marker from TTS response (knowledge namespace) */
+export interface TTSKnowledge {
+  topic: string;
+  position: number;
+  context?: string;
+}
+
+/** Emotion marker from TTS response (emotion namespace) */
+export interface TTSEmotion {
+  name: string;
+  position: number;
+  intensity?: number;
+}
+
+/** Generic marker for unknown namespaces */
+export interface TTSMarker {
+  value: string;
+  position: number;
+  option?: string;
+}
+
+/** Phoneme timing for lip sync */
+export interface TTSPhoneme {
+  /** IPA phoneme (e.g., "ə", "oʊ", "h") */
+  phoneme: string;
+  /** Start time in seconds */
+  start: number;
+  /** End time in seconds */
+  end: number;
+}
+
 interface KokoroResponse {
   id: string;
   output_path?: string;
@@ -79,6 +118,16 @@ interface KokoroResponse {
   pong?: boolean;
   shutdown?: boolean;
   fatal?: boolean;
+  /** Animation timeline parsed from {action:name} markers */
+  animations?: TTSAnimation[];
+  /** Knowledge injection markers parsed from {knowledge:topic} */
+  knowledge?: TTSKnowledge[];
+  /** Emotion markers parsed from {emotion:name} */
+  emotions?: TTSEmotion[];
+  /** Other namespaced markers */
+  markers?: Record<string, TTSMarker[]>;
+  /** Phoneme timing for lip sync */
+  phonemes?: TTSPhoneme[];
 }
 
 class KokoroServer {
@@ -410,36 +459,287 @@ export const AVAILABLE_VOICES: Record<string, string> = {
 const DEFAULT_VOICE = 'af_nicole:0.6+am_adam:0.4'; // Blended voice: more depth
 const DEFAULT_SPEED = 1.3;
 
+// ============================================================================
+// Kokoro Language Codes (espeak-ng compatible)
+// IMPORTANT: These are the ONLY valid language codes for Kokoro TTS.
+// Using incorrect codes (e.g., 'zh' instead of 'cmn') will cause TTS to fail.
+// ============================================================================
+
+/**
+ * Valid espeak-ng language codes that Kokoro accepts.
+ * These are the phonemizer language identifiers, NOT ISO language codes.
+ */
+export type KokoroLangCode =
+  | 'en-us' // American English
+  | 'en-gb' // British English
+  | 'cmn'   // Mandarin Chinese (NOT 'zh' or 'zh-cn')
+  | 'yue'   // Cantonese
+  | 'ja'    // Japanese
+  | 'ko'    // Korean
+  | 'hi'    // Hindi
+  | 'es'    // Spanish
+  | 'fr-fr' // French
+  | 'de'    // German
+  | 'it'    // Italian
+  | 'pt-br' // Portuguese (Brazil)
+  | 'ru'    // Russian
+  | 'pl'    // Polish
+  | 'nl';   // Dutch
+
+/** User-facing language code (ISO-like) */
+export type UserLangCode =
+  | 'en' | 'en-us' | 'en-gb'
+  | 'zh' | 'yue'
+  | 'ja' | 'ko' | 'hi'
+  | 'es' | 'fr' | 'de' | 'it' | 'pt'
+  | 'ru' | 'pl' | 'nl';
+
+interface LanguageVoiceConfig {
+  voice: string;
+  lang: KokoroLangCode;
+}
+
 // Language-specific voice mappings
-// Note: Chinese uses 'cmn' (Mandarin) for espeak-ng, Japanese uses 'ja'
-// Blended voices reduce breathiness and add depth (format: "voice1:weight1+voice2:weight2")
-const LANGUAGE_VOICES: Record<string, { voice: string; lang: string }> = {
+// Maps user-facing language codes to Kokoro-compatible lang codes
+const LANGUAGE_VOICES: Record<UserLangCode, LanguageVoiceConfig> = {
   // English variants
   en: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'en-us' },
   'en-us': { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'en-us' },
   'en-gb': { voice: 'bf_emma:0.8+bm_george:0.2', lang: 'en-gb' },
   // Asian languages
-  zh: { voice: 'zf_xiaoni:0.8+zm_yunxi:0.2', lang: 'cmn' },
+  zh: { voice: 'zf_xiaoni:0.8+zm_yunxi:0.2', lang: 'cmn' }, // zh → cmn for Kokoro
   ja: { voice: 'jf_alpha:0.8+jm_kumo:0.2', lang: 'ja' },
   ko: { voice: 'hf_alpha:0.8+hm_omega:0.2', lang: 'ko' },
-  hi: { voice: 'hf_alpha:0.8+hm_omega:0.2', lang: 'hi' }, // Hindi
+  hi: { voice: 'hf_alpha:0.8+hm_omega:0.2', lang: 'hi' },
   yue: { voice: 'zf_xiaoni:0.8+zm_yunxi:0.2', lang: 'yue' }, // Cantonese
   // European languages
   es: { voice: 'ef_dora:0.8+em_alex:0.2', lang: 'es' },
-  fr: { voice: 'ff_siwis', lang: 'fr-fr' }, // Only female voice available
-  de: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'de' }, // Uses English voice
+  fr: { voice: 'ff_siwis', lang: 'fr-fr' },
+  de: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'de' },
   it: { voice: 'if_sara:0.8+im_nicola:0.2', lang: 'it' },
   pt: { voice: 'pf_dora:0.8+pm_alex:0.2', lang: 'pt-br' },
-  ru: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'ru' }, // Uses English voice
-  pl: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'pl' }, // Uses English voice
-  nl: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'nl' }, // Uses English voice
+  ru: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'ru' },
+  pl: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'pl' },
+  nl: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'nl' },
+};
+
+// Reverse mapping: voice prefix -> native language code for phonemization
+// This ensures voices are used with their native phonemizer
+const VOICE_TO_LANG: Record<string, KokoroLangCode> = {
+  // American English voices
+  af_nicole: 'en-us',
+  af_sky: 'en-us',
+  af_bella: 'en-us',
+  af_sarah: 'en-us',
+  am_adam: 'en-us',
+  am_michael: 'en-us',
+  // British English voices
+  bf_emma: 'en-gb',
+  bf_isabella: 'en-gb',
+  bm_george: 'en-gb',
+  bm_lewis: 'en-gb',
+  // Chinese voices
+  zf_xiaoni: 'cmn',
+  zf_xiaobei: 'cmn',
+  zf_xiaoxiao: 'cmn',
+  zm_yunxi: 'cmn',
+  zm_yunyang: 'cmn',
+  // Japanese voices
+  jf_alpha: 'ja',
+  jf_gongitsune: 'ja',
+  jf_nezumi: 'ja',
+  jf_tebukuro: 'ja',
+  jm_kumo: 'ja',
+  // Korean voices
+  hf_alpha: 'ko',
+  hf_beta: 'ko',
+  hm_omega: 'ko',
+  // Spanish voices
+  ef_dora: 'es',
+  em_alex: 'es',
+  // French voices
+  ff_siwis: 'fr-fr',
+  // Italian voices
+  if_sara: 'it',
+  im_nicola: 'it',
+  // Portuguese voices
+  pf_dora: 'pt-br',
+  pm_alex: 'pt-br',
 };
 
 export const SUPPORTED_LANGUAGES = Object.keys(LANGUAGE_VOICES);
 
-export function getVoiceForLanguage(langCode: string): { voice: string; lang: string } {
-  const normalized = langCode.toLowerCase().split('-')[0]; // 'en-US' -> 'en'
-  return LANGUAGE_VOICES[normalized] || LANGUAGE_VOICES['en'];
+/**
+ * Detect language from text using script-based heuristics.
+ * Fast (<1ms) and accurate for non-Latin scripts.
+ */
+export function detectLanguage(text: string): string {
+  // Japanese: has hiragana or katakana (unique to Japanese)
+  if (/[\u3040-\u309F\u30A0-\u30FF]/.test(text)) return 'ja';
+  // Korean: has hangul
+  if (/[\uAC00-\uD7AF]/.test(text)) return 'ko';
+  // Chinese: has CJK ideographs but no Japanese kana
+  if (/[\u4E00-\u9FFF]/.test(text)) return 'zh';
+  // Cyrillic (Russian, etc.)
+  if (/[\u0400-\u04FF]/.test(text)) return 'ru';
+  // Arabic
+  if (/[\u0600-\u06FF]/.test(text)) return 'ar';
+  // Hebrew
+  if (/[\u0590-\u05FF]/.test(text)) return 'he';
+  // Thai
+  if (/[\u0E00-\u0E7F]/.test(text)) return 'th';
+
+  // Default to English for Latin script
+  return 'en';
+}
+
+/**
+ * Get the primary voice from a blended voice spec.
+ * "af_nicole:0.8+am_adam:0.2" → "af_nicole"
+ */
+export function getPrimaryVoice(voice: string): string {
+  if (voice.includes('+')) {
+    return voice.split('+')[0].split(':')[0].trim();
+  }
+  return voice.split(':')[0].trim();
+}
+
+/**
+ * Get the native language for a voice.
+ * Kokoro voices are language-specific and must be used with matching phonemization.
+ */
+export function getLanguageForVoice(voice: string): KokoroLangCode | null {
+  const primaryVoice = getPrimaryVoice(voice);
+  return VOICE_TO_LANG[primaryVoice] || null;
+}
+
+export function getVoiceForLanguage(langCode: string): { voice: string; lang: KokoroLangCode } {
+  const normalized = langCode.toLowerCase().split('-')[0] as UserLangCode; // 'en-US' -> 'en'
+  const config = LANGUAGE_VOICES[normalized];
+  if (config) {
+    return config;
+  }
+  // Fall back to English for unknown languages
+  return LANGUAGE_VOICES['en'];
+}
+
+/**
+ * Create a blended voice that combines user's voice character with native pronunciation.
+ * 50/50 split balances voice character with native pronunciation.
+ */
+export function createBlendedVoice(userVoice: string, targetLang: string): string {
+  const langConfig = getVoiceForLanguage(targetLang);
+  const nativeVoice = getPrimaryVoice(langConfig.voice);
+  const primaryUserVoice = getPrimaryVoice(userVoice);
+
+  // If same voice, no blending needed
+  if (primaryUserVoice === nativeVoice) {
+    return userVoice;
+  }
+
+  // Blend: 50% user voice + 50% native voice
+  return `${primaryUserVoice}:0.5+${nativeVoice}:0.5`;
+}
+
+// Map phonemizer codes to language families
+const LANG_FAMILY: Record<string, string> = {
+  en: 'en',
+  cmn: 'zh', // Mandarin Chinese
+  zh: 'zh',
+  ja: 'ja',
+  ko: 'ko',
+  es: 'es',
+  fr: 'fr',
+  de: 'de',
+  it: 'it',
+  pt: 'pt',
+  ru: 'ru',
+  pl: 'pl',
+  nl: 'nl',
+  hi: 'hi',
+  yue: 'zh', // Cantonese is also Chinese family
+  ar: 'ar',
+  he: 'he',
+  th: 'th',
+};
+
+function getLangFamily(lang: string | null): string {
+  if (!lang) return 'en';
+  const normalized = lang.toLowerCase().split('-')[0];
+  return LANG_FAMILY[normalized] || normalized;
+}
+
+/**
+ * Resolve voice and language for TTS, with auto-detection and voice blending.
+ *
+ * When language differs from the user's voice, this function blends the voices
+ * (70% user voice + 30% native voice) to preserve voice character while enabling
+ * proper pronunciation.
+ *
+ * @param requestedVoice - Explicitly requested voice (from agent config)
+ * @param requestedLang - Requested language code (optional - will auto-detect from text)
+ * @param text - Text to speak (used for language auto-detection)
+ * @returns Voice and lang pair, plus detection/blending metadata
+ */
+export function resolveVoiceAndLanguage(
+  requestedVoice: string | undefined,
+  requestedLang: string | undefined,
+  text?: string
+): { voice: string; lang: KokoroLangCode; detectedLang?: string; blended?: boolean; warning?: string } {
+  // 1. Auto-detect language from text if not explicitly provided
+  const detectedLang = text ? detectLanguage(text) : 'en';
+  const language = requestedLang || detectedLang;
+  const langConfig = getVoiceForLanguage(language);
+
+  // 2. If no explicit voice, use the language's default voice
+  if (!requestedVoice) {
+    return {
+      voice: langConfig.voice,
+      lang: langConfig.lang,
+      detectedLang: requestedLang ? undefined : detectedLang,
+    };
+  }
+
+  // 3. Check if the requested voice is compatible with the target language
+  const voiceNativeLang = getLanguageForVoice(requestedVoice);
+
+  if (!voiceNativeLang) {
+    // Unknown voice, assume it's compatible (let Kokoro handle errors)
+    console.warn(
+      `[KokoroBridge] Unknown voice: ${requestedVoice}, using with lang=${langConfig.lang}`
+    );
+    return {
+      voice: requestedVoice,
+      lang: langConfig.lang,
+      detectedLang: requestedLang ? undefined : detectedLang,
+    };
+  }
+
+  // 4. Check if voice's language family matches target language family
+  const voiceFamily = getLangFamily(voiceNativeLang);
+  const targetFamily = getLangFamily(language);
+
+  if (voiceFamily === targetFamily) {
+    // Voice is compatible, use it with its native language
+    return {
+      voice: requestedVoice,
+      lang: voiceNativeLang,
+      detectedLang: requestedLang ? undefined : detectedLang,
+    };
+  }
+
+  // 5. Language mismatch - create blended voice!
+  const blendedVoice = createBlendedVoice(requestedVoice, language);
+  console.log(
+    `[KokoroBridge] Blending voices for ${language}: ${blendedVoice} (${voiceFamily} → ${targetFamily})`
+  );
+
+  return {
+    voice: blendedVoice,
+    lang: langConfig.lang,
+    detectedLang: requestedLang ? undefined : detectedLang,
+    blended: true,
+  };
 }
 
 /**
@@ -704,16 +1004,37 @@ async function ensureKokoroEnvironment(): Promise<void> {
         throw new Error(`Failed to create virtual environment: ${venvResult.stderr}`);
       }
 
-      // Install kokoro-onnx, soundfile, and espeakng-loader (for multilingual support)
-      console.log('📥 Installing kokoro-onnx (this may take a minute)...');
+      // Install kokoro-onnx, soundfile, espeakng-loader, and Misaki G2P (for pronunciation control)
+      console.log('📥 Installing kokoro-onnx and dependencies (this may take a minute)...');
       const installResult = await runCommand(
         getVenvPython(),
-        ['-m', 'pip', 'install', '--quiet', 'kokoro-onnx', 'soundfile', 'espeakng-loader'],
-        180000
+        [
+          '-m',
+          'pip',
+          'install',
+          '--quiet',
+          'kokoro-onnx',
+          'soundfile',
+          'espeakng-loader',
+          'misaki[en]', // Misaki G2P with English support
+          'num2words', // Required by Misaki
+        ],
+        240000 // Extended timeout for larger install
       );
 
       if (!installResult.success) {
         throw new Error(`Failed to install kokoro-onnx: ${installResult.stderr}`);
+      }
+
+      // Install spacy English model for Misaki G2P
+      console.log('📥 Installing spacy English model...');
+      const spacyResult = await runCommand(
+        getVenvPython(),
+        ['-m', 'spacy', 'download', 'en_core_web_sm'],
+        180000
+      );
+      if (!spacyResult.success) {
+        console.warn('⚠️ Failed to install spacy model, pronunciation control may not work');
       }
 
       // Verify installation
@@ -955,9 +1276,22 @@ export function getVoiceKey(language?: string, gender?: string, accent?: string)
   return AVAILABLE_VOICES[key] || DEFAULT_VOICE;
 }
 
-export async function speak(
-  options: SpeakOptions
-): Promise<{ outputPath: string; error?: string }> {
+export interface SpeakResult {
+  outputPath: string;
+  error?: string;
+  /** Animation markers from {action:name} */
+  animations?: TTSAnimation[];
+  /** Knowledge markers from {knowledge:topic} */
+  knowledge?: TTSKnowledge[];
+  /** Emotion markers from {emotion:name} */
+  emotions?: TTSEmotion[];
+  /** Other namespaced markers */
+  markers?: Record<string, TTSMarker[]>;
+  /** Phoneme timing for lip sync */
+  phonemes?: TTSPhoneme[];
+}
+
+export async function speak(options: SpeakOptions): Promise<SpeakResult> {
   try {
     const { text: rawText, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
     const text = preprocessText(rawText);
@@ -977,7 +1311,14 @@ export async function speak(
           // Fall through to legacy method
         } else {
           console.log(`🔊 [KokoroBridge] TTS completed in ${response.elapsed?.toFixed(2)}s`);
-          return { outputPath: response.output_path || outputPath };
+          return {
+            outputPath: response.output_path || outputPath,
+            animations: response.animations,
+            knowledge: response.knowledge,
+            emotions: response.emotions,
+            markers: response.markers,
+            phonemes: response.phonemes,
+          };
         }
       } catch (error: any) {
         // Only log the error once to avoid spam

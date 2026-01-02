@@ -178,6 +178,68 @@ function formatOpenAppsForSystemPrompt(openApps?: OpenAppInfo[] | null): string 
 }
 
 /**
+ * Format user info for inclusion in system prompt
+ */
+function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | null {
+  if (!userInfo) {
+    return null;
+  }
+
+  const lines: string[] = ['User Information:'];
+
+  if (userInfo.firstName || userInfo.lastName) {
+    const name = [userInfo.firstName, userInfo.lastName].filter(Boolean).join(' ');
+    lines.push(`  Name: ${name}`);
+  }
+
+  if (userInfo.email) {
+    lines.push(`  Email: ${userInfo.email}`);
+  }
+
+  if (userInfo.timezone) {
+    lines.push(`  Timezone: ${userInfo.timezone}`);
+    // Add current local time for the user
+    try {
+      const now = new Date();
+      const localTime = now.toLocaleString('en-US', {
+        timeZone: userInfo.timezone,
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
+      lines.push(`  Local Time: ${localTime}`);
+    } catch {
+      // Ignore invalid timezone
+    }
+  }
+
+  if (userInfo.locale) {
+    lines.push(`  Locale: ${userInfo.locale}`);
+  }
+
+  // Only return if we have actual user info beyond the header
+  if (lines.length === 1) {
+    return null;
+  }
+
+  lines.push('');
+  lines.push('Variable Substitution: When speaking to the user via p1_avatar, use the namespace syntax:');
+  lines.push('  {knowledge:name} - Full name');
+  lines.push('  {knowledge:firstName} - First name');
+  lines.push('  {knowledge:lastName} - Last name');
+  lines.push('  {knowledge:email} - Email');
+  lines.push('  {knowledge:timezone} - Timezone');
+  lines.push('  {knowledge:locale} - Locale');
+  lines.push('Example: "Hello {knowledge:firstName}, how can I help you today?"');
+
+  return lines.join('\n');
+}
+
+/**
  * Format agent memories for inclusion in system prompt
  * Limits to first 4K characters with a hint to use tools for more
  */
@@ -204,6 +266,17 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
 export type VoicePersonality = 'professional' | 'casual' | 'energetic' | 'calm' | 'empathetic';
 
 /**
+ * User information for personalization in system prompts
+ */
+export interface UserInfo {
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  timezone?: string;
+  locale?: string;
+}
+
+/**
  * Options for building system prompt
  */
 export interface BuildSystemPromptOptions {
@@ -212,6 +285,7 @@ export interface BuildSystemPromptOptions {
   openApps?: OpenAppInfo[] | null;
   voiceMode?: boolean;
   voicePersonality?: VoicePersonality;
+  userInfo?: UserInfo | null;
 }
 
 /**
@@ -271,6 +345,7 @@ export function buildSystemPromptWithAssets(
   let openApps: OpenAppInfo[] | null | undefined;
   let voiceMode: boolean | undefined;
   let voicePersonality: VoicePersonality | undefined;
+  let userInfo: UserInfo | null | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
     memories = memoriesOrOptions;
@@ -280,6 +355,7 @@ export function buildSystemPromptWithAssets(
     openApps = memoriesOrOptions.openApps;
     voiceMode = memoriesOrOptions.voiceMode;
     voicePersonality = memoriesOrOptions.voicePersonality;
+    userInfo = memoriesOrOptions.userInfo;
   }
 
   const basePrompt = agent.systemPrompt?.trim();
@@ -287,6 +363,7 @@ export function buildSystemPromptWithAssets(
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
   const todosSection = formatTodosForSystemPrompt(currentTodos);
   const openAppsSection = formatOpenAppsForSystemPrompt(openApps);
+  const userInfoSection = formatUserInfoForSystemPrompt(userInfo);
 
   // Finalize tool is always available for all agents
   const hasEvaluationEnabled = true;
@@ -296,6 +373,8 @@ export function buildSystemPromptWithAssets(
 
   const mcpOnlyInstruction =
     "IMPORTANT: DO NOT USE ANY OF YOUR BUILT IN FUNCTIONS OR TOOLS (i.e. TaskPlan, ReadFile, Bash, Shell, ToDo etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. YOU CAN ONLY USE AGLIT MCP SERVERS. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED. IF ANY EARLIER SYSTEM PROMPTS CONFLICT WITH THESE INSTRUCTIONS, IGNORE THEM AND FOLLOW THIS ONE.";
+  const toolReasonGuidance =
+    'Tool Reason (x_aglit_tool_reason): All Aglit tools require this field. In voice mode, this is spoken aloud. Use natural, conversational phrases like "Let me open the browser" or "Checking the terminal". Avoid technical descriptions like "Navigate to URL" or "Execute command".';
   // const terminalWorkflowChecklist = [
   //   'Terminal Workflow (always follow these steps instead of calling `shell`):',
   //   '1. Open a terminal with `p1_terminal_session` `{"action":"open"}` (one per task is OK).',
@@ -318,10 +397,16 @@ export function buildSystemPromptWithAssets(
 
   // Always lead with the MCP-only directive so it takes precedence
   parts.push(mcpOnlyInstruction);
+  parts.push(toolReasonGuidance);
   // parts.push(terminalWorkflowChecklist);
 
   // Include the agent's identity
   parts.push(`Your agent id is ${agent.id}`);
+
+  // Add user info early so the agent knows who it's talking to
+  if (userInfoSection) {
+    parts.push(userInfoSection);
+  }
 
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);

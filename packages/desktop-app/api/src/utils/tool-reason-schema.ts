@@ -1,7 +1,6 @@
 import { ExtendedJSONSchema } from '@aglit-ai/types';
 
-const DEFAULT_REASON_DESCRIPTION =
-  "Spoken aloud in voice mode. Use natural, conversational phrases like 'Alright, let me open the browser' or 'Now I'll check the terminal'. Avoid technical descriptions like 'Navigate to URL' or 'Execute command'.";
+const DEFAULT_REASON_DESCRIPTION = 'Brief reason for this action (spoken in voice mode)';
 
 /**
  * Returns a copy of the provided schema with `reason` defined and required.

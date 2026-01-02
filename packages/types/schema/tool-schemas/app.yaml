@@ -22,11 +22,6 @@ p1_app_calendar:
         type: string
         enum: [list, create, update, delete]
         description: Calendar action to perform
-        x_enum_presentation:
-          list: List events on a calendar.
-          create: Create a new calendar event.
-          update: Update an existing event.
-          delete: Delete an event.
       calendarName:
         type: string
         description: Name of the calendar
@@ -81,15 +76,7 @@ p1_app_reminders:
       action:
         type: string
         enum: [list, create, search, complete, delete, list_lists, create_list]
-        description: "Reminders action: list (reminders in a list), create (new reminder), search (find reminders), complete (mark done), delete, list_lists (show all lists), create_list (new list)"
-        x_enum_presentation:
-          list: List reminders in a list.
-          create: Create a new reminder.
-          search: Search reminders by query.
-          complete: Mark a reminder done.
-          delete: Delete a reminder.
-          list_lists: List all reminder lists.
-          create_list: Create a new reminder list.
+        description: Reminders action to perform
       listName:
         type: string
         description: Name of the reminders list (default 'Reminders')
@@ -149,15 +136,7 @@ p1_app_notes:
       action:
         type: string
         enum: [list, create, read, update, delete, search, list_folders]
-        description: "Notes action: list (notes in folder), create (new note), read (get content), update, delete, search (find notes), list_folders"
-        x_enum_presentation:
-          list: List notes in a folder.
-          create: Create a new note.
-          read: Read a note by name.
-          update: Update an existing note.
-          delete: Delete a note.
-          search: Search notes by text.
-          list_folders: List note folders.
+        description: Notes action to perform
       folder:
         type: string
         description: Name of the notes folder (default 'Notes')
@@ -213,10 +192,6 @@ p1_app_mail:
         type: string
         enum: [list, send, read]
         description: Mail action to perform
-        x_enum_presentation:
-          list: List recent messages.
-          send: Send a new email.
-          read: Read a message by ID.
       to:
         type: array
         items:
@@ -281,10 +256,6 @@ p1_app_contacts:
         type: string
         enum: [list, search, create]
         description: Contacts action to perform
-        x_enum_presentation:
-          list: List contacts.
-          search: Search contacts by query.
-          create: Create a new contact.
       searchQuery:
         type: string
         description: Search query for contacts
@@ -335,10 +306,6 @@ p1_app_photos:
         type: string
         enum: [list_albums, list_photos, export]
         description: Photos action to perform
-        x_enum_presentation:
-          list_albums: List photo albums.
-          list_photos: List photos in an album.
-          export: Export photos to disk.
       albumName:
         type: string
         description: Name of the album
@@ -394,11 +361,7 @@ p1_app_call:
       action:
         type: string
         enum: [start, view, end]
-        description: "Action: start (initiate call), view (see transcription), end (stop and get final)"
-        x_enum_presentation:
-          start: Start a call and begin recording.
-          view: View the current transcription.
-          end: Stop recording and return the final transcript.
+        description: Call action to perform
       phoneNumber:
         type: string
         description: Phone number to call (required for start, e.g., +14025551234)

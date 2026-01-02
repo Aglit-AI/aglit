@@ -14,7 +14,7 @@ type AvatarAction =
   | 'mimic';
 
 type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
-type AvatarAnimation =
+export type AvatarAnimation =
   | 'idle'
   | 'walk'
   | 'walking'

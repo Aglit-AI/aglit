@@ -11,6 +11,8 @@ interface VoiceWaveButtonProps {
   audioLevel: number; // 0-1 normalized audio level
   size?: number;
   className?: string;
+  /** When true, button stays in active (red) state even if not recording - for avatar mode mute */
+  isAvatarMode?: boolean;
 }
 
 // Base height multipliers for each bar (creates waveform shape - middle taller)
@@ -48,6 +50,9 @@ export function storeAudioDevice(deviceId: string): void {
  * Voice input button with animated waveform visualization
  * Similar to OpenAI/Grok voice interaction buttons
  */
+// Threshold for detecting meaningful audio input
+const AUDIO_DETECTION_THRESHOLD = 0.08;
+
 export function VoiceWaveButton({
   onClick,
   disabled = false,
@@ -55,13 +60,16 @@ export function VoiceWaveButton({
   audioLevel,
   size = 32,
   className = '',
+  isAvatarMode = false,
 }: VoiceWaveButtonProps) {
   const isRecording = recordingState === 'recording';
   const isConnecting = recordingState === 'connecting' || recordingState === 'starting';
   const isProcessing = recordingState === 'processing';
   const isIdle = recordingState === 'idle';
-  // Show active (red) state when recording OR connecting
-  const isActive = isRecording || isConnecting;
+  // Show active state when recording OR connecting OR in avatar mode (even if muted)
+  const isActive = isRecording || isConnecting || isAvatarMode;
+  // Detect when user is actually speaking (audio above threshold)
+  const isDetectingAudio = isRecording && audioLevel > AUDIO_DETECTION_THRESHOLD;
 
   // Animation state for smooth wave motion
   const [barHeights, setBarHeights] = useState<number[]>([0.3, 0.5, 0.6, 0.5, 0.3]);
@@ -89,19 +97,21 @@ export function VoiceWaveButton({
 
       // Read latest audio level from ref (not stale closure)
       const currentLevel = audioLevelRef.current;
-      // Amplify audio level for more visible reaction
-      const amplifiedLevel = Math.min(1, currentLevel * 2.5);
-      const smoothLevel = Math.max(0.25, amplifiedLevel);
+      // Amplify audio level MORE aggressively for better visibility (4x instead of 2.5x)
+      const amplifiedLevel = Math.min(1, currentLevel * 4);
+      // Use lower minimum so silence is more distinguishable from speech
+      const smoothLevel = Math.max(0.15, amplifiedLevel);
 
       const newHeights = BASE_MULTIPLIERS.map((baseMultiplier, index) => {
         // Create smooth wave motion with phase offset per bar
-        const waveOffset = Math.sin(time * 4 + PHASE_OFFSETS[index]) * 0.2;
-        // Audio reactive component - all bars react, not just middle
-        const audioComponent = smoothLevel * (0.4 + baseMultiplier * 0.6);
-        // Add some randomness for natural feel
-        const jitter = (Math.random() - 0.5) * 0.05 * smoothLevel;
+        const waveOffset = Math.sin(time * 4 + PHASE_OFFSETS[index]) * 0.15;
+        // Audio reactive component - stronger reaction to audio (0.5 base + 0.5 audio-driven)
+        const audioComponent = smoothLevel * (0.3 + baseMultiplier * 0.7);
+        // Add more randomness when audio is detected for lively feel
+        const jitterScale = currentLevel > AUDIO_DETECTION_THRESHOLD ? 0.12 : 0.04;
+        const jitter = (Math.random() - 0.5) * jitterScale * smoothLevel;
         // Combine: base height + wave motion + audio reactivity + jitter
-        return Math.max(0.15, Math.min(1.0, audioComponent + waveOffset + jitter));
+        return Math.max(0.1, Math.min(1.0, audioComponent + waveOffset + jitter));
       });
 
       setBarHeights(newHeights);
@@ -119,37 +129,73 @@ export function VoiceWaveButton({
   const maxBarHeight = size * 0.5;
   const minBarHeight = size * 0.15;
 
+  // Determine button color based on state:
+  // - Green: actively detecting audio (speaking)
+  // - Red: recording but no audio detected (listening/waiting)
+  // - Gray: idle or processing
+  const getButtonClasses = () => {
+    if (isDetectingAudio) {
+      // Green when detecting audio - user is speaking
+      return 'bg-gradient-to-br from-emerald-500 to-emerald-600 shadow-lg shadow-emerald-500/40 focus:ring-emerald-500';
+    }
+    if (isActive) {
+      // Red when recording but not detecting audio - listening
+      return 'bg-gradient-to-br from-red-500 to-red-600 shadow-lg shadow-red-500/30 focus:ring-red-500';
+    }
+    if (isProcessing) {
+      return 'bg-slate-700 focus:ring-slate-500';
+    }
+    // Idle state
+    return 'bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 focus:ring-slate-500';
+  };
+
+  // Glow color matches button state
+  const getGlowColor = () => {
+    if (isDetectingAudio) {
+      return 'rgba(16,185,129,0.5)'; // emerald
+    }
+    return 'rgba(239,68,68,0.4)'; // red
+  };
+
   return (
     <button
       onClick={onClick}
       disabled={disabled || isProcessing}
       className={`
         relative inline-flex items-center justify-center rounded-full
-        transition-all duration-200 ease-out
+        transition-all duration-150 ease-out
         disabled:opacity-50 disabled:cursor-not-allowed
         focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900
-        ${
-          isActive
-            ? 'bg-gradient-to-br from-red-500 to-red-600 shadow-lg shadow-red-500/30 focus:ring-red-500'
-            : isProcessing
-              ? 'bg-slate-700 focus:ring-slate-500'
-              : 'bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 focus:ring-slate-500'
-        }
+        ${getButtonClasses()}
         ${className}
       `}
       style={{ width: buttonSize, height: buttonSize }}
       type="button"
       aria-label={
-        isActive ? 'Stop recording' : isProcessing ? 'Processing...' : 'Start voice input'
+        isDetectingAudio
+          ? 'Listening...'
+          : isActive
+            ? 'Stop recording'
+            : isProcessing
+              ? 'Processing...'
+              : 'Start voice input'
       }
-      title={isActive ? 'Stop recording' : isProcessing ? 'Processing...' : 'Start voice input'}
+      title={
+        isDetectingAudio
+          ? 'Listening...'
+          : isActive
+            ? 'Stop recording'
+            : isProcessing
+              ? 'Processing...'
+              : 'Start voice input'
+      }
     >
       {/* Outer glow ring when recording or connecting */}
       {isActive && (
         <div
-          className="absolute inset-0 rounded-full animate-ping opacity-30"
+          className={`absolute inset-0 rounded-full opacity-40 ${isDetectingAudio ? '' : 'animate-ping'}`}
           style={{
-            background: 'radial-gradient(circle, rgba(239,68,68,0.4) 0%, transparent 70%)',
+            background: `radial-gradient(circle, ${getGlowColor()} 0%, transparent 70%)`,
           }}
         />
       )}

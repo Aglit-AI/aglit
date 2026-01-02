@@ -13,11 +13,30 @@ import {
   ROOT_AGENT_AVATAR_ID,
   getAvatarModel,
 } from '@aglit-ai/types';
-import { ChevronLeft, ChevronRight, Monitor } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 
+import { stripPhonemeSyntax } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
 // import { ThoughtBubble } from './ThoughtBubble'; // Temporarily disabled
-import { useAvatarController } from './useAvatarController';
+import { type AvatarAnimation, useAvatarController } from './useAvatarController';
+
+// Module-level tracking for intro phrases to persist across HMR and component remounts
+// Key format: `${agentId}:${sessionId || 'pending'}` - tracks if intro was queued for this agent/session
+const introQueuedForSession = new Map<string, boolean>();
+
+function trackIntroQueued(agentId: string, sessionId: string | null): void {
+  const key = `${agentId}:${sessionId || 'pending'}`;
+  introQueuedForSession.set(key, true);
+}
+
+function wasIntroQueued(agentId: string, sessionId: string | null): boolean {
+  const key = `${agentId}:${sessionId || 'pending'}`;
+  // Also check pending key when we have a real sessionId (lazy session upgrade)
+  const pendingKey = `${agentId}:pending`;
+  return (
+    introQueuedForSession.has(key) || (sessionId !== null && introQueuedForSession.has(pendingKey))
+  );
+}
 
 // Speaker colors for different speakers in diarization
 const SPEAKER_COLORS = [
@@ -81,6 +100,14 @@ export const MESSAGE_FADE_MS = 1000; // Fade out over 1 second
 
 type AvatarPhase = 'entering' | 'listening' | 'thinking' | 'speaking' | 'idle';
 
+/** Animation marker from TTS response - synced with speech */
+interface TTSAnimation {
+  name: string;
+  time: number;
+  loop?: boolean;
+  duration?: number;
+}
+
 interface AvatarModeContainerProps {
   sessionId: string | null; // null when session not yet created (lazy session)
   streamingText?: string;
@@ -93,6 +120,10 @@ interface AvatarModeContainerProps {
   isProcessing?: boolean;
   /** Whether TTS audio is currently playing (for lip sync) */
   isTTSPlaying?: boolean;
+  /** Phoneme schedule for lip sync (from TTS) */
+  phonemeSchedule?: Array<{ phoneme: string; start: number; end: number }>;
+  /** Audio start time for phoneme sync (from useVoicePlayback) */
+  audioStartTime?: number | null;
   /** Whether the LLM is processing a request (text submitted, waiting for response) */
   isLoading?: boolean;
   liveStreams?: LiveStream[];
@@ -141,6 +172,8 @@ interface AvatarModeContainerProps {
   onPlayTTS?: (audioPath: string) => Promise<void>;
   /** Callback to stop TTS playback (for barge-in support) */
   onStopTTS?: () => void;
+  /** Disable speech queue (when voice server loop handles TTS via websocket) */
+  disableSpeechQueue?: boolean;
   /** Compact mode for windowed overlay - removes min-height constraint */
   compact?: boolean;
   /** Initial scene state to restore when opening a saved session */
@@ -176,24 +209,26 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   isRecording = false,
   isProcessing = false,
   isTTSPlaying = false,
+  phonemeSchedule,
+  audioStartTime,
   isLoading = false,
-  liveStreams = [],
-  onStreamClick,
+  liveStreams: _liveStreams = [],
+  onStreamClick: _onStreamClick,
   voiceTranscription,
   lastUserMessage,
   speakerSegments = [],
-  voiceAssistantResponse: _voiceAssistantResponse,
+  voiceAssistantResponse,
   voiceError,
   agentName = 'Assistant',
   suggestedFollowUps = [],
   onSuggestionSelect,
   pendingToolApproval,
   isAgentModeEnabled: _isAgentModeEnabled = false,
-  isApproving: _isApproving = false,
-  isRejecting: _isRejecting = false,
-  onApprovePendingTool: _onApprovePendingTool,
-  onRejectPendingTool: _onRejectPendingTool,
-  onApproveAllTools: _onApproveAllTools,
+  isApproving = false,
+  isRejecting = false,
+  onApprovePendingTool,
+  onRejectPendingTool,
+  onApproveAllTools,
   onViewApprovalDetails,
   onIntroReady,
   introductionPhrases = [],
@@ -201,6 +236,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   agentId,
   onPlayTTS,
   onStopTTS,
+  disableSpeechQueue = false,
   compact = false,
   initialSceneState,
   avatarModelOverride,
@@ -259,27 +295,19 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     onAnimationComplete: baseOnAnimationComplete,
   } = useAvatarController(sessionId ?? undefined);
 
-  // Track greeting completion to prevent animation loop
-  const greetingCompletedRef = useRef(false);
-
-  // Wrap onAnimationComplete to track greeting completion
+  // Wrap onAnimationComplete to pass through to base handler
   const wrappedOnAnimationComplete = useCallback(
     (animation: string) => {
-      if (animation === 'greeting') {
-        greetingCompletedRef.current = true;
-      }
       baseOnAnimationComplete(animation as any);
     },
     [baseOnAnimationComplete]
   );
 
   // =========== QUEUE SPEECH CALLBACK ===========
-  // Add text to speech queue - skips empty/JSON strings
+  // Add text to speech queue - skips empty strings
   const queueSpeech = useCallback((text: string, priority: SpeechPriority) => {
     const trimmed = text?.trim();
-    if (!trimmed || trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      return;
-    }
+    if (!trimmed) return;
     setSpeechQueue(prev => [...prev, { text: trimmed, priority, id: crypto.randomUUID() }]);
   }, []);
 
@@ -293,6 +321,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   // Single effect that processes the queue sequentially with priority ordering
   useEffect(() => {
     const playTTS = onPlayTTSRef.current;
+    console.log(
+      `[SpeechQueue] Check: queue=${speechQueue.length} processing=${isProcessingSpeechRef.current} agentId=${!!agentId} playTTS=${!!playTTS}`
+    );
 
     if (speechQueue.length === 0) return;
     if (isProcessingSpeechRef.current) return;
@@ -333,10 +364,46 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         });
 
         if (result.success) {
-          const audioPath = (result.data as { audioPath?: string } | undefined)?.audioPath;
-          if (audioPath) {
-            console.log('[SpeechQueue] Playing audio');
+          const data = result.data as
+            | {
+                audioPath?: string;
+                streamed?: boolean;
+                animations?: TTSAnimation[];
+                text?: string; // Processed text with variables substituted
+              }
+            | undefined;
+          const audioPath = data?.audioPath;
+
+          // Update dialog with processed text (variables substituted)
+          if (data?.text) {
+            setDialogText(data.text);
+          }
+
+          // Schedule animations from TTS markers (e.g., {greeting:loop}, {wave})
+          if (data?.animations && data.animations.length > 0) {
+            console.log('[SpeechQueue] Scheduling animations:', data.animations);
+            const animTimers: NodeJS.Timeout[] = [];
+            for (const anim of data.animations) {
+              const timer = setTimeout(() => {
+                console.log(`[SpeechQueue] Triggering animation: ${anim.name}`);
+                setAnimation(anim.name as AvatarAnimation);
+                // If animation has a specific duration, return to idle after
+                if (anim.duration && !anim.loop) {
+                  setTimeout(() => setAnimation('idle'), anim.duration * 1000);
+                }
+              }, anim.time * 1000);
+              animTimers.push(timer);
+            }
+            // Clean up timers on unmount (timers are short-lived so this is mainly for safety)
+            return () => animTimers.forEach(t => clearTimeout(t));
+          }
+
+          // Skip if already streamed via WebSocket (audioPath will be 'streamed')
+          if (audioPath && audioPath !== 'streamed' && !data?.streamed) {
+            console.log('[SpeechQueue] Playing audio from file');
             await onPlayTTSRef.current?.(audioPath);
+          } else if (data?.streamed) {
+            console.log('[SpeechQueue] Audio already played via WebSocket');
           }
         } else {
           console.error('[SpeechQueue] TTS failed:', result.error);
@@ -405,6 +472,30 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     pendingToolApproval && pendingToolApproval.status === 'pending'
   );
 
+  // Track previous approval status to detect transitions
+  const prevApprovalStatusRef = useRef<string | null>(null);
+  // Flag to briefly suppress fallback content after approval clears
+  const [approvalJustCleared, setApprovalJustCleared] = useState(false);
+
+  // Clear dialogText and speech queue when approval completes (prevents flash of old content)
+  useEffect(() => {
+    const currentStatus = pendingToolApproval?.status ?? null;
+    const prevStatus = prevApprovalStatusRef.current;
+
+    // If status changed from 'pending' to something else (approved/rejected/null)
+    if (prevStatus === 'pending' && currentStatus !== 'pending') {
+      setDialogText(null);
+      setSpeechQueue([]);
+      setApprovalJustCleared(true);
+      // Clear the flag after a short delay to allow new content to arrive
+      const timeout = setTimeout(() => setApprovalJustCleared(false), 500);
+      prevApprovalStatusRef.current = currentStatus;
+      return () => clearTimeout(timeout);
+    }
+
+    prevApprovalStatusRef.current = currentStatus;
+  }, [pendingToolApproval?.status]);
+
   // Thought bubble just shows "Thinking..." while waiting for LLM
   // const thoughtBubbleText = null; // Temporarily disabled
 
@@ -419,18 +510,45 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     return 'Tool approval pending.';
   }, [showApprovalActions, pendingToolApproval]);
 
-  // Dialog displays: approval text, queue dialog text, tool reason, streaming text, or empty
+  // Dialog displays: approval text, queue dialog text, tool reason, voice response, streaming text, or empty
   // Use multiple fallbacks to ensure dialog shows something when content is available
-  const displayDialogText =
-    approvalDialogText || dialogText || currentToolReason || streamingText || '';
-  const shouldRenderDialog = Boolean(displayDialogText || showApprovalActions);
+  // Strip phoneme syntax (e.g., [Aglit](/ˈæɡlɪt/)) for clean display
+  const rawDialogText =
+    approvalDialogText ||
+    dialogText ||
+    currentToolReason ||
+    voiceAssistantResponse ||
+    streamingText ||
+    '';
+  const displayDialogText = stripPhonemeSyntax(rawDialogText);
+
+  // Preserve last displayed text to avoid flash of empty content during transitions
+  // (e.g., when streamingText clears but TTS queue hasn't processed yet)
+  const lastDisplayedTextRef = useRef<string>('');
+  if (displayDialogText && !approvalJustCleared) {
+    lastDisplayedTextRef.current = displayDialogText;
+  }
+  // Clear the ref when approval just cleared to prevent showing old content
+  if (approvalJustCleared) {
+    lastDisplayedTextRef.current = '';
+  }
+  // Use current text if available, otherwise fall back to last displayed text
+  // Only show last text if we're still processing (TTS playing or queue non-empty)
+  // Skip fallback if approval just cleared (prevents flash of old intro text)
+  const effectiveDialogText =
+    displayDialogText ||
+    (!approvalJustCleared && (isTTSPlaying || speechQueue.length > 0)
+      ? lastDisplayedTextRef.current
+      : '');
+
+  const shouldRenderDialog = Boolean(effectiveDialogText || showApprovalActions);
 
   // Auto-scroll dialog when content changes
   useEffect(() => {
     if (dialogScrollRef.current) {
       dialogScrollRef.current.scrollTop = dialogScrollRef.current.scrollHeight;
     }
-  }, [displayDialogText]);
+  }, [effectiveDialogText]);
 
   // Effective speaking state - either from avatar controller or TTS playback
   const effectivelySpeaking = isSpeaking || isTTSPlaying;
@@ -465,14 +583,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     // Don't override animations when tool execution animation is active
     if (toolExecutionState.isActive) return;
 
-    // Intro = greeting animation, no exceptions
-    // Only set if not already playing greeting AND hasn't completed yet
-    if (isPlayingIntro && !greetingCompletedRef.current) {
-      if (currentAnimation !== 'greeting') {
-        setAnimation('greeting');
-      }
-      return;
-    }
+    // NOTE: Greeting animation is now controlled by {greeting:loop} marker in the intro phrase,
+    // triggered via the TTS animation timeline. No hardcoded greeting animation here.
 
     // Check if streamingText is actual content (not JSON system messages)
     const hasRealStreamingText =
@@ -519,7 +631,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     isProcessing,
     streamingText,
     effectivelySpeaking,
-    isPlayingIntro,
     toolExecutionState.isActive,
     currentAnimation,
     setAnimation,
@@ -528,8 +639,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
   // Track if intro has been spoken for this mount
   const introSpokenRef = useRef(false);
-  // Track if greeting animation has been started (prevent re-triggering)
-  const greetingStartedRef = useRef(false);
 
   // Get a random intro phrase
   const getRandomIntroPhrase = useCallback(() => {
@@ -542,21 +651,13 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
   // NOTE: Intro phrases are pre-generated at agent creation time, not at component mount.
 
-  // Track if we've successfully queued an intro phrase (not just attempted)
-  const introQueuedRef = useRef(false);
-
   // Entrance animation when avatar loads
+  // NOTE: Greeting animation is now controlled by {greeting:loop} marker in the intro phrase text,
+  // not hardcoded here. The TTS response includes an animation timeline that triggers animations.
   useEffect(() => {
     if (isLoaded && phase === 'entering') {
-      // Only start greeting animation once per mount
-      if (!greetingStartedRef.current) {
-        greetingStartedRef.current = true;
-        setAnimation('greeting');
-        // Note: Intro phrase queuing is handled by a separate effect below
-      }
-
-      // Transition to listening after entrance - don't override animation here
-      // The phase transition effect will handle animation based on speaking state
+      // Transition to listening after entrance
+      // The greeting animation will be triggered by the TTS animation timeline
       const timer = setTimeout(() => {
         setPhase('listening');
         onIntroReady?.();
@@ -564,31 +665,48 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
       return () => clearTimeout(timer);
     }
-  }, [isLoaded, phase, setAnimation, onIntroReady]);
+  }, [isLoaded, phase, onIntroReady]);
 
   // Separate effect to handle intro phrases (including late-arriving ones)
   // This queues the intro when phrases are available and avatar is loaded
+  // Uses module-level Map to track across HMR and component remounts
   useEffect(() => {
+    const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId) : false;
+    console.log(
+      `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} phrases=${introductionPhrases.length} agentId=${agentId}`
+    );
+
     // Only run if:
     // 1. Avatar is loaded
     // 2. No existing messages (new session)
-    // 3. Haven't queued an intro yet (use ref to prevent re-runs)
+    // 3. Haven't queued an intro yet (use module-level Map to persist across remounts)
     // 4. Phrases are available
+    // 5. Agent ID is available
     if (
       isLoaded &&
       !hasExistingMessages &&
-      !introQueuedRef.current &&
-      introductionPhrases.length > 0
+      !alreadyQueued &&
+      introductionPhrases.length > 0 &&
+      agentId
     ) {
       const phrase = getRandomIntroPhrase();
+      console.log('[AvatarMode] Got random phrase:', phrase?.slice(0, 30));
       if (phrase) {
         introSpokenRef.current = true;
-        introQueuedRef.current = true;
+        trackIntroQueued(agentId, sessionId);
         console.log('[AvatarMode] Queuing intro:', phrase.slice(0, 30));
         queueSpeech(phrase, 'intro');
       }
     }
-  }, [isLoaded, hasExistingMessages, introductionPhrases, getRandomIntroPhrase, queueSpeech]);
+  }, [
+    isLoaded,
+    hasExistingMessages,
+    introductionPhrases,
+    getRandomIntroPhrase,
+    queueSpeech,
+    agentId,
+    sessionId,
+  ]);
 
   // Queue quick acknowledgment when loading starts (user submitted text)
   // This provides immediate audio feedback while waiting for LLM response
@@ -615,10 +733,13 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   // =========== SENTENCE-BOUNDARY TTS (OpenAI-style streaming) ===========
   // Queue complete sentences for TTS as they stream in, don't wait for full response
   // This dramatically reduces perceived latency - first TTS starts after ~first sentence
+  // SKIP when voice server loop handles streaming TTS via websocket
   const sentenceBufferRef = useRef('');
   const lastProcessedLengthRef = useRef(0);
 
   useEffect(() => {
+    // Skip when voice server loop handles streaming TTS via websocket
+    if (disableSpeechQueue) return;
     const text = streamingText?.trim() ?? '';
     // Skip JSON system messages
     if (text.startsWith('{') || text.startsWith('[')) return;
@@ -630,8 +751,11 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     lastProcessedLengthRef.current = text.length;
     const buffer = sentenceBufferRef.current + newText;
 
-    // Check for sentence boundary (. ! ? followed by space or end)
-    const sentenceMatch = buffer.match(/^(.*?[.!?])(\s+|$)(.*)/s);
+    // Check for sentence boundary (supports English and CJK punctuation)
+    // English: . ! ?
+    // Chinese/Japanese: 。！？
+    // Korean also uses 。but often uses Western punctuation
+    const sentenceMatch = buffer.match(/^(.*?[.!?。！？])(\s*)(.*)/s);
     if (sentenceMatch) {
       const [, sentence, , remaining] = sentenceMatch;
       const cleanSentence = sentence.trim();
@@ -650,11 +774,13 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     } else {
       sentenceBufferRef.current = buffer;
     }
-  }, [streamingText, queueSpeech]);
+  }, [streamingText, queueSpeech, disableSpeechQueue]);
 
   // Flush remaining buffer when streaming stops (response complete)
   const wasStreamingRef = useRef(false);
   useEffect(() => {
+    // Skip when voice server loop handles streaming TTS via websocket
+    if (disableSpeechQueue) return;
     const isStreaming = Boolean(streamingText?.trim());
     if (wasStreamingRef.current && !isStreaming) {
       // Streaming just stopped - flush any remaining text
@@ -666,7 +792,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       lastProcessedLengthRef.current = 0;
     }
     wasStreamingRef.current = isStreaming;
-  }, [streamingText, queueSpeech]);
+  }, [streamingText, queueSpeech, disableSpeechQueue]);
 
   // =========== BARGE-IN SUPPORT (VAD-style) ===========
   // Stop TTS when user starts speaking - allows natural interruption
@@ -784,6 +910,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           audioLevel={audioLevel}
           sceneState={sceneState}
           sceneId={avatarScene}
+          phonemeSchedule={phonemeSchedule}
+          audioStartTime={audioStartTime}
           onLoad={handleAvatarLoad}
           onProgress={setLoadingProgress}
           onAnimationComplete={wrappedOnAnimationComplete}
@@ -817,40 +945,122 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           </div>
         )}
 
-        {/* Live stream dock - left side, scrollable vertical list */}
-        {liveStreams.length > 0 && (
-          <div className="absolute top-3 left-3 bottom-36 w-24 min-[600px]:w-28 min-[800px]:w-32 flex flex-col gap-2 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
-            {liveStreams.map(stream => (
-              <button
-                key={stream.streamId}
-                onClick={() => onStreamClick?.(stream.streamId)}
-                className="relative group w-full aspect-[4/3] bg-slate-800/90 hover:bg-slate-700 rounded-lg overflow-hidden border border-slate-600/50 transition-all duration-200 shrink-0"
-                title={stream.windowName || stream.appName || 'Live stream'}
-              >
-                {/* App icon or placeholder */}
-                {stream.appIcon ? (
-                  <img src={stream.appIcon} alt="" className="w-full h-full object-contain p-1.5" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center">
-                    <Monitor className="w-6 h-6 min-[600px]:w-7 min-[600px]:h-7 text-slate-400" />
+        {/* Left sidebar: tool details panel (only shown when pending approval) - clickable */}
+        {showApprovalActions && pendingToolApproval?.tool && (
+          <div
+            className="absolute top-3 left-3 w-64 min-[600px]:w-72 min-[800px]:w-80 pointer-events-auto cursor-pointer"
+            onClick={() => onViewApprovalDetails?.()}
+            role="button"
+            tabIndex={0}
+            onKeyDown={e => e.key === 'Enter' && onViewApprovalDetails?.()}
+          >
+            <div className="bg-slate-800/95 backdrop-blur-sm rounded-lg border border-amber-500/30 p-3 shrink-0 hover:bg-slate-700/95 transition-colors">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-6 h-6 rounded-full bg-amber-500/20 flex items-center justify-center">
+                  <svg
+                    className="w-3.5 h-3.5 text-amber-400"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+                    />
+                  </svg>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h4 className="text-white text-sm font-medium truncate">
+                    {pendingToolApproval.tool.displayName || pendingToolApproval.tool.name}
+                  </h4>
+                  <p className="text-amber-400 text-xs">Awaiting approval · Click for details</p>
+                </div>
+              </div>
+              {/* Tool arguments - compact display */}
+              {pendingToolApproval.tool.arguments &&
+                Object.keys(pendingToolApproval.tool.arguments).length > 0 && (
+                  <div className="mt-2 bg-slate-900/50 rounded p-2 max-h-32 overflow-y-auto text-xs font-mono">
+                    {Object.entries(pendingToolApproval.tool.arguments)
+                      .filter(([key]) => key !== 'x_aglit_tool_reason')
+                      .slice(0, 5) // Show max 5 arguments
+                      .map(([key, value]) => (
+                        <div key={key} className="flex gap-2 mb-1 last:mb-0">
+                          <span className="text-slate-400 shrink-0">{key}:</span>
+                          <span className="text-slate-200 truncate">
+                            {typeof value === 'string'
+                              ? value.slice(0, 50)
+                              : JSON.stringify(value).slice(0, 50)}
+                            {(typeof value === 'string'
+                              ? value.length
+                              : JSON.stringify(value).length) > 50
+                              ? '...'
+                              : ''}
+                          </span>
+                        </div>
+                      ))}
+                    {Object.keys(pendingToolApproval.tool.arguments).filter(
+                      k => k !== 'x_aglit_tool_reason'
+                    ).length > 5 && (
+                      <div className="text-slate-500 mt-1">
+                        +
+                        {Object.keys(pendingToolApproval.tool.arguments).filter(
+                          k => k !== 'x_aglit_tool_reason'
+                        ).length - 5}{' '}
+                        more...
+                      </div>
+                    )}
                   </div>
                 )}
-                {/* Live indicator */}
-                <div className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full animate-pulse" />
-                {/* App name label */}
-                <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent px-1.5 py-1">
-                  <span className="text-[10px] text-white/80 truncate block">
-                    {stream.windowName || stream.appName || 'Stream'}
-                  </span>
-                </div>
-              </button>
-            ))}
+            </div>
+          </div>
+        )}
+
+        {/* Stacked approval buttons - top right corner */}
+        {showApprovalActions && (
+          <div className="absolute right-3 top-3 flex flex-col gap-1.5 pointer-events-auto z-20 w-28">
+            <button
+              type="button"
+              onClick={() => onApprovePendingTool?.()}
+              disabled={isApproving || isRejecting}
+              className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+              style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
+            >
+              <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
+                {isApproving ? '...' : 'Approve'}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onApproveAllTools?.()}
+              disabled={isApproving || isRejecting}
+              className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+              style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
+            >
+              <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
+                Approve All
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onRejectPendingTool?.()}
+              disabled={isApproving || isRejecting}
+              className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+              style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
+            >
+              <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
+                {isRejecting ? '...' : 'Reject'}
+              </div>
+            </button>
           </div>
         )}
 
         {/* User messages - queue of messages that fade away (right side) */}
         {(userMessageQueue.length > 0 || hasMultipleSpeakers(speakerSegments)) && (
-          <div className="absolute right-3 top-3 max-w-[320px] max-h-[250px] overflow-y-auto pointer-events-none space-y-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
+          <div
+            className={`absolute right-3 ${showApprovalActions ? 'top-28' : 'top-3'} max-w-[320px] max-h-[250px] overflow-y-auto pointer-events-none space-y-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent`}
+          >
             {hasMultipleSpeakers(speakerSegments)
               ? // Multiple speakers detected - show each with User 1, User 2 labels
                 speakerSegments.map((segment, index) => {
@@ -911,106 +1121,100 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       </div>
 
       {/* Bottom UI panel - absolute positioned at bottom */}
-      {(showFollowUpList || showApprovalActions || shouldRenderDialog) && (
+      {(showFollowUpList || shouldRenderDialog) && (
         <div className="absolute bottom-0 left-0 right-0 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
           {/* Game-style choices panel - right side, above dialog */}
-          {(showApprovalActions || showFollowUpList) && (
+          {showFollowUpList && (
             <div className="mx-2 mb-2 flex justify-end">
               <div className="pointer-events-auto flex flex-col gap-1 w-44 shrink-0">
-                {/* Show only Details button for pending approvals - opens full approval dialog */}
-                {showApprovalActions && (
-                  <button
-                    type="button"
-                    onClick={() => onViewApprovalDetails?.()}
-                    className="relative w-full rounded-md p-[1px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
-                    style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)' }}
-                  >
-                    <div className="bg-slate-900/90 backdrop-blur-sm rounded-[5px] px-3 py-1 text-center text-xs font-medium text-amber-200">
-                      View Details
-                    </div>
-                  </button>
-                )}
-                {showFollowUpList &&
-                  (() => {
-                    const startIdx = choicePage * CHOICES_PER_PAGE;
-                    const pageItems = trimmedFollowUps.slice(startIdx, startIdx + CHOICES_PER_PAGE);
-                    const totalPages = Math.ceil(trimmedFollowUps.length / CHOICES_PER_PAGE);
-                    const hasMultiplePages = totalPages > 1;
-                    return (
-                      <div className="relative">
-                        {/* Left floating arrow */}
-                        {hasMultiplePages && choicePage > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setChoicePage(p => p - 1)}
-                            className="absolute -left-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-l-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-l border-y border-slate-600/40 transition-colors"
-                          >
-                            <ChevronLeft className="w-4 h-4 text-slate-400" />
-                          </button>
-                        )}
+                {(() => {
+                  const startIdx = choicePage * CHOICES_PER_PAGE;
+                  const pageItems = trimmedFollowUps.slice(startIdx, startIdx + CHOICES_PER_PAGE);
+                  const totalPages = Math.ceil(trimmedFollowUps.length / CHOICES_PER_PAGE);
+                  const hasMultiplePages = totalPages > 1;
+                  return (
+                    <div className="relative">
+                      {/* Left floating arrow */}
+                      {hasMultiplePages && choicePage > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setChoicePage(p => p - 1)}
+                          className="absolute -left-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-l-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-l border-y border-slate-600/40 transition-colors"
+                        >
+                          <ChevronLeft className="w-4 h-4 text-slate-400" />
+                        </button>
+                      )}
 
-                        {/* Choice buttons */}
-                        <div className="flex flex-col gap-1.5">
-                          {pageItems.map((phrase, index) => (
+                      {/* Choice buttons */}
+                      <div className="flex flex-col gap-1.5">
+                        {pageItems.map((phrase, index) => (
+                          <button
+                            key={`${phrase}-${index}`}
+                            type="button"
+                            onClick={() => onSuggestionSelect?.(phrase)}
+                            className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
+                            style={{ background: 'linear-gradient(135deg, #06b6d4, #0891b2)' }}
+                            title={phrase}
+                          >
+                            <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-left text-sm font-medium text-cyan-200 truncate">
+                              {startIdx + index + 1}. {phrase}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Right floating arrow */}
+                      {hasMultiplePages && choicePage < totalPages - 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setChoicePage(p => p + 1)}
+                          className="absolute -right-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-r-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-r border-y border-slate-600/40 transition-colors"
+                        >
+                          <ChevronRight className="w-4 h-4 text-slate-400" />
+                        </button>
+                      )}
+
+                      {/* Page indicator dots */}
+                      {hasMultiplePages && (
+                        <div className="flex justify-center gap-2 mt-2">
+                          {Array.from({ length: totalPages }).map((_, i) => (
                             <button
-                              key={`${phrase}-${index}`}
+                              key={i}
                               type="button"
-                              onClick={() => onSuggestionSelect?.(phrase)}
-                              className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
-                              style={{ background: 'linear-gradient(135deg, #06b6d4, #0891b2)' }}
-                              title={phrase}
-                            >
-                              <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-left text-sm font-medium text-cyan-200 truncate">
-                                {startIdx + index + 1}. {phrase}
-                              </div>
-                            </button>
+                              onClick={() => setChoicePage(i)}
+                              className={`w-2.5 h-2.5 rounded-full transition-all ${
+                                i === choicePage
+                                  ? 'bg-cyan-400 scale-110 ring-2 ring-cyan-400/50'
+                                  : 'bg-slate-500 hover:bg-slate-400'
+                              }`}
+                            />
                           ))}
                         </div>
-
-                        {/* Right floating arrow */}
-                        {hasMultiplePages && choicePage < totalPages - 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setChoicePage(p => p + 1)}
-                            className="absolute -right-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-r-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-r border-y border-slate-600/40 transition-colors"
-                          >
-                            <ChevronRight className="w-4 h-4 text-slate-400" />
-                          </button>
-                        )}
-
-                        {/* Page indicator dots */}
-                        {hasMultiplePages && (
-                          <div className="flex justify-center gap-2 mt-2">
-                            {Array.from({ length: totalPages }).map((_, i) => (
-                              <button
-                                key={i}
-                                type="button"
-                                onClick={() => setChoicePage(i)}
-                                className={`w-2.5 h-2.5 rounded-full transition-all ${
-                                  i === choicePage
-                                    ? 'bg-cyan-400 scale-110 ring-2 ring-cyan-400/50'
-                                    : 'bg-slate-500 hover:bg-slate-400'
-                                }`}
-                              />
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
           {/* Dialog box - full width at bottom */}
           <div className="mx-2 mb-2">
             {shouldRenderDialog && (
-              <div className="pointer-events-none">
-                {/* Outer frame border */}
+              <div className="pointer-events-auto">
+                {/* Outer frame border - clickable when pending approval */}
                 <div
-                  className="relative rounded-lg p-[2px]"
+                  className={`relative rounded-lg p-[2px] ${showApprovalActions ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''}`}
                   style={{
                     background: 'linear-gradient(135deg, #3b82f6, #1e40af, #3b82f6)',
                   }}
+                  onClick={showApprovalActions ? () => onViewApprovalDetails?.() : undefined}
+                  role={showApprovalActions ? 'button' : undefined}
+                  tabIndex={showApprovalActions ? 0 : undefined}
+                  onKeyDown={
+                    showApprovalActions
+                      ? e => e.key === 'Enter' && onViewApprovalDetails?.()
+                      : undefined
+                  }
                 >
                   {/* Inner dialog box */}
                   <div className="bg-slate-900/95 backdrop-blur-sm rounded-md px-5 py-3">
@@ -1029,9 +1233,12 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                     {/* Dialog text - assistant response only */}
                     <div
                       ref={dialogScrollRef}
-                      className="text-white/95 text-sm leading-relaxed h-[80px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent pointer-events-auto"
+                      className="text-white/95 text-sm leading-relaxed h-[80px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent"
                     >
-                      {displayDialogText}
+                      {effectiveDialogText}
+                      {showApprovalActions && (
+                        <span className="text-sky-400/70 text-xs ml-2">(click for details)</span>
+                      )}
                     </div>
                     {/* Thinking indicator when processing and queue is empty */}
                     {isProcessing && speechQueue.length === 0 && !isTTSPlaying && (

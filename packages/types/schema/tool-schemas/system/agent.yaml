@@ -7,43 +7,7 @@
 
 p1_agent:
   displayName: Agent
-  description: |
-    Tools for building agents.
-    Actions:
-    - create: Create a new agent
-    - update: Update an existing agent
-    - delete: Delete an agent
-    - clone: Clone an agent
-    - import: Import from agent store
-    - preview: Preview an agent from store before importing
-    - get: Get agent details
-    - list: List all agents
-    - test: Test an agent configuration
-    - publish: Publish agent to store
-    - unpublish: Remove agent from store
-    - list_versions: Get version history
-    - get_version: Get a specific version
-    - compare_versions: Compare two versions
-    - create_api_key: Create an API key
-    - list_api_keys: List API keys
-    - delete_api_key: Delete an API key
-    - get_memories: Get agent memory text
-    - update_memories: Update agent memory text
-    - clear_memories: Clear agent memory text
-    - get_evaluation: Get evaluation entries for an agent
-    - clear_evaluation: Mark evaluation entries as addressed
-    - create_prompt_set: Create a versioned prompt set for evaluation
-    - list_prompt_sets: List all prompt set versions
-    - get_prompt_set: Get a specific prompt set version
-    - archive_prompt_set: Archive a prompt set version
-    - evaluate: Run an evaluation against a prompt set
-    - get_evaluation_run: Get status and results of an evaluation run
-    - list_evaluation_runs: List evaluation runs for an agent
-    - status: Get agent status
-    - statuses: Get all agent statuses
-    - configure_claude: Configure Claude Desktop
-    - configure_chatgpt: Configure ChatGPT Desktop
-
+  description: Manage agents (CRUD, versioning, API keys, memories, evaluation, publishing).
   inputSchema:
     $defs:
       # -------------------------------------------------------------------------
@@ -452,6 +416,28 @@ p1_agent:
             type: string
             description: Agent ID
 
+      GetSuggestedPhrasesInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: get_suggested_phrases
+          agentId:
+            type: string
+            description: Agent ID
+
+      ClearSuggestedPhrasesInput:
+        type: object
+        required: [action, agentId]
+        properties:
+          action:
+            type: string
+            const: clear_suggested_phrases
+          agentId:
+            type: string
+            description: Agent ID
+
       StatusInput:
         type: object
         required: [action, agentId]
@@ -711,6 +697,8 @@ p1_agent:
       - $ref: '#/$defs/GetMemoriesInput'
       - $ref: '#/$defs/UpdateMemoriesInput'
       - $ref: '#/$defs/ClearMemoriesInput'
+      - $ref: '#/$defs/GetSuggestedPhrasesInput'
+      - $ref: '#/$defs/ClearSuggestedPhrasesInput'
       - $ref: '#/$defs/GetEvaluationInput'
       - $ref: '#/$defs/ClearEvaluationInput'
       - $ref: '#/$defs/CreatePromptSetInput'
@@ -747,6 +735,8 @@ p1_agent:
         get_memories: '#/$defs/GetMemoriesInput'
         update_memories: '#/$defs/UpdateMemoriesInput'
         clear_memories: '#/$defs/ClearMemoriesInput'
+        get_suggested_phrases: '#/$defs/GetSuggestedPhrasesInput'
+        clear_suggested_phrases: '#/$defs/ClearSuggestedPhrasesInput'
         get_evaluation: '#/$defs/GetEvaluationInput'
         clear_evaluation: '#/$defs/ClearEvaluationInput'
         create_prompt_set: '#/$defs/CreatePromptSetInput'
@@ -1612,6 +1602,51 @@ p1_agent:
           memories:
             $ref: '#/$defs/AgentMemories'
 
+      SuggestedPhrases:
+        type: object
+        description: Dynamic phrases suggested by the agent (stored separately from config)
+        properties:
+          examplePhrases:
+            type: array
+            description: Suggested example phrases (max 3) with "suggested" tag
+            items:
+              $ref: '#/$defs/P1AgentExamplePhrase'
+          introductionPhrase:
+            type: string
+            description: Personalized introduction phrase for voice mode
+          sessionId:
+            type: string
+            description: |
+              Session ID that generated these suggestions. Use this to look up
+              the session conversation for additional context if needed.
+          updatedAt:
+            type: string
+            description: When the phrases were last updated
+
+      GetSuggestedPhrasesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: get_suggested_phrases
+          success:
+            type: boolean
+            const: true
+          suggestedPhrases:
+            $ref: '#/$defs/SuggestedPhrases'
+
+      ClearSuggestedPhrasesOutput:
+        type: object
+        required: [success, action]
+        properties:
+          action:
+            type: string
+            const: clear_suggested_phrases
+          success:
+            type: boolean
+            const: true
+
       StatusOutput:
         type: object
         required: [success, action]
@@ -2029,6 +2064,8 @@ p1_agent:
       - $ref: '#/$defs/GetMemoriesOutput'
       - $ref: '#/$defs/UpdateMemoriesOutput'
       - $ref: '#/$defs/ClearMemoriesOutput'
+      - $ref: '#/$defs/GetSuggestedPhrasesOutput'
+      - $ref: '#/$defs/ClearSuggestedPhrasesOutput'
       - $ref: '#/$defs/GetEvaluationOutput'
       - $ref: '#/$defs/ClearEvaluationOutput'
       - $ref: '#/$defs/CreatePromptSetOutput'

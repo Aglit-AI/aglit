@@ -31,10 +31,10 @@ export const KeyValueGrid = memo(({ rows }: { rows: KeyValueRow[] }) => {
   if (items.length === 0) return null;
 
   return (
-    <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
+    <div className="grid grid-cols-[90px_minmax(0,1fr)] gap-x-2 gap-y-1 text-[10px]">
       {items.map(item => (
         <div key={item.label} className="contents">
-          <div className="text-slate-500">{item.label}</div>
+          <div className="text-slate-500 truncate">{item.label}</div>
           <div
             className={`text-slate-300 text-right break-words ${
               item.mono ? 'font-mono' : ''

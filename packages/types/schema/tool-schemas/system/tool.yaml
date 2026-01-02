@@ -134,14 +134,7 @@ p1_tool:
             type: string
             enum: [typescript, bash]
             default: typescript
-            description: |
-              Template to use for scaffolding the tool implementation.
-              - typescript: Creates a TypeScript project with package.json, tsconfig.json, and helper library
-              - bash: Creates a simple bash script (legacy behavior)
-              Defaults to typescript if not specified.
-            x_enum_presentation:
-              typescript: TypeScript project with build system and invokeTool helper
-              bash: Simple bash script (legacy)
+            description: Template to use (typescript or bash). Defaults to typescript.
 
       UpdateInput:
         type: object

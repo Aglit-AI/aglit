@@ -7,10 +7,10 @@ import * as readline from 'readline';
 
 /**
  * STT Backend Selection
- * - 'moonshine': 5-15x faster local, lower memory, good for real-time
- * - 'whisper': Local Whisper, better accuracy, speaker diarization
+ * - 'whisper': Local faster-whisper, better accuracy, speaker diarization (default)
+ * - 'moonshine': Slightly faster local, lower memory, good for real-time
  */
-const STT_BACKEND = (process.env.AGLIT_STT_BACKEND || 'moonshine') as 'moonshine' | 'whisper';
+const STT_BACKEND = (process.env.AGLIT_STT_BACKEND || 'whisper') as 'moonshine' | 'whisper';
 
 function getScriptPath(): string {
   if (STT_BACKEND === 'moonshine') {
@@ -116,8 +116,50 @@ function resolveMoonshineServerPath(): string {
   return candidates[0];
 }
 
+function resolveWhisperServerPath(): string {
+  const dir = __dirname;
+  const candidates: string[] = [];
+
+  // Development paths
+  const cwd = process.cwd();
+  if (cwd.endsWith('packages/desktop-app')) {
+    candidates.push(path.resolve(cwd, 'api/scripts/whisper_server.py'));
+  } else {
+    candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/whisper_server.py'));
+  }
+
+  // Try PathManager.getAppInstallationPath() for packaged app
+  try {
+    const appPath = PathManager.getAppInstallationPath();
+    candidates.push(path.join(appPath, 'api/scripts/whisper_server.py'));
+    candidates.push(path.join(appPath, 'scripts/whisper_server.py'));
+  } catch {
+    // PathManager may not be available yet
+  }
+
+  // Runtime/dist paths
+  candidates.push(
+    path.resolve(dir, '../../scripts/whisper_server.py'),
+    path.resolve(dir, '../../../scripts/whisper_server.py'),
+    path.resolve(dir, '../../../../scripts/whisper_server.py'),
+    path.resolve(dir, '../scripts/whisper_server.py')
+  );
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return candidates[0];
+}
+
+function resolveServerPath(): string {
+  return STT_BACKEND === 'moonshine' ? resolveMoonshineServerPath() : resolveWhisperServerPath();
+}
+
 // ============================================================================
-// Persistent Moonshine Server
+// Persistent STT Server (supports both Moonshine and Whisper)
 // ============================================================================
 
 interface MoonshineRequest {
@@ -132,6 +174,7 @@ interface MoonshineResponse {
   id: string;
   text?: string;
   language?: string;
+  language_probability?: number;
   duration?: number;
   elapsed?: number;
   segments?: Array<{ start: number; end: number; text: string }>;
@@ -168,10 +211,11 @@ class MoonshineServer {
   }
 
   private async _start(): Promise<void> {
-    // Kill any orphaned moonshine_server.py processes from previous runs
+    // Kill any orphaned server processes from previous runs
     try {
       const { execSync } = require('child_process');
-      execSync('pkill -f "moonshine_server.py" 2>/dev/null || true', { stdio: 'ignore' });
+      const serverScript = STT_BACKEND === 'moonshine' ? 'moonshine_server.py' : 'whisper_server.py';
+      execSync(`pkill -f "${serverScript}" 2>/dev/null || true`, { stdio: 'ignore' });
     } catch {
       // Ignore errors - no orphans to kill
     }
@@ -179,12 +223,12 @@ class MoonshineServer {
     // Ensure Python environment is ready
     await ensurePythonEnvironment();
 
-    const serverPath = resolveMoonshineServerPath();
+    const serverPath = resolveServerPath();
     if (!fs.existsSync(serverPath)) {
-      throw new Error(`Moonshine server script not found at ${serverPath}`);
+      throw new Error(`STT server script not found at ${serverPath}`);
     }
 
-    console.log('🎤 [MoonshineServer] Starting persistent server...');
+    console.log(`🎤 [STTServer] Starting persistent ${STT_BACKEND} server...`);
 
     return new Promise((resolve, reject) => {
       this.process = spawn(getVenvPython(), [serverPath], {
@@ -203,7 +247,7 @@ class MoonshineServer {
 
           if (response.ready) {
             console.log(
-              `✅ [MoonshineServer] Ready (preload: ${response.pong ? 'cached' : `${(response as any).preload_time?.toFixed(1)}s`})`
+              `✅ [STTServer] Ready (preload: ${response.pong ? 'cached' : `${(response as any).preload_time?.toFixed(1)}s`})`
             );
             this.isReady = true;
             this.restartCount = 0;
@@ -212,7 +256,7 @@ class MoonshineServer {
           }
 
           if (response.fatal) {
-            console.error(`❌ [MoonshineServer] Fatal error: ${response.error}`);
+            console.error(`❌ [STTServer] Fatal error: ${response.error}`);
             this.cleanup();
             reject(new Error(response.error || 'Fatal server error'));
             return;
@@ -225,25 +269,25 @@ class MoonshineServer {
             pending.resolve(response);
           }
         } catch (e) {
-          console.warn(`⚠️ [MoonshineServer] Invalid response: ${line}`);
+          console.warn(`⚠️ [STTServer] Invalid response: ${line}`);
         }
       });
 
       this.process.stderr?.on('data', data => {
         const msg = data.toString().trim();
         if (msg) {
-          console.log(`🎤 [MoonshineServer] ${msg}`);
+          console.log(`🎤 [STTServer] ${msg}`);
         }
       });
 
       this.process.on('error', err => {
-        console.error(`❌ [MoonshineServer] Process error: ${err.message}`);
+        console.error(`❌ [STTServer] Process error: ${err.message}`);
         this.cleanup();
         reject(err);
       });
 
       this.process.on('exit', (code, signal) => {
-        console.log(`🎤 [MoonshineServer] Process exited (code=${code}, signal=${signal})`);
+        console.log(`🎤 [STTServer] Process exited (code=${code}, signal=${signal})`);
         this.cleanup();
 
         // Reject any pending requests
@@ -257,7 +301,7 @@ class MoonshineServer {
         if (this.restartCount < this.maxRestarts && !signal) {
           this.restartCount++;
           console.log(
-            `🎤 [MoonshineServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`
+            `🎤 [STTServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`
           );
           this.startPromise = null;
           this.start().catch(console.error);
@@ -267,7 +311,7 @@ class MoonshineServer {
       // Timeout for initial startup
       setTimeout(() => {
         if (!this.isReady) {
-          console.error('❌ [MoonshineServer] Startup timeout');
+          console.error('❌ [STTServer] Startup timeout');
           this.cleanup();
           reject(new Error('Server startup timeout'));
         }
@@ -477,7 +521,7 @@ if (!global.__moonshineExitHandlerRegistered) {
 
   const cleanup = () => {
     if (global.__moonshineServer) {
-      console.log('🎤 [MoonshineServer] Shutting down on process exit...');
+      console.log('🎤 [STTServer] Shutting down on process exit...');
       global.__moonshineServer.shutdown().catch(() => {});
     }
   };
@@ -503,8 +547,8 @@ function setServerStartupErrorLogged(): void {
   global.__moonshineServerStartupErrorLogged = true;
 }
 
-// Use persistent server for Moonshine transcription
-const USE_PERSISTENT_SERVER = STT_BACKEND === 'moonshine';
+// Use persistent server for both Moonshine and Whisper transcription
+const USE_PERSISTENT_SERVER = true;
 
 function resolveWhisperScriptPath(): string {
   const dir = __dirname;
@@ -1068,7 +1112,97 @@ export interface WhisperTranscriptionSegment {
 export interface WhisperTranscriptionResult {
   text: string;
   language?: string;
+  language_probability?: number;
   segments: WhisperTranscriptionSegment[];
+}
+
+// ============================================================================
+// Transcription Quality Filtering
+// ============================================================================
+
+/**
+ * Minimum language detection confidence threshold.
+ * Below this, transcription is likely unreliable.
+ */
+const MIN_LANGUAGE_CONFIDENCE = 0.35;
+
+/**
+ * Confidence thresholds for filtering unreliable transcriptions.
+ * These are based on segment-level metrics from Whisper.
+ */
+const MAX_NO_SPEECH_PROB = 0.6; // If avg no_speech_prob > 0.6, likely hallucination
+const MIN_AVG_LOGPROB = -2.0; // If avg_logprob < -2.0, very low confidence
+
+/**
+ * Filter and validate transcription result using confidence scores.
+ * Returns cleaned result, or empty text if unreliable.
+ */
+function filterTranscriptionResult(
+  result: WhisperTranscriptionResult,
+  languageProbability?: number
+): WhisperTranscriptionResult {
+  // Check language confidence
+  const confidence = languageProbability ?? result.language_probability ?? 1.0;
+
+  if (confidence < MIN_LANGUAGE_CONFIDENCE) {
+    console.log(
+      `⚠️ [STTBridge] Low language confidence (${(confidence * 100).toFixed(0)}%) - rejecting`
+    );
+    return {
+      ...result,
+      text: '',
+      segments: [],
+    };
+  }
+
+  // Check segment-level confidence scores
+  const segments = result.segments || [];
+  if (segments.length > 0) {
+    // Calculate average no_speech_prob and avg_logprob across segments
+    let totalNoSpeechProb = 0;
+    let totalAvgLogprob = 0;
+    let hasConfidenceScores = false;
+
+    for (const seg of segments) {
+      const segAny = seg as any; // Segments may have no_speech_prob and avg_logprob
+      if (typeof segAny.no_speech_prob === 'number') {
+        totalNoSpeechProb += segAny.no_speech_prob;
+        hasConfidenceScores = true;
+      }
+      if (typeof segAny.avg_logprob === 'number') {
+        totalAvgLogprob += segAny.avg_logprob;
+      }
+    }
+
+    if (hasConfidenceScores) {
+      const avgNoSpeechProb = totalNoSpeechProb / segments.length;
+      const avgLogprob = totalAvgLogprob / segments.length;
+
+      if (avgNoSpeechProb > MAX_NO_SPEECH_PROB) {
+        console.log(
+          `⚠️ [STTBridge] High no_speech_prob (${(avgNoSpeechProb * 100).toFixed(0)}%) - rejecting: "${result.text.slice(0, 50)}..."`
+        );
+        return {
+          ...result,
+          text: '',
+          segments: [],
+        };
+      }
+
+      if (avgLogprob < MIN_AVG_LOGPROB) {
+        console.log(
+          `⚠️ [STTBridge] Low avg_logprob (${avgLogprob.toFixed(2)}) - rejecting: "${result.text.slice(0, 50)}..."`
+        );
+        return {
+          ...result,
+          text: '',
+          segments: [],
+        };
+      }
+    }
+  }
+
+  return result;
 }
 
 export interface TranscribeOptions {
@@ -1133,11 +1267,15 @@ export async function transcribeAudio(
         return { error: response.error };
       }
 
-      const result: WhisperTranscriptionResult = {
+      const rawResult: WhisperTranscriptionResult = {
         text: response.text || '',
         language: response.language,
+        language_probability: response.language_probability,
         segments: response.segments || [],
       };
+
+      // Apply quality filtering to remove hallucinations
+      const result = filterTranscriptionResult(rawResult, response.language_probability);
 
       console.log(
         `🎤 [STTBridge] transcribeAudio result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`
@@ -1197,11 +1335,15 @@ export async function transcribeAudioBuffer(
       return { error: response.error };
     }
 
-    const result: WhisperTranscriptionResult = {
+    const rawResult: WhisperTranscriptionResult = {
       text: response.text || '',
       language: response.language,
+      language_probability: response.language_probability,
       segments: response.segments || [],
     };
+
+    // Apply quality filtering to remove hallucinations
+    const result = filterTranscriptionResult(rawResult, response.language_probability);
 
     console.log(
       `🎤 [STTBridge] transcribeAudioBuffer result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`

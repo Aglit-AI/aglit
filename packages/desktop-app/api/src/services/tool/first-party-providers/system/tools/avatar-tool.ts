@@ -19,7 +19,129 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
+import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
+
+/**
+ * User info for variable substitution in avatar speak text
+ */
+interface UserInfoVariables {
+  firstName?: string;
+  lastName?: string;
+  name?: string;
+  email?: string;
+  timezone?: string;
+  locale?: string;
+}
+
+/**
+ * Get user info for variable substitution.
+ * Returns timezone/locale from the system and user name/email from OAuth storage.
+ */
+async function getUserInfoVariables(): Promise<UserInfoVariables> {
+  const vars: UserInfoVariables = {};
+
+  // Always available from the system
+  try {
+    const resolvedOptions = Intl.DateTimeFormat().resolvedOptions();
+    vars.timezone = resolvedOptions.timeZone;
+    vars.locale = resolvedOptions.locale;
+  } catch {
+    // Ignore errors
+  }
+
+  // Try to get user info from OAuth storage
+  // OAuth sessions are stored under 'oauth' namespace with 'sessions' key
+  try {
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const oauthStorage = await storageManager.get<{
+      userSessions?: Record<
+        string,
+        {
+          session?: { isActive?: boolean };
+          user: {
+            firstName?: string;
+            lastName?: string;
+            email?: string;
+          };
+        }
+      >;
+    } | null>('oauth', 'sessions');
+
+    if (oauthStorage?.userSessions) {
+      const sessions = Object.values(oauthStorage.userSessions);
+      // Find the active session
+      const activeSession = sessions.find(s => s?.session?.isActive) || sessions[0];
+      if (activeSession?.user) {
+        if (activeSession.user.firstName) vars.firstName = activeSession.user.firstName;
+        if (activeSession.user.lastName) vars.lastName = activeSession.user.lastName;
+        if (activeSession.user.email) vars.email = activeSession.user.email;
+        // Build full name
+        if (vars.firstName || vars.lastName) {
+          vars.name = [vars.firstName, vars.lastName].filter(Boolean).join(' ');
+        }
+      }
+    }
+  } catch {
+    // Ignore errors - user info is optional
+  }
+
+  return vars;
+}
+
+/**
+ * Substitute variables in text using namespace syntax: {knowledge:variableName}
+ * Supported variables:
+ * - {knowledge:name} - Full name
+ * - {knowledge:firstName} - First name
+ * - {knowledge:lastName} - Last name
+ * - {knowledge:email} - Email
+ * - {knowledge:timezone} - Timezone
+ * - {knowledge:locale} - Locale
+ *
+ * Legacy syntax (deprecated but still supported):
+ * - ${name}, ${firstName}, ${lastName}, ${email}, ${timezone}, ${locale}
+ *
+ * If a variable doesn't exist, it's removed from the text (not replaced with "undefined").
+ * Handles cleanup of surrounding whitespace/punctuation gracefully.
+ */
+async function substituteVariables(text: string): Promise<string> {
+  // Check if text contains any variable patterns
+  if (!text.includes('{knowledge:') && !text.includes('${')) {
+    return text;
+  }
+
+  const vars = await getUserInfoVariables();
+  let result = text;
+
+  // Replace namespace syntax: {knowledge:variableName}
+  // Also handle cleanup of preceding space + comma when variable is empty
+  result = result.replace(/,?\s*\{knowledge:(\w+)\}/g, (match, varName) => {
+    const value = vars[varName as keyof UserInfoVariables];
+    if (value) {
+      // Keep the leading comma/space if present, add the value
+      const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
+      return prefix + value;
+    }
+    // Remove the variable and any leading comma/space
+    return '';
+  });
+
+  // Replace legacy syntax: ${variableName}
+  result = result.replace(/,?\s*\$\{(\w+)\}/g, (match, varName) => {
+    const value = vars[varName as keyof UserInfoVariables];
+    if (value) {
+      const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
+      return prefix + value;
+    }
+    return '';
+  });
+
+  // Clean up any double spaces left behind
+  result = result.replace(/\s{2,}/g, ' ').trim();
+
+  return result;
+}
 import {
   addSpawnedObjectToSession,
   removeSpawnedObjectFromSession,
@@ -39,6 +161,10 @@ import {
   getVoiceForLanguage,
   isLanguageSupported,
   warmupKokoroEnvironment,
+  resolveVoiceAndLanguage,
+  TTSAnimation,
+  TTSEmotion,
+  TTSPhoneme,
 } from './kokoro-bridge';
 import {
   speakWithCustomEndpoint,
@@ -510,6 +636,9 @@ export class AvatarTool extends BaseTool {
           resultData.animation = animation;
           break;
         case 'speak': {
+          // Substitute variables in text (e.g., {knowledge:name} -> "John Doe")
+          const processedText = await substituteVariables(text!);
+
           // Get agent's TTS settings (SSOT for voice config)
           let voice: string | undefined = explicitVoice;
           let agentSpeed: number | undefined;
@@ -549,27 +678,39 @@ export class AvatarTool extends BaseTool {
               )}/${INTRO_PHRASE_SESSION_ID}/${INTRO_PHRASE_ASSET_SUBDIR}/${encodeURIComponent(
                 cachedFilename
               )}`;
-              const preview = text.length > 100 ? text.slice(0, 100) + '...' : text;
+              const preview =
+                processedText.length > 100 ? processedText.slice(0, 100) + '...' : processedText;
               return this.createSuccessResult(
-                { success: true, audioPath, text, cached: true },
+                { success: true, audioPath, text: processedText, cached: true },
                 'system',
                 `🔊 **Avatar Speaking (Cached)**\n\n"${preview}"`
               );
             }
           }
 
-          // Check if language is supported
-          if (!isLanguageSupported(language)) {
+          // Resolve voice and language with auto-detection and voice blending
+          // - Auto-detects language from text if not explicitly provided
+          // - Blends voices when speaking a different language (70% user + 30% native)
+          const resolved = resolveVoiceAndLanguage(voice, language || undefined, processedText);
+          const ttsVoice = resolved.voice;
+          const ttsLang = resolved.lang;
+
+          if (resolved.blended) {
+            console.log(
+              `[AvatarTool] Using blended voice for ${resolved.detectedLang || language}: ${ttsVoice}`
+            );
+          } else if (resolved.detectedLang) {
+            console.log(`[AvatarTool] Auto-detected language: ${resolved.detectedLang}`);
+          }
+
+          // Check if language is supported (requires espeak-ng for CJK languages)
+          const effectiveLang = resolved.detectedLang || language || 'en';
+          if (!isLanguageSupported(effectiveLang)) {
             return this.createErrorResult(
-              `Language "${language}" requires espeak-ng to be installed. On macOS: brew install espeak-ng`,
+              `Language "${effectiveLang}" requires espeak-ng to be installed. On macOS: brew install espeak-ng`,
               { windowId: 'system' }
             );
           }
-
-          // Get voice and language settings based on language parameter
-          const langConfig = getVoiceForLanguage(language);
-          const ttsVoice = voice || langConfig.voice;
-          const ttsLang = langConfig.lang;
 
           // Determine output path - use custom path if provided (for pre-caching)
           let outputPath: string;
@@ -602,11 +743,21 @@ export class AvatarTool extends BaseTool {
           const ttsSpeed = typeof speed === 'number' && Number.isFinite(speed) ? speed : agentSpeed;
 
           // Check for custom TTS provider
-          let ttsResult: { path?: string; error?: string; durationMs?: number } | null = null;
+          let ttsResult: {
+            path?: string;
+            error?: string;
+            durationMs?: number;
+            animations?: TTSAnimation[];
+            emotions?: TTSEmotion[];
+            phonemes?: TTSPhoneme[];
+          } | null = null;
           let streamed = false;
           const voiceSessionId = context?.sessionId;
+          // Don't stream via WebSocket when use_cached is true (intro phrases, acks)
+          // This prevents duplicate audio - WebSocket streaming AND file playback
           const canStreamTTS =
             !output_path &&
+            !use_cached &&
             Boolean(voiceSessionId && voiceWebSocketService.hasVoiceSession(voiceSessionId));
 
           // Get custom TTS settings from agent first, then fall back to system settings
@@ -642,7 +793,7 @@ export class AvatarTool extends BaseTool {
                 try {
                   const customResult = await speakWithCustomEndpoint(
                     customEndpoint,
-                    text!,
+                    processedText,
                     ttsVoice,
                     providerSettings.ttsModel,
                     ttsSpeed,
@@ -676,7 +827,7 @@ export class AvatarTool extends BaseTool {
               if (started) {
                 const streamResult = await speakStreaming(
                   {
-                    text: text!,
+                    text: processedText,
                     voice: ttsVoice,
                     lang: ttsLang,
                     speed: ttsSpeed,
@@ -699,7 +850,7 @@ export class AvatarTool extends BaseTool {
 
             if (!ttsResult) {
               const kokoroResult = await speak({
-                text: text!,
+                text: processedText,
                 voice: ttsVoice,
                 lang: ttsLang,
                 speed: ttsSpeed,
@@ -710,7 +861,12 @@ export class AvatarTool extends BaseTool {
                 console.error('[AvatarTool] ❌ Kokoro TTS error:', kokoroResult.error);
                 return this.createErrorResult(kokoroResult.error, { windowId: 'system' });
               }
-              ttsResult = { path: kokoroResult.outputPath };
+              ttsResult = {
+                path: kokoroResult.outputPath,
+                animations: kokoroResult.animations,
+                emotions: kokoroResult.emotions,
+                phonemes: kokoroResult.phonemes,
+              };
             }
           }
 
@@ -722,9 +878,12 @@ export class AvatarTool extends BaseTool {
           }
 
           console.log('[AvatarTool] ✅ TTS generated successfully, audioPath:', audioPath);
-          const preview = text && text.length > 100 ? text.slice(0, 100) + '...' : text;
+          const preview =
+            processedText && processedText.length > 100
+              ? processedText.slice(0, 100) + '...'
+              : processedText;
           message = `Avatar speaking: "${preview}"`;
-          resultData.text = text;
+          resultData.text = processedText;
           if (!streamed) {
             resultData.audioPath = audioPath;
           } else {
@@ -740,6 +899,21 @@ export class AvatarTool extends BaseTool {
             if (validSuggestions.length > 0) {
               resultData.followUpSuggestions = validSuggestions;
             }
+          }
+          // Include animation timeline if TTS returned any
+          if (ttsResult?.animations && ttsResult.animations.length > 0) {
+            resultData.animations = ttsResult.animations;
+            console.log('[AvatarTool] 🎭 Animation timeline:', ttsResult.animations);
+          }
+          // Include emotion markers if TTS returned any
+          if (ttsResult?.emotions && ttsResult.emotions.length > 0) {
+            resultData.emotions = ttsResult.emotions;
+            console.log('[AvatarTool] 😊 Emotion markers:', ttsResult.emotions);
+          }
+          // Include phoneme timing for lip sync
+          if (ttsResult?.phonemes && ttsResult.phonemes.length > 0) {
+            resultData.phonemes = ttsResult.phonemes;
+            console.log('[AvatarTool] 👄 Phoneme timing:', ttsResult.phonemes.length, 'phonemes');
           }
           break;
         }
@@ -1094,19 +1268,21 @@ export class AvatarTool extends BaseTool {
       }
 
       // Use default voice for testing (agent config is SSOT for actual usage)
-      const voice = DEFAULT_NEW_AGENT_VOICE_ID;
+      const testVoice = DEFAULT_NEW_AGENT_VOICE_ID;
+
+      // Resolve voice and language with auto-detection from sample text
+      const resolved = resolveVoiceAndLanguage(testVoice, language || undefined, sampleText);
+      const ttsVoice = resolved.voice;
+      const ttsLang = resolved.lang;
 
       // Check if language is supported
-      if (!isLanguageSupported(language)) {
+      const effectiveLang = resolved.detectedLang || language || 'en';
+      if (!isLanguageSupported(effectiveLang)) {
         return this.createErrorResult(
-          `Language "${language}" requires espeak-ng to be installed. On macOS: brew install espeak-ng`,
+          `Language "${effectiveLang}" requires espeak-ng to be installed. On macOS: brew install espeak-ng`,
           { windowId: 'system' }
         );
       }
-
-      // Get voice and language settings
-      const langConfig = getVoiceForLanguage(language);
-      const ttsLang = langConfig.lang;
 
       // Generate output path
       const sessionDirs = resolveSessionDirectories(context);
@@ -1131,13 +1307,13 @@ export class AvatarTool extends BaseTool {
       // Generate TTS with avatar's voice
       console.log('[AvatarTool] 🎤 Testing avatar with TTS:', {
         avatar: avatarInfo.id,
-        voice,
+        voice: ttsVoice,
         lang: ttsLang,
         speed,
       });
       const result = await speak({
         text: sampleText,
-        voice,
+        voice: ttsVoice,
         lang: ttsLang,
         speed,
         outputPath,
@@ -1175,10 +1351,10 @@ export class AvatarTool extends BaseTool {
             category: avatarInfo.category,
           },
           audioPath,
-          message: `Testing avatar: ${avatarInfo.name} (voice: ${voice})`,
+          message: `Testing avatar: ${avatarInfo.name} (voice: ${ttsVoice})`,
         },
         'system',
-        `Testing avatar: ${avatarInfo.name} with voice ${voice}`
+        `Testing avatar: ${avatarInfo.name} with voice ${ttsVoice}`
       );
     } catch (error: any) {
       console.error('[AvatarTool] Test avatar error:', error);

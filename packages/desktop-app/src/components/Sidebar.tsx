@@ -527,7 +527,8 @@ export const Sidebar = memo(function Sidebar({
               <RecentConversationsPanel
                 onConversationClick={async (summary, context) => {
                   const { isActive, isSynthetic, activeEntry } = context;
-                  const agentId = summary.agentId;
+                  // Ensure agentId always has a value - the ChatDialog won't render without it
+                  const agentId = summary.agentId || 'root-agent';
                   const sessionId = summary.id;
 
                   const fallbackProvider = normalizeSessionProvider(activeEntry?.provider);
@@ -596,14 +597,14 @@ export const Sidebar = memo(function Sidebar({
                     );
                   } catch (error) {
                     console.error('Failed to load conversation:', error);
-                    if (isActive) {
-                      openChatDialog(
-                        buildSyntheticConversation(),
-                        fallbackProvider,
-                        savedModel,
-                        agentId
-                      );
-                    }
+                    // Always try to open the dialog, even for non-active sessions
+                    // This ensures clicking on a conversation always does something
+                    openChatDialog(
+                      buildSyntheticConversation(),
+                      fallbackProvider,
+                      savedModel,
+                      agentId
+                    );
                   }
                 }}
               />

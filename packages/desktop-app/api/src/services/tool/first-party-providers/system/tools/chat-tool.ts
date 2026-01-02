@@ -9,7 +9,7 @@ type ViewInput = Extract<P1ChatInput, { action: 'view' }>;
 
 // All valid actions handled by ChatTool
 // Note: get_config, update_config, publish, unpublish are routed at SystemToolsProvider level
-type ChatAction = 'send_message' | 'view' | 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors' | 'set_agent_mode' | 'set_voice_mode';
+type ChatAction = 'send_message' | 'queue_message' | 'view' | 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors' | 'set_agent_mode' | 'set_voice_mode';
 
 // History actions delegated to ChatHistoryTool
 type HistoryAction = 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors';
@@ -23,6 +23,7 @@ import { container } from 'tsyringe';
 import { ChatHistoryTool } from './chat-history-tool';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SessionManager } from '../../../../core/session-manager';
+import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import {
   ChatOrchestratorService,
   invokeSession,
@@ -93,6 +94,8 @@ export class ChatTool extends ChatInvocationTool {
       // Direct actions
       case 'send_message':
         return this.sendMessage(args as SendMessageInput, context);
+      case 'queue_message':
+        return this.queueMessage(args as { session_id?: string; message?: string }, context);
       case 'view':
         return this.viewChat(args as ViewInput, context);
       case 'set_agent_mode':
@@ -114,6 +117,41 @@ export class ChatTool extends ChatInvocationTool {
       default:
         // TypeScript will error here if any ChatAction is not handled
         return assertNever(action);
+    }
+  }
+
+  /**
+   * Queue a message to be injected into the next tool response as x_aglit_user_msg
+   */
+  private async queueMessage(
+    args: { session_id?: string; message?: string },
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const message = args.message?.trim();
+    if (!message) {
+      return this.createErrorResult('message is required for queue_message action.');
+    }
+
+    const sessionId = this.resolveSessionId(args.session_id, context);
+    if (!sessionId) {
+      return this.createErrorResult('session_id is required for queue_message action.');
+    }
+
+    try {
+      const pendingMessageService = container.resolve(PendingUserMessageService);
+      pendingMessageService.queue(sessionId, message);
+
+      return {
+        content: [{ type: 'text', text: `Message queued for session ${sessionId}. It will be injected into the next tool response.` }],
+        isError: false,
+        _meta: {
+          sessionId,
+          action: 'queue_message',
+        },
+      };
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to queue message: ${errorMsg}`);
     }
   }
 
@@ -148,23 +186,31 @@ export class ChatTool extends ChatInvocationTool {
 
     const sessionId = this.resolveSessionId(args.session_id, context);
 
+    // Hidden mode: sessionId='hidden' means no session directory, just invoke and return
+    if (sessionId === 'hidden') {
+      return this.invokeHidden(args, agentId, agentConfig, provider);
+    }
+
     // If session_id exists, this is a follow-up; otherwise create new session
     if (sessionId) {
       return this.sendFollowUp(args, agentId, sessionId, agentConfig, provider, context);
     } else {
-      return this.createChat(args, agentId, agentConfig, provider, context);
+      const awaitResponse = (args as any).await_response === true;
+      return this.createChat(args, agentId, agentConfig, provider, context, awaitResponse);
     }
   }
 
   /**
    * Create a new chat session
+   * @param awaitResponse - If true, wait for the LLM response instead of fire-and-forget
    */
   private async createChat(
     args: SendMessageInput,
     agentId: string,
     agentConfig: AgentConfig,
     provider: Provider,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
+    awaitResponse: boolean = false
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
@@ -220,8 +266,47 @@ export class ChatTool extends ChatInvocationTool {
       }
     );
 
+    if (awaitResponse) {
+      // Synchronous mode: wait for the LLM response
+      const answer = await this.invokeProvider({
+        agentId,
+        sessionId,
+        sessionPath,
+        prompt,
+        agentConfig,
+      });
+
+      this.appendConversationEntry(
+        sessionPath,
+        {
+          role: 'assistant',
+          content: answer,
+          metadata: {
+            provider,
+            source: this.id,
+          },
+        },
+        {
+          agentId,
+          sessionId,
+          agentName: agentConfig.name ?? agentId,
+        }
+      );
+
+      return {
+        content: [{ type: 'text', text: answer }],
+        isError: false,
+        _meta: {
+          agentId,
+          sessionId,
+          provider,
+          attachmentCount: attachments.length,
+        },
+      };
+    }
+
+    // Fire-and-forget mode (default for new sessions)
     this.scheduleBackgroundInvocation({
-      provider,
       agentId,
       sessionId,
       sessionPath,
@@ -310,7 +395,6 @@ export class ChatTool extends ChatInvocationTool {
     );
 
     const answer = await this.invokeProvider({
-      provider,
       agentId,
       sessionId,
       sessionPath,
@@ -348,6 +432,53 @@ export class ChatTool extends ChatInvocationTool {
         attachmentCount: attachments.length,
       },
     };
+  }
+
+  /**
+   * Hidden mode: invoke LLM without session or conversation history.
+   * No files are created. Useful for ephemeral tasks like intent classification.
+   */
+  private async invokeHidden(
+    args: SendMessageInput,
+    agentId: string,
+    agentConfig: AgentConfig,
+    provider: Provider
+  ): Promise<CallToolResult> {
+    const message = args.message.trim();
+    const { invokeSessionHidden } = await import('../../../../chat/chat-orchestrator-service');
+
+    // Use a temporary session ID (not persisted)
+    const ephemeralSessionId = `hidden-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    try {
+      const result = await invokeSessionHidden({
+        agentId,
+        sessionId: ephemeralSessionId,
+        query: message,
+        model: agentConfig.providerSettings?.chatModel ?? null,
+      });
+
+      if (!result.success) {
+        return this.createErrorResult('Hidden invocation failed - provider returned false');
+      }
+
+      if (!result.response) {
+        return this.createErrorResult('Hidden invocation completed but no response captured');
+      }
+
+      return {
+        content: [{ type: 'text', text: result.response }],
+        isError: false,
+        _meta: {
+          agentId,
+          provider,
+          hidden: true,
+        },
+      };
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Hidden invocation failed: ${errorMsg}`);
+    }
   }
 
   /**
@@ -410,7 +541,6 @@ export class ChatTool extends ChatInvocationTool {
           );
 
           this.scheduleBackgroundInvocation({
-            provider,
             agentId,
             sessionId,
             sessionPath,
@@ -681,7 +811,6 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private scheduleBackgroundInvocation(params: {
-    provider: Provider;
     agentId: string;
     sessionId: string;
     sessionPath: string;
@@ -691,7 +820,6 @@ export class ChatTool extends ChatInvocationTool {
     void (async () => {
       try {
         const success = await invokeSession({
-          provider: params.provider,
           agentId: params.agentId,
           sessionId: params.sessionId,
           query: params.prompt,
@@ -714,7 +842,7 @@ export class ChatTool extends ChatInvocationTool {
             role: 'system',
             content: `Provider invocation failed: ${message}`,
             metadata: {
-              provider: params.provider,
+              provider: params.agentConfig?.providerSettings?.chatProvider ?? 'unknown',
               source: this.id,
               error: true,
             },

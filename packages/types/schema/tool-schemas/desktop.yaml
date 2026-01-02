@@ -61,26 +61,6 @@ p1_desktop:
             get_cursor_position,
           ]
         description: The action to perform
-        x_enum_presentation:
-          list: List running applications or windows.
-          open: Launch an application by bundle ID.
-          close: Close an application or specific window.
-          focus: Bring an application or window to the front.
-          view: Capture screenshot and UI element metadata.
-          screenshot: Take a screenshot of a window.
-          update_bounds: Move or resize a window.
-          get_menu: Get the application menu structure.
-          select_menu: Select a menu item by path.
-          get_displays: List connected displays.
-          start_recording: Start a screen recording.
-          stop_recording: Stop an active recording.
-          start_live_stream: Start high-frequency capture for user interaction.
-          stop_live_stream: Return to normal capture rate.
-          click: Click at coordinates. Add dragToX/dragToY for drag.
-          type: Type text into the focused element.
-          scroll: Scroll within an application.
-          move_cursor: Move cursor to coordinates.
-          get_cursor_position: Get current cursor position.
       # Target identification (use one or both)
       appId:
         type: string

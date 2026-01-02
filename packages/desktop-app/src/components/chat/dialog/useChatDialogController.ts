@@ -43,6 +43,7 @@ import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManag
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useToast } from '../../../hooks/useToast';
+import { fetchSuggestedPhrases, type SuggestedPhrasesResponse } from '../../../hooks/useAgents';
 import type { Agent } from '../../../stores/agentStore';
 import { useAgentStore } from '../../../stores/agentStore';
 import {
@@ -1281,6 +1282,7 @@ type ChatDialogController = {
   currentSession: SessionConversation | null;
   agent: ChatAgentSummary | null;
   examplePhrases: string[];
+  suggestedPhrases: SuggestedPhrasesResponse | null;
   streamingOutput: string;
   errorBanner: string | null;
   pendingToolApproval: SessionPausedAction | null;
@@ -1490,6 +1492,8 @@ export function useChatDialogController({
   const [queuedMessages, setQueuedMessages] = useState<SessionTodoItem[]>([]);
   const [queuedPendingCount, setQueuedPendingCount] = useState<number>(0);
   const [queueSubmitting, setQueueSubmitting] = useState(false);
+  // Suggested phrases fetched from storage (stored by finalize when memoryEnabled)
+  const [suggestedPhrases, setSuggestedPhrases] = useState<SuggestedPhrasesResponse | null>(null);
   const sessionEndedRef = useRef(false);
   const endedSessionIdRef = useRef<string | null>(null);
 
@@ -2618,9 +2622,55 @@ export function useChatDialogController({
     return agentChatModel ?? null;
   }, [agentChatModel]);
 
+  // Fetch suggested phrases when agent changes (stored in separate file by finalize)
+  useEffect(() => {
+    const targetAgentId = resolvedAgent?.id;
+    if (!targetAgentId || !isOpen) {
+      return;
+    }
+    // Don't fetch for public/remote chat modes
+    if (
+      typeof window !== 'undefined' &&
+      ((window as any).__CHAT_MODE__ === 'public' ||
+        /public-chats|remote-access\/user\/chat|remote-access\/public/i.test(
+          window.location?.pathname ?? ''
+        ))
+    ) {
+      return;
+    }
+    void fetchSuggestedPhrases(targetAgentId).then(phrases => {
+      if (phrases) {
+        setSuggestedPhrases(phrases);
+      }
+    });
+  }, [resolvedAgent?.id, isOpen]);
+
   const normalizedExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
-    return normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
-  }, [resolvedAgent?.examplePhrases]);
+    // Merge suggested example phrases (from finalize, fetched from storage) with static example phrases
+    // Suggested phrases are placed first (most relevant based on last session)
+    const staticPhrases = normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
+    const fetchedSuggestedPhrases = normalizeExamplePhraseList(
+      suggestedPhrases?.examplePhrases as any
+    );
+    // Deduplicate by phrase text (suggested take precedence)
+    const seenPhrases = new Set<string>();
+    const combined: ExamplePhraseWithTags[] = [];
+    for (const phrase of fetchedSuggestedPhrases) {
+      const key = phrase.phrase.toLowerCase().trim();
+      if (!seenPhrases.has(key)) {
+        seenPhrases.add(key);
+        combined.push(phrase);
+      }
+    }
+    for (const phrase of staticPhrases) {
+      const key = phrase.phrase.toLowerCase().trim();
+      if (!seenPhrases.has(key)) {
+        seenPhrases.add(key);
+        combined.push(phrase);
+      }
+    }
+    return combined;
+  }, [resolvedAgent?.examplePhrases, suggestedPhrases?.examplePhrases]);
 
   // Lightweight poll to reconcile missed live stream updates (e.g., SSE hiccups or other clients).
   // More aggressive when streams have placeholder values that need resolution.
@@ -4390,45 +4440,33 @@ export function useChatDialogController({
 
     const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
     if (!activeSessionId) {
-      showError('Start the session before adding items to the checklist.');
+      showError('Start the session before queuing a message.');
       return;
     }
 
     setQueueSubmitting(true);
-    // Optimistically increment the pending count for immediate UI feedback
-    setQueuedPendingCount(prev => prev + 1);
-    // Mark the time to prevent refreshQueuedMessages from overwriting the optimistic update
-    lastQueueSubmitTimeRef.current = Date.now();
     try {
-      // Use the execute tool API with p1_system_add_todos to add to the unified todo list
-      // This ensures user-queued messages and agent todos go into the same list
-      const result = await systemTools.todo(
-        { action: 'add', items: [trimmed] },
-        'User adding task to session checklist',
-        {
-          agentId,
-          sessionId: activeSessionId,
-          source: 'user',
-          userInitiated: true,
-        }
+      // Use the p1_chat tool with queue_message action to queue message
+      // for injection into the next tool response as x_aglit_user_msg
+      const result = await systemTools.chat(
+        { action: 'queue_message', session_id: activeSessionId, message: trimmed },
+        'User queuing message for next tool response'
       );
       if (!result.success) {
-        throw new Error(result.error || 'Failed to add todo');
+        throw new Error(result.error || 'Failed to queue message');
       }
       setMessage('');
-      info('Task added to checklist.');
-      // The SSE event (todos_updated) will update the state
+      info('Message queued for next tool response.');
     } catch (error) {
-      console.error('❌ [ChatDialog] Failed to add task to checklist:', error);
-      showError('Failed to add task. Please try again.');
-      // Revert optimistic count increment on failure
-      setQueuedPendingCount(prev => Math.max(0, prev - 1));
+      console.error('❌ [ChatDialog] Failed to queue message:', error);
+      showError('Failed to queue message. Please try again.');
     } finally {
       setQueueSubmitting(false);
     }
-  }, [agentId, currentSession?.id, info, message, sessionId, sessionIdRef, setMessage, showError]);
+  }, [currentSession?.id, info, message, sessionId, sessionIdRef, setMessage, showError]);
 
   // Queue a pending user message that will be injected into the next tool response as x_aglit_user_msg
+  // Uses the same chat tool as handleQueueMessage for consistency
   const handleQueuePendingMessage = useCallback(async () => {
     const trimmed = message.trim();
     if (!trimmed) {
@@ -4442,17 +4480,13 @@ export function useChatDialogController({
     }
 
     try {
-      const response = await fetch(`/chats/${activeSessionId}/pending-message`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: trimmed }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || 'Failed to queue message');
+      const result = await systemTools.chat(
+        { action: 'queue_message', session_id: activeSessionId, message: trimmed },
+        'User queuing message for next tool response'
+      );
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to queue message');
       }
-
       setMessage('');
       info('Message queued for next tool response.');
     } catch (error) {
@@ -4857,6 +4891,7 @@ export function useChatDialogController({
     currentSession,
     agent: resolvedAgent,
     examplePhrases,
+    suggestedPhrases,
     streamingOutput,
     errorBanner,
     pendingToolApproval,

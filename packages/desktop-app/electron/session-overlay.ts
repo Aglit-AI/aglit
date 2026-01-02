@@ -1286,6 +1286,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         agentName,
         introductionPhrases,
         examplePhrases,
+        examplePhraseTagFilter,
       }: {
         agentId: string;
         sessionId?: string | null;
@@ -1293,6 +1294,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         agentName?: string;
         introductionPhrases?: string[];
         examplePhrases?: string[];
+        examplePhraseTagFilter?: string | string[];
       }
     ) => {
       try {
@@ -1304,8 +1306,14 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           mode ?? 'speak',
           agentName,
           introductionPhrases,
-          examplePhrases
+          examplePhrases,
+          examplePhraseTagFilter
         );
+
+        // Minimize the main window when the overlay is successfully enabled
+        if (result.success && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.minimize();
+        }
 
         return result;
       } catch (error) {

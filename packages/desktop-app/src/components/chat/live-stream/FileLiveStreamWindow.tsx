@@ -14,6 +14,7 @@ import type { FileStreamWindowProps, LiveStreamInteractionMode } from './live-st
 import {
   PREVIEW_HEADER_HEIGHT,
   PREVIEW_HEIGHT,
+  PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
 } from './live-stream-props';
@@ -469,14 +470,19 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   startFrame,
   zIndex,
   compact,
+  borderless = false,
 }: FileLiveStreamWindowProps) {
   const { sessionId, agentId, appName, windowId, windowName, frames, annotations, status } = event;
 
   const isPreview = variant === 'preview';
   const isSidePlacement = placement === 'side' || placement === 'bottom';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
-  const previewHeight = isSidePlacement ? sideHeight : PREVIEW_HEIGHT;
-  const previewBodyHeight = previewHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
+  const basePreviewHeight = isSidePlacement ? sideHeight : PREVIEW_HEIGHT;
+  // In borderless mode, use a smaller fixed height with no header/footer overhead
+  const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
+  const previewBodyHeight = borderless
+    ? previewHeight
+    : previewHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
   // Internal mode state - only used in full variant
   const [mode, setMode] = useState<LiveStreamInteractionMode>('replay');
@@ -860,24 +866,26 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
       }}
     >
-      {/* Header */}
-      <LiveStreamWindowHeader
-        title={title}
-        subtitle={isPreview ? undefined : 'File stream'}
-        variant={variant}
-        status={status}
-        showControls={showControls}
-        onClose={onClose}
-        onMinimize={onMinimize}
-        onExpand={onExpand}
-        stream={event}
-        appIcon={resolvedAppIcon}
-        mode={mode}
-        onModeChange={setMode}
-        supportsInteract
-        rightContent={undefined}
-      />
-      {mode === 'interact' && !hasInteractionContext && !isPreview && (
+      {/* Header - hidden in borderless mode */}
+      {!borderless && (
+        <LiveStreamWindowHeader
+          title={title}
+          subtitle={isPreview ? undefined : 'File stream'}
+          variant={variant}
+          status={status}
+          showControls={showControls}
+          onClose={onClose}
+          onMinimize={onMinimize}
+          onExpand={onExpand}
+          stream={event}
+          appIcon={resolvedAppIcon}
+          mode={mode}
+          onModeChange={setMode}
+          supportsInteract
+          rightContent={undefined}
+        />
+      )}
+      {!borderless && mode === 'interact' && !hasInteractionContext && !isPreview && (
         <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] uppercase tracking-[0.12em] text-amber-200">
           <span className="font-semibold">Interact unavailable</span>
           <span className="ml-2 normal-case tracking-normal text-amber-100/80">
@@ -1163,8 +1171,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         </div>
       )}
 
-      {/* Footer with annotation */}
-      <LiveStreamWindowFooter text={footerText} variant={variant} />
+      {/* Footer with annotation - hidden in borderless mode */}
+      {!borderless && <LiveStreamWindowFooter text={footerText} variant={variant} />}
     </div>
   );
 });

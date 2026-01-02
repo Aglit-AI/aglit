@@ -10,6 +10,7 @@ p1_chat:
   description: |
     Unified chat and history management. Actions:
     - send_message: Send a message (creates new session if no session_id, or sends follow-up)
+    - queue_message: Queue a message to be injected into the next tool response as x_aglit_user_msg
     - view: View chat history for a session
     - list: List all chat sessions/history
     - get: Get a specific chat session with messages
@@ -79,6 +80,25 @@ p1_chat:
           history_limit:
             type: number
             description: History entries to include (for send_message follow-up)
+          await_response:
+            type: boolean
+            description: Wait for the LLM response instead of fire-and-forget (default false for new sessions, true for follow-ups)
+          hidden:
+            type: boolean
+            description: Hidden mode - no session directory or conversation history created. Requires await_response=true. Returns raw LLM response.
+      - type: object
+        additionalProperties: false
+        required: [action, session_id, message]
+        properties:
+          action:
+            type: string
+            const: queue_message
+          session_id:
+            type: string
+            description: Session ID to queue the message for
+          message:
+            type: string
+            description: Message to queue for injection into next tool response
       - type: object
         additionalProperties: false
         required: [action, session_id]
@@ -303,6 +323,21 @@ p1_chat:
             type: object
             description: Session metadata
         required: [action, content, isError]
+      # queue_message output
+      - type: object
+        additionalProperties: false
+        required: [action, success, sessionId]
+        properties:
+          action:
+            type: string
+            const: queue_message
+          success:
+            type: boolean
+          sessionId:
+            type: string
+          message:
+            type: string
+            description: Confirmation message
       # list output
       - type: object
         additionalProperties: false

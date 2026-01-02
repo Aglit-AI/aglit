@@ -49,6 +49,7 @@ export interface VoiceEvent {
     | 'tts_end'
     | 'interrupt'
     | 'session_stop_command'
+    | 'session_created'
     | 'voice_approval_result'
     | 'warning'
     | 'error'
@@ -77,6 +78,10 @@ export interface VoiceEvent {
   spokenResponse?: string;
   /** Original transcription that triggered approval (for voice_approval_result) */
   originalTranscription?: string;
+  /** Session ID (for session_created) */
+  sessionId?: string;
+  /** Agent ID (for session_created) */
+  agentId?: string;
 }
 
 interface UseAudioRecorderOptions {
@@ -88,7 +93,7 @@ interface UseAudioRecorderOptions {
   agentName?: string;
   /** Sample rate for recording (default: 16000) */
   sampleRate?: number;
-  /** Language for STT (default: 'en') */
+  /** Language for STT (auto-detect if not specified) */
   language?: string;
   /** Specific audio input device ID to use */
   deviceId?: string;
@@ -131,6 +136,14 @@ interface UseAudioRecorderResult {
   speakerSegments: SpeakerSegment[];
   /** LLM response text */
   llmResponse: string | null;
+  /** Whether WebSocket is connected (independent of mic state) */
+  isWebSocketConnected: boolean;
+  /** Connect WebSocket without starting mic (for text-only mode) */
+  connectWebSocket: () => Promise<void>;
+  /** Disconnect WebSocket (call when exiting avatar mode) */
+  disconnectWebSocket: () => void;
+  /** Send text message through WebSocket (for text input in avatar mode) */
+  sendTextMessage: (text: string) => void;
 }
 
 // Audio worklet processor code as a string
@@ -193,7 +206,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     sessionId,
     agentName,
     sampleRate = 16000,
-    language = 'en',
+    language, // No default - let Whisper auto-detect
     deviceId: requestedDeviceId,
     debug = false,
     isTTSPlaying = false,
@@ -214,6 +227,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [transcription, setTranscription] = useState<string | null>(null);
   const [speakerSegments, setSpeakerSegments] = useState<SpeakerSegment[]>([]);
+  const [isWebSocketConnected, setIsWebSocketConnected] = useState<boolean>(false);
 
   // Refs for cleanup
   const wsRef = useRef<WebSocket | null>(null);
@@ -283,22 +297,14 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     [debug]
   );
 
-  // Clean up resources
-  const cleanup = useCallback(() => {
-    log('Cleaning up...');
+  // Clean up mic resources only (not WebSocket)
+  const cleanupMic = useCallback(() => {
+    log('Cleaning up mic resources...');
 
     // Stop animation frame
     if (animationFrameRef.current) {
       cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
-    }
-
-    // Close WebSocket
-    if (wsRef.current) {
-      if (wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.close();
-      }
-      wsRef.current = null;
     }
 
     // Disconnect worklet
@@ -329,14 +335,35 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       workletBlobUrlRef.current = null;
     }
 
+    analyserRef.current = null;
+  }, [log]);
+
+  // Clean up WebSocket only
+  const cleanupWebSocket = useCallback(() => {
+    log('Cleaning up WebSocket...');
+
     // Clear reconnect timeout
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
       reconnectTimeoutRef.current = null;
     }
 
-    analyserRef.current = null;
+    // Close WebSocket
+    if (wsRef.current) {
+      if (wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.close();
+      }
+      wsRef.current = null;
+    }
+
+    setIsWebSocketConnected(false);
   }, [log]);
+
+  // Clean up all resources (mic + WebSocket)
+  const cleanup = useCallback(() => {
+    cleanupMic();
+    cleanupWebSocket();
+  }, [cleanupMic, cleanupWebSocket]);
 
   // Clean up on unmount only
   // IMPORTANT: Don't include cleanup in deps - we always want the latest cleanup ref
@@ -597,7 +624,227 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     return wsUrl;
   }, [agentId]);
 
-  // Start recording
+  // Connect WebSocket (independent of mic)
+  // Call this when avatar mode starts, before starting mic capture
+  const connectWebSocket = useCallback(async (): Promise<void> => {
+    // Already connected
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      log('WebSocket already connected');
+      return;
+    }
+
+    // Validate agentId
+    if (!agentId || agentId.trim().length === 0) {
+      console.error('🎤 [connectWebSocket] No agentId configured');
+      setError('No agent ID configured. Cannot connect.');
+      return;
+    }
+
+    try {
+      log('Connecting WebSocket...');
+
+      // Check if E2E encryption is available for remote contexts
+      const context = chatAPI.getContext();
+      if (context === 'user-remote' || context === 'public-remote') {
+        const e2eReady = await isE2EEncryptionReady();
+        e2eEnabledRef.current = e2eReady;
+      } else {
+        e2eEnabledRef.current = false;
+      }
+
+      const wsUrl = getWebSocketUrl();
+      const maxRetries = 3;
+      const retryDelays = [1000, 2000, 4000];
+
+      const connectWithRetry = async (attempt: number): Promise<WebSocket> => {
+        return new Promise((resolve, reject) => {
+          const ws = new WebSocket(wsUrl);
+          ws.binaryType = 'arraybuffer';
+
+          const connectionTimeout = setTimeout(() => {
+            if (ws.readyState === WebSocket.CONNECTING) {
+              ws.close();
+              reject(new Error(`Connection timeout (attempt ${attempt + 1})`));
+            }
+          }, 5000);
+
+          ws.onopen = () => {
+            clearTimeout(connectionTimeout);
+            resolve(ws);
+          };
+
+          ws.onerror = () => {
+            clearTimeout(connectionTimeout);
+            reject(new Error(`WebSocket connection failed (attempt ${attempt + 1})`));
+          };
+        });
+      };
+
+      let ws: WebSocket | null = null;
+      let lastError: Error | null = null;
+
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+          ws = await connectWithRetry(attempt);
+          break;
+        } catch (err) {
+          lastError = err as Error;
+          if (attempt < maxRetries) {
+            await new Promise(r => setTimeout(r, retryDelays[attempt] || 4000));
+          }
+        }
+      }
+
+      if (!ws) {
+        console.error('❌ [connectWebSocket] WebSocket connection failed:', lastError?.message);
+        setError(`WebSocket connection failed - ${lastError?.message}`);
+        return;
+      }
+
+      wsRef.current = ws;
+      setIsWebSocketConnected(true);
+
+      // Send config
+      ws.send(
+        JSON.stringify({
+          type: 'config',
+          sessionId,
+          agentId,
+          agentName,
+          language,
+          sampleRate,
+          enableIntentClassification,
+          serverLoop,
+          introViaClient: true,
+        })
+      );
+
+      ws.onmessage = handleWebSocketMessage;
+
+      ws.onerror = () => {
+        setError('WebSocket connection error');
+        setIsWebSocketConnected(false);
+      };
+
+      ws.onclose = () => {
+        log('WebSocket closed');
+        setIsWebSocketConnected(false);
+
+        // Auto-reconnect if we should stay connected
+        if (shouldReconnectRef.current && reconnectAttemptsRef.current < MAX_RECONNECT_ATTEMPTS) {
+          reconnectAttemptsRef.current++;
+          log(`Attempting reconnect ${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS}...`);
+
+          reconnectTimeoutRef.current = setTimeout(() => {
+            if (shouldReconnectRef.current) {
+              void connectWebSocket();
+            }
+          }, RECONNECT_DELAY_MS);
+        }
+      };
+
+      shouldReconnectRef.current = true;
+      reconnectAttemptsRef.current = 0;
+      log('WebSocket connected');
+    } catch (err: any) {
+      console.error('❌ [connectWebSocket] Failed:', err);
+      setError(err.message || 'Failed to connect WebSocket');
+    }
+  }, [agentId, sessionId, agentName, language, sampleRate, enableIntentClassification, serverLoop, log, getWebSocketUrl, handleWebSocketMessage]);
+
+  // Disconnect WebSocket (call when exiting avatar mode)
+  const disconnectWebSocket = useCallback(() => {
+    log('Disconnecting WebSocket...');
+    shouldReconnectRef.current = false;
+    cleanupWebSocket();
+  }, [log, cleanupWebSocket]);
+
+  // Send text message through WebSocket (for text input in avatar mode)
+  const sendTextMessage = useCallback((text: string) => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      console.warn('🎤 [sendTextMessage] WebSocket not connected');
+      return;
+    }
+
+    log('Sending text message via WebSocket:', text.substring(0, 50) + (text.length > 50 ? '...' : ''));
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'text_message',
+        text,
+        sessionId,
+      })
+    );
+  }, [log, sessionId]);
+
+  // Fallback: ScriptProcessorNode for browsers without AudioWorklet
+  // Defined before startRecording since it's called from there
+  const setupScriptProcessor = useCallback(
+    (audioContext: AudioContext, source: MediaStreamAudioSourceNode, ws: WebSocket) => {
+      log('Using ScriptProcessorNode fallback');
+
+      const bufferSize = 2048;
+      const scriptNode = audioContext.createScriptProcessor(bufferSize, 1, 1);
+
+      scriptNode.onaudioprocess = e => {
+        if (ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+
+        const inputData = e.inputBuffer.getChannelData(0);
+        const pcmData = new Int16Array(inputData.length);
+
+        for (let i = 0; i < inputData.length; i++) {
+          const s = Math.max(-1, Math.min(1, inputData[i]));
+          pcmData[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
+
+        const energy = computePcmEnergy(pcmData);
+        if (isTTSPlayingRef.current) {
+          // Only filter very quiet audio during TTS to allow barge-in with quieter mics
+          if (energy < 0.02) {
+            return;
+          }
+          const now = Date.now();
+          const timeSinceTTSStart = now - ttsStartTimeRef.current;
+          if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
+            return;
+          }
+          if (!bargeInSentRef.current) {
+            bargeInSentRef.current = true;
+            onEvent?.({ type: 'interrupt', timestamp: now });
+          }
+        }
+
+        // Use wsRef.current to get the latest WS connection
+        const currentWs = wsRef.current;
+        if (currentWs?.readyState === WebSocket.OPEN) {
+          if (e2eEnabledRef.current) {
+            encryptBinary(pcmData.buffer)
+              .then(encrypted => {
+                if (currentWs.readyState === WebSocket.OPEN) {
+                  currentWs.send(encrypted);
+                }
+              })
+              .catch(() => {
+                // Encryption failed - silently drop packet
+              });
+          } else {
+            currentWs.send(pcmData.buffer);
+          }
+        }
+      };
+
+      source.connect(scriptNode);
+      scriptNode.connect(audioContext.destination);
+
+      setRecordingState('recording');
+      updateAudioLevel();
+    },
+    [computePcmEnergy, log, onEvent, updateAudioLevel]
+  );
+
+  // Start recording (mic capture)
+  // If WebSocket not connected, connects it first
   const startRecording = useCallback(async () => {
     // Validate agentId before starting
     if (!agentId || agentId.trim().length === 0) {
@@ -616,18 +863,25 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       setSpeakerSegments([]);
       setRecordingState('connecting');
 
-      // Check if E2E encryption is available for remote contexts
-      const context = chatAPI.getContext();
-      if (context === 'user-remote' || context === 'public-remote') {
-        const e2eReady = await isE2EEncryptionReady();
-        e2eEnabledRef.current = e2eReady;
-      } else {
-        e2eEnabledRef.current = false;
-      }
-
       log('Starting voice recording...');
 
-      // 1. Get microphone permission
+      // 1. Connect WebSocket if not already connected
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        await connectWebSocket();
+        // Wait a bit for connection to stabilize
+        await new Promise(r => setTimeout(r, 100));
+      }
+
+      // Verify WS is connected
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        setError('WebSocket not connected');
+        setRecordingState('error');
+        return;
+      }
+
+      const ws = wsRef.current;
+
+      // 2. Get microphone permission
       // Use user-selected device if provided, otherwise auto-detect
       let preferredDeviceId: string | undefined = requestedDeviceId;
 
@@ -687,7 +941,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         log('Got microphone access - No audio track info available');
       }
 
-      // 2. Set up AudioContext and AudioWorklet
+      // 3. Set up AudioContext and AudioWorklet
       const audioContext = new AudioContext({ sampleRate });
       audioContextRef.current = audioContext;
 
@@ -700,81 +954,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       // Create source from microphone
       const source = audioContext.createMediaStreamSource(stream);
       source.connect(analyser);
-
-      // 3. Connect to WebSocket with retry logic
-      const wsUrl = getWebSocketUrl();
-      const maxRetries = 3;
-      const retryDelays = [1000, 2000, 4000]; // Exponential backoff
-
-      const connectWithRetry = async (attempt: number): Promise<WebSocket> => {
-        return new Promise((resolve, reject) => {
-          const ws = new WebSocket(wsUrl);
-          ws.binaryType = 'arraybuffer';
-
-          const connectionTimeout = setTimeout(() => {
-            if (ws.readyState === WebSocket.CONNECTING) {
-              ws.close();
-              reject(new Error(`Connection timeout (attempt ${attempt + 1})`));
-            }
-          }, 5000);
-
-          ws.onopen = () => {
-            clearTimeout(connectionTimeout);
-            resolve(ws);
-          };
-
-          ws.onerror = () => {
-            clearTimeout(connectionTimeout);
-            reject(new Error(`WebSocket connection failed (attempt ${attempt + 1})`));
-          };
-
-          ws.onclose = () => {
-            // Connection closed during setup
-          };
-        });
-      };
-
-      let ws: WebSocket | null = null;
-      let lastError: Error | null = null;
-
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        try {
-          ws = await connectWithRetry(attempt);
-          break;
-        } catch (err) {
-          lastError = err as Error;
-          if (attempt < maxRetries) {
-            await new Promise(r => setTimeout(r, retryDelays[attempt] || 4000));
-          }
-        }
-      }
-
-      if (!ws) {
-        console.error('❌ [AudioRecorder] WebSocket connection failed:', lastError?.message);
-        setError(
-          `WebSocket connection failed after ${maxRetries + 1} attempts - ${lastError?.message}`
-        );
-        setRecordingState('error');
-        cleanup();
-        return;
-      }
-
-      wsRef.current = ws;
-
-      // Send config now that we're connected
-      ws.send(
-        JSON.stringify({
-          type: 'config',
-          sessionId,
-          agentId,
-          agentName,
-          language,
-          sampleRate,
-          enableIntentClassification,
-          serverLoop,
-          introViaClient: true,
-        })
-      );
 
       // 4. Set up audio capture
       // On mobile WebView, AudioWorklet blob URLs may be blocked, so use ScriptProcessor
@@ -796,13 +975,9 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           workletNodeRef.current = workletNode;
 
           // Handle PCM data from worklet
-          // Debug frame counter
-          let clientFrameCount = 0;
-
           workletNode.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
             const pcmData = new Int16Array(e.data);
             const energy = computePcmEnergy(pcmData);
-            clientFrameCount++;
 
             if (isTTSPlayingRef.current) {
               // Only filter very quiet audio during TTS to allow barge-in with quieter mics
@@ -822,20 +997,22 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
                 onEvent?.({ type: 'interrupt', timestamp: now });
               }
             }
-            if (ws.readyState === WebSocket.OPEN) {
+            // Use wsRef.current to get the latest WS connection
+            const currentWs = wsRef.current;
+            if (currentWs?.readyState === WebSocket.OPEN) {
               // Encrypt audio if E2E is enabled
               if (e2eEnabledRef.current) {
                 encryptBinary(pcmData.buffer)
                   .then(encrypted => {
-                    if (ws.readyState === WebSocket.OPEN) {
-                      ws.send(encrypted);
+                    if (currentWs.readyState === WebSocket.OPEN) {
+                      currentWs.send(encrypted);
                     }
                   })
                   .catch(err => {
                     console.error('❌ [AudioRecorder] Failed to encrypt audio:', err);
                   });
               } else {
-                ws.send(pcmData.buffer);
+                currentWs.send(pcmData.buffer);
               }
             }
           };
@@ -845,8 +1022,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
           // Start audio level visualization
           updateAudioLevel();
-          shouldReconnectRef.current = true;
-          reconnectAttemptsRef.current = 0;
           setRecordingState('recording');
           log('Audio pipeline ready');
         } catch (workletError) {
@@ -855,62 +1030,9 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           setupScriptProcessor(audioContext, source, ws);
         }
       }
-
-      ws.onmessage = handleWebSocketMessage;
-
-      ws.onerror = () => {
-        setError(`WebSocket connection error - connection lost`);
-        setRecordingState('error');
-      };
-
-      ws.onclose = () => {
-        log('WebSocket closed');
-
-        // Attempt to reconnect if we should stay connected
-        if (shouldReconnectRef.current && reconnectAttemptsRef.current < MAX_RECONNECT_ATTEMPTS) {
-          reconnectAttemptsRef.current++;
-          log(`Attempting reconnect ${reconnectAttemptsRef.current}/${MAX_RECONNECT_ATTEMPTS}...`);
-
-          reconnectTimeoutRef.current = setTimeout(() => {
-            if (shouldReconnectRef.current) {
-              // Re-establish WebSocket connection
-              const reconnectWs = new WebSocket(getWebSocketUrl());
-              wsRef.current = reconnectWs;
-
-              reconnectWs.onopen = () => {
-                log('Reconnected successfully');
-                reconnectAttemptsRef.current = 0;
-                reconnectWs.send(
-                  JSON.stringify({
-                    type: 'config',
-                    sessionId,
-                    agentId,
-                    agentName,
-                    language,
-                    sampleRate,
-                    enableIntentClassification,
-                    serverLoop,
-                  })
-                );
-                setRecordingState('recording');
-              };
-
-              reconnectWs.onmessage = event => handleWebSocketMessage(event);
-              reconnectWs.onerror = () => {
-                log('Reconnect failed');
-                setError('WebSocket reconnection failed');
-                setRecordingState('error');
-              };
-              reconnectWs.onclose = ws.onclose; // Reuse same handler for retry chain
-            }
-          }, RECONNECT_DELAY_MS);
-        } else if (recordingState !== 'idle' && recordingState !== 'error') {
-          setRecordingState('idle');
-        }
-      };
     } catch (err: any) {
       console.error('❌ Failed to start recording:', err);
-      cleanup();
+      cleanupMic();
 
       let errorMessage = err.message || 'Failed to start recording';
       if (err.name === 'NotAllowedError') {
@@ -924,124 +1046,55 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       throw err;
     }
   }, [
-    sessionId,
     agentId,
     sampleRate,
-    language,
     log,
-    cleanup,
-    getWebSocketUrl,
-    handleWebSocketMessage,
+    cleanupMic,
+    connectWebSocket,
     computePcmEnergy,
     updateAudioLevel,
     onEvent,
-    recordingState,
+    requestedDeviceId,
+    setupScriptProcessor,
   ]);
 
-  // Fallback: ScriptProcessorNode for browsers without AudioWorklet
-  const setupScriptProcessor = useCallback(
-    (audioContext: AudioContext, source: MediaStreamAudioSourceNode, ws: WebSocket) => {
-      log('Using ScriptProcessorNode fallback');
-
-      const bufferSize = 2048;
-      const scriptNode = audioContext.createScriptProcessor(bufferSize, 1, 1);
-
-      scriptNode.onaudioprocess = e => {
-        if (ws.readyState !== WebSocket.OPEN) {
-          return;
-        }
-
-        const inputData = e.inputBuffer.getChannelData(0);
-        const pcmData = new Int16Array(inputData.length);
-
-        for (let i = 0; i < inputData.length; i++) {
-          const s = Math.max(-1, Math.min(1, inputData[i]));
-          pcmData[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-        }
-
-        const energy = computePcmEnergy(pcmData);
-        if (isTTSPlayingRef.current) {
-          // Only filter very quiet audio during TTS to allow barge-in with quieter mics
-          // Use higher threshold (0.02) to avoid false positives from ambient noise or TTS bleedthrough
-          if (energy < 0.02) {
-            return;
-          }
-          // Check if we're still in the grace period after TTS started
-          const now = Date.now();
-          const timeSinceTTSStart = now - ttsStartTimeRef.current;
-          if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
-            // Still in grace period - don't trigger barge-in yet
-            return;
-          }
-          if (!bargeInSentRef.current) {
-            bargeInSentRef.current = true;
-            onEvent?.({ type: 'interrupt', timestamp: now });
-          }
-        }
-
-        // Encrypt audio if E2E is enabled
-        if (e2eEnabledRef.current) {
-          encryptBinary(pcmData.buffer)
-            .then(encrypted => {
-              if (ws.readyState === WebSocket.OPEN) {
-                ws.send(encrypted);
-              }
-            })
-            .catch(() => {
-              // Encryption failed - silently drop packet
-            });
-        } else {
-          ws.send(pcmData.buffer);
-        }
-      };
-
-      source.connect(scriptNode);
-      scriptNode.connect(audioContext.destination);
-
-      setRecordingState('recording');
-      updateAudioLevel();
-    },
-    [computePcmEnergy, log, onEvent, updateAudioLevel]
-  );
-
-  // Stop recording
+  // Stop recording (mic only, WebSocket stays open)
   const stopRecording = useCallback(async (): Promise<null> => {
     try {
-      log('Stopping recording...');
-      shouldReconnectRef.current = false; // Disable auto-reconnect on intentional stop
+      log('Stopping mic capture (WebSocket stays open)...');
 
-      // Send stop message to server
+      // Send stop message to server to signal mic capture ended
       if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'stop' }));
+        wsRef.current.send(JSON.stringify({ type: 'mic_stop' }));
         // Give server time to process final audio
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await new Promise(resolve => setTimeout(resolve, 200));
       }
 
-      cleanup();
+      // Only clean up mic resources, not WebSocket
+      cleanupMic();
       setRecordingState('idle');
       setIsSpeaking(false);
       setAudioLevel(0);
     } catch (err: any) {
       console.error('❌ Failed to stop recording:', err);
-      cleanup();
+      cleanupMic();
       setError(err.message || 'Failed to stop recording');
       setRecordingState('error');
     }
 
     return null;
-  }, [log, cleanup]);
+  }, [log, cleanupMic]);
 
-  // Cancel recording (no processing)
+  // Cancel recording (mic only, WebSocket stays open)
   const cancelRecording = useCallback(() => {
-    log('Canceling recording...');
-    shouldReconnectRef.current = false; // Disable auto-reconnect on cancel
-    cleanup();
+    log('Canceling mic capture...');
+    cleanupMic();
     setRecordingState('idle');
     setError(null);
     setIsSpeaking(false);
     setAudioLevel(0);
     setTranscription(null);
-  }, [log, cleanup]);
+  }, [log, cleanupMic]);
 
   const setProcessing = useCallback(() => {
     setRecordingState('processing');
@@ -1064,5 +1117,10 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     transcription,
     speakerSegments,
     llmResponse,
+    // New: WebSocket lifecycle (independent of mic)
+    isWebSocketConnected,
+    connectWebSocket,
+    disconnectWebSocket,
+    sendTextMessage,
   };
 }

@@ -1,7 +1,9 @@
-import { memo, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { CollapsedStreamPreview } from './CollapsedStreamPreview';
 import { LiveStreamWindow } from './LiveStreamWindow';
 
 type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
@@ -23,6 +25,14 @@ interface LiveStreamDockProps {
   hideUserActionsFromAgent?: boolean;
   /** Use smaller previews for mobile landscape */
   compact?: boolean;
+  /** Enable collapsible mode with toggle button */
+  collapsible?: boolean;
+  /** Initial collapsed state (only used when collapsible=true) */
+  defaultCollapsed?: boolean;
+  /** Borderless mode - no header/footer for cleaner display */
+  borderless?: boolean;
+  /** Micro mode - tiny thumbnails (~25% size) with hover expansion, click to open */
+  micro?: boolean;
 }
 
 const mergeClasses = (...classes: (string | undefined)[]) => classes.filter(Boolean).join(' ');
@@ -39,6 +49,8 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
   onClose,
   hideUserActionsFromAgent,
   compact = false,
+  borderless = false,
+  micro = false,
 }: {
   sessionId: string;
   streamId: string;
@@ -48,25 +60,52 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
   onClose?: () => void;
   hideUserActionsFromAgent?: boolean;
   compact?: boolean;
+  borderless?: boolean;
+  micro?: boolean;
 }) {
   const liveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
   );
-  const deferredEntry = useDeferredValue(liveEntry);
 
   // Preserve last valid entry to prevent black frames during brief null transitions
   // (e.g., when session ends and state is being updated)
+  // Note: We use the live entry directly (not deferred) to avoid flickering
+  // caused by React showing stale values during rapid updates.
   const lastValidEntryRef = useRef<LiveStream | null>(null);
-  if (deferredEntry) {
-    lastValidEntryRef.current = deferredEntry;
+  if (liveEntry) {
+    lastValidEntryRef.current = liveEntry;
   }
-  const effectiveEntry = deferredEntry ?? lastValidEntryRef.current;
+  const effectiveEntry = liveEntry ?? lastValidEntryRef.current;
 
   if (!effectiveEntry) {
     return null;
   }
 
   const isTopPlacement = placement === 'top';
+
+  // Micro mode: tiny thumbnails with hover expansion, click to open dialog
+  if (micro) {
+    return (
+      <div
+        className="flex-none w-[94px] h-[62px] rounded overflow-hidden cursor-pointer
+          transition-all duration-200 ease-out
+          hover:w-[140px] hover:h-[94px] hover:z-10 hover:shadow-lg hover:shadow-black/40
+          ring-1 ring-slate-600/50 hover:ring-slate-500/70"
+        onClick={onOpen}
+        title={effectiveEntry.windowName || effectiveEntry.appName || 'Live Stream'}
+      >
+        <LiveStreamWindow
+          event={effectiveEntry}
+          variant="preview"
+          placement={placement}
+          showControls={false}
+          hideUserActionsFromAgent={hideUserActionsFromAgent}
+          compact
+          borderless
+        />
+      </div>
+    );
+  }
 
   if (compact && !isTopPlacement) {
     // Compact mode: full height, size controlled by parent dock width
@@ -76,12 +115,13 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
           event={effectiveEntry}
           variant="preview"
           placement={placement}
-          showControls={true}
+          showControls={!borderless}
           onClose={onClose}
           onMinimize={onMinimize}
           onExpand={onOpen}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
           compact={compact}
+          borderless={borderless}
         />
       </div>
     );
@@ -99,12 +139,13 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
         event={effectiveEntry}
         variant="preview"
         placement={placement}
-        showControls={true}
+        showControls={!borderless}
         onClose={onClose}
         onMinimize={onMinimize}
         onExpand={onOpen}
         hideUserActionsFromAgent={hideUserActionsFromAgent}
         compact={compact}
+        borderless={borderless}
       />
     </div>
   );
@@ -121,9 +162,17 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   forceVisible = false,
   hideUserActionsFromAgent = false,
   compact = false,
+  collapsible = false,
+  defaultCollapsed = false,
+  borderless = false,
+  micro = false,
 }: LiveStreamDockProps) {
-  const deferredStreams = useDeferredValue(streams);
-  const validStreams = deferredStreams.filter(s => Boolean(s?.sessionId) && Boolean(s?.streamId));
+  const [isCollapsed, setIsCollapsed] = useState(defaultCollapsed);
+  // Use streams directly (not deferred) to avoid flickering during rapid updates
+  const validStreams = useMemo(
+    () => streams.filter(s => Boolean(s?.sessionId) && Boolean(s?.streamId)),
+    [streams]
+  );
   const topScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const sideScrollContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -164,10 +213,27 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     });
   }, [placement, streamAutoScrollKey]);
 
+  const handleToggleCollapse = useCallback(() => {
+    setIsCollapsed(prev => !prev);
+  }, []);
+
   if (validStreams.length === 0) {
     return null;
   }
 
+  const showCollapsed = collapsible && isCollapsed;
+
+  // Collapsed preview items (smaller thumbnails)
+  const collapsedItems = validStreams.map(s => (
+    <CollapsedStreamPreview
+      key={`collapsed-${s.sessionId}:${s.streamId}`}
+      sessionId={s.sessionId}
+      streamId={s.streamId}
+      onExpand={() => onOpenStream(s.sessionId, s.streamId)}
+    />
+  ));
+
+  // Full stream items
   const streamItems = validStreams.map(s => (
     <LiveStreamDockItem
       key={`${s.sessionId}:${s.streamId}`}
@@ -179,17 +245,23 @@ export const LiveStreamDock = memo(function LiveStreamDock({
       onClose={onCloseStream ? () => onCloseStream(s.streamId) : undefined}
       hideUserActionsFromAgent={hideUserActionsFromAgent}
       compact={compact}
+      borderless={borderless}
+      micro={micro}
     />
   ));
 
   if (placement === 'top') {
     const outerClassName = mergeClasses('w-full', className);
+    // Micro mode: smaller gap, centered with padding
+    const gapClass = micro ? 'gap-1.5' : 'gap-3';
+    const paddingClass = micro ? 'py-1 px-2' : 'py-0.5 sm:py-1 pr-1';
+    const justifyClass = micro ? 'justify-center' : 'justify-start';
     return (
       <div className={outerClassName}>
-        <div className={mergeClasses('sticky top-3 z-30', stickyClassName)}>
+        <div className={mergeClasses(micro ? 'sticky top-1 z-30' : 'sticky top-3 z-30', stickyClassName)}>
           <div
             ref={topScrollContainerRef}
-            className="flex gap-3 overflow-x-auto py-0.5 sm:py-1 pr-1 [-webkit-overflow-scrolling:touch] justify-start"
+            className={`flex ${gapClass} overflow-x-auto ${paddingClass} [-webkit-overflow-scrolling:touch] ${justifyClass} items-center`}
           >
             {streamItems}
           </div>
@@ -201,25 +273,59 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   // Side/bottom placement
   // When className is provided (e.g., with custom width), don't include default width
   const hasCustomWidth = className && /\bw-\[/.test(className);
+
+  // Collapsed state: narrower width for thumbnails only
+  const collapsedWidth = 'w-[180px]';
+  const expandedWidth = hasCustomWidth ? '' : ' w-[384px]';
+  const currentWidth = showCollapsed ? ` ${collapsedWidth}` : expandedWidth;
+
   const baseSideClasses = forceVisible
-    ? `flex h-full${hasCustomWidth ? '' : ' w-[384px]'}` // keep legacy width; min-width not needed when always side
-    : `hidden shrink-0 lg:flex${hasCustomWidth ? '' : ' lg:w-[384px]'}`;
-  const outerClassName = mergeClasses(baseSideClasses, className);
+    ? `flex h-full${currentWidth}`
+    : `hidden shrink-0 lg:flex${currentWidth.replace(' w-', ' lg:w-')}`;
+  const outerClassName = mergeClasses(baseSideClasses, className, 'transition-all duration-300');
   const stickyClasses = mergeClasses(
     forceVisible ? 'sticky top-0 w-full h-full' : 'sticky top-0 w-full',
     stickyClassName
   );
   const maxHeightClass = forceVisible ? 'h-full max-h-full' : 'max-h-[calc(100vh-134px)]';
 
+  // Collapse toggle button
+  const collapseToggle = collapsible ? (
+    <button
+      onClick={handleToggleCollapse}
+      className="mb-2 flex w-full items-center justify-center gap-1 rounded-lg bg-slate-700/50 py-1 text-xs text-slate-400 hover:bg-slate-600/50 hover:text-white transition-colors"
+      title={isCollapsed ? 'Expand previews' : 'Collapse previews'}
+    >
+      {isCollapsed ? (
+        <>
+          <ChevronDown className="h-3 w-3" />
+          <span>Expand</span>
+        </>
+      ) : (
+        <>
+          <ChevronUp className="h-3 w-3" />
+          <span>Collapse</span>
+        </>
+      )}
+    </button>
+  ) : null;
+
   return (
     <div className={outerClassName}>
       <div className={stickyClasses}>
         <div className={`relative ${maxHeightClass}`}>
+          {collapseToggle}
           <div
             ref={sideScrollContainerRef}
-            className={`flex ${maxHeightClass} flex-col overflow-y-auto pr-1 ${compact ? 'gap-2 pb-2 pt-0' : 'gap-3 pb-5 pt-3'}`}
+            className={`flex ${maxHeightClass} flex-col overflow-y-auto pr-1 ${
+              showCollapsed
+                ? 'gap-1.5 pb-2 pt-0'
+                : compact
+                  ? 'gap-2 pb-2 pt-0'
+                  : 'gap-3 pb-5 pt-3'
+            }`}
           >
-            {streamItems}
+            {showCollapsed ? collapsedItems : streamItems}
           </div>
         </div>
       </div>

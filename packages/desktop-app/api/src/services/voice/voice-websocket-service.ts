@@ -398,7 +398,7 @@ class VoiceWebSocketService {
       config: {
         sessionId: '',
         agentId: '',
-        language: 'en',
+        language: undefined, // Allow Whisper to auto-detect language
         sampleRate: SAMPLE_RATE,
         diarize: false, // Disabled by default for faster response
       },
@@ -520,7 +520,7 @@ class VoiceWebSocketService {
           sessionId: newSessionId,
           agentId: msg.agentId || session.config.agentId,
           agentName: msg.agentName || session.config.agentName,
-          language: msg.language || 'en',
+          language: msg.language, // Allow Whisper to auto-detect if not specified
           sampleRate: msg.sampleRate || SAMPLE_RATE,
           diarize: msg.diarize === true, // Default to false for faster response
           enableIntentClassification: msg.enableIntentClassification === true,
@@ -936,8 +936,9 @@ class VoiceWebSocketService {
   }
 
   /**
-   * Process a complete utterance through intent classification and send to client.
-   * This is the second half of processAccumulatedAudio, extracted for utterance buffering.
+   * Process a complete utterance and send to client.
+   * Intent classification is ONLY used for tool approval commands (approve/reject/approve_all).
+   * Regular messages go directly to the main LLM which handles garbled transcriptions.
    */
   private async processCompleteUtterance(
     session: VoiceSession,
@@ -948,74 +949,19 @@ class VoiceWebSocketService {
       const chatSessionId = session.config.sessionId;
       const agentId = session.config.agentId;
 
-      // Intent classification: Filter noise/background and correct ASR errors
-      // processedText contains the corrected text, or empty string if filtered
-      let effectiveTranscription = transcription;
-      if (session.config.enableIntentClassification && chatSessionId && agentId) {
-        const intentClassifier = this.getVoiceIntentClassifier();
-        if (intentClassifier) {
-          try {
-            // Load conversation history for context
-            const conversationHistory = loadConversationHistory({
-              agentId,
-              sessionId: chatSessionId,
-              limit: 20, // Last 20 messages for classification context
-            });
-
-            const classificationResult = await intentClassifier.classifyIntent({
-              transcription,
-              conversationHistory,
-              sessionId: chatSessionId,
-              agentId,
-              agentName: session.config.agentName,
-            });
-
-            // processedText is the primary field:
-            // - Contains ASR-corrected text if directed at assistant
-            // - Empty string if noise/background/other person (should be filtered)
-            if (!classificationResult.processedText) {
-              // Empty processedText means this should be filtered
-              voiceLog(
-                `🎤 [VoiceWS] Filtered (${classificationResult.intent}, ${classificationResult.latencyMs}ms): "${transcription}" - ${classificationResult.reason}`
-              );
-
-              // Send filtered event to client for logging/UI feedback
-              this.sendJson(session.ws, {
-                type: 'transcription_filtered',
-                text: transcription,
-                intent: classificationResult.intent,
-                confidence: classificationResult.confidence,
-                reason: classificationResult.reason,
-                latencyMs: classificationResult.latencyMs,
-                timestamp: Date.now(),
-              });
-
-              session.isProcessing = false;
-              return;
-            }
-
-            // Use the processedText (corrected/cleaned up transcription)
-            if (classificationResult.processedText !== transcription) {
-              voiceLog(
-                `🎤 [VoiceWS] ASR corrected: "${transcription}" → "${classificationResult.processedText}"`
-              );
-            }
-            effectiveTranscription = classificationResult.processedText;
-
-            voiceLog(
-              `🎤 [VoiceWS] Intent: ${classificationResult.intent} (${classificationResult.latencyMs}ms): "${effectiveTranscription}"`
-            );
-          } catch (classifyError) {
-            // On classification error, default to processing (fail open)
-            voiceLog(
-              '⚠️ [VoiceWS] Intent classification failed, processing anyway:',
-              classifyError
-            );
-          }
-        }
+      // Basic filtering: skip very short or empty transcriptions
+      const trimmed = transcription.trim();
+      if (!trimmed || trimmed.length < 2) {
+        voiceLog(`🎤 [VoiceWS] Filtered (too short): "${transcription}"`);
+        session.isProcessing = false;
+        return;
       }
 
-      // Check for pending tool approvals - route to voice approval handler if present
+      // The main LLM handles transcription interpretation with full context.
+      // We only use intent classification for tool approval commands.
+      const effectiveTranscription = transcription;
+
+      // Check for pending tool approvals FIRST - route to voice approval handler if present
       voiceLog(
         `🔍 [VoiceWS] Voice approval check: sessionId=${chatSessionId || 'MISSING'}, agentId=${agentId || 'MISSING'}, transcription="${transcription.substring(0, 50)}"`
       );
@@ -1029,9 +975,54 @@ class VoiceWebSocketService {
 
         if (approvalHandler && hasPending) {
           voiceLog(
-            `🎤 [VoiceWS] Pending approvals detected for session ${chatSessionId}, routing to approval handler`
+            `🎤 [VoiceWS] Pending approvals detected for session ${chatSessionId}, checking for direct commands`
           );
 
+          // Raw keyword matching - skip intent classification for simple commands
+          const normalizedText = trimmed.toLowerCase().replace(/[.,!?]/g, '').trim();
+          let directAction: 'approve' | 'reject' | 'approve_all' | null = null;
+
+          // Match exact keywords (handles speech recognition variations)
+          if (['approve', 'approved', 'yes', 'ok', 'okay', 'go ahead', 'do it', 'proceed'].includes(normalizedText)) {
+            directAction = 'approve';
+          } else if (['approve all', 'approved all', 'yes to all', 'approve everything'].includes(normalizedText)) {
+            directAction = 'approve_all';
+          } else if (['reject', 'rejected', 'no', 'cancel', 'stop', 'deny', 'denied'].includes(normalizedText)) {
+            directAction = 'reject';
+          }
+
+          if (directAction) {
+            voiceLog(`🎤 [VoiceWS] Direct approval command detected: ${directAction}`);
+            try {
+              const approvalResult = await approvalHandler.processDirectApproval(
+                chatSessionId,
+                directAction
+              );
+
+              // Send approval result to client
+              this.sendJson(session.ws, {
+                type: 'voice_approval_result',
+                action: approvalResult.action,
+                spokenResponse: approvalResult.spokenResponse,
+                result: approvalResult.result,
+                originalTranscription: transcription,
+                timestamp: Date.now(),
+              });
+
+              voiceLog(
+                `🎤 [VoiceWS] Direct approval handled: ${approvalResult.action}`,
+                approvalResult.spokenResponse
+              );
+
+              session.isProcessing = false;
+              return;
+            } catch (approvalError) {
+              voiceLog('⚠️ [VoiceWS] Error handling direct approval:', approvalError);
+              // Fall through to intent classification
+            }
+          }
+
+          // No direct match - use intent classification for complex commands
           try {
             const approvalResult = await approvalHandler.handleVoiceApproval(
               session.id,
@@ -1263,6 +1254,8 @@ class VoiceWebSocketService {
         language: session.config.language,
       };
 
+      console.log(`🎤 [VoiceWS] Transcribe options - model: ${VOICE_WHISPER_MODEL}, language: ${session.config.language ?? 'AUTO-DETECT'}`);
+
       let transcription = '';
       let speakerSegments: SpeakerTranscription[] = [];
 
@@ -1467,6 +1460,22 @@ class VoiceWebSocketService {
     this.clearProviderSubscription(session);
     this.stopSilenceCheck(session);
     this.clearUtteranceBuffer(session);
+
+    // Clear audio buffers to prevent memory leaks
+    session.audioBuffer = [];
+    session.interruptBuffer = [];
+    session.preSpeechBuffer = [];
+    session.ttsBuffer = '';
+
+    // Destroy streaming session if exists
+    if (session.streamingSession?.destroy) {
+      try {
+        session.streamingSession.destroy();
+      } catch (e) {
+        // Ignore cleanup errors
+      }
+    }
+
     this.sessions.delete(session.id);
     if (session.config.sessionId) {
       const mapped = this.chatSessionIndex.get(session.config.sessionId);
@@ -1622,9 +1631,15 @@ class VoiceWebSocketService {
     agentId: string,
     chatSessionId: string
   ): Promise<void> {
+    const invocationStartTime = Date.now();
+    voiceLog(`⏱️ [VoiceWS] startServerSideInvocation BEGIN: "${text.slice(0, 50)}..."`);
+
     if (!text || !text.trim()) {
       return;
     }
+
+    // Session is created lazily by invokeSession when the first message is sent
+    // No explicit session creation needed - the session ID is just an identifier
 
     const existing = getActiveProviderInvocations().find(
       entry => entry.sessionId === chatSessionId && entry.status === 'active'
@@ -1651,6 +1666,7 @@ class VoiceWebSocketService {
 
       const type = event.type as string | undefined;
       if (type && type.startsWith('tool_')) {
+        voiceLog(`⏱️ [VoiceWS] Tool event: ${type} (+${Date.now() - invocationStartTime}ms)`);
         session.ttsDisabled = true;
         session.ttsBuffer = '';
         session.ttsQueue = [];
@@ -1659,6 +1675,7 @@ class VoiceWebSocketService {
       if (type === 'message_start') {
         if (!llmStarted) {
           llmStarted = true;
+          voiceLog(`⏱️ [VoiceWS] LLM FIRST TOKEN: +${Date.now() - invocationStartTime}ms`);
           this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
         }
         session.ttsDisabled = false;
@@ -1678,7 +1695,12 @@ class VoiceWebSocketService {
           if (!session.ttsDisabled) {
             const updated = `${session.ttsBuffer ?? ''}${delta}`;
             const extracted = this.extractSpeakableChunk(updated);
-            session.ttsBuffer = extracted.rest;
+            // Cap ttsBuffer size to prevent memory leaks (10KB max)
+            const MAX_TTS_BUFFER_SIZE = 10000;
+            session.ttsBuffer =
+              extracted.rest.length > MAX_TTS_BUFFER_SIZE
+                ? extracted.rest.slice(-MAX_TTS_BUFFER_SIZE)
+                : extracted.rest;
             if (extracted.chunk) {
               this.queueTTSSegment(session, extracted.chunk);
             }
@@ -1708,21 +1730,25 @@ class VoiceWebSocketService {
     session.activeStreamId = streamId;
     session.streamSubscriber = subscriber;
 
+    voiceLog(`⏱️ [VoiceWS] Calling invokeSession... (+${Date.now() - invocationStartTime}ms)`);
+    const invokeStart = Date.now();
     const invocationStarted = await invokeSession({
       agentId,
       sessionId: chatSessionId,
-      provider: 'codex',
       query: text,
-      voiceMode: false,
+      voiceMode: true, // Enable voice mode so LLM uses speak tool for responses
       streamId,
     });
+    voiceLog(`⏱️ [VoiceWS] invokeSession returned: ${invocationStarted} (${Date.now() - invokeStart}ms)`);
 
     if (!invocationStarted) {
       this.clearProviderSubscription(session);
       return;
     }
 
+    const waitStart = Date.now();
     const registeredStreamId = await this.waitForStreamRegistration(streamId, chatSessionId);
+    voiceLog(`⏱️ [VoiceWS] waitForStreamRegistration: ${Date.now() - waitStart}ms`);
     if (!registeredStreamId) {
       this.clearProviderSubscription(session);
       return;

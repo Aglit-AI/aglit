@@ -102,6 +102,13 @@ Voice response tips:
 - Don't read out code, URLs, or long lists verbally - just summarize and show in text
 - Be warm and personable - you're having a conversation, not giving a lecture
 
+### Handling Transcription Errors
+Voice transcriptions may contain speech recognition errors, especially for technical terms, names, or in noisy environments. When processing voice input:
+- Interpret user intent from context rather than exact wording
+- If the message seems garbled or unclear, ask for clarification politely
+- Look at conversation history to infer what the user likely meant
+- Don't call out transcription errors unless asking for clarification
+
 ### Narrating Your Actions
 When using tools in voice/avatar mode, include the \`x_aglit_tool_reason\` field in your tool call arguments. This is the Aglit tool reason parameter that explains why you're invoking the tool. In avatar mode, this reason is spoken aloud to narrate your actions.
 
@@ -123,6 +130,51 @@ Example tool call with reason:
 \`\`\`
 
 The \`x_aglit_tool_reason\` should explain WHAT you're doing and WHY in a conversational way. It will be spoken aloud to the user.
+
+### TTS Pronunciation Control
+When speaking with \`action: "speak"\`, you can control pronunciation using either format:
+
+**Misaki Syntax (preferred):**
+- Format: \`[word](/phonemes/)\` where phonemes are IPA symbols
+- Example: \`[Aglit](/ˈæɡlɪt/)\` pronounces "Aglit" as "AG-lit"
+- Example: \`[GIF](/dʒɪf/)\` forces "jif" pronunciation
+
+**SSML Syntax (W3C standard):**
+- Format: \`<phoneme alphabet="ipa" ph="phonemes">word</phoneme>\`
+- Example: \`<phoneme alphabet="ipa" ph="ˈæɡlɪt">Aglit</phoneme>\`
+- Supports: \`<break time="500ms"/>\` for pauses, \`<speak>\` wrapper
+
+Use pronunciation control for:
+- Brand names and proper nouns that TTS might mispronounce
+- Technical terms, acronyms, or foreign words
+- Any word where the default pronunciation sounds wrong
+
+The pronunciation syntax is automatically stripped when displaying text to users, so they see clean readable text while hearing correct pronunciation.
+
+### Avatar Animation Markers
+When speaking, you can trigger avatar animations that play **concurrently** with speech:
+
+**Syntax:**
+- \`{animation}\` - play animation once, starting at this position in the text
+- \`{animation:loop}\` - loop animation for entire speech duration
+- \`{animation:2.5}\` - play animation for 2.5 seconds
+
+**Built-in animations:**
+- \`greeting\` / \`wave\` - friendly wave gesture
+- \`thinking\` - contemplative pose
+- \`walking\` / \`walk\` - walking animation
+- \`typing\` - typing on keyboard
+- \`running\` - running animation
+- \`idle\` - default standing pose
+
+**Examples:**
+- \`{greeting:loop} Hello, I'm [Aglit](/ˈæɡlɪt/)!\` - waves throughout the greeting
+- \`Let me think... {thinking} I've got it!\` - starts thinking mid-sentence
+- \`I'll look into that. {walking}\` - starts walking at the end
+
+Animation markers are stripped from displayed text. Users see clean text while the avatar performs synchronized gestures.
+
+Agents can also have custom FBX animations in their configuration that extend the available animation set.
 
 ### Application Logs
 Key log files for debugging:
@@ -521,7 +573,8 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 ];
 
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
-  "Hello, I'm Aglit. I can help you use your computer and even build AI for specialized tasks and routines.",
+  // Uses {knowledge:firstName} for personalized greeting - substituted at runtime
+  "{greeting:loop} Hello {knowledge:firstName}, I'm [Aglit](/ˈæɡlɪt/). I can help you use your computer and even build AI for specialized tasks and routines.",
 ];
 
 /**

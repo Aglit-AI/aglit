@@ -1,6 +1,49 @@
 import type { LiveStream, WindowIdentity } from './live-stream-types';
 import type { ProviderModelSettings } from './provider-types';
 
+// ============================================================================
+// Hidden Session Constants
+// ============================================================================
+
+/**
+ * Session ID used for ephemeral/hidden sessions that should not appear
+ * in conversation history. Used by voice intent classifier, approval handler, etc.
+ */
+export const HIDDEN_SESSION_ID = 'hidden';
+
+/**
+ * Agent ID prefix for voice intent classifier agents.
+ * These agents and their sessions should be filtered from UI.
+ */
+export const INTENT_CLASSIFIER_AGENT_PREFIX = 'voice-intent-classifier';
+
+/**
+ * Agent ID prefix for voice approval intent classifier agents.
+ */
+export const APPROVAL_CLASSIFIER_AGENT_PREFIX = 'voice-approval-intent-classifier';
+
+/**
+ * Check if a session ID represents a hidden/ephemeral session.
+ */
+export function isHiddenSessionId(sessionId: string | null | undefined): boolean {
+  return sessionId === HIDDEN_SESSION_ID || sessionId === '';
+}
+
+/**
+ * Check if an agent ID represents a hidden/ephemeral agent.
+ */
+export function isHiddenAgentId(agentId: string | null | undefined): boolean {
+  if (!agentId) return false;
+  return (
+    agentId.startsWith(INTENT_CLASSIFIER_AGENT_PREFIX) ||
+    agentId.startsWith(APPROVAL_CLASSIFIER_AGENT_PREFIX)
+  );
+}
+
+// ============================================================================
+// Session Types
+// ============================================================================
+
 /**
  * Session-based chat types for reconstructing conversation history
  * from filesystem session data.

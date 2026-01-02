@@ -42,18 +42,6 @@ p1_browser:
             check_download_progress,
           ]
         description: The action to perform
-        x_enum_presentation:
-          navigate: Navigate to a URL. Enable debugger or networkLogs via params.
-          list: List all active browser sessions.
-          execute_javascript: Execute JavaScript in the browser context.
-          list_tabs: List all open tabs.
-          open_tab: Open a new tab.
-          close_tab: Close a tab.
-          switch_tab: Switch to a tab.
-          view_logs: View browser console logs.
-          select_file: Upload a file to a file input.
-          download_file: Download a file.
-          check_download_progress: Check download progress.
       # Navigate params
       url:
         type: string

@@ -83,17 +83,52 @@ p1_system:
               required: [name, description, date, stacktrace]
           memories:
             type: string
-            description: Global memory for cross-app knowledge
+            description: |
+              Global memory for cross-app knowledge. Only stored if the agent
+              has memoryEnabled set to true.
           appSpecificMemories:
             type: array
             items:
               type: object
+            description: |
+              App-specific memories keyed by bundle ID. Only stored if the agent
+              has memoryEnabled set to true.
           websiteSpecificMemories:
             type: array
             items:
               type: object
+            description: |
+              Website-specific memories keyed by domain. Only stored if the agent
+              has memoryEnabled set to true.
           subscores:
             type: object
+          suggestedExamplePhrases:
+            type: array
+            items:
+              type: object
+              properties:
+                phrase:
+                  type: string
+                  description: The example phrase text
+                tags:
+                  type: array
+                  items:
+                    type: string
+                  description: Optional tags for categorization (e.g., ["suggested"])
+              required: [phrase]
+            description: |
+              3 suggested example phrases for the user to try next. These are dynamic
+              phrases based on the current session context and will be shown alongside
+              the agent's static example phrases. Only stored if memoryEnabled is true.
+              The "suggested" tag is automatically added to these phrases.
+            maxItems: 3
+          suggestedIntroductionPhrase:
+            type: string
+            description: |
+              A personalized introduction phrase for the next session (e.g.,
+              "Welcome back! Want me to continue looking for bike prices?").
+              This phrase is played in voice mode when reopening a session with this agent.
+              Only stored if memoryEnabled is true.
       - type: object
         additionalProperties: false
         required: [action, toolExecutionId]

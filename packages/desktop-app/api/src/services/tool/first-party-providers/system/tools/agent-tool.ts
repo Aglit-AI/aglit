@@ -34,6 +34,11 @@ import {
   readAgentMemoriesWithMetadata,
   writeAgentMemories,
 } from '../../../../agent/agent-memory-storage';
+import {
+  SuggestedPhrasesData,
+  readSuggestedPhrases,
+  clearSuggestedPhrases,
+} from '../../../../agent/agent-suggested-phrases-storage';
 import { AgentSyncService } from '../../../../default/agent-sync-service';
 import { RemoteAccessMapping, RemoteAccessService } from '../../../../remote/remote-access-service';
 import { ApiKeyService } from '../../../../auth/api-key-service';
@@ -62,6 +67,8 @@ type AgentAction =
   | 'get_memories'
   | 'update_memories'
   | 'clear_memories'
+  | 'get_suggested_phrases'
+  | 'clear_suggested_phrases'
   | 'status'
   | 'statuses'
   | 'configure_claude'
@@ -275,6 +282,10 @@ export class AgentTool extends BaseAgentBuilderTool {
           return await this.updateMemories(args);
         case 'clear_memories':
           return await this.clearMemories(args);
+        case 'get_suggested_phrases':
+          return await this.getSuggestedPhrases(args);
+        case 'clear_suggested_phrases':
+          return await this.clearSuggestedPhrases(args);
         case 'status':
           return await this.getAgentStatus(args);
         case 'statuses':
@@ -1506,6 +1517,59 @@ export class AgentTool extends BaseAgentBuilderTool {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to clear memories: ${message}`);
+    }
+  }
+
+  private async getSuggestedPhrases(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for get_suggested_phrases action');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      const data = await readSuggestedPhrases(agentId);
+      return this.createSuccessResult({
+        action: 'get_suggested_phrases',
+        success: true,
+        suggestedPhrases: data
+          ? {
+              examplePhrases: data.examplePhrases,
+              introductionPhrase: data.introductionPhrase,
+              updatedAt: data.updatedAt,
+            }
+          : null,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to load suggested phrases: ${message}`);
+    }
+  }
+
+  private async clearSuggestedPhrases(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for clear_suggested_phrases action');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      await clearSuggestedPhrases(agentId);
+      return this.createSuccessResult({
+        action: 'clear_suggested_phrases',
+        success: true,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to clear suggested phrases: ${message}`);
     }
   }
 

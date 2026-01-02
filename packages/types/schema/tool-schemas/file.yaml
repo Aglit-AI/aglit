@@ -38,14 +38,6 @@ p1_file:
         type: string
         enum: [view, write, update, delete, image_analyze, annotate, search]
         description: The file operation to perform
-        x_enum_presentation:
-          view: Read file contents with optional line range
-          write: Create or overwrite a file with content
-          update: Modify existing file (replace/delete/insert)
-          delete: Delete a file
-          image_analyze: Analyze image with vision AI
-          annotate: Add annotations to an asset
-          search: Search files by content or name
       file_path:
         type: string
         description: Path to the file. Use "./" for session directory or "/" for absolute paths

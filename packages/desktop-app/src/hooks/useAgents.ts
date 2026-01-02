@@ -73,6 +73,33 @@ export async function deleteAgentMemories(agentId: string): Promise<ApiAgentMemo
   return result.data.memories as ApiAgentMemoriesResponse;
 }
 
+/**
+ * Suggested phrases for an agent (stored separately from agent config).
+ * These are dynamic phrases suggested by the agent based on the last session.
+ */
+export interface SuggestedPhrasesResponse {
+  examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
+  introductionPhrase?: string;
+  /** Session ID that generated these suggestions (for context lookup) */
+  sessionId?: string;
+  updatedAt?: string;
+}
+
+export async function fetchSuggestedPhrases(
+  agentId: string
+): Promise<SuggestedPhrasesResponse | null> {
+  const result = await executeTool({
+    toolName: 'p1_agent',
+    args: { action: 'get_suggested_phrases', agentId },
+    x_aglit_tool_reason: `UI: Get suggested phrases for ${agentId}`,
+  });
+  if (!result.success) {
+    console.warn('Failed to fetch suggested phrases:', result.error);
+    return null;
+  }
+  return (result.data?.suggestedPhrases as SuggestedPhrasesResponse) ?? null;
+}
+
 // Hook to get all agents with caching
 // Syncs with Zustand store for consistency across the app
 export function useAgents() {

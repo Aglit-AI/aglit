@@ -1499,11 +1499,13 @@ export function sendDesktopSessionCompletedNotification(
 /**
  * Options for invoking a session via the internal HTTP endpoint.
  * This ensures proper registration in activeProviderInvocations.
+ *
+ * Note: The provider is resolved by the handler from:
+ * session-config > agent config > system default
  */
 export interface InvokeSessionOptions {
   agentId: string;
   sessionId: string;
-  provider: Provider;
   query: string;
   model?: string | null;
   suppressUserMessageLog?: boolean;
@@ -1516,6 +1518,100 @@ export interface InvokeSessionOptions {
     path: string;
     mimeType: string;
   };
+  /** Hidden mode: skip file I/O, capture response from stream. Returns response in result. */
+  hidden?: boolean;
+}
+
+export interface InvokeSessionResult {
+  success: boolean;
+  /** Captured response text (only when hidden=true) */
+  response?: string;
+}
+
+/**
+ * Invoke a hidden session - no files created, response captured from SSE stream.
+ * Use this for ephemeral LLM calls like intent classification.
+ */
+export async function invokeSessionHidden(
+  options: Omit<InvokeSessionOptions, 'hidden'>
+): Promise<InvokeSessionResult> {
+  const {
+    agentId,
+    sessionId,
+    query,
+    model = null,
+    suppressUserMessageLog = true,
+    isSubInvocation = true,
+  } = options;
+
+  const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+
+  try {
+    const response = await fetch(
+      `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          query,
+          sessionId,
+          model,
+          suppressUserMessageLog,
+          recordUserMessage: false,
+          isSubInvocation,
+          hidden: true, // Tell the handler to skip file I/O
+        }),
+      }
+    );
+
+    if (!response.ok || !response.body) {
+      console.error(`[invokeSessionHidden] Failed with status ${response.status}`);
+      return { success: false };
+    }
+
+    // Parse SSE stream and capture assistant messages
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let capturedResponse = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      // Parse SSE events
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || ''; // Keep incomplete line in buffer
+
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try {
+            const data = JSON.parse(line.slice(6));
+            // Capture assistant message content
+            if (data.type === 'message_added' && data.message?.role === 'assistant') {
+              capturedResponse = data.message.content || '';
+            }
+            // Also capture streaming text chunks
+            if (data.type === 'text' && data.text) {
+              capturedResponse += data.text;
+            }
+          } catch {
+            // Ignore parse errors
+          }
+        }
+      }
+    }
+
+    return { success: true, response: capturedResponse.trim() };
+  } catch (error) {
+    console.error('[invokeSessionHidden] Error:', error);
+    return { success: false };
+  }
 }
 
 /**
@@ -1531,7 +1627,6 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
   const {
     agentId,
     sessionId,
-    provider,
     query,
     model = null,
     suppressUserMessageLog = false,
@@ -1555,7 +1650,6 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           Accept: 'text/event-stream',
         },
         body: JSON.stringify({
-          provider,
           query,
           sessionId,
           streamId,
@@ -2362,7 +2456,6 @@ export class ChatOrchestratorService {
             const success = await invokeSession({
               agentId,
               sessionId,
-              provider,
               query: fullPrompt,
               model: request.model ?? null,
               suppressUserMessageLog: true,

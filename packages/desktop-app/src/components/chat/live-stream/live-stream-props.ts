@@ -102,6 +102,8 @@ export interface LiveStreamWindowBaseProps {
   zIndex?: number;
   /** Use smaller preview height for mobile/compact layouts */
   compact?: boolean;
+  /** Borderless mode - no header/footer, just the content (saves vertical space) */
+  borderless?: boolean;
 }
 
 // ============================================================================
@@ -194,13 +196,16 @@ export type FileStreamWindowProps = LiveStreamWindowBaseProps;
 // ============================================================================
 
 /** Height of the preview variant container when docked at top (compact) */
-export const PREVIEW_HEIGHT = 220;
+export const PREVIEW_HEIGHT = 180;
 
 /** Height of the preview variant container when docked at side (taller) - desktop */
-export const PREVIEW_HEIGHT_SIDE = 320;
+export const PREVIEW_HEIGHT_SIDE = 260;
 
 /** Height of the preview variant container when docked at side (compact mode for mobile) */
-export const PREVIEW_HEIGHT_SIDE_COMPACT = 210;
+export const PREVIEW_HEIGHT_SIDE_COMPACT = 170;
+
+/** Height of the borderless preview (no header/footer, just content) */
+export const PREVIEW_HEIGHT_BORDERLESS = 160;
 
 /** Height of the preview header */
 export const PREVIEW_HEADER_HEIGHT = 40;
