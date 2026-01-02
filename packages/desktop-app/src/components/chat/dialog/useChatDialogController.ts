@@ -1797,6 +1797,23 @@ export function useChatDialogController({
         return;
       }
 
+      // Prevent race condition: don't overwrite populated frames with empty snapshots
+      // This can happen when session context snapshots (with empty frames) arrive
+      // after state.json has already populated the store with valid frames
+      const existingStreams = useLiveStreamStore.getState().streams[targetSessionId];
+      const existingHasFrames =
+        existingStreams && Object.values(existingStreams).some(s => (s.frames?.length ?? 0) > 0);
+
+      if (existingHasFrames && !options.force) {
+        const incomingHasFrames = Object.values(snapshots).some(
+          s => ((s as any).frames?.length ?? 0) > 0
+        );
+        if (!incomingHasFrames) {
+          // Don't overwrite populated frames with empty snapshots
+          return;
+        }
+      }
+
       const snapshotEntries = Object.values(snapshots)
         .map(snapshot =>
           snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId, {

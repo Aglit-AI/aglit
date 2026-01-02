@@ -391,8 +391,6 @@ export class AgentTool extends BaseAgentBuilderTool {
     }
 
     const changes: any[] = [];
-    const mergedConfig = deepMergeWithNull({ ...existingAgent }, updates);
-
     for (const [key, newValue] of Object.entries(updates)) {
       const oldValue = (existingAgent as any)[key];
       if (newValue === null) {
@@ -402,8 +400,9 @@ export class AgentTool extends BaseAgentBuilderTool {
       }
     }
 
-    delete mergedConfig.id;
-    const updatedAgent = await this.agentManagementService!.updateAgent(agentId, mergedConfig);
+    // Pass only the actual updates, not the merged config
+    // The service handles merging and applies its own validation
+    const updatedAgent = await this.agentManagementService!.updateAgent(agentId, updates);
 
     this.logExecution('Agent updated successfully', { agentId, changeCount: changes.length });
 

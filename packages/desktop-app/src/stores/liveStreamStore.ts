@@ -439,6 +439,18 @@ export const useLiveStreamStore = create<LiveStreamState>()(
         return;
       }
 
+      // Debug: Log visual frame arrivals
+      const incomingVisualFrames = event.frames?.filter(f => f.type === 'visual')?.length ?? 0;
+      if (incomingVisualFrames > 0) {
+        console.log(
+          '[LiveStreamStore] ingestEvent:',
+          'session=' + sessionId,
+          'stream=' + event.streamId,
+          'visualFrames=' + incomingVisualFrames,
+          'totalFrames=' + (event.frames?.length ?? 0)
+        );
+      }
+
       set(state => {
         const sessionStreams = state.streams[sessionId] || {};
         const existing = sessionStreams[event.streamId];
@@ -452,6 +464,19 @@ export const useLiveStreamStore = create<LiveStreamState>()(
 
         if (!hasStreamChanged(existing, merged, true)) {
           return state;
+        }
+
+        // Debug: Log frame counts after merge
+        const existingVisual = existing?.frames?.filter(f => f.type === 'visual')?.length ?? 0;
+        const mergedVisual = merged.frames?.filter(f => f.type === 'visual')?.length ?? 0;
+        if (mergedVisual > existingVisual) {
+          console.log(
+            '[LiveStreamStore] Merged:',
+            'session=' + sessionId,
+            'stream=' + event.streamId,
+            'visual=' + existingVisual + '->' + mergedVisual,
+            'total=' + (merged.frames?.length ?? 0)
+          );
         }
 
         return {

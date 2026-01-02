@@ -21,21 +21,29 @@ import { AvatarScene } from './AvatarScene';
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
 
 // Module-level tracking for intro phrases to persist across HMR and component remounts
-// Key format: `${agentId}:${sessionId || 'pending'}` - tracks if intro was queued for this agent/session
+// Key format: `${agentId}:${sessionId}` - tracks if intro was queued for this agent/session
+// For lazy sessions (no sessionId yet), we use a unique mount ID to allow intros on each new dialog open
 const introQueuedForSession = new Map<string, boolean>();
+let mountIdCounter = 0;
 
-function trackIntroQueued(agentId: string, sessionId: string | null): void {
-  const key = `${agentId}:${sessionId || 'pending'}`;
+function trackIntroQueued(agentId: string, sessionId: string | null, mountId: string): void {
+  // When we have a real sessionId, use that; otherwise use mountId for lazy sessions
+  const key = sessionId ? `${agentId}:${sessionId}` : `${agentId}:mount:${mountId}`;
   introQueuedForSession.set(key, true);
 }
 
-function wasIntroQueued(agentId: string, sessionId: string | null): boolean {
-  const key = `${agentId}:${sessionId || 'pending'}`;
-  // Also check pending key when we have a real sessionId (lazy session upgrade)
-  const pendingKey = `${agentId}:pending`;
+function wasIntroQueued(agentId: string, sessionId: string | null, mountId: string): boolean {
+  // Check both the session key and the mount key (for lazy session that gets upgraded)
+  const sessionKey = sessionId ? `${agentId}:${sessionId}` : null;
+  const mountKey = `${agentId}:mount:${mountId}`;
   return (
-    introQueuedForSession.has(key) || (sessionId !== null && introQueuedForSession.has(pendingKey))
+    (sessionKey !== null && introQueuedForSession.has(sessionKey)) ||
+    introQueuedForSession.has(mountKey)
   );
+}
+
+function generateMountId(): string {
+  return `${++mountIdCounter}`;
 }
 
 // Speaker colors for different speakers in diarization
@@ -168,6 +176,8 @@ interface AvatarModeContainerProps {
   hasExistingMessages?: boolean;
   /** Agent ID for tool execution */
   agentId?: string;
+  /** Voice session ID for TTS streaming - used to match voice WebSocket session */
+  voiceSessionId?: string;
   /** Callback to play TTS audio */
   onPlayTTS?: (audioPath: string) => Promise<void>;
   /** Callback to stop TTS playback (for barge-in support) */
@@ -234,6 +244,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   introductionPhrases = [],
   hasExistingMessages = false,
   agentId,
+  voiceSessionId,
   onPlayTTS,
   onStopTTS,
   disableSpeechQueue = false,
@@ -244,6 +255,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 }: AvatarModeContainerProps) {
   // Translation hook - unused now but keeping import for future i18n
   void useTypedTranslation;
+  // Unique mount ID for this component instance - used to track intro across lazy session upgrades
+  const mountIdRef = useRef<string>(generateMountId());
   const containerRef = useRef<HTMLDivElement>(null);
   const dialogScrollRef = useRef<HTMLDivElement>(null);
   const globalAvatarScene = useProviderSettingsStore(state => state.avatarScene);
@@ -360,7 +373,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           },
           x_aglit_tool_reason: `UI: Speak ${current.priority}`,
           agentId,
-          sessionId: sessionId ?? undefined,
+          // Use voiceSessionId to match the voice WebSocket session for TTS streaming
+          sessionId: voiceSessionId ?? sessionId ?? undefined,
         });
 
         if (result.success) {
@@ -418,7 +432,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         isProcessingSpeechRef.current = false;
       }
     })();
-  }, [speechQueue, agentId, sessionId]);
+  }, [speechQueue, agentId, sessionId, voiceSessionId]);
 
   // Clear isPlayingIntro and dialogText when TTS playback actually finishes
   // This is separate from the speech queue processor because onPlayTTS returns
@@ -684,49 +698,34 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     }
   }, [isLoaded, phase, onIntroReady]);
 
-  // Separate effect to handle intro phrases (including late-arriving ones)
-  // This queues the intro when phrases are available and avatar is loaded
+  // Queue intro phrase when avatar loads for a new session
   // Uses module-level Map to track across HMR and component remounts
-  // Uses a small delay to let state stabilize (fixes race condition with overlay window)
+  // Uses mountId to ensure each new dialog open gets a fresh intro opportunity
   useEffect(() => {
-    const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId) : false;
+    const mountId = mountIdRef.current;
+    const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId, mountId) : false;
     console.log(
-      `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} phrases=${introductionPhrases.length} agentId=${agentId}`
+      `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} phrases=${introductionPhrases.length} agentId=${agentId} mountId=${mountId}`
     );
 
-    // Early exit if already queued or missing required data
-    if (alreadyQueued || introductionPhrases.length === 0 || !agentId || !isLoaded) {
+    // Skip if: already queued, no phrases, missing agent, avatar not loaded, or existing messages
+    if (
+      alreadyQueued ||
+      introductionPhrases.length === 0 ||
+      !agentId ||
+      !isLoaded ||
+      hasExistingMessages
+    ) {
       return;
     }
 
-    // Use a small delay to let state stabilize across windows
-    // This fixes race condition where hasExistingMessages flickers during overlay init
-    const timer = setTimeout(() => {
-      const stillNotQueued = agentId ? !wasIntroQueued(agentId, sessionId) : true;
-      if (!stillNotQueued) {
-        console.log('[AvatarMode] Intro already queued by another window/effect');
-        return;
-      }
-
-      // Re-check hasExistingMessages after delay (it may have stabilized)
-      // Note: We can't access the latest hasExistingMessages here due to closure,
-      // but the delay allows the parent component to stabilize and re-trigger this effect
-      if (hasExistingMessages) {
-        console.log('[AvatarMode] Skipping intro - has existing messages');
-        return;
-      }
-
-      const phrase = getRandomIntroPhrase();
-      console.log('[AvatarMode] Got random phrase:', phrase?.slice(0, 30));
-      if (phrase) {
-        introSpokenRef.current = true;
-        trackIntroQueued(agentId, sessionId);
-        console.log('[AvatarMode] Queuing intro:', phrase.slice(0, 30));
-        queueSpeech(phrase, 'intro');
-      }
-    }, 150); // 150ms delay to let state stabilize
-
-    return () => clearTimeout(timer);
+    const phrase = getRandomIntroPhrase();
+    if (phrase) {
+      introSpokenRef.current = true;
+      trackIntroQueued(agentId, sessionId, mountId);
+      console.log('[AvatarMode] Queuing intro:', phrase.slice(0, 30));
+      queueSpeech(phrase, 'intro');
+    }
   }, [
     isLoaded,
     hasExistingMessages,
@@ -974,122 +973,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           </div>
         )}
 
-        {/* Left sidebar: tool details panel (only shown when pending approval) - clickable */}
-        {showApprovalActions && pendingToolApproval?.tool && (
-          <div
-            className="absolute top-3 left-3 w-64 min-[600px]:w-72 min-[800px]:w-80 pointer-events-auto cursor-pointer"
-            onClick={() => onViewApprovalDetails?.()}
-            role="button"
-            tabIndex={0}
-            onKeyDown={e => e.key === 'Enter' && onViewApprovalDetails?.()}
-          >
-            <div className="bg-slate-800/95 backdrop-blur-sm rounded-lg border border-amber-500/30 p-3 shrink-0 hover:bg-slate-700/95 transition-colors">
-              <div className="flex items-center gap-2 mb-2">
-                <div className="w-6 h-6 rounded-full bg-amber-500/20 flex items-center justify-center">
-                  <svg
-                    className="w-3.5 h-3.5 text-amber-400"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                    />
-                  </svg>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <h4 className="text-white text-sm font-medium truncate">
-                    {pendingToolApproval.tool.displayName || pendingToolApproval.tool.name}
-                  </h4>
-                  <p className="text-amber-400 text-xs">Awaiting approval · Click for details</p>
-                </div>
-              </div>
-              {/* Tool arguments - compact display */}
-              {pendingToolApproval.tool.arguments &&
-                Object.keys(pendingToolApproval.tool.arguments).length > 0 && (
-                  <div className="mt-2 bg-slate-900/50 rounded p-2 max-h-32 overflow-y-auto text-xs font-mono">
-                    {Object.entries(pendingToolApproval.tool.arguments)
-                      .filter(([key]) => key !== 'x_aglit_tool_reason')
-                      .slice(0, 5) // Show max 5 arguments
-                      .map(([key, value]) => (
-                        <div key={key} className="flex gap-2 mb-1 last:mb-0">
-                          <span className="text-slate-400 shrink-0">{key}:</span>
-                          <span className="text-slate-200 truncate">
-                            {typeof value === 'string'
-                              ? value.slice(0, 50)
-                              : JSON.stringify(value).slice(0, 50)}
-                            {(typeof value === 'string'
-                              ? value.length
-                              : JSON.stringify(value).length) > 50
-                              ? '...'
-                              : ''}
-                          </span>
-                        </div>
-                      ))}
-                    {Object.keys(pendingToolApproval.tool.arguments).filter(
-                      k => k !== 'x_aglit_tool_reason'
-                    ).length > 5 && (
-                      <div className="text-slate-500 mt-1">
-                        +
-                        {Object.keys(pendingToolApproval.tool.arguments).filter(
-                          k => k !== 'x_aglit_tool_reason'
-                        ).length - 5}{' '}
-                        more...
-                      </div>
-                    )}
-                  </div>
-                )}
-            </div>
-          </div>
-        )}
-
-        {/* Stacked approval buttons - top right corner */}
-        {showApprovalActions && (
-          <div className="absolute right-3 top-3 flex flex-col gap-1.5 pointer-events-auto z-20 w-28">
-            <button
-              type="button"
-              onClick={() => onApprovePendingTool?.()}
-              disabled={isApproving || isRejecting}
-              className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-              style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-            >
-              <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                {isApproving ? '...' : 'Approve'}
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => onApproveAllTools?.()}
-              disabled={isApproving || isRejecting}
-              className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-              style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-            >
-              <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                Approve All
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => onRejectPendingTool?.()}
-              disabled={isApproving || isRejecting}
-              className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-              style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-            >
-              <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                {isRejecting ? '...' : 'Reject'}
-              </div>
-            </button>
-          </div>
-        )}
-
         {/* User messages - queue of messages that fade away (right side) */}
         {(userMessageQueue.length > 0 || hasMultipleSpeakers(speakerSegments)) && (
-          <div
-            className={`absolute right-3 ${showApprovalActions ? 'top-28' : 'top-3'} max-w-[320px] max-h-[250px] overflow-y-auto pointer-events-none space-y-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent`}
-          >
+          <div className="absolute right-3 top-3 max-w-[320px] max-h-[250px] overflow-y-auto pointer-events-none space-y-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
             {hasMultipleSpeakers(speakerSegments)
               ? // Multiple speakers detected - show each with User 1, User 2 labels
                 speakerSegments.map((segment, index) => {
@@ -1150,7 +1036,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       </div>
 
       {/* Bottom UI panel - absolute positioned at bottom */}
-      {(showFollowUpList || shouldRenderDialog) && (
+      {(showFollowUpList || shouldRenderDialog || showApprovalActions) && (
         <div className="absolute bottom-0 left-0 right-0 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
           {/* Game-style choices panel - right side, above dialog */}
           {showFollowUpList && (
@@ -1226,6 +1112,46 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
               </div>
             </div>
           )}
+          {/* Approval buttons - stacked vertically above dialog, right-aligned */}
+          {showApprovalActions && (
+            <div className="mx-2 mb-2 flex justify-end pointer-events-auto">
+              <div className="flex flex-col gap-1.5 w-28">
+                <button
+                  type="button"
+                  onClick={() => onApprovePendingTool?.()}
+                  disabled={isApproving || isRejecting}
+                  className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+                  style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
+                >
+                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
+                    {isApproving ? '...' : 'Approve'}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onApproveAllTools?.()}
+                  disabled={isApproving || isRejecting}
+                  className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+                  style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
+                >
+                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
+                    Approve All
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRejectPendingTool?.()}
+                  disabled={isApproving || isRejecting}
+                  className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+                  style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
+                >
+                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
+                    {isRejecting ? '...' : 'Reject'}
+                  </div>
+                </button>
+              </div>
+            </div>
+          )}
           {/* Dialog box - full width at bottom */}
           <div className="mx-2 mb-2">
             {shouldRenderDialog && (
@@ -1265,9 +1191,6 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
                       className="text-white/95 text-sm leading-relaxed h-[80px] overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent"
                     >
                       {effectiveDialogText}
-                      {showApprovalActions && (
-                        <span className="text-sky-400/70 text-xs ml-2">(click for details)</span>
-                      )}
                     </div>
                     {/* Thinking indicator when processing and queue is empty */}
                     {isProcessing && speechQueue.length === 0 && !isTTSPlaying && (

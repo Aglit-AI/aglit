@@ -867,9 +867,7 @@ function FormattedToolRequestAndResponseComponent({
     // Desktop Tools - unified p1_desktop with action discriminator
     case 'p1_desktop': {
       const desktopAction = args.action as string | undefined;
-      const reason =
-        (args.x_aglit_tool_reason as string | undefined) ||
-        (args.x_aglit_tool_reason as string | undefined);
+      const reason = args.x_aglit_tool_reason as string | undefined;
       const argumentAppId =
         (args.appId as string | undefined) ||
         (args.bundleId as string | undefined) ||

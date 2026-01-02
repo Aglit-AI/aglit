@@ -1,8 +1,8 @@
 /**
- * SessionOverlayApp
+ * WindowedChatApp
  *
- * Root component for the floating windowed overlay.
- * Simply renders ChatDialog with windowed={true} mode.
+ * Root component for the floating windowed chat overlay.
+ * Renders ChatDialog with windowed={true} mode.
  *
  * The ChatDialog handles everything:
  * - Session management
@@ -16,8 +16,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { ChatDialog } from '../chat/dialog/ChatDialog';
 import type { ChatDialogMode } from '../chat/dialog/types';
 
-// Local type for the session overlay API (avoids global type conflicts)
-interface SessionOverlayAPI {
+// Local type for the windowed chat API (avoids global type conflicts)
+interface WindowedChatAPI {
   exit: () => void;
   minimize: () => void;
   onInit: (
@@ -39,12 +39,12 @@ interface SessionOverlayAPI {
   }>;
 }
 
-function getSessionOverlayAPI(): SessionOverlayAPI | null {
-  const api = (window as { avatarOverlayAPI?: SessionOverlayAPI }).avatarOverlayAPI;
+function getWindowedChatAPI(): WindowedChatAPI | null {
+  const api = (window as { avatarOverlayAPI?: WindowedChatAPI }).avatarOverlayAPI;
   return api ?? null;
 }
 
-export function SessionOverlayApp() {
+export function WindowedChatApp() {
   // Session state
   const [agentId, setAgentId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -55,7 +55,7 @@ export function SessionOverlayApp() {
 
   // Handle minimize (X button minimizes to dock instead of closing)
   const handleMinimize = useCallback(() => {
-    getSessionOverlayAPI()?.minimize();
+    getWindowedChatAPI()?.minimize();
   }, []);
 
   // Handle Escape key to minimize overlay
@@ -71,9 +71,9 @@ export function SessionOverlayApp() {
 
   // Initialize and listen for events
   useEffect(() => {
-    const api = getSessionOverlayAPI();
+    const api = getWindowedChatAPI();
     if (!api) {
-      console.error('[SessionOverlay] API not available');
+      console.error('[WindowedChat] API not available');
       return;
     }
 
@@ -87,7 +87,7 @@ export function SessionOverlayApp() {
       if (state.examplePhraseTagFilter !== undefined) {
         setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       }
-      console.log('[SessionOverlay] Initialized:', state);
+      console.log('[WindowedChat] Initialized:', state);
     });
 
     // Get initial state immediately
@@ -104,7 +104,7 @@ export function SessionOverlayApp() {
       if (state.examplePhraseTagFilter !== undefined) {
         setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       }
-      console.log('[SessionOverlay] Got initial state:', state);
+      console.log('[WindowedChat] Got initial state:', state);
     });
 
     return () => {

@@ -17,6 +17,8 @@ type NormalizedChatConfig = {
   customThemeCss?: string;
   remotePublicChatEnabled?: boolean;
   remotePublicChatUrl?: string;
+  /** Default mode for remote chat: true = voice/avatar, false = text chat */
+  defaultVoiceMode?: boolean;
 };
 
 const normalizeChatConfig = (config: RemoteAccessChatConfig): NormalizedChatConfig => {
@@ -50,6 +52,10 @@ const normalizeChatConfig = (config: RemoteAccessChatConfig): NormalizedChatConf
 
   if (typeof config.remotePublicChatUrl === 'string') {
     normalized.remotePublicChatUrl = config.remotePublicChatUrl;
+  }
+
+  if (typeof config.defaultVoiceMode === 'boolean') {
+    normalized.defaultVoiceMode = config.defaultVoiceMode;
   }
 
   return normalized;

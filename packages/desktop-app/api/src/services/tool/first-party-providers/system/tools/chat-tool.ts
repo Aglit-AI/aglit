@@ -492,6 +492,7 @@ export class ChatTool extends ChatInvocationTool {
         agentId,
         sessionId: ephemeralSessionId,
         query: message,
+        provider,
         model: agentConfig.providerSettings?.chatModel ?? null,
       });
 

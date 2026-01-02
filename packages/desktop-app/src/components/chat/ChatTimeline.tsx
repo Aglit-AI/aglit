@@ -3839,12 +3839,9 @@ export const ChatTimeline = memo(function ChatTimeline({
     const useSwipeableCarousel = isNarrowWidth || isCompactExampleCarousel;
 
     return (
-      <div className="flex w-full h-full flex-col items-center justify-end gap-4 px-4 py-6 text-center text-slate-300 sm:px-6 overflow-y-auto">
+      <div className="flex w-full h-full flex-col items-center justify-center gap-2 px-4 py-3 pb-24 sm:pb-6 text-center text-slate-300 sm:px-6 sm:py-6 sm:gap-4 overflow-y-auto">
         {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
-          <div
-            ref={exampleCarouselContainerRef}
-            className="w-full max-w-2xl px-2 sm:px-0 mx-auto"
-          >
+          <div ref={exampleCarouselContainerRef} className="w-full max-w-2xl px-2 sm:px-0 mx-auto">
             {useSwipeableCarousel ? (
               /* Swipeable horizontal carousel with dots - used when narrow or compact */
               /* Each "page" shows 3 phrases stacked vertically (rows) */
@@ -3880,7 +3877,7 @@ export const ChatTimeline = memo(function ChatTimeline({
 
                 {/* Dot indicators and swipe hint - only show when more than 3 phrases (more than 1 page) */}
                 {swipeablePageCount > 1 ? (
-                  <div className="mt-3 flex flex-col items-center gap-1.5">
+                  <div className="flex flex-col items-center gap-0.5">
                     <div
                       className="flex items-center gap-1.5"
                       role="tablist"
@@ -3891,15 +3888,15 @@ export const ChatTimeline = memo(function ChatTimeline({
                           key={index}
                           role="tab"
                           aria-selected={index === compactCarouselPageIndex}
-                          className={`h-2 w-2 rounded-full transition-all duration-200 ${
+                          className={`h-1.5 w-1.5 rounded-full transition-all duration-200 ${
                             index === compactCarouselPageIndex
-                              ? 'bg-sky-400 w-2.5 h-2.5'
+                              ? 'bg-sky-400 w-2 h-2'
                               : 'bg-slate-600'
                           }`}
                         />
                       ))}
                     </div>
-                    <span className="text-xs text-slate-500">Swipe to view more</span>
+                    <span className="text-[10px] text-slate-500">Swipe to view more</span>
                   </div>
                 ) : null}
               </>

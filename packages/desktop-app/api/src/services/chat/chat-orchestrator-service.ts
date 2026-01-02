@@ -1508,6 +1508,8 @@ export interface InvokeSessionOptions {
   sessionId: string;
   query: string;
   model?: string | null;
+  /** Provider override (e.g., 'gemini', 'claude'). If not set, uses agent's default. */
+  provider?: string;
   suppressUserMessageLog?: boolean;
   recordUserMessage?: boolean;
   isRecoverySession?: boolean;
@@ -1540,6 +1542,7 @@ export async function invokeSessionHidden(
     sessionId,
     query,
     model = null,
+    provider,
     suppressUserMessageLog = true,
     isSubInvocation = true,
   } = options;
@@ -1559,6 +1562,7 @@ export async function invokeSessionHidden(
           query,
           sessionId,
           model,
+          provider,
           suppressUserMessageLog,
           recordUserMessage: false,
           isSubInvocation,

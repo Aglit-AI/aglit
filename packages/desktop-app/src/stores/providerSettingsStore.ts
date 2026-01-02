@@ -3,6 +3,7 @@ import { getDefaultAvatarScene } from '@aglit-ai/types';
 import type { Provider, STTProvider, TTSProvider, RegisteredEndpoint } from '@aglit-ai/types';
 import { fetchProviderSettings as fetchSettings } from '../utils/providerSettings';
 import { crossWindowSync } from './crossWindowSync';
+import { typedApi } from '../api/desktop-api';
 
 interface ProviderSettingsState {
   // LLM Provider settings
@@ -40,6 +41,9 @@ interface ProviderSettingsState {
   // Avatar overlay mode (floating desktop-wide avatar window)
   avatarOverlayEnabled: boolean;
 
+  // Preferred chat mode (chat or speak) - persisted preference
+  preferredChatMode: 'chat' | 'speak';
+
   isLoading: boolean;
   isInitialized: boolean;
   error: string | null;
@@ -60,6 +64,9 @@ interface ProviderSettingsState {
 
   /** Update avatar overlay mode setting */
   setAvatarOverlayEnabled: (enabled: boolean) => Promise<void>;
+
+  /** Update preferred chat mode setting */
+  setPreferredChatMode: (mode: 'chat' | 'speak') => Promise<void>;
 }
 
 export const useProviderSettingsStore = create<ProviderSettingsState>()(
@@ -71,6 +78,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'getEndpointsForCapability',
       'setAgentModeEnabled',
       'setAvatarOverlayEnabled',
+      'setPreferredChatMode',
       'isLoading',
       'error',
     ],
@@ -109,6 +117,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 
     // Avatar overlay mode - default off
     avatarOverlayEnabled: false,
+
+    // Preferred chat mode - default to speak (voice mode)
+    preferredChatMode: 'speak',
 
     isLoading: false,
     isInitialized: false,
@@ -149,6 +160,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           agentModeEnabled: (settings as any).agentModeEnabled ?? false,
           // Avatar overlay mode setting
           avatarOverlayEnabled: (settings as any).avatarOverlayEnabled ?? false,
+          // Preferred chat mode setting
+          preferredChatMode: (settings as any).preferredChatMode ?? 'speak',
           isLoading: false,
           isInitialized: true,
           error: null,
@@ -176,13 +189,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         set({ agentModeEnabled: enabled });
 
         // Persist to backend
-        const response = await fetch('/api/system/settings', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ agentModeEnabled: enabled }),
-        });
+        const response = await typedApi.put('/system/user-settings', { agentModeEnabled: enabled });
 
-        if (!response.ok) {
+        if (!response.success) {
           throw new Error('Failed to save agent mode setting');
         }
 
@@ -201,13 +210,11 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         set({ avatarOverlayEnabled: enabled });
 
         // Persist to backend
-        const response = await fetch('/api/system/settings', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ avatarOverlayEnabled: enabled }),
+        const response = await typedApi.put('/system/user-settings', {
+          avatarOverlayEnabled: enabled,
         });
 
-        if (!response.ok) {
+        if (!response.success) {
           throw new Error('Failed to save avatar overlay mode setting');
         }
 
@@ -219,6 +226,25 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         console.error('[ProviderSettingsStore] Failed to update avatar overlay mode setting:', err);
         // Revert on failure
         set({ avatarOverlayEnabled: !enabled });
+      }
+    },
+
+    setPreferredChatMode: async (mode: 'chat' | 'speak') => {
+      const previousMode = get().preferredChatMode;
+      try {
+        // Update local state immediately for responsiveness
+        set({ preferredChatMode: mode });
+
+        // Persist to backend
+        const response = await typedApi.put('/system/user-settings', { preferredChatMode: mode });
+
+        if (!response.success) {
+          throw new Error('Failed to save preferred chat mode setting');
+        }
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update preferred chat mode setting:', err);
+        // Revert on failure
+        set({ preferredChatMode: previousMode });
       }
     },
   }))

@@ -245,6 +245,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         agentName?: string;
         introductionPhrases?: string[];
         examplePhrases?: string[];
+        examplePhraseTagFilter?: string | string[];
         skipMinimize?: boolean;
       }
     ) =>
@@ -255,6 +256,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         agentName: initialData?.agentName,
         introductionPhrases: initialData?.introductionPhrases,
         examplePhrases: initialData?.examplePhrases,
+        examplePhraseTagFilter: initialData?.examplePhraseTagFilter,
         skipMinimize: initialData?.skipMinimize,
       }),
     updateSession: (agentId: string, sessionId: string) =>
@@ -339,6 +341,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('session-overlay:tool-action', (_event, data) => callback(data));
       return () => {
         ipcRenderer.removeAllListeners('session-overlay:tool-action');
+      };
+    },
+    onOpenStream: (
+      callback: (data: { sessionId: string | null; agentId: string; streamId: string }) => void
+    ) => {
+      ipcRenderer.on('session-overlay:open-stream', (_event, data) => callback(data));
+      return () => {
+        ipcRenderer.removeAllListeners('session-overlay:open-stream');
+      };
+    },
+    onExpandToMain: (callback: (data: { sessionId: string | null; agentId: string }) => void) => {
+      ipcRenderer.on('session-overlay:expand-to-main', (_event, data) => callback(data));
+      return () => {
+        ipcRenderer.removeAllListeners('session-overlay:expand-to-main');
       };
     },
   },

@@ -225,6 +225,15 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
     return ipcRenderer.invoke('stream-dock:close');
   },
 
+  // Open a live stream in the main app dialog (closes overlay and expands stream)
+  openStreamInMainApp: (streamId: string): Promise<{ success: boolean }> => {
+    return ipcRenderer.invoke('session-overlay:open-stream-in-main', {
+      sessionId: currentSessionId,
+      agentId: currentAgentId,
+      streamId,
+    });
+  },
+
   // Toggle click-through for stream dock (true = clicks pass through to apps below)
   setStreamDockIgnoreMouse: (ignore: boolean): Promise<{ success: boolean }> => {
     return ipcRenderer.invoke('stream-dock:set-ignore-mouse', ignore);
@@ -248,6 +257,9 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
         streamData?: Record<string, unknown>;
       }
     ) => {
+      // Update current agent/session for this stream dock window
+      currentAgentId = data.agentId;
+      currentSessionId = data.sessionId;
       callback(data);
     };
     ipcRenderer.on('stream-dock:init', handler);

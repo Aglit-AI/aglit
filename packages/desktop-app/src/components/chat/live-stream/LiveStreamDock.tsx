@@ -2,6 +2,7 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'r
 
 import type { LiveStream } from '@aglit-ai/types';
 import { ChevronDown, ChevronUp } from 'lucide-react';
+
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { CollapsedStreamPreview } from './CollapsedStreamPreview';
 import { LiveStreamWindow } from './LiveStreamWindow';
@@ -63,9 +64,9 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
   borderless?: boolean;
   micro?: boolean;
 }) {
-  const liveEntry = useLiveStreamStore(
-    useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
-  );
+  // Note: No useCallback needed - Zustand selectors are compared by reference equality
+  // and useCallback can cause stale closure issues with rapid store updates
+  const liveEntry = useLiveStreamStore(state => state.streams[sessionId]?.[streamId] ?? null);
 
   // Preserve last valid entry to prevent black frames during brief null transitions
   // (e.g., when session ends and state is being updated)
@@ -258,7 +259,12 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     const justifyClass = micro ? 'justify-center' : 'justify-start';
     return (
       <div className={outerClassName}>
-        <div className={mergeClasses(micro ? 'sticky top-1 z-30' : 'sticky top-3 z-30', stickyClassName)}>
+        <div
+          className={mergeClasses(
+            micro ? 'sticky top-1 z-30' : 'sticky top-3 z-30',
+            stickyClassName
+          )}
+        >
           <div
             ref={topScrollContainerRef}
             className={`flex ${gapClass} overflow-x-auto ${paddingClass} [-webkit-overflow-scrolling:touch] ${justifyClass} items-center`}
@@ -318,11 +324,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
           <div
             ref={sideScrollContainerRef}
             className={`flex ${maxHeightClass} flex-col overflow-y-auto pr-1 ${
-              showCollapsed
-                ? 'gap-1.5 pb-2 pt-0'
-                : compact
-                  ? 'gap-2 pb-2 pt-0'
-                  : 'gap-3 pb-5 pt-3'
+              showCollapsed ? 'gap-1.5 pb-2 pt-0' : compact ? 'gap-2 pb-2 pt-0' : 'gap-3 pb-5 pt-3'
             }`}
           >
             {showCollapsed ? collapsedItems : streamItems}

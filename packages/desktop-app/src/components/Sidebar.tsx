@@ -123,36 +123,57 @@ export const Sidebar = memo(function Sidebar({
     agentId: string | null;
     provider: Provider;
     model: string | null;
+    expandStreamId: string | null;
   }>({
     isOpen: false,
     session: null,
     agentId: null,
     provider: 'claude',
     model: null,
+    expandStreamId: null,
   });
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const openChatDialog = React.useCallback(
     (
       conversation: SessionConversation | null,
-      provider: Provider,
-      model: string | null,
+      _provider: Provider,
+      _model: string | null,
       overrideAgentId?: string | null
     ) => {
       const resolvedAgentId = overrideAgentId || conversation?.agentId || null;
-      if (!conversation && !resolvedAgentId) {
+      if (!resolvedAgentId) {
         return;
       }
 
-      setChatDialogState({
-        isOpen: true,
-        session: conversation,
-        agentId: resolvedAgentId,
-        provider,
-        model,
-      });
+      // Generate session ID upfront if not provided
+      const sessionId = conversation?.id ?? crypto.randomUUID();
+      const isExistingSession = conversation?.messages && conversation.messages.length > 0;
+
+      // Open directly in windowed overlay - no in-app dialog
+      const electronAPI = (
+        window as {
+          electronAPI?: {
+            avatarMode?: {
+              enable: (
+                agentId: string,
+                sessionId: string | null,
+                mode: 'chat' | 'speak',
+                options?: { skipMinimize?: boolean }
+              ) => Promise<{ success: boolean }>;
+            };
+          };
+        }
+      ).electronAPI;
+
+      if (electronAPI?.avatarMode?.enable) {
+        electronAPI.avatarMode.enable(resolvedAgentId, sessionId, 'speak', {
+          // Don't minimize when opening existing sessions
+          skipMinimize: isExistingSession,
+        });
+      }
     },
-    [setChatDialogState]
+    []
   );
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
 
@@ -169,6 +190,113 @@ export const Sidebar = memo(function Sidebar({
     );
     consumeNavigation();
   }, [pendingNavigation, consumeNavigation, openChatDialog, savedModel]);
+
+  // Listen for overlay expand/stream events to show in-app dialog
+  React.useEffect(() => {
+    const electronAPI = (
+      window as {
+        electronAPI?: {
+          avatarMode?: {
+            onOpenStream?: (
+              callback: (data: {
+                sessionId: string | null;
+                agentId: string;
+                streamId: string;
+              }) => void
+            ) => () => void;
+            onExpandToMain?: (
+              callback: (data: { sessionId: string | null; agentId: string }) => void
+            ) => () => void;
+          };
+        };
+      }
+    ).electronAPI;
+
+    if (!electronAPI?.avatarMode) return;
+
+    // Helper to load session and open dialog
+    const openSessionInMainApp = async (
+      sessionId: string | null,
+      agentId: string,
+      streamId?: string | null
+    ) => {
+      if (!sessionId) {
+        console.warn('[Sidebar] Cannot open session without sessionId');
+        return;
+      }
+
+      try {
+        // Load full conversation from API
+        const result = await systemTools.chat(
+          { action: 'get', sessionId, agentId },
+          'UI: Load conversation from overlay'
+        );
+
+        if (result.success && result.data && 'conversation' in result.data) {
+          const conversation = result.data.conversation as unknown as SessionConversation;
+          setChatDialogState({
+            isOpen: true,
+            session: conversation,
+            agentId: conversation.agentId || agentId,
+            provider: normalizeSessionProvider(
+              conversation.sessionContext?.providerSettings?.chatProvider
+            ),
+            model: null,
+            expandStreamId: streamId ?? null,
+          });
+        } else {
+          console.warn('[Sidebar] Failed to load conversation, using stub');
+          // Fallback to synthetic session
+          const now = new Date();
+          setChatDialogState({
+            isOpen: true,
+            session: {
+              id: sessionId,
+              agentId,
+              agentName: '',
+              sessionPath: '',
+              startTime: now,
+              lastActivity: now,
+              title: '',
+              messages: [],
+              toolExecutions: [],
+              sessionContext: {},
+            },
+            agentId,
+            provider: 'claude',
+            model: null,
+            expandStreamId: streamId ?? null,
+          });
+        }
+      } catch (error) {
+        console.error('[Sidebar] Error loading conversation:', error);
+      }
+    };
+
+    // Handle stream click from overlay - open in main app with stream expanded
+    const unsubStream = electronAPI.avatarMode.onOpenStream?.(data => {
+      console.log('[Sidebar] Received open-stream event:', {
+        sessionId: data.sessionId,
+        streamId: data.streamId,
+        timestamp: Date.now(),
+      });
+      void openSessionInMainApp(data.sessionId, data.agentId, data.streamId);
+    });
+
+    // Handle expand button from overlay - open in main app (no stream to expand)
+    const unsubExpand = electronAPI.avatarMode.onExpandToMain?.(data => {
+      console.log('[Sidebar] Received expand-to-main event:', {
+        sessionId: data.sessionId,
+        timestamp: Date.now(),
+      });
+      void openSessionInMainApp(data.sessionId, data.agentId);
+    });
+
+    return () => {
+      unsubStream?.();
+      unsubExpand?.();
+    };
+  }, []);
 
   const refreshSetupStatus = React.useCallback(async () => {
     try {
@@ -655,10 +783,10 @@ export const Sidebar = memo(function Sidebar({
       {/* User Settings Modal */}
       <SettingsDialog isOpen={showUserModal} onClose={closeSettings} />
 
-      {/* Session Viewer Dialog */}
-      {chatDialogState.agentId && (
+      {/* Session Viewer Dialog - only shown when expand button clicked or stream opened from overlay */}
+      {chatDialogState.agentId && chatDialogState.session && chatDialogState.isOpen && (
         <ChatDialog
-          key={chatDialogState.session?.id ?? 'new-session'}
+          key={chatDialogState.session.id}
           isOpen={chatDialogState.isOpen}
           onClose={() =>
             setChatDialogState({
@@ -667,10 +795,13 @@ export const Sidebar = memo(function Sidebar({
               agentId: null,
               provider: 'claude',
               model: null,
+              expandStreamId: null,
             })
           }
           agentId={chatDialogState.agentId}
           initialSession={chatDialogState.session}
+          skipAutoOverlay
+          initialActiveStreamId={chatDialogState.expandStreamId}
         />
       )}
     </>

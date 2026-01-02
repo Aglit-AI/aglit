@@ -115,6 +115,47 @@ export function crossWindowSync<T extends object>(
         if (senderId === windowId) return;
 
         if (type === 'state-update' && incomingState) {
+          // Debug: Log when receiving state updates for live-stream-store
+          if (channelName === 'live-stream-store') {
+            const streams = (incomingState as any).streams;
+            const sessionIds = streams ? Object.keys(streams) : [];
+            // Log frame counts for each stream
+            const streamSummary: Record<string, Record<string, number>> = {};
+            for (const sessId of sessionIds) {
+              streamSummary[sessId] = {};
+              const sessionStreams = streams[sessId] || {};
+              for (const streamId of Object.keys(sessionStreams)) {
+                const stream = sessionStreams[streamId];
+                streamSummary[sessId][streamId] = stream?.frames?.length ?? 0;
+              }
+            }
+            console.log(
+              '[CrossWindowSync] Received live-stream-store update:',
+              'sessions=' + sessionIds.join(','),
+              'frames=' + JSON.stringify(streamSummary)
+            );
+
+            // CRITICAL: Don't apply empty incoming state if we already have streams with frames.
+            // This prevents race condition where main window's empty state wipes overlay's frames.
+            const currentStreams = (get() as any).streams || {};
+            const currentSessionIds = Object.keys(currentStreams);
+            const hasCurrentFrames = currentSessionIds.some(sessId => {
+              const sessStreams = currentStreams[sessId] || {};
+              return Object.values(sessStreams).some((s: any) => s?.frames?.length > 0);
+            });
+            const hasIncomingFrames = sessionIds.some(sessId => {
+              const sessStreams = streams[sessId] || {};
+              return Object.values(sessStreams).some((s: any) => s?.frames?.length > 0);
+            });
+
+            if (hasCurrentFrames && !hasIncomingFrames) {
+              console.log(
+                '[CrossWindowSync] SKIPPING empty state - we have frames, incoming is empty'
+              );
+              return; // Don't apply empty state when we have data
+            }
+          }
+
           // Apply incoming state
           isReceiving = true;
           try {
@@ -155,11 +196,57 @@ export function crossWindowSync<T extends object>(
       // Request initial state after a short delay (let store initialize)
       setTimeout(requestInitialState, 100);
 
-      // Cleanup on window unload
+      // Flush any pending sync immediately (bypasses debounce)
+      const flushSync = () => {
+        if (debounceTimer) {
+          clearTimeout(debounceTimer);
+          debounceTimer = null;
+        }
+        // Send current state immediately
+        const filteredState = filterState(get());
+
+        // Debug: Log what we're flushing for live-stream-store
+        if (channelName === 'live-stream-store') {
+          const streams = (filteredState as any).streams;
+          const sessionIds = streams ? Object.keys(streams) : [];
+          const streamSummary: Record<string, Record<string, number>> = {};
+          for (const sessId of sessionIds) {
+            streamSummary[sessId] = {};
+            const sessionStreams = streams[sessId] || {};
+            for (const streamId of Object.keys(sessionStreams)) {
+              const stream = sessionStreams[streamId];
+              streamSummary[sessId][streamId] = stream?.frames?.length ?? 0;
+            }
+          }
+          console.log(
+            '[CrossWindowSync] FLUSHING live-stream-store on beforeunload:',
+            'sessions=' + sessionIds.join(','),
+            'frames=' + JSON.stringify(streamSummary)
+          );
+        }
+
+        const message: SyncMessage<T> = {
+          type: 'state-update',
+          state: filteredState,
+          senderId: windowId,
+          timestamp: Date.now(),
+        };
+        try {
+          channel.postMessage(message);
+        } catch (error) {
+          console.warn(`[CrossWindowSync] Failed to flush ${channelName}:`, error);
+        }
+      };
+
+      // Cleanup on window unload - flush pending sync before closing
       if (typeof window !== 'undefined') {
         window.addEventListener('beforeunload', () => {
-          if (debounceTimer) clearTimeout(debounceTimer);
-          channel.close();
+          console.log(`[CrossWindowSync] beforeunload fired for ${channelName}`);
+          // Flush any pending state before window closes
+          flushSync();
+          // Don't close the channel immediately - let the message be delivered first.
+          // The channel will be garbage collected when the window closes.
+          // Calling close() immediately after postMessage can abort the pending message.
         });
       }
 

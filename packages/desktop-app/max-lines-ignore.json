@@ -46,5 +46,10 @@
   "api/src/services/tool/first-party-providers/system/tools/agent-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/tool-tool.ts",
   "src/pages/task/TasksPage.tsx",
-  "src/components/chat/avatar/VRMAvatar.tsx"
+  "src/components/chat/avatar/VRMAvatar.tsx",
+  "api/src/services/stt-bridge.ts",
+  "api/src/services/tool/first-party-providers/system/tools/kokoro-bridge.ts",
+  "api/src/services/voice/voice-websocket-service.ts",
+  "electron/session-overlay.ts",
+  "src/pages/tools/ToolTestModal.tsx"
 ]

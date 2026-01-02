@@ -17,6 +17,8 @@ type NormalizedChatConfig = {
   customThemeCss?: string;
   remotePublicChatEnabled?: boolean;
   remotePublicChatUrl?: string;
+  /** Default mode for remote chat: true = voice/avatar, false = text chat */
+  defaultVoiceMode?: boolean;
 };
 
 const normalizeChatConfig = (config: RemoteAccessChatConfig): NormalizedChatConfig => {
@@ -50,6 +52,10 @@ const normalizeChatConfig = (config: RemoteAccessChatConfig): NormalizedChatConf
 
   if (typeof config.remotePublicChatUrl === 'string') {
     normalized.remotePublicChatUrl = config.remotePublicChatUrl;
+  }
+
+  if (typeof config.defaultVoiceMode === 'boolean') {
+    normalized.defaultVoiceMode = config.defaultVoiceMode;
   }
 
   return normalized;
@@ -94,6 +100,7 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
       requireApiKey?: boolean;
       initialMessage?: string;
       customThemeCss?: string;
+      defaultVoiceMode?: boolean;
     } = {};
 
     const preferences = args?.preferences;
@@ -130,14 +137,19 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
       }
     }
 
+    if (typeof args.defaultVoiceMode === 'boolean') {
+      updates.defaultVoiceMode = args.defaultVoiceMode;
+    }
+
     if (
       !updates.preferences &&
       typeof updates.requireApiKey !== 'boolean' &&
       !Object.prototype.hasOwnProperty.call(updates, 'initialMessage') &&
-      !Object.prototype.hasOwnProperty.call(updates, 'customThemeCss')
+      !Object.prototype.hasOwnProperty.call(updates, 'customThemeCss') &&
+      typeof updates.defaultVoiceMode !== 'boolean'
     ) {
       return this.createErrorResult(
-        'No updates were provided. Supply preferences, requireApiKey, initialMessage, or customThemeCss.'
+        'No updates were provided. Supply preferences, requireApiKey, initialMessage, customThemeCss, or defaultVoiceMode.'
       );
     }
 

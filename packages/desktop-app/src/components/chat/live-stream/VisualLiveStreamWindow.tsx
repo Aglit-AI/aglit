@@ -350,6 +350,19 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Get visual frames
   const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
 
+  // Debug: Log when we have no visual frames but have a stream
+  useEffect(() => {
+    if (visualFrames.length === 0 && streamId) {
+      console.warn('[VisualLiveStreamWindow] No visual frames for stream:', {
+        streamId,
+        sessionId,
+        totalFrames: frames?.length ?? 0,
+        frameTypes: frames?.map(f => f.type) ?? [],
+        status,
+      });
+    }
+  }, [visualFrames.length, streamId, sessionId, frames, status]);
+
   // Has multiple frames for timeline display
   const hasMultipleFrames = visualFrames.length > 1;
 
@@ -1111,7 +1124,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
   const containerClasses = isPreview
-    ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col'
+    ? `relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
     : 'flex flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70 max-h-[85vh]';
 
   const imageAnnotationOverlays = useMemo<ImageAnnotationOverlay[]>(() => {
@@ -1232,7 +1245,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     <div
       className={`${containerClasses} ${className ?? ''}`}
       style={{
-        ...(isPreview
+        // In borderless mode, let the container size be controlled by its parent
+        // (e.g., micro preview uses a smaller container)
+        ...(isPreview && !borderless
           ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
           : {}),
         ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
@@ -1311,8 +1326,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           mediaContainerRef.current = el;
           interactiveContainerRef.current = el;
         }}
-        className={`${isPreview ? 'cursor-pointer' : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : isZoomEnabled && zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
-        style={isPreview ? { height: `${previewBodyHeight}px` } : undefined}
+        className={`${isPreview ? (borderless ? 'cursor-pointer flex-1' : 'cursor-pointer') : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : isZoomEnabled && zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
+        style={isPreview && !borderless ? { height: `${previewBodyHeight}px` } : undefined}
         onClick={isPreview ? onExpand : isInteractive ? handleClick : undefined}
         onDoubleClick={isInteractive ? handleDoubleClick : undefined}
         onContextMenu={isInteractive ? handleContextMenu : undefined}

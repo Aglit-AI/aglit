@@ -242,8 +242,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const bargeInSentRef = useRef<boolean>(false);
   // Track when TTS started to add a grace period before barge-in detection
   const ttsStartTimeRef = useRef<number>(0);
+  // Track when TTS ended to add a post-TTS silence period (echo tail)
+  const ttsEndTimeRef = useRef<number>(0);
   // Grace period in ms before barge-in detection is enabled after TTS starts
   const BARGE_IN_GRACE_PERIOD_MS = 800;
+  // Silence period in ms after TTS ends to filter echo tail
+  const POST_TTS_SILENCE_MS = 400;
   // Track if E2E encryption is enabled for this session
   const e2eEnabledRef = useRef<boolean>(false);
   // Auto-reconnect state
@@ -260,9 +264,14 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     if (!isTTSPlaying) {
       bargeInSentRef.current = false;
       ttsStartTimeRef.current = 0;
+      // Track when TTS ended for post-TTS silence period
+      if (wasTTSPlaying) {
+        ttsEndTimeRef.current = Date.now();
+      }
     } else if (!wasTTSPlaying && isTTSPlaying) {
       // TTS just started - record the start time for grace period
       ttsStartTimeRef.current = Date.now();
+      ttsEndTimeRef.current = 0; // Clear end time when TTS starts
     }
   }, [isTTSPlaying]);
 
@@ -624,12 +633,23 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     return wsUrl;
   }, [agentId]);
 
+  // Track connection in progress to prevent duplicate connections
+  const connectingRef = useRef<boolean>(false);
+
   // Connect WebSocket (independent of mic)
   // Call this when avatar mode starts, before starting mic capture
   const connectWebSocket = useCallback(async (): Promise<void> => {
-    // Already connected
+    // Already connected or connecting
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       log('WebSocket already connected');
+      return;
+    }
+    if (wsRef.current?.readyState === WebSocket.CONNECTING) {
+      log('WebSocket already connecting');
+      return;
+    }
+    if (connectingRef.current) {
+      log('WebSocket connection already in progress');
       return;
     }
 
@@ -640,6 +660,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       return;
     }
 
+    connectingRef.current = true;
     try {
       log('Connecting WebSocket...');
 
@@ -745,12 +766,25 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
       shouldReconnectRef.current = true;
       reconnectAttemptsRef.current = 0;
+      connectingRef.current = false;
       log('WebSocket connected');
     } catch (err: any) {
       console.error('❌ [connectWebSocket] Failed:', err);
       setError(err.message || 'Failed to connect WebSocket');
+      connectingRef.current = false;
     }
-  }, [agentId, sessionId, agentName, language, sampleRate, enableIntentClassification, serverLoop, log, getWebSocketUrl, handleWebSocketMessage]);
+  }, [
+    agentId,
+    sessionId,
+    agentName,
+    language,
+    sampleRate,
+    enableIntentClassification,
+    serverLoop,
+    log,
+    getWebSocketUrl,
+    handleWebSocketMessage,
+  ]);
 
   // Disconnect WebSocket (call when exiting avatar mode)
   const disconnectWebSocket = useCallback(() => {
@@ -760,21 +794,27 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   }, [log, cleanupWebSocket]);
 
   // Send text message through WebSocket (for text input in avatar mode)
-  const sendTextMessage = useCallback((text: string) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      console.warn('🎤 [sendTextMessage] WebSocket not connected');
-      return;
-    }
+  const sendTextMessage = useCallback(
+    (text: string) => {
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        console.warn('🎤 [sendTextMessage] WebSocket not connected');
+        return;
+      }
 
-    log('Sending text message via WebSocket:', text.substring(0, 50) + (text.length > 50 ? '...' : ''));
-    wsRef.current.send(
-      JSON.stringify({
-        type: 'text_message',
-        text,
-        sessionId,
-      })
-    );
-  }, [log, sessionId]);
+      log(
+        'Sending text message via WebSocket:',
+        text.substring(0, 50) + (text.length > 50 ? '...' : '')
+      );
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'text_message',
+          text,
+          sessionId,
+        })
+      );
+    },
+    [log, sessionId]
+  );
 
   // Fallback: ScriptProcessorNode for browsers without AudioWorklet
   // Defined before startRecording since it's called from there
@@ -799,12 +839,14 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         }
 
         const energy = computePcmEnergy(pcmData);
+        const now = Date.now();
+
+        // Filter audio during TTS playback to avoid echo
         if (isTTSPlayingRef.current) {
           // Only filter very quiet audio during TTS to allow barge-in with quieter mics
           if (energy < 0.02) {
             return;
           }
-          const now = Date.now();
           const timeSinceTTSStart = now - ttsStartTimeRef.current;
           if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
             return;
@@ -812,6 +854,20 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           if (!bargeInSentRef.current) {
             bargeInSentRef.current = true;
             onEvent?.({ type: 'interrupt', timestamp: now });
+          }
+        }
+
+        // Filter echo tail after TTS ends - speakers may still be reverberating
+        if (ttsEndTimeRef.current > 0) {
+          const timeSinceTTSEnd = now - ttsEndTimeRef.current;
+          if (timeSinceTTSEnd < POST_TTS_SILENCE_MS) {
+            // During post-TTS silence, use higher threshold to filter echo
+            if (energy < 0.05) {
+              return;
+            }
+          } else {
+            // Silence period over, clear the end time
+            ttsEndTimeRef.current = 0;
           }
         }
 
@@ -915,16 +971,17 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         log(`Using user-selected microphone: ${preferredDeviceId.substring(0, 8)}...`);
       }
 
-      // Note: Disable browser audio processing - it can be too aggressive and filter out speech
-      // We handle noise/silence detection on the backend instead
+      // Enable browser's built-in audio processing for echo cancellation
+      // This prevents TTS audio from speakers being picked up by the mic
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           deviceId: preferredDeviceId ? { exact: preferredDeviceId } : undefined,
           channelCount: 1,
           sampleRate,
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
+          // Enable browser's built-in audio processing
+          echoCancellation: true, // Filter TTS audio from speakers
+          noiseSuppression: true, // Reduce background noise
+          autoGainControl: true, // Normalize mic levels
         },
       });
 

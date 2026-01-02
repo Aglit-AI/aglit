@@ -73,6 +73,8 @@ interface RemoteChatConfigPayload {
   terminalSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
   requireApiKey?: boolean;
   activeSessionId?: string | null;
+  /** Default mode for remote chat: true = voice/avatar, false = text chat */
+  defaultVoiceMode?: boolean;
 }
 
 const normalizeSnapshotCollection = (
@@ -313,6 +315,7 @@ export function RemoteChatPage() {
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const hasExplicitForkParamRef = useRef(false);
+  const hasExplicitModeParamRef = useRef(false);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
   const [chatModeParam, setChatModeParam] = useState<ChatDialogMode>('chat');
@@ -512,6 +515,42 @@ export function RemoteChatPage() {
       'https://app.aglit.ai';
     window.location.assign(appBaseUrl);
   }, []);
+
+  // Persist default voice mode when user toggles mode in remote chat
+  // Debounce to avoid spamming config updates
+  const modeUpdateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleModeChange = useCallback(
+    (newMode: ChatDialogMode) => {
+      // Update local state immediately
+      setChatModeParam(newMode);
+
+      // Skip persistence if no agent ID
+      if (!agentId) {
+        return;
+      }
+
+      // Debounce the config update (1 second)
+      if (modeUpdateTimeoutRef.current) {
+        clearTimeout(modeUpdateTimeoutRef.current);
+      }
+      const targetAgentId = agentId; // Capture for closure
+      modeUpdateTimeoutRef.current = setTimeout(() => {
+        // Fire-and-forget tool call to persist the default voice mode
+        void executeTool({
+          toolName: 'p1_chat',
+          args: {
+            action: 'update_config',
+            agentId: targetAgentId,
+            defaultVoiceMode: newMode === 'speak',
+          },
+          x_aglit_tool_reason: `UI: Update default voice mode for ${targetAgentId}`,
+        }).catch(error => {
+          console.warn('[RemoteChatPage] Failed to persist default voice mode:', error);
+        });
+      }, 1000);
+    },
+    [agentId]
+  );
 
   const remoteChatApiBasePath = useMemo(() => {
     const isPublicChatMode =
@@ -1515,6 +1554,12 @@ export function RemoteChatPage() {
           x_aglit_tool_reason: `UI: Get chat config for ${agentId}`,
         });
 
+        console.log('[RemoteChatPage] fetchChatConfig result:', {
+          success: result.success,
+          defaultVoiceMode: (result.data as any)?.defaultVoiceMode,
+          data: result.data,
+        });
+
         if (result.success && result.data) {
           setPersistedSnapshotConfig(result.data as RemoteChatConfigPayload);
         }
@@ -1532,6 +1577,23 @@ export function RemoteChatPage() {
 
     void fetchChatConfig();
   }, [agentId, isAuthenticated]);
+
+  // Apply defaultVoiceMode from config when loaded (only if no explicit URL mode param)
+  useEffect(() => {
+    console.log('[RemoteChatPage] defaultVoiceMode effect:', {
+      hasExplicitModeParam: hasExplicitModeParamRef.current,
+      defaultVoiceMode: persistedSnapshotConfig?.defaultVoiceMode,
+      currentMode: chatModeParam,
+    });
+    if (hasExplicitModeParamRef.current) {
+      console.log('[RemoteChatPage] Skipping - explicit mode param in URL');
+      return; // URL param takes precedence over config default
+    }
+    if (persistedSnapshotConfig?.defaultVoiceMode === true) {
+      console.log('[RemoteChatPage] Applying defaultVoiceMode: speak');
+      setChatModeParam('speak');
+    }
+  }, [persistedSnapshotConfig?.defaultVoiceMode]);
 
   useEffect(() => {
     const styleId = 'public-chat-custom-theme';
@@ -1572,7 +1634,11 @@ export function RemoteChatPage() {
       contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
     );
     const modeParam = params.get('mode');
-    setChatModeParam(modeParam === 'speak' ? 'speak' : 'chat');
+    // Track if an explicit mode param was provided - if so, respect it over config default
+    if (modeParam === 'speak' || modeParam === 'chat') {
+      hasExplicitModeParamRef.current = true;
+      setChatModeParam(modeParam);
+    }
     const exampleFilters = params.getAll('examplePhraseFilter');
     console.log('[RemoteChatPage] Parsing URL params:', {
       url: window.location.href,
@@ -2071,6 +2137,7 @@ export function RemoteChatPage() {
             sessionApiConfig={sessionApiConfig}
             onSessionIdChange={handleSessionIdChange}
             onChatDeleted={handleChatDeleted}
+            onModeChange={handleModeChange}
           />
         </main>
       ) : null}

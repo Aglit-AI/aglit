@@ -160,9 +160,9 @@ IMPORTANT:
       console.log(`🎤 [VoiceApprovalHandler] Created hidden agent: ${hiddenAgent.id}`);
 
       // 4. Execute chat with hidden agent
-      // We use the p1_system_chat tool to send the transcription to the intent classifier
+      // We use the p1_chat tool to send the transcription to the intent classifier
       const chatResult = await this.toolsProviderService.executeTool(
-        'p1_system_chat',
+        'p1_chat',
         {
           action: 'send_message',
           message: transcription,

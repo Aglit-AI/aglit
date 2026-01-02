@@ -197,7 +197,7 @@ When in doubt, return isInterrupt: false with low confidence.`,
 
       // Execute classification
       const chatResult = await this.toolsProviderService.executeTool(
-        'p1_system_chat',
+        'p1_chat',
         {
           action: 'send_message',
           message: `Classify this voice input: "${transcription}"`,

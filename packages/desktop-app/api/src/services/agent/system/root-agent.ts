@@ -297,12 +297,12 @@ const COMBINED_SYSTEM_PROMPT = BASE_SYSTEM_PROMPT;
 export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      'Download Blender if needed. Create a printable bottle cap with Aglit in the center. Open the blend file in Blender and zoom to full screen using bpy in Python.',
+      'Download Blender, create a printable bottle cap with "Aglit" in the center, open the blend file in Blender, and zoom to full screen using bpy in Python.',
     tags: ['hero'],
   },
   {
     phrase:
-      'Find the 5 best bikes according to Reddit. Then go to Amazon to find the prices for the bikes. Make me a table with the prices, # of rating, # of stars, and a picture of the bike.',
+      'Find the 5 best bikes on Reddit. Find the prices for the bikes on Amazon. Make me a table with the prices, # of rating, # of stars, and a picture of the bike.',
     tags: ['hero'],
   },
   {
@@ -618,7 +618,7 @@ export const ALL_ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 42, // Bump: remove chatProvider/chatModel so root-agent uses system settings
+  version: 43, // Bump: remove chatProvider/chatModel so root-agent uses system settings
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,

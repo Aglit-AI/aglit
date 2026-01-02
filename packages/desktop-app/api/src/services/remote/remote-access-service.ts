@@ -95,6 +95,8 @@ export interface RemoteAccessChatConfig {
   updatedAt: string;
   remotePublicChatEnabled?: boolean;
   remotePublicChatUrl?: string | null;
+  /** Default mode for remote chat: 'chat' (text) or 'speak' (voice/avatar) */
+  defaultVoiceMode?: boolean;
 }
 
 export interface StreamSnapshotUpdates {
@@ -129,6 +131,8 @@ export interface RemoteAccessMapping {
   terminalSnapshotsBySession?: Record<string, Record<string, PersistedStreamSnapshot>> | null;
   publicRequireApiKey?: boolean;
   initialMessage?: string | null;
+  /** Default mode for remote chat: true = voice/avatar, false = text chat */
+  defaultVoiceMode?: boolean;
 }
 
 export interface AgentRouterInfo {
@@ -1213,11 +1217,7 @@ export class RemoteAccessService extends EventEmitter {
     return ownerToken;
   }
 
-  validatePublicChatSessionOwner(
-    agentId: string,
-    sessionId: string,
-    ownerToken: string
-  ): boolean {
+  validatePublicChatSessionOwner(agentId: string, sessionId: string, ownerToken: string): boolean {
     const trimmedAgentId = agentId?.trim();
     const trimmedSessionId = sessionId?.trim();
     const trimmedOwnerToken = ownerToken?.trim();
@@ -1314,7 +1314,9 @@ export class RemoteAccessService extends EventEmitter {
     return sessionMap;
   }
 
-  private getOrCreatePublicChatSessionOwnerMap(agentId: string): Map<string, PublicChatSessionOwner> {
+  private getOrCreatePublicChatSessionOwnerMap(
+    agentId: string
+  ): Map<string, PublicChatSessionOwner> {
     let ownerMap = this.publicChatSessionOwners.get(agentId);
     if (!ownerMap) {
       ownerMap = new Map();
@@ -1602,6 +1604,7 @@ export class RemoteAccessService extends EventEmitter {
       updatedAt,
       remotePublicChatEnabled: normalized.publicChatEnabled === true,
       remotePublicChatUrl: normalized.publicChatUrl ?? null,
+      defaultVoiceMode: normalized.defaultVoiceMode === true,
     };
   }
 
@@ -2224,7 +2227,9 @@ export class RemoteAccessService extends EventEmitter {
       // For local tunnel provider, wait for the actual tunnel to start and get its URL
       let actualTunnelUrl = mapping.tunnelUrl;
       if (this.tunnelProvider?.id === 'local') {
-        verboseLog(`⏳ [RemoteAccess] Waiting for local tunnel to start for webhook agent: ${agentId}`);
+        verboseLog(
+          `⏳ [RemoteAccess] Waiting for local tunnel to start for webhook agent: ${agentId}`
+        );
         const maxWaitMs = 10000;
         const pollIntervalMs = 100;
         const startTime = Date.now();
@@ -2256,7 +2261,10 @@ export class RemoteAccessService extends EventEmitter {
       verboseLog(`✅ [RemoteAccess] Remote webhook enabled for agent: ${agentId}`);
       return mapping;
     } catch (error) {
-      console.error(`❌ [RemoteAccess] Failed to enable remote webhook for agent ${agentId}:`, error);
+      console.error(
+        `❌ [RemoteAccess] Failed to enable remote webhook for agent ${agentId}:`,
+        error
+      );
       throw error;
     }
   }
@@ -2273,7 +2281,10 @@ export class RemoteAccessService extends EventEmitter {
       mapping.updatedAt = new Date().toISOString();
       await this.saveMapping(mapping);
     } catch (error) {
-      console.error(`❌ [RemoteAccess] Failed to disable remote webhook for agent ${agentId}:`, error);
+      console.error(
+        `❌ [RemoteAccess] Failed to disable remote webhook for agent ${agentId}:`,
+        error
+      );
       throw error;
     }
   }
@@ -2404,6 +2415,7 @@ export class RemoteAccessService extends EventEmitter {
       requireApiKey?: boolean;
       initialMessage?: string | null;
       customThemeCss?: string | null;
+      defaultVoiceMode?: boolean;
     }
   ): Promise<RemoteAccessChatConfig> {
     const mapping = await this.ensureChatMapping(agentId);
@@ -2442,6 +2454,10 @@ export class RemoteAccessService extends EventEmitter {
         normalizedThemeCss === undefined
           ? (normalizedMapping.chatThemeCss ?? null)
           : normalizedThemeCss,
+      defaultVoiceMode:
+        typeof updates.defaultVoiceMode === 'boolean'
+          ? updates.defaultVoiceMode
+          : normalizedMapping.defaultVoiceMode === true,
       updatedAt: new Date().toISOString(),
     };
 
@@ -5350,7 +5366,9 @@ export class RemoteAccessService extends EventEmitter {
         verboseLog(`📡 [UserRemoteAccess] Local provider heartbeat registration for ${tunnelUrl}`);
         await this.registerUserRemoteAccessWithAPI(userId, tunnelUrl);
       } else {
-        verboseLog(`⏭️ [UserRemoteAccess] Local provider: skipping registration (last: ${Math.floor((Date.now() - (this.userRemoteAccessRegistrationAt || 0)) / 1000)}s ago)`);
+        verboseLog(
+          `⏭️ [UserRemoteAccess] Local provider: skipping registration (last: ${Math.floor((Date.now() - (this.userRemoteAccessRegistrationAt || 0)) / 1000)}s ago)`
+        );
       }
       return;
     }

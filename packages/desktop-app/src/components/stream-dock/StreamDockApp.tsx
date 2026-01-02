@@ -34,6 +34,7 @@ interface StreamDockAPI {
     dialogProps?: Record<string, unknown>
   ) => Promise<{ success: boolean }>;
   setStreamDockIgnoreMouse?: (ignore: boolean) => Promise<{ success: boolean }>;
+  openStreamInMainApp?: (streamId: string) => Promise<{ success: boolean }>;
 }
 
 function getStreamDockAPI(): StreamDockAPI | null {
@@ -93,20 +94,25 @@ export function StreamDockApp() {
   // Memoize stream IDs to reduce re-renders
   const streamIds = useMemo(() => streamInfos.map(s => s.streamId), [streamInfos]);
 
+  // Ensure window is click-through when there's no content to show
+  const hasContent = agentId && streamIds.length > 0;
+  useEffect(() => {
+    if (!hasContent) {
+      // Make window fully click-through when empty
+      setIgnoreMouse(true);
+    }
+  }, [hasContent]);
+
   // Loading state - transparent to avoid flicker
-  if (!agentId || streamIds.length === 0) {
+  if (!hasContent) {
     return null;
   }
 
   // Show streams vertically stacked - floating style (no header)
-  // pt-8 adds space below the main window's header
-  // Mouse handlers toggle click-through for the drag region
+  // pt-8 adds space below the main window's header for dragging
+  // The container itself is always click-through - only stream items capture clicks
   return (
-    <div
-      className="stream-dock-container w-full h-full flex flex-col gap-2 px-1 pt-8 pb-1 drag-region cursor-grab active:cursor-grabbing"
-      onMouseEnter={() => setIgnoreMouse(false)}
-      onMouseLeave={() => setIgnoreMouse(true)}
-    >
+    <div className="stream-dock-container w-full h-full flex flex-col gap-2 px-1 pt-8 pb-1">
       {streamIds.map(streamId => (
         <MemoizedStreamDockItem
           key={streamId}
@@ -143,13 +149,13 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
   // Prefer store data once available (more up-to-date), use direct data only for initial render
   const liveEntry = storeEntry ?? directData;
 
-  // Handle click to expand in dialog panel - stable callback
+  // Handle click - open stream in main app (closes overlay and shows stream fullscreen)
   const handleClick = useCallback(() => {
     const api = getStreamDockAPI();
-    if (api && sessionId) {
-      void api.showDialogOverlay('live-stream', { sessionId, streamId });
+    if (api?.openStreamInMainApp) {
+      void api.openStreamInMainApp(streamId);
     }
-  }, [sessionId, streamId]);
+  }, [streamId]);
 
   // If no data available, show placeholder
   if (!liveEntry) {

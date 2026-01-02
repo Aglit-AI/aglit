@@ -321,6 +321,14 @@ export class SystemSettingsService {
       }
     }
 
+    if ('preferredChatMode' in result) {
+      if (result.preferredChatMode === 'chat' || result.preferredChatMode === 'speak') {
+        // Valid value, keep it
+      } else {
+        result.preferredChatMode = undefined;
+      }
+    }
+
     if ('vmExecutionConfig' in result) {
       if (result.vmExecutionConfig && typeof result.vmExecutionConfig === 'object') {
         result.vmExecutionConfig = this.sanitizeVmExecutionConfig(result.vmExecutionConfig);

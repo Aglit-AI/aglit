@@ -78,6 +78,21 @@ export type ChatDialogProps = {
    * Use this to handle navigation (e.g., close webview on mobile, redirect on web).
    */
   onChatDeleted?: () => void;
+  /**
+   * When true, skip auto-enabling overlay mode when the dialog opens.
+   * Used when restoring dialog from overlay (e.g., stream click or expand button).
+   */
+  skipAutoOverlay?: boolean;
+  /**
+   * Stream ID to expand when dialog opens.
+   * Used when opening from overlay stream click.
+   */
+  initialActiveStreamId?: string | null;
+  /**
+   * Callback fired when the chat mode (chat/speak) changes.
+   * Used by remote chat to persist the default mode preference.
+   */
+  onModeChange?: (mode: ChatDialogMode) => void;
 };
 
 export type ChatAgentSummary = {

@@ -854,6 +854,9 @@ export class SystemToolsProvider {
           remotePublicChatEnabled: config.remotePublicChatEnabled,
         }),
         ...(config.remotePublicChatUrl && { remotePublicChatUrl: config.remotePublicChatUrl }),
+        ...(typeof config.defaultVoiceMode === 'boolean' && {
+          defaultVoiceMode: config.defaultVoiceMode,
+        }),
       };
       return {
         content: [{ type: 'text', text: JSON.stringify(normalized, null, 2) }],
@@ -897,6 +900,7 @@ export class SystemToolsProvider {
       requireApiKey?: boolean;
       initialMessage?: string;
       customThemeCss?: string;
+      defaultVoiceMode?: boolean;
     } = {};
 
     const prefs = (args as any).preferences;
@@ -922,12 +926,16 @@ export class SystemToolsProvider {
       updates.customThemeCss = (args as any).customThemeCss;
     }
 
+    if (typeof (args as any).defaultVoiceMode === 'boolean') {
+      updates.defaultVoiceMode = (args as any).defaultVoiceMode;
+    }
+
     if (Object.keys(updates).length === 0) {
       return {
         content: [
           {
             type: 'text',
-            text: 'No updates provided. Supply preferences, requireApiKey, initialMessage, or customThemeCss.',
+            text: 'No updates provided. Supply preferences, requireApiKey, initialMessage, customThemeCss, or defaultVoiceMode.',
           },
         ],
         isError: true,
@@ -952,6 +960,9 @@ export class SystemToolsProvider {
         },
         requireApiKey: config.requireApiKey !== false,
         updatedAt: config.updatedAt,
+        ...(typeof config.defaultVoiceMode === 'boolean' && {
+          defaultVoiceMode: config.defaultVoiceMode,
+        }),
       };
       return {
         content: [{ type: 'text', text: `Updated chat configuration for agent ${agentId}.` }],
@@ -1450,7 +1461,10 @@ export class SystemToolsProvider {
         }
 
         // Process suggested example phrases (add "suggested" tag automatically)
-        if (Array.isArray(suggestedExamplePhrasesInput) && suggestedExamplePhrasesInput.length > 0) {
+        if (
+          Array.isArray(suggestedExamplePhrasesInput) &&
+          suggestedExamplePhrasesInput.length > 0
+        ) {
           const normalizedPhrases = suggestedExamplePhrasesInput
             .slice(0, 3) // Max 3 phrases
             .filter(

@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useEffect, useMemo, useState } from 'react';
 
 import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-import { FileText, Terminal, Tv } from 'lucide-react';
+import { Code2, FileText, Image } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import { SecureImage } from '../shared/SecureMedia';
@@ -86,7 +86,7 @@ function ToolDetailDialogComponent({
   execution,
   pendingApproval,
   onClose,
-  toolReason,
+  toolReason: _toolReason,
   streamPreview,
   onApprove,
   onReject,
@@ -114,7 +114,6 @@ function ToolDetailDialogComponent({
 
   // Get tool info - rely on displayName from the execution or approval
   const toolName = execution?.toolName || pendingApproval?.tool?.name || 'Tool';
-  const toolDisplayName = execution?.displayName || pendingApproval?.tool?.displayName || toolName;
   const isSystemTool = toolName.startsWith('p1_system_');
 
   // Extract before/after frames from execution metadata
@@ -296,85 +295,76 @@ function ToolDetailDialogComponent({
     }
   }, [allowStreamPreview, viewMode]);
 
-  // Compact header with tool name, tabs, and view mode icons
-  const compactHeader = (
-    <div className="px-3 py-1.5 bg-slate-900/95 border-b border-slate-700/50 flex-shrink-0">
-      {/* Top row: tool name and reason */}
-      <div className="flex items-center gap-2 min-w-0 mb-1.5">
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-700/80 text-slate-300 border border-slate-600/40 shrink-0">
-          {toolDisplayName}
-        </span>
-        {toolReason && (
-          <span className="text-[10px] text-slate-400 truncate">{toolReason}</span>
-        )}
-        {!toolReason && isApprovalMode && (
-          <span className="text-[10px] text-amber-400/80">{t('common.toolDetail.approvalRequired')}</span>
+  // Tabs for Request/Response with view mode toggle integrated
+  const tabBar = (
+    <div className="flex items-center justify-between border-b border-slate-700/40 px-3">
+      {/* Tabs */}
+      <div className="flex">
+        <button
+          type="button"
+          onClick={() => setActiveTab('request')}
+          className={`px-2 py-1.5 text-[10px] font-medium border-b-2 -mb-px transition-colors ${
+            activeTab === 'request'
+              ? 'border-sky-500 text-sky-400'
+              : 'border-transparent text-slate-500 hover:text-slate-300'
+          }`}
+        >
+          {t('common.toolDetail.tabs.request')}
+        </button>
+        {hasResult && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('response')}
+            className={`px-2 py-1.5 text-[10px] font-medium border-b-2 -mb-px transition-colors ${
+              activeTab === 'response'
+                ? 'border-sky-500 text-sky-400'
+                : 'border-transparent text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            {t('common.toolDetail.tabs.response')}
+          </button>
         )}
       </div>
-      {/* Bottom row: tabs and view mode */}
-      <div className="flex items-center justify-between gap-2">
-        {/* Tabs */}
-        <div className="flex gap-0.5">
+      {/* View mode icons */}
+      <div className="flex items-center gap-0.5">
+        <button
+          type="button"
+          onClick={() => setViewMode('formatted')}
+          title={t('common.toolDetail.viewModes.formatted')}
+          className={`p-1 rounded transition-colors ${
+            viewMode === 'formatted'
+              ? 'bg-slate-700/50 text-sky-400'
+              : 'text-slate-500 hover:text-slate-300 hover:bg-slate-700/30'
+          }`}
+        >
+          <FileText size={12} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('curl')}
+          title={t('common.toolDetail.viewModes.curl')}
+          className={`p-1 rounded transition-colors ${
+            viewMode === 'curl'
+              ? 'bg-slate-700/50 text-sky-400'
+              : 'text-slate-500 hover:text-slate-300 hover:bg-slate-700/30'
+          }`}
+        >
+          <Code2 size={12} />
+        </button>
+        {hasStreamPreview && (
           <button
             type="button"
-            onClick={() => setActiveTab('request')}
-            className={`px-1.5 py-0.5 text-[9px] font-medium rounded transition-colors ${
-              activeTab === 'request'
-                ? 'bg-slate-700/60 text-slate-200'
-                : 'text-slate-500 hover:text-slate-300'
+            onClick={() => setViewMode('stream')}
+            title={t('common.toolDetail.viewModes.liveStream')}
+            className={`p-1 rounded transition-colors ${
+              viewMode === 'stream'
+                ? 'bg-slate-700/50 text-sky-400'
+                : 'text-slate-500 hover:text-slate-300 hover:bg-slate-700/30'
             }`}
           >
-            {t('common.toolDetail.tabs.request')}
+            <Image size={12} />
           </button>
-          {hasResult && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('response')}
-              className={`px-1.5 py-0.5 text-[9px] font-medium rounded transition-colors ${
-                activeTab === 'response'
-                  ? 'bg-slate-700/60 text-slate-200'
-                  : 'text-slate-500 hover:text-slate-300'
-              }`}
-            >
-              {t('common.toolDetail.tabs.response')}
-            </button>
-          )}
-        </div>
-        {/* View mode icons */}
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => setViewMode('formatted')}
-            title={t('common.toolDetail.viewModes.formatted')}
-            className={`p-0.5 rounded transition-colors ${
-              viewMode === 'formatted' ? 'text-sky-400' : 'text-slate-500 hover:text-slate-300'
-            }`}
-          >
-            <FileText size={10} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('curl')}
-            title={t('common.toolDetail.viewModes.curl')}
-            className={`p-0.5 rounded transition-colors ${
-              viewMode === 'curl' ? 'text-sky-400' : 'text-slate-500 hover:text-slate-300'
-            }`}
-          >
-            <Terminal size={10} />
-          </button>
-          {hasStreamPreview && (
-            <button
-              type="button"
-              onClick={() => setViewMode('stream')}
-              title={t('common.toolDetail.viewModes.liveStream')}
-              className={`p-0.5 rounded transition-colors ${
-                viewMode === 'stream' ? 'text-sky-400' : 'text-slate-500 hover:text-slate-300'
-              }`}
-            >
-              <Tv size={10} />
-            </button>
-          )}
-        </div>
+        )}
       </div>
     </div>
   );
@@ -385,13 +375,16 @@ function ToolDetailDialogComponent({
       onClose={onClose}
       maxWidth="md"
       showCloseButton
-      headerContent={compactHeader}
+      headerContent={null}
       variant="floating-window"
-      contentClassName="px-2 py-1.5"
+      contentClassName="p-0"
     >
       <div className="flex flex-col max-h-[55vh]">
-        {/* Content */}
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        {/* Tab bar */}
+        {tabBar}
+
+        {/* Content area */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2">
           {/* Request Tab */}
           {activeTab === 'request' && (
             <div>
@@ -421,7 +414,7 @@ function ToolDetailDialogComponent({
                   />
                 </div>
               ) : viewMode === 'curl' ? (
-                <pre className="rounded border border-slate-700/40 bg-slate-800/40 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300">
+                <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
                   {memoizedCurlCommand}
                 </pre>
               ) : showFormattedRequest && execution && formattedTabsReady.request ? (
@@ -433,15 +426,15 @@ function ToolDetailDialogComponent({
                   hideStreamPreview
                 />
               ) : showFormattedRequest && execution ? (
-                <div className="rounded border border-slate-700/40 bg-slate-800/40 p-2 text-[11px] text-slate-400">
+                <div className="text-[10px] text-slate-500">
                   {t('common.toolDetail.preparingPreview')}
                 </div>
               ) : hasArguments ? (
-                <pre className="rounded border border-slate-700/40 bg-slate-800/40 p-2 max-h-60 overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300">
+                <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
                   {memoizedCurlCommand}
                 </pre>
               ) : (
-                <p className="text-[11px] text-slate-500 italic">
+                <p className="text-[10px] text-slate-500 italic">
                   {t('common.toolDetail.noArguments')}
                 </p>
               )}
@@ -450,13 +443,7 @@ function ToolDetailDialogComponent({
 
           {/* Response Tab */}
           {activeTab === 'response' && hasResult && (
-            <div
-              className={`rounded border ${
-                execution?.isError
-                  ? 'border-red-500/30 bg-red-500/10'
-                  : 'border-slate-700/40 bg-slate-800/40'
-              } p-2`}
-            >
+            <div className={execution?.isError ? 'text-rose-300' : ''}>
               {viewMode === 'stream' && hasStreamPreview ? (
                 <ToolLiveStreamPreview
                   frameSrc={afterFrameSrc}
@@ -483,7 +470,7 @@ function ToolDetailDialogComponent({
                   />
                 </div>
               ) : viewMode === 'curl' ? (
-                <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300">
+                <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
                   {memoizedResultJson ?? '{}'}
                 </pre>
               ) : showFormattedRequest && execution && formattedTabsReady.response ? (
@@ -495,7 +482,7 @@ function ToolDetailDialogComponent({
                   hideStreamPreview
                 />
               ) : showFormattedRequest && execution ? (
-                <div className="text-[11px] text-slate-400">
+                <div className="text-[10px] text-slate-500">
                   {t('common.toolDetail.preparingPreview')}
                 </div>
               ) : (
@@ -505,10 +492,10 @@ function ToolDetailDialogComponent({
           )}
         </div>
 
-        {/* Compact approval buttons */}
+        {/* Fixed footer with approval buttons */}
         {isApprovalMode && onApprove && onReject && (
-          <div className="flex-shrink-0 pt-2 border-t border-slate-700/30 mt-2">
-            <div className="flex w-full items-center gap-1.5">
+          <div className="flex-shrink-0 px-3 py-2 border-t border-slate-700/50 bg-slate-900/80">
+            <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -519,17 +506,19 @@ function ToolDetailDialogComponent({
                   }
                 }}
                 disabled={!onToggleAgentMode}
-                className={`flex-1 py-1.5 px-2 text-[11px] font-medium rounded transition disabled:opacity-60 ${
+                className={`py-1.5 px-2 text-[10px] font-medium rounded transition disabled:opacity-60 ${
                   isAgentModeEnabled
                     ? 'border border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
                     : 'bg-sky-600/80 text-white hover:bg-sky-500/80'
                 }`}
               >
-                {isAgentModeEnabled ? t('common.toolDetail.approval.agentModeOn') : t('common.toolDetail.approval.approveAll')}
+                {isAgentModeEnabled
+                  ? t('common.toolDetail.approval.agentModeOn')
+                  : t('common.toolDetail.approval.approveAll')}
               </button>
               <button
                 type="button"
-                className="flex-1 py-1.5 px-2 text-[11px] font-medium rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-60"
+                className="py-1.5 px-2 text-[10px] font-medium rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-60"
                 onClick={handleApproveClick}
                 disabled={isApproving || isRejecting}
               >
@@ -537,7 +526,7 @@ function ToolDetailDialogComponent({
               </button>
               <button
                 type="button"
-                className="py-1.5 px-2 text-[11px] font-medium rounded border border-slate-600/40 text-slate-400 hover:bg-slate-700/40 disabled:opacity-60"
+                className="py-1.5 px-2 text-[10px] font-medium rounded border border-slate-600/40 text-slate-400 hover:bg-slate-700/40 disabled:opacity-60"
                 onClick={handleRejectClick}
                 disabled={isApproving || isRejecting}
               >
@@ -573,9 +562,12 @@ const ResultContent = memo(function ResultContent({
       );
       if (textItems.length > 0) {
         return (
-          <div className="space-y-1 max-h-60 overflow-auto">
+          <div className="space-y-1 max-h-[35vh] overflow-auto">
             {textItems.map((item: any, idx: number) => (
-              <pre key={idx} className="whitespace-pre-wrap text-[10px] font-mono text-slate-300">
+              <pre
+                key={idx}
+                className="whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed"
+              >
                 {item.text}
               </pre>
             ))}
@@ -593,7 +585,7 @@ const ResultContent = memo(function ResultContent({
           : null) ||
         t('common.toolDetail.errorOccurred');
       return (
-        <pre className="whitespace-pre-wrap text-[10px] font-mono text-rose-300 max-h-60 overflow-auto">
+        <pre className="whitespace-pre-wrap text-[10px] font-mono text-rose-300 max-h-[35vh] overflow-auto leading-relaxed">
           {typeof errorText === 'string' ? errorText : JSON.stringify(errorText, null, 2)}
         </pre>
       );
@@ -604,7 +596,7 @@ const ResultContent = memo(function ResultContent({
   const displayText = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
 
   return (
-    <pre className="max-h-60 overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300">
+    <pre className="max-h-[35vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
       {displayText}
     </pre>
   );

@@ -732,7 +732,19 @@ export class AvatarTool extends BaseTool {
               )}/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
                 fileName
               )}`;
+            } else if (context?.agentId) {
+              // No session - use intro phrase session directory for audio
+              // This happens during lazy sessions before a session is created
+              const agentSessionsPath = getAgentSessionsPath(context.agentId);
+              const sessionDir = path.join(agentSessionsPath, INTRO_PHRASE_SESSION_ID, 'speech');
+              fs.mkdirSync(sessionDir, { recursive: true });
+              const fileName = `speak-${Date.now()}.wav`;
+              outputPath = path.join(sessionDir, fileName);
+              audioPath = `/session-assets/${encodeURIComponent(
+                context.agentId
+              )}/${INTRO_PHRASE_SESSION_ID}/speech/${encodeURIComponent(fileName)}`;
             } else {
+              // Fallback to tmpdir if no agent context (shouldn't normally happen)
               const fileName = `speak-${Date.now()}.wav`;
               outputPath = path.join(os.tmpdir(), fileName);
               audioPath = outputPath;

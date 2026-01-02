@@ -307,7 +307,8 @@ export async function enableSessionOverlay(
   mode: OverlayMode = 'speak',
   agentName?: string,
   introductionPhrases?: string[],
-  examplePhrases?: string[]
+  examplePhrases?: string[],
+  examplePhraseTagFilter?: string | string[]
 ): Promise<{ success: boolean; error?: string; windowKey: string }> {
   try {
     const windowKey = generateWindowKey(agentId, sessionId);
@@ -340,6 +341,8 @@ export async function enableSessionOverlay(
         }
       }
     }
+
+    // Each chat gets its own window - don't close existing overlays
 
     let avatarWindow: BrowserWindow;
     let needsLoading = true;
@@ -466,6 +469,7 @@ export async function enableSessionOverlay(
       agentName, // may be undefined, will be resolved from store or fetched
       introductionPhrases,
       examplePhrases,
+      examplePhraseTagFilter,
     });
 
     // Show the window (needed for preloaded windows that start hidden)
@@ -540,6 +544,21 @@ export async function disableSessionOverlay(
 ): Promise<{ success: boolean }> {
   try {
     const closedInfo: { sessionId: string | null; agentId: string }[] = [];
+    const closePromises: Promise<void>[] = [];
+
+    // Helper to wait for window to actually close
+    const waitForClose = (win: BrowserWindow): Promise<void> => {
+      return new Promise(resolve => {
+        if (win.isDestroyed()) {
+          resolve();
+          return;
+        }
+        win.once('closed', () => {
+          resolve();
+        });
+        win.close();
+      });
+    };
 
     if (sessionIdOrKey) {
       // Try to find by exact key first
@@ -556,7 +575,8 @@ export async function disableSessionOverlay(
       }
 
       if (windowState && !windowState.window.isDestroyed()) {
-        windowState.window.close();
+        // Wait for window to actually close (this ensures beforeunload + flushSync complete)
+        closePromises.push(waitForClose(windowState.window));
         closedInfo.push({ sessionId: windowState.sessionId, agentId: windowState.agentId });
       }
       state.windows.delete(windowState?.windowKey ?? sessionIdOrKey);
@@ -567,12 +587,17 @@ export async function disableSessionOverlay(
       // Close all windows
       for (const [_key, ws] of state.windows) {
         if (!ws.window.isDestroyed()) {
-          ws.window.close();
+          closePromises.push(waitForClose(ws.window));
         }
         closedInfo.push({ sessionId: ws.sessionId, agentId: ws.agentId });
       }
       state.windows.clear();
       state.focusedWindowKey = null;
+    }
+
+    // Wait for all windows to fully close (ensures beforeunload handlers complete)
+    if (closePromises.length > 0) {
+      await Promise.all(closePromises);
     }
 
     // Notify main window that overlays were closed (so it can restore dialog)
@@ -1290,6 +1315,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         agentName,
         introductionPhrases,
         examplePhrases,
+        examplePhraseTagFilter,
         skipMinimize,
       }: {
         agentId: string;
@@ -1298,6 +1324,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         agentName?: string;
         introductionPhrases?: string[];
         examplePhrases?: string[];
+        examplePhraseTagFilter?: string | string[];
         skipMinimize?: boolean;
       }
     ) => {
@@ -1310,7 +1337,8 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           mode ?? 'speak',
           agentName,
           introductionPhrases,
-          examplePhrases
+          examplePhrases,
+          examplePhraseTagFilter
         );
 
         // Minimize the main window when the overlay is successfully enabled
@@ -1660,7 +1688,22 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     try {
       const sender = findSenderWindowState(_event.sender);
       if (sender) {
+        // Close the overlay first - this triggers beforeunload which flushes
+        // the BroadcastChannel sync to ensure frames are synced to main window.
         await disableSessionOverlay(mainWindow, sender.windowKey);
+
+        // Delay to ensure BroadcastChannel message is fully processed by main window.
+        // BroadcastChannel postMessage is async - the main window's event loop needs
+        // time to receive and apply the state update before we tell it to open dialog.
+        await new Promise(resolve => setTimeout(resolve, 150));
+
+        // Now send event to main window - frames should be available in store
+        if (!mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('session-overlay:expand-to-main', {
+            sessionId: sender.sessionId,
+            agentId: sender.agentId,
+          });
+        }
         // Focus the main window after closing the overlay
         if (!mainWindow.isDestroyed()) {
           mainWindow.show();
@@ -1674,6 +1717,53 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       return false;
     }
   });
+
+  // Handle opening a stream in the main app (closes overlay and expands stream in main window)
+  ipcMain.handle(
+    'session-overlay:open-stream-in-main',
+    async (
+      _event,
+      {
+        sessionId,
+        agentId,
+        streamId,
+      }: { sessionId: string | null; agentId: string; streamId: string }
+    ) => {
+      try {
+        const sender = findSenderWindowState(_event.sender);
+        if (sender) {
+          // Close the overlay first - this triggers beforeunload which flushes
+          // the BroadcastChannel sync to ensure frames are synced to main window.
+          await disableSessionOverlay(mainWindow, sender.windowKey);
+
+          // Delay to ensure BroadcastChannel message is fully processed by main window.
+          // BroadcastChannel postMessage is async - the main window's event loop needs
+          // time to receive and apply the state update before we tell it to open dialog.
+          await new Promise(resolve => setTimeout(resolve, 150));
+
+          // Now send event to main window - frames should be available in store
+          if (!mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('session-overlay:open-stream', {
+              sessionId,
+              agentId,
+              streamId,
+            });
+          }
+
+          // Focus the main window
+          if (!mainWindow.isDestroyed()) {
+            mainWindow.show();
+            mainWindow.focus();
+          }
+          return { success: true };
+        }
+        return { success: false };
+      } catch (error) {
+        console.error('[SessionOverlay] IPC session-overlay:open-stream-in-main error:', error);
+        return { success: false };
+      }
+    }
+  );
 
   // Handle tool approval from overlay
   ipcMain.on(

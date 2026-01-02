@@ -130,16 +130,11 @@ export function VoiceWaveButton({
   const minBarHeight = size * 0.15;
 
   // Determine button color based on state:
-  // - Green: actively detecting audio (speaking)
-  // - Red: recording but no audio detected (listening/waiting)
+  // - Red: recording/active (always red, regardless of audio detection)
   // - Gray: idle or processing
   const getButtonClasses = () => {
-    if (isDetectingAudio) {
-      // Green when detecting audio - user is speaking
-      return 'bg-gradient-to-br from-emerald-500 to-emerald-600 shadow-lg shadow-emerald-500/40 focus:ring-emerald-500';
-    }
     if (isActive) {
-      // Red when recording but not detecting audio - listening
+      // Red when active (recording/listening) - stays red regardless of audio level
       return 'bg-gradient-to-br from-red-500 to-red-600 shadow-lg shadow-red-500/30 focus:ring-red-500';
     }
     if (isProcessing) {
@@ -149,11 +144,8 @@ export function VoiceWaveButton({
     return 'bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 focus:ring-slate-500';
   };
 
-  // Glow color matches button state
+  // Glow color - always red when active
   const getGlowColor = () => {
-    if (isDetectingAudio) {
-      return 'rgba(16,185,129,0.5)'; // emerald
-    }
     return 'rgba(239,68,68,0.4)'; // red
   };
 
@@ -172,23 +164,9 @@ export function VoiceWaveButton({
       style={{ width: buttonSize, height: buttonSize }}
       type="button"
       aria-label={
-        isDetectingAudio
-          ? 'Listening...'
-          : isActive
-            ? 'Stop recording'
-            : isProcessing
-              ? 'Processing...'
-              : 'Start voice input'
+        isActive ? 'Stop recording' : isProcessing ? 'Processing...' : 'Start voice input'
       }
-      title={
-        isDetectingAudio
-          ? 'Listening...'
-          : isActive
-            ? 'Stop recording'
-            : isProcessing
-              ? 'Processing...'
-              : 'Start voice input'
-      }
+      title={isActive ? 'Stop recording' : isProcessing ? 'Processing...' : 'Start voice input'}
     >
       {/* Outer glow ring when recording or connecting */}
       {isActive && (

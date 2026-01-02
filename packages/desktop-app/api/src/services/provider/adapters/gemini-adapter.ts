@@ -814,16 +814,23 @@ export class GeminiAdapter implements ProviderAdapter {
     this.cleanupOldAglitMcpServers(projectEntry, serverName, params.projectPath);
 
     const nodeExecutable = PathManager.getNodeExecutablePath();
-    // Set timeout to ~24 days (max safe value for 32-bit signed int setTimeout)
-    // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
-    const mcpTimeoutMs = 2147483647;
+    // Note: We intentionally do NOT set timeout in the JSON config.
+    // Very large timeout values can cause validation errors in Gemini CLI.
+    // Timeouts are set via MCP_TIMEOUT/MCP_TOOL_TIMEOUT environment variables instead.
     projectEntry.mcpServers = projectEntry.mcpServers ?? {};
+    // Note: Gemini CLI infers stdio transport from command/args fields
+    // It does NOT accept a 'type' field like Claude's config does
     projectEntry.mcpServers[serverName] = {
-      type: 'stdio',
       command: nodeExecutable,
-      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId, '--use-desktop-approvals'],
+      args: [
+        params.commandPath,
+        '--agent-id',
+        params.agentId,
+        '--session-id',
+        params.sessionId,
+        '--use-desktop-approvals',
+      ],
       env,
-      timeout: mcpTimeoutMs,
     };
 
     if (params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY) {
@@ -967,11 +974,12 @@ export class GeminiAdapter implements ProviderAdapter {
 
       const nodeExecutable = PathManager.getNodeExecutablePath();
       const env = this.buildServerEnvironment(params.sessionPath, params.env);
-      // Set timeout to ~24 days (max safe value for 32-bit signed int setTimeout)
-      // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
-      const mcpTimeoutMs = 2147483647;
+      // Note: We intentionally do NOT set timeout in the JSON config.
+      // Very large timeout values can cause validation errors in Gemini CLI.
+      // Timeouts are set via MCP_TIMEOUT/MCP_TOOL_TIMEOUT environment variables instead.
+      // Note: Gemini CLI infers stdio transport from command/args fields
+      // It does NOT accept a 'type' field like Claude's config does
       const serverConfig = {
-        type: 'stdio',
         command: nodeExecutable,
         args: [
           params.mcpStandalonePath,
@@ -982,7 +990,6 @@ export class GeminiAdapter implements ProviderAdapter {
           '--use-desktop-approvals',
         ],
         env,
-        timeout: mcpTimeoutMs,
       };
 
       const existingServers: Record<string, any> =

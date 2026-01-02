@@ -509,6 +509,22 @@ class VoiceWebSocketService {
           return;
         }
 
+        // DEDUPLICATION: Close any existing voice session for this chat session
+        // This handles the case where multiple windows try to connect simultaneously
+        const existingVoiceSessionId = this.chatSessionIndex.get(newSessionId);
+        if (existingVoiceSessionId && existingVoiceSessionId !== session.id) {
+          const existingSession = this.sessions.get(existingVoiceSessionId);
+          if (existingSession) {
+            console.log(
+              `🎤 [VoiceWS] Closing duplicate session ${existingVoiceSessionId} for chat ${newSessionId}`
+            );
+            this.cleanupStreamingSession(existingSession);
+            existingSession.ws.close(4000, 'Replaced by new connection');
+            this.sessions.delete(existingVoiceSessionId);
+          }
+          this.chatSessionIndex.delete(newSessionId);
+        }
+
         // Clean up old session mapping if changing sessionId
         if (session.config.sessionId && session.config.sessionId !== newSessionId) {
           const mapped = this.chatSessionIndex.get(session.config.sessionId);
@@ -979,15 +995,30 @@ class VoiceWebSocketService {
           );
 
           // Raw keyword matching - skip intent classification for simple commands
-          const normalizedText = trimmed.toLowerCase().replace(/[.,!?]/g, '').trim();
+          const normalizedText = trimmed
+            .toLowerCase()
+            .replace(/[.,!?]/g, '')
+            .trim();
           let directAction: 'approve' | 'reject' | 'approve_all' | null = null;
 
           // Match exact keywords (handles speech recognition variations)
-          if (['approve', 'approved', 'yes', 'ok', 'okay', 'go ahead', 'do it', 'proceed'].includes(normalizedText)) {
+          if (
+            ['approve', 'approved', 'yes', 'ok', 'okay', 'go ahead', 'do it', 'proceed'].includes(
+              normalizedText
+            )
+          ) {
             directAction = 'approve';
-          } else if (['approve all', 'approved all', 'yes to all', 'approve everything'].includes(normalizedText)) {
+          } else if (
+            ['approve all', 'approved all', 'yes to all', 'approve everything'].includes(
+              normalizedText
+            )
+          ) {
             directAction = 'approve_all';
-          } else if (['reject', 'rejected', 'no', 'cancel', 'stop', 'deny', 'denied'].includes(normalizedText)) {
+          } else if (
+            ['reject', 'rejected', 'no', 'cancel', 'stop', 'deny', 'denied'].includes(
+              normalizedText
+            )
+          ) {
             directAction = 'reject';
           }
 
@@ -1254,7 +1285,9 @@ class VoiceWebSocketService {
         language: session.config.language,
       };
 
-      console.log(`🎤 [VoiceWS] Transcribe options - model: ${VOICE_WHISPER_MODEL}, language: ${session.config.language ?? 'AUTO-DETECT'}`);
+      console.log(
+        `🎤 [VoiceWS] Transcribe options - model: ${VOICE_WHISPER_MODEL}, language: ${session.config.language ?? 'AUTO-DETECT'}`
+      );
 
       let transcription = '';
       let speakerSegments: SpeakerTranscription[] = [];
@@ -1739,7 +1772,9 @@ class VoiceWebSocketService {
       voiceMode: true, // Enable voice mode so LLM uses speak tool for responses
       streamId,
     });
-    voiceLog(`⏱️ [VoiceWS] invokeSession returned: ${invocationStarted} (${Date.now() - invokeStart}ms)`);
+    voiceLog(
+      `⏱️ [VoiceWS] invokeSession returned: ${invocationStarted} (${Date.now() - invokeStart}ms)`
+    );
 
     if (!invocationStarted) {
       this.clearProviderSubscription(session);

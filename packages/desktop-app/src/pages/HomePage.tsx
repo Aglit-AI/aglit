@@ -7,6 +7,7 @@ import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
+import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
@@ -181,6 +182,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
+  const preferredChatMode = useProviderSettingsStore(state => state.preferredChatMode);
 
   const applyRootAgentContext = useCallback(
     (
@@ -396,8 +398,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       agentId: string,
       examplePhrase?: AgentExamplePhrase | string,
       options?: LaunchOptions,
-      mode: ChatDialogMode = 'chat'
+      mode?: ChatDialogMode
     ) => {
+      // Use preferred mode from settings if no explicit mode is provided
+      const effectiveMode = mode ?? preferredChatMode;
       const phraseObject = normalizeExamplePhrase(examplePhrase);
       const starterMessage = phraseObject?.phrase || '';
       const shouldAutoLaunch = Boolean(starterMessage);
@@ -413,7 +417,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         const { provider, model } = await fetchPreferredProvider();
         setSessionProvider(provider);
         setSessionModel(model);
-        setSessionMode(mode);
+        setSessionMode(effectiveMode);
 
         analyticsService.trackEvent('agent_launched', {
           agent_id: agentId,
@@ -437,7 +441,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         // Fallback: use current provider ref if fetch fails
         setSessionProvider(preferredProviderRef.current);
         setSessionModel(preferredModelRef.current);
-        setSessionMode(mode);
+        setSessionMode(effectiveMode);
         if (agentId !== AGLIT_ASSISTANT_ID) {
           applyRootAgentContext(null);
         }
@@ -449,7 +453,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setShowChatDialog(true);
       }
     },
-    [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider]
+    [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, preferredChatMode]
   );
 
   const handleNavigateToAgent = useCallback(
