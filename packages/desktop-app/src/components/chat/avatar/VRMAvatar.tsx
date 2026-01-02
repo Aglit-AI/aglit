@@ -385,62 +385,110 @@ const VISEMES_V0_NAME = ['A', 'I', 'U', 'E', 'O']; // display name
 // Maps IPA symbols to the nearest VRM viseme shape
 const IPA_TO_VISEME: Record<string, string> = {
   // Open vowels -> 'aa' (wide open mouth)
-  'ɑ': 'aa', 'æ': 'aa', 'ʌ': 'aa', 'a': 'aa', 'ɐ': 'aa',
+  ɑ: 'aa',
+  æ: 'aa',
+  ʌ: 'aa',
+  a: 'aa',
+  ɐ: 'aa',
 
   // Schwa and reduced vowels -> 'aa' (relaxed, slightly open)
-  'ə': 'aa', 'ɜ': 'aa', 'ɚ': 'aa', 'ɝ': 'aa',
+  ə: 'aa',
+  ɜ: 'aa',
+  ɚ: 'aa',
+  ɝ: 'aa',
 
   // Rounded back vowels -> 'oh' (rounded lips)
-  'ɔ': 'oh', 'o': 'oh', 'ɒ': 'oh',
+  ɔ: 'oh',
+  o: 'oh',
+  ɒ: 'oh',
 
   // Front vowels -> 'ee' (spread lips)
-  'i': 'ee', 'e': 'ee', 'ɛ': 'ee', 'ɪ': 'ih',
+  i: 'ee',
+  e: 'ee',
+  ɛ: 'ee',
+  ɪ: 'ih',
 
   // Back rounded vowels -> 'ou' (rounded, protruded)
-  'u': 'ou', 'ʊ': 'ou', 'ɵ': 'ou', 'ʉ': 'ou',
+  u: 'ou',
+  ʊ: 'ou',
+  ɵ: 'ou',
+  ʉ: 'ou',
 
   // Mid vowels
-  'ɘ': 'ih', 'ɤ': 'ih', 'ø': 'oh', 'œ': 'oh', 'y': 'ou', 'ʏ': 'ou',
+  ɘ: 'ih',
+  ɤ: 'ih',
+  ø: 'oh',
+  œ: 'oh',
+  y: 'ou',
+  ʏ: 'ou',
 
   // Diphthongs (use the most prominent vowel)
-  'aɪ': 'aa', 'aʊ': 'aa', 'eɪ': 'ee', 'oʊ': 'oh', 'ɔɪ': 'oh',
-  'ɪə': 'ih', 'eə': 'ee', 'ʊə': 'ou', 'aɪə': 'aa', 'aʊə': 'aa',
+  aɪ: 'aa',
+  aʊ: 'aa',
+  eɪ: 'ee',
+  oʊ: 'oh',
+  ɔɪ: 'oh',
+  ɪə: 'ih',
+  eə: 'ee',
+  ʊə: 'ou',
+  aɪə: 'aa',
+  aʊə: 'aa',
 
   // Bilabial consonants -> 'closed' / minimal (lips together)
-  'p': 'ih', 'b': 'ih', 'm': 'ih',
+  p: 'ih',
+  b: 'ih',
+  m: 'ih',
 
   // Labiodental consonants -> slight open (teeth on lip)
-  'f': 'ih', 'v': 'ih',
+  f: 'ih',
+  v: 'ih',
 
   // Dental consonants
-  'θ': 'ih', 'ð': 'ih',
+  θ: 'ih',
+  ð: 'ih',
 
   // Alveolar consonants
-  't': 'ih', 'd': 'ih', 'n': 'ih', 's': 'ih', 'z': 'ih', 'l': 'ih', 'ɾ': 'ih',
+  t: 'ih',
+  d: 'ih',
+  n: 'ih',
+  s: 'ih',
+  z: 'ih',
+  l: 'ih',
+  ɾ: 'ih',
 
   // Postalveolar consonants
-  'ʃ': 'ou', 'ʒ': 'ou', 'tʃ': 'ou', 'dʒ': 'ou',
+  ʃ: 'ou',
+  ʒ: 'ou',
+  tʃ: 'ou',
+  dʒ: 'ou',
 
   // Retroflex
-  'ɹ': 'ih', 'ɻ': 'ih',
+  ɹ: 'ih',
+  ɻ: 'ih',
 
   // Velar consonants
-  'k': 'ih', 'g': 'ih', 'ŋ': 'ih',
+  k: 'ih',
+  g: 'ih',
+  ŋ: 'ih',
 
   // Glottal
-  'h': 'aa', 'ʔ': 'ih',
+  h: 'aa',
+  ʔ: 'ih',
 
   // Approximants
-  'w': 'ou', 'j': 'ee', 'ɥ': 'ou',
+  w: 'ou',
+  j: 'ee',
+  ɥ: 'ou',
 
   // Japanese/Korean-specific (for multi-language support)
-  'ɯ': 'ou', 'ɰ': 'ih',
+  ɯ: 'ou',
+  ɰ: 'ih',
 
   // Chinese-specific tones (ignored, just map the vowels)
-  'ü': 'ou',
+  ü: 'ou',
 
   // Default fallback
-  'O': 'oh', // Misaki outputs uppercase O sometimes
+  O: 'oh', // Misaki outputs uppercase O sometimes
 };
 
 // Helper to parse hex color string to THREE.Color
@@ -1790,7 +1838,8 @@ export const VRMAvatar = memo(function VRMAvatar({
     });
   }, [isSceneReady, sceneState?.materialModifications]);
 
-  // Handle resize
+  // Handle resize - use ResizeObserver to detect container size changes
+  // (e.g., when live stream dock appears/disappears)
   useEffect(() => {
     const handleResize = () => {
       if (!containerRef.current || !rendererRef.current || !cameraRef.current) return;
@@ -1803,8 +1852,22 @@ export const VRMAvatar = memo(function VRMAvatar({
       cameraRef.current.updateProjectionMatrix();
     };
 
+    // Use ResizeObserver to detect container size changes (more reliable than window resize)
+    const resizeObserver = new ResizeObserver(() => {
+      handleResize();
+    });
+
+    if (containerRef.current) {
+      resizeObserver.observe(containerRef.current);
+    }
+
+    // Also listen to window resize as fallback
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', handleResize);
+    };
   }, []);
 
   // Initialize scene once on mount

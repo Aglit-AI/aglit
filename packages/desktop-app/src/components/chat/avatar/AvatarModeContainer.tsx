@@ -208,6 +208,10 @@ interface AvatarModeContainerProps {
       texture?: string;
     }>;
   } | null;
+  /** Initial dialog content to restore when reopening a session */
+  initialDialogContent?: string | null;
+  /** Callback when dialog content changes (for persistence) */
+  onDialogContentChange?: (content: string) => void;
 }
 
 export const AvatarModeContainer = memo(function AvatarModeContainer({
@@ -252,6 +256,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   initialSceneState,
   avatarModelOverride,
   avatarSceneOverride,
+  initialDialogContent,
+  onDialogContentChange,
 }: AvatarModeContainerProps) {
   // Translation hook - unused now but keeping import for future i18n
   void useTypedTranslation;
@@ -291,8 +297,17 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   const isProcessingSpeechRef = useRef(false);
   // Track if we're currently playing intro TTS (for greeting animation)
   const [isPlayingIntro, setIsPlayingIntro] = useState(false);
-  // Current/last spoken text for dialog display
-  const [dialogText, setDialogText] = useState<string | null>(null);
+  // Current/last spoken text for dialog display - initialize from persisted content if available
+  const [dialogText, setDialogText] = useState<string | null>(initialDialogContent ?? null);
+
+  // Helper to update dialog text and persist to session
+  const updateDialogText = useCallback(
+    (text: string) => {
+      setDialogText(text);
+      onDialogContentChange?.(text);
+    },
+    [onDialogContentChange]
+  );
 
   const {
     currentEmotion,
@@ -359,8 +374,8 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       setIsPlayingIntro(true);
     }
 
-    // Update dialog to show what's being spoken
-    setDialogText(current.text);
+    // Update dialog to show what's being spoken (and persist)
+    updateDialogText(current.text);
 
     void (async () => {
       try {
@@ -388,9 +403,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
             | undefined;
           const audioPath = data?.audioPath;
 
-          // Update dialog with processed text (variables substituted)
+          // Update dialog with processed text (variables substituted) and persist
           if (data?.text) {
-            setDialogText(data.text);
+            updateDialogText(data.text);
           }
 
           // Schedule animations from TTS markers (e.g., {action:wave}, {action:nod:loop})
@@ -432,7 +447,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         isProcessingSpeechRef.current = false;
       }
     })();
-  }, [speechQueue, agentId, sessionId, voiceSessionId]);
+  }, [speechQueue, agentId, sessionId, voiceSessionId, updateDialogText]);
 
   // Clear isPlayingIntro and dialogText when TTS playback actually finishes
   // This is separate from the speech queue processor because onPlayTTS returns
@@ -705,16 +720,17 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     const mountId = mountIdRef.current;
     const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId, mountId) : false;
     console.log(
-      `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} phrases=${introductionPhrases.length} agentId=${agentId} mountId=${mountId}`
+      `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} phrases=${introductionPhrases.length} agentId=${agentId} mountId=${mountId} hasInitialContent=${!!initialDialogContent}`
     );
 
-    // Skip if: already queued, no phrases, missing agent, avatar not loaded, or existing messages
+    // Skip if: already queued, no phrases, missing agent, avatar not loaded, has existing messages, or has restored content
     if (
       alreadyQueued ||
       introductionPhrases.length === 0 ||
       !agentId ||
       !isLoaded ||
-      hasExistingMessages
+      hasExistingMessages ||
+      initialDialogContent // Skip greeting if we have restored content from previous session
     ) {
       return;
     }
@@ -734,6 +750,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     queueSpeech,
     agentId,
     sessionId,
+    initialDialogContent,
   ]);
 
   // Queue quick acknowledgment when loading starts (user submitted text)
@@ -924,7 +941,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   return (
     <div
       ref={containerRef}
-      className={`relative w-full h-full bg-gradient-to-b from-slate-800 to-slate-900 rounded-lg overflow-hidden ${compact ? '' : 'min-h-[400px]'}`}
+      className={`relative w-full h-full bg-gradient-to-b from-slate-800 to-slate-900 rounded-lg overflow-hidden ${
+        compact ? '' : 'min-h-[300px] sm:min-h-[400px]'
+      }`}
       style={{ flex: '1 1 auto' }}
     >
       {/* Avatar area - full size, camera handles centering */}

@@ -165,7 +165,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   // Header classes based on variant
   const headerClasses = isPreview
     ? 'flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0 rounded-t-xl'
-    : 'flex flex-col border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
+    : 'flex flex-col border-b border-slate-800/70 bg-slate-900/95 px-4 py-3 cursor-default select-none rounded-t-2xl';
 
   // Use appIcon from props, or try to get it from stream
   const displayIcon = appIcon ?? stream?.appIcon;

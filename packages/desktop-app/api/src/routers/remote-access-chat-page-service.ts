@@ -201,6 +201,7 @@ export const sanitizeChatConfigForClient = (
   updatedAt: string;
   remotePublicChatEnabled?: boolean;
   remotePublicChatUrl?: string | null;
+  defaultVoiceMode?: boolean;
 } | null => {
   if (!config) {
     return null;
@@ -272,6 +273,7 @@ export const sanitizeChatConfigForClient = (
       typeof config.remotePublicChatUrl === 'string' && config.remotePublicChatUrl.trim().length > 0
         ? config.remotePublicChatUrl.trim()
         : null,
+    defaultVoiceMode: config.defaultVoiceMode === true ? true : undefined,
   };
 };
 
