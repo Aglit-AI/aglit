@@ -228,7 +228,7 @@ const MIN_ANIMATION_DURATION = 800;
 
 export function useAvatarController(sessionId?: string): UseAvatarControllerResult {
   const [currentEmotion, setCurrentEmotion] = useState<AvatarEmotion>('neutral');
-  // Start with 'idle' - wave/greeting is triggered by {action:wave} marker in intro phrase
+  // Start with 'idle' - wave/greeting is triggered by ${action:wave} marker in intro phrase
   const [currentAnimation, setCurrentAnimationInternal] = useState<AvatarAnimation>('idle');
   const [speakingText, setSpeakingText] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);

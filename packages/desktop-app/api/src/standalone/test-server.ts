@@ -21,7 +21,8 @@ require('module').Module._cache['electron'] = {
     ipcMain: mockIpcMain,
     app: {
       getPath: (name: string) => {
-        if (name === 'userData') return process.env.AGLIT_USER_DATA_PATH || `${process.env.HOME}/.aglit-ai-dev`;
+        if (name === 'userData')
+          return process.env.AGLIT_USER_DATA_PATH || `${process.env.HOME}/.aglit-ai-dev`;
         if (name === 'logs') return '/tmp/aglit-logs';
         return '/tmp';
       },
@@ -42,7 +43,7 @@ import { container } from 'tsyringe';
 // Core services
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { ToolApprovalService } from '../services/agent/tool-approval-service';
+import { PausedToolService } from '../services/agent/paused-tool-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { FirstPartyToolsProviderService } from '../services/tool/first-party-tools-provider-service';
 import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
@@ -111,8 +112,8 @@ async function main() {
     const thirdPartyProvider = new ThirdPartyMcpToolsProviderService(storageManager);
 
     // Initialize tool approval service
-    const toolApprovalService = new ToolApprovalService(storageManager);
-    container.registerInstance(ToolApprovalService, toolApprovalService);
+    const toolApprovalService = new PausedToolService(storageManager);
+    container.registerInstance(PausedToolService, toolApprovalService);
 
     // Create streaming interceptor stub
     const streamingInterceptor = createStreamingInterceptorStub();
@@ -170,7 +171,10 @@ async function main() {
     console.log('📡 Mounting routers...');
 
     try {
-      const agentRouter = createAgentRouter({ agentManagementService }, { ...routerConfig, prefix: 'agents' });
+      const agentRouter = createAgentRouter(
+        { agentManagementService },
+        { ...routerConfig, prefix: 'agents' }
+      );
       app.use('/agents', agentRouter);
       console.log('   ✓ /agents');
     } catch (e: any) {
@@ -178,7 +182,10 @@ async function main() {
     }
 
     try {
-      const systemRouter = createSystemRouter({ storageManager }, { ...routerConfig, prefix: 'system' });
+      const systemRouter = createSystemRouter(
+        { storageManager },
+        { ...routerConfig, prefix: 'system' }
+      );
       app.use('/system', systemRouter);
       console.log('   ✓ /system');
     } catch (e: any) {
@@ -186,7 +193,10 @@ async function main() {
     }
 
     try {
-      const toolProvidersRouter = createToolProvidersRouter({ toolsProviderService }, { ...routerConfig, prefix: 'tool-providers' });
+      const toolProvidersRouter = createToolProvidersRouter(
+        { toolsProviderService },
+        { ...routerConfig, prefix: 'tool-providers' }
+      );
       app.use('/tool-providers', toolProvidersRouter);
       console.log('   ✓ /tool-providers');
     } catch (e: any) {
@@ -212,10 +222,12 @@ async function main() {
     });
 
     // Error handler
-    app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      console.error('Server error:', err);
-      res.status(500).json({ error: err.message || 'Internal server error' });
-    });
+    app.use(
+      (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+        console.error('Server error:', err);
+        res.status(500).json({ error: err.message || 'Internal server error' });
+      }
+    );
 
     // Start server
     const server = app.listen(PORT, () => {
@@ -234,7 +246,6 @@ async function main() {
 
     process.on('SIGTERM', shutdown);
     process.on('SIGINT', shutdown);
-
   } catch (err: any) {
     console.error('❌ Initialization failed:', err.message);
     console.error(err.stack);

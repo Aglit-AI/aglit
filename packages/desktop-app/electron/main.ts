@@ -931,7 +931,7 @@ const ensureSelfAutomationDebugging = () => {
 import { RSAKeyManagerService } from '../api/src';
 
 // Tool approval service
-import { ToolApprovalService } from '../api/src/services/agent/tool-approval-service';
+import { PausedToolService } from '../api/src/services/agent/paused-tool-service';
 
 // Agent management service
 import { AgentManagementService } from '../api/src/services/agent/agent-management-service';
@@ -1921,10 +1921,10 @@ async function initializeServices() {
       container.registerInstance('BrowserProvider', browserProvider);
       console.log('✅ Browser provider initialized and registered');
 
-      // Initialize ToolApprovalService (needed by AgentManagementService)
-      const toolApprovalService = new ToolApprovalService(storageManager);
-      container.registerInstance('ToolApprovalService', toolApprovalService);
-      container.registerInstance(ToolApprovalService, toolApprovalService);
+      // Initialize PausedToolService (needed by AgentManagementService)
+      const toolApprovalService = new PausedToolService(storageManager);
+      container.registerInstance('PausedToolService', toolApprovalService);
+      container.registerInstance(PausedToolService, toolApprovalService);
       console.log('✅ Tool approval service initialized');
 
       // 3. Register DynamicClientRegistry (depends on OAuthCredentialService, already registered)

@@ -263,14 +263,14 @@ class VoiceWebSocketService {
     try {
       // Dynamically import to avoid circular dependencies
       const { VoiceIntentHandler: Handler } = require('./voice-intent-handler');
-      const { ToolApprovalService: TAS } = require('../agent/tool-approval-service');
+      const { PausedToolService: TAS } = require('../agent/paused-tool-service');
       const AgentManagementService = container.resolve('AgentManagementService') as any;
-      const ToolApprovalServiceInstance = container.resolve(TAS) as any;
+      const PausedToolServiceInstance = container.resolve(TAS) as any;
       const ToolsProviderService = container.resolve('ToolsProviderService') as any;
 
       this._voiceIntentHandler = new Handler(
         AgentManagementService,
-        ToolApprovalServiceInstance,
+        PausedToolServiceInstance,
         ToolsProviderService
       );
       return this._voiceIntentHandler;

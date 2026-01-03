@@ -25,7 +25,7 @@ import {
   type UserInfo,
   type VoicePersonality,
 } from '../agent/agent-system-prompt-service';
-import type { ToolApprovalService } from '../agent/tool-approval-service';
+import type { PausedToolService } from '../agent/paused-tool-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
 import { appendSessionContext } from '../chat/chat-history-service';
@@ -74,7 +74,7 @@ export interface ProviderRequestHandlerDependencies {
   agentManagementService: AgentManagementService;
   sessionOrchestratorService: ChatOrchestratorService;
   storageManager: FileStorageManager;
-  toolApprovalService: ToolApprovalService;
+  toolApprovalService: PausedToolService;
   toolsProviderService: any;
   browserService?: BrowserService;
   desktopService?: DesktopService;
@@ -915,16 +915,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         | VoicePersonality
         | undefined;
 
-      let systemPromptForSession = agentConfig
-        ? buildSystemPromptWithAssets(agentConfig, {
-            memories: memoryText,
-            currentTodos,
-            openApps: openApps.length > 0 ? openApps : null,
-            voiceMode: voiceMode === true,
-            voicePersonality: voicePersonality ?? 'casual',
-            userInfo,
-          })
-        : undefined;
+      let sessionContextValue: string | null = null;
+      let sessionAutoApproveTools: boolean | undefined;
+      let systemPromptForSession: string | undefined;
       // systemPromptForSession = chatContextBuilder.appendToolCatalog(
       //   systemPromptForSession,
       //   toolCatalogSection
@@ -942,9 +935,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Also extract autoApproveTools (agent mode) to cache for tool approval checks
       // (sessionConfigPath was defined earlier for provider override check)
       // Skip for hidden mode (ephemeral invocations)
-      let sessionContextValue: string | null = null;
-      let sessionAutoApproveTools: boolean | undefined;
-
       if (!hidden && fs.existsSync(sessionConfigPath)) {
         try {
           const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
@@ -968,6 +958,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           );
         }
       }
+
+      systemPromptForSession = agentConfig
+        ? buildSystemPromptWithAssets(agentConfig, {
+            memories: memoryText,
+            currentTodos,
+            openApps: openApps.length > 0 ? openApps : null,
+            voiceMode: voiceMode === true,
+            voicePersonality: voicePersonality ?? 'casual',
+            userInfo,
+            autoApproveTools: sessionAutoApproveTools === true,
+          })
+        : undefined;
 
       // Write or update session-config.json with the resolved provider settings
       // This ensures the UI displays the correct provider that was actually used

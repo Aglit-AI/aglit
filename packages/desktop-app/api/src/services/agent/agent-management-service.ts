@@ -14,6 +14,7 @@ import {
   AgentVersionHistory,
   CallToolResult,
   ALWAYS_ENABLED_TOOL_IDS,
+  AgentScenario,
   getToolSchema,
   isFinalizationTool,
   JSONRPCResponse,
@@ -41,9 +42,10 @@ import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import {
   PendingApprovalEntry,
-  ToolApprovalService,
+  PausedToolService,
   toSessionPausedAction,
-} from './tool-approval-service';
+} from './paused-tool-service';
+import { AgentScenarioService } from './agent-scenario-service';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { PushNotificationService } from '../remote/push-notification-service';
@@ -55,7 +57,7 @@ import type {
 import { SystemSettingsService } from '../system-settings-service';
 import { UserInformationService } from '../user/user-information-service';
 import { DefaultAgentService } from './default-agent-service';
-import { ROOT_AGENT_ID } from './system/root-agent';
+import { ROOT_AGENT_ID, ROOT_AGENT_SCENARIOS } from './system/root-agent';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import { TerminalProfileService } from '../profile/terminal-profile-service';
@@ -372,12 +374,14 @@ export class AgentManagementService {
   constructor(
     private toolsProviderService: ToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager,
-    private toolApprovalService: ToolApprovalService,
+    private toolApprovalService: PausedToolService,
     @inject('LiveStreamControllerService') liveStreamController?: LiveStreamControllerService,
     @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService,
     @inject(delay(() => SessionManager)) private sessionManager?: SessionManager,
     @inject(delay(() => SystemSettingsService))
-    private systemSettingsService?: SystemSettingsService
+    private systemSettingsService?: SystemSettingsService,
+    @inject(delay(() => AgentScenarioService))
+    private agentScenarioService?: AgentScenarioService
   ) {
     // Initialize background execution manager
     this.backgroundManager = new BackgroundExecutionManager({
@@ -535,6 +539,16 @@ export class AgentManagementService {
     verboseLog('🔄 [AgentManagement] Starting initialization...');
     await this.loadAgentsFromDisk();
     await this.ensureSystemAgentUpToDate();
+    if (this.agentScenarioService) {
+      await this.agentScenarioService
+        .migrateFromAgent(ROOT_AGENT_ID, ROOT_AGENT_SCENARIOS)
+        .catch(error =>
+          console.warn(
+            '[AgentManagement] Failed to seed root-agent scenarios into scenario storage:',
+            error instanceof Error ? error.message : error
+          )
+        );
+    }
     verboseLog(
       `📂 [AgentManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
     );
@@ -696,15 +710,20 @@ export class AgentManagementService {
       // Clear existing and load from storage
       this.userCreatedAgents.clear();
 
-      agentsArray.forEach(agent => {
+      for (const agent of agentsArray) {
         const agentWithContext = {
           ...agent,
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
           assets: this.normalizeAgentAssets(agent.assets),
         };
+        const legacyScenarios = (agentWithContext as any).scenarios as AgentScenario[] | undefined;
+        if (this.agentScenarioService && legacyScenarios) {
+          await this.agentScenarioService.migrateFromAgent(agentWithContext.id, legacyScenarios);
+          delete (agentWithContext as any).scenarios;
+        }
         // Load ALL persisted agents including system agents with overrides
         this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
-      });
+      }
 
       // Migrate legacy 'overrides' format to full agent configs
       const legacyOverrides = await this.storageManager
@@ -829,15 +848,30 @@ export class AgentManagementService {
     try {
       // Convert Map to array for storage - include system agents with overrides
       // Save the complete agent object as-is to avoid any field extraction issues
-      const agentsArray = Array.from(this.userCreatedAgents.values()).map(agent => {
+      const agentsArray: AgentConfig[] = [];
+      for (const agent of Array.from(this.userCreatedAgents.values())) {
         // Only normalize empty fields, don't strip any data
-        const normalized = { ...agent };
+        const normalized: AgentConfig = { ...agent };
         if (!normalized.toolIdToAgentSpecificToolContext) {
           normalized.toolIdToAgentSpecificToolContext = {};
         }
         normalized.assets = this.normalizeAgentAssets(agent.assets);
-        return normalized;
-      });
+        const scenarioList = (normalized as any).scenarios as AgentScenario[] | undefined;
+        if (this.agentScenarioService && scenarioList) {
+          // Persist scenarios separately to keep agent config static
+          try {
+            await this.agentScenarioService.migrateFromAgent(normalized.id, scenarioList);
+            delete (normalized as any).scenarios;
+          } catch (error) {
+            console.warn(
+              '[AgentManagement] Failed to persist scenarios separately for',
+              normalized.id,
+              error
+            );
+          }
+        }
+        agentsArray.push(normalized);
+      }
 
       // Save to storage
       await this.storageManager.put('agents', 'list', agentsArray);
@@ -1243,7 +1277,11 @@ export class AgentManagementService {
       normalizedAgents.map(agent => this.hydrateRootAgentTools(agent))
     );
 
-    return hydratedAgents;
+    const withScenarios = await Promise.all(
+      hydratedAgents.map(agent => this.mergeAgentScenarios(agent))
+    );
+
+    return withScenarios;
   }
 
   // Get agent data (includes hidden agents)
@@ -1257,7 +1295,8 @@ export class AgentManagementService {
       const hydrated = await this.applyReasonRequirementToSystemPrompt(
         await this.hydrateRootAgentTools(agentWithContext)
       );
-      return this.ensureAlwaysEnabledTools(hydrated);
+      const withScenarios = await this.mergeAgentScenarios(hydrated);
+      return this.ensureAlwaysEnabledTools(withScenarios);
     }
 
     // Check for user-specific overrides (also covers default agents that were updated)
@@ -1273,7 +1312,8 @@ export class AgentManagementService {
       const hydrated = await this.applyReasonRequirementToSystemPrompt(
         await this.hydrateRootAgentTools(agentWithContext)
       );
-      return this.ensureAlwaysEnabledTools(hydrated);
+      const withScenarios = await this.mergeAgentScenarios(hydrated);
+      return this.ensureAlwaysEnabledTools(withScenarios);
     }
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
@@ -1289,7 +1329,8 @@ export class AgentManagementService {
       const hydrated = await this.applyReasonRequirementToSystemPrompt(
         await this.hydrateRootAgentTools(agent)
       );
-      return this.ensureAlwaysEnabledTools(hydrated);
+      const withScenarios = await this.mergeAgentScenarios(hydrated);
+      return this.ensureAlwaysEnabledTools(withScenarios);
     }
     return null;
   }
@@ -1365,7 +1406,8 @@ export class AgentManagementService {
         toolIdToAgentSpecificToolContext: agentVersion.toolIdToAgentSpecificToolContext || {},
       };
       const hydrated = await this.hydrateRootAgentTools(agent);
-      return this.ensureAlwaysEnabledTools(hydrated);
+      const withScenarios = await this.mergeAgentScenarios(hydrated);
+      return this.ensureAlwaysEnabledTools(withScenarios);
     }
 
     // Fallback to latest version if specific version not found
@@ -4431,7 +4473,8 @@ export class AgentManagementService {
       toolName: string;
       arguments: Record<string, any>;
       sessionId: string;
-    }
+    },
+    manualActionId?: string
   ): Promise<CallToolResult> {
     // Check if this tool execution is already in progress (prevents double execution from rapid clicks)
     if (this.isToolExecutionActive(toolExecutionId)) {
@@ -4455,6 +4498,7 @@ export class AgentManagementService {
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
       resolvedAt: new Date().toISOString(),
+      ...(manualActionId ? { chosenActionId: manualActionId } : {}),
     });
 
     // If entry not found but we have fallback info from UI, use that instead
@@ -5626,6 +5670,101 @@ export class AgentManagementService {
     // Allow hiding for any source when explicitly requested
     // This is used by MCP internal calls (like agent config fetching) and UI-initiated hidden actions
     return meta?.hiddenFromConversation === true;
+  }
+
+  private mergeScenarioLists(
+    baseline: AgentScenario[] | undefined | null,
+    overrides: AgentScenario[] | undefined | null
+  ): AgentScenario[] {
+    const normalizeList = (list: AgentScenario[] | null | undefined): AgentScenario[] => {
+      if (!Array.isArray(list)) {
+        return [];
+      }
+      const seen = new Set<string>();
+      const normalized: AgentScenario[] = [];
+      list.forEach(entry => {
+        if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) {
+          return;
+        }
+        const id = entry.id.trim();
+        if (seen.has(id)) {
+          return;
+        }
+        seen.add(id);
+        const name =
+          typeof entry.name === 'string' && entry.name.trim().length > 0 ? entry.name.trim() : id;
+        const description =
+          typeof entry.description === 'string' && entry.description.trim().length > 0
+            ? entry.description.trim()
+            : undefined;
+        const isVisibleInDropdown =
+          typeof (entry as any).isVisibleInDropdown === 'boolean'
+            ? (entry as any).isVisibleInDropdown
+            : undefined;
+        const toolId =
+          typeof (entry as any).toolId === 'string' && (entry as any).toolId.trim().length > 0
+            ? (entry as any).toolId.trim()
+            : undefined;
+        const entryPoint =
+          typeof (entry as any).entryPoint === 'string' &&
+          (entry as any).entryPoint.trim().length > 0
+            ? (entry as any).entryPoint.trim()
+            : undefined;
+        const variables =
+          (entry as any).variables &&
+          typeof (entry as any).variables === 'object' &&
+          !Array.isArray((entry as any).variables)
+            ? Object.fromEntries(
+                Object.entries((entry as any).variables as Record<string, unknown>).map(
+                  ([key, value]) => [key, typeof value === 'string' ? value : String(value)]
+                )
+              )
+            : undefined;
+        normalized.push({
+          id,
+          name,
+          ...(description ? { description } : {}),
+          ...(toolId ? { toolId } : {}),
+          ...(entryPoint ? { entryPoint } : {}),
+          ...(variables ? { variables } : {}),
+          ...(isVisibleInDropdown === false ? { isVisibleInDropdown } : {}),
+        });
+      });
+      return normalized;
+    };
+
+    const baselineList = normalizeList(baseline);
+    const overrideList = normalizeList(overrides);
+
+    if (overrideList.length === 0) {
+      return baselineList;
+    }
+
+    const mergedMap = new Map<string, AgentScenario>();
+    baselineList.forEach(s => mergedMap.set(s.id, s));
+    overrideList.forEach(s => mergedMap.set(s.id, s));
+    return Array.from(mergedMap.values());
+  }
+
+  private async mergeAgentScenarios(agent: AgentConfig): Promise<AgentConfig> {
+    const withDefaultRootScenarios =
+      agent?.id === ROOT_AGENT_ID &&
+      (!Array.isArray((agent as any).scenarios) || (agent as any).scenarios.length === 0)
+        ? { ...(agent as any), scenarios: ROOT_AGENT_SCENARIOS }
+        : agent;
+
+    if (!this.agentScenarioService || !withDefaultRootScenarios?.id) {
+      return withDefaultRootScenarios;
+    }
+    const persisted = await this.agentScenarioService.list(withDefaultRootScenarios.id);
+    const mergedScenarios = this.mergeScenarioLists(
+      (withDefaultRootScenarios as any).scenarios ?? [],
+      persisted
+    );
+    return {
+      ...(withDefaultRootScenarios as any),
+      scenarios: mergedScenarios,
+    } as AgentConfig;
   }
 
   private buildHiddenConversationFlags(hidden?: boolean): Record<string, true> {

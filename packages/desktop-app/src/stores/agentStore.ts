@@ -1,6 +1,7 @@
 import {
   AgentAsset,
   AgentExamplePhrase,
+  AgentScenario,
   AgentSecurityConfig,
   AgentToolContext,
   ProviderModelSettings,
@@ -62,6 +63,7 @@ export interface Agent {
   providerSettings?: ProviderModelSettings;
   securityConfig?: AgentSecurityConfig;
   examplePhrases?: AgentExamplePhrase[];
+  scenarios?: AgentScenario[];
   introductionPhrases?: string[];
   fillerPhrases?: string[];
   assets?: AgentAsset[];
@@ -174,6 +176,63 @@ const normalizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAss
       type,
       uri,
       ...(description ? { description } : {}),
+    });
+  }
+
+  return normalized;
+};
+
+const normalizeAgentScenarios = (
+  scenarios: AgentScenario[] | undefined | null
+): AgentScenario[] => {
+  if (!Array.isArray(scenarios)) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const normalized: AgentScenario[] = [];
+
+  for (const entry of scenarios) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    if (!id || !name) {
+      continue;
+    }
+    if (seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+
+    const description =
+      typeof entry.description === 'string' ? entry.description.trim() : undefined;
+    const toolId =
+      typeof (entry as any).toolId === 'string' ? (entry as any).toolId.trim() : undefined;
+    const entryPoint =
+      typeof (entry as any).entryPoint === 'string' && (entry as any).entryPoint.trim().length > 0
+        ? (entry as any).entryPoint.trim()
+        : undefined;
+    const variables =
+      entry &&
+      typeof (entry as any).variables === 'object' &&
+      !Array.isArray((entry as any).variables)
+        ? Object.fromEntries(
+            Object.entries((entry as any).variables as Record<string, unknown>).map(
+              ([key, value]) => [key, typeof value === 'string' ? value : String(value)]
+            )
+          )
+        : undefined;
+
+    normalized.push({
+      id,
+      name,
+      ...(description ? { description } : {}),
+      ...(toolId ? { toolId } : {}),
+      ...(entryPoint ? { entryPoint } : {}),
+      ...(variables ? { variables } : {}),
     });
   }
 
@@ -351,6 +410,7 @@ const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
       (agent as { fillerPhrases?: unknown }).fillerPhrases
     ),
     assets: normalizeAgentAssets(agent.assets as AgentAsset[] | undefined),
+    scenarios: normalizeAgentScenarios(agent.scenarios as AgentScenario[] | undefined),
     importSource: agent.importSource,
   };
 };
@@ -395,6 +455,7 @@ export const useAgentStore = create<AgentState>()(
         introductionPhrases: [],
         fillerPhrases: [],
         assets: [],
+        scenarios: [],
         scope,
       };
       set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));

@@ -2,9 +2,9 @@ import type { CallToolResult } from '@aglit-ai/types';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import type {
-  ToolApprovalService,
+  PausedToolService,
   PendingApprovalEntry,
-} from '../../../../agent/tool-approval-service';
+} from '../../../../agent/paused-tool-service';
 import type { AgentManagementService } from '../../../../agent/agent-management-service';
 
 /**
@@ -55,7 +55,7 @@ type ApprovalsInput = ListInput | ApproveInput | RejectInput | ApproveAllInput;
 export class ApprovalsTool extends BaseTool {
   constructor(
     private agentManagementService: AgentManagementService,
-    private toolApprovalService: ToolApprovalService
+    private toolApprovalService: PausedToolService
   ) {
     super();
   }

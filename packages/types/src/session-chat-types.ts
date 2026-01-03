@@ -81,7 +81,7 @@ type AttachmentIdentity = Partial<
  */
 export interface SessionPausedAction extends AttachmentIdentity {
   id: string; // Unique identifier for the paused action (tool execution id or permission request id)
-  type: 'tool' | 'permission'; // Kind of action that is paused
+  type: 'tool' | 'permission' | 'manual'; // Kind of action that is paused
   status: 'pending' | 'approved' | 'rejected'; // Current status for the paused action lifecycle
   createdAt: Date; // When the action was paused awaiting user input
   updatedAt?: Date; // When the action was resolved (approved/rejected)
@@ -94,6 +94,8 @@ export interface SessionPausedAction extends AttachmentIdentity {
     arguments: Record<string, any>; // Tool arguments payload captured when paused
   };
   streamId?: string; // Optional stream identifier associated with the pending action
+  manualActions?: Array<{ id: string; label: string; payload?: Record<string, any> }>; // Manual action choices
+  chosenActionId?: string; // Selected manual action id (after resolution)
   permission?: {
     permissionType: 'accessibility' | 'screen_recording' | 'microphone' | 'camera' | 'location';
     title: string; // Title for the permission dialog

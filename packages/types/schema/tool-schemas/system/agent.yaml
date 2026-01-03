@@ -25,6 +25,35 @@ p1_agent:
             description: Optional tags used to categorize the example phrase
         required: [phrase]
 
+      AgentScenario:
+        type: object
+        description: Scripted scenario that runs a custom tool via the SDK.
+        required: [id, name]
+        properties:
+          id:
+            type: string
+            description: Stable scenario identifier
+          name:
+            type: string
+            description: Display name
+          description:
+            type: string
+            description: Scenario summary shown in UI
+          isVisibleInDropdown:
+            type: boolean
+            description: When false, hide from scenario dropdowns in chat/speak buttons
+          toolId:
+            type: string
+            description: Backing custom tool ID to execute when launched
+          entryPoint:
+            type: string
+            description: Relative entry script path (defaults to main.ts)
+          variables:
+            type: object
+            additionalProperties:
+              type: string
+            description: Static variables injected as environment overrides
+
       AgentPictureUri:
         type: string
         description: Agent picture URL or session asset URI
@@ -62,6 +91,11 @@ p1_agent:
             items:
               $ref: '#/$defs/P1AgentExamplePhrase'
             description: Example phrases
+          scenarios:
+            type: array
+            items:
+              $ref: '#/$defs/AgentScenario'
+            description: Launchable scripted scenarios attached to the agent
           introductionPhrases:
             type: array
             items:
@@ -120,6 +154,10 @@ p1_agent:
               type: string
           toolTimeoutSeconds:
             type: [number, 'null']
+          scenarios:
+            type: array
+            items:
+              $ref: '#/$defs/AgentScenario'
 
       UpdateInput:
         type: object
@@ -165,6 +203,37 @@ p1_agent:
             type: boolean
           remotePublicChatDomain:
             type: string
+          scenarios:
+            type: array
+            items:
+              $ref: '#/$defs/AgentScenario'
+
+      UpdateScenarioInput:
+        type: object
+        required: [action, agentId, scenario]
+        properties:
+          action:
+            type: string
+            const: update_scenario
+          agentId:
+            type: string
+            description: Agent ID to update
+          scenario:
+            $ref: '#/$defs/AgentScenario'
+
+      DeleteScenarioInput:
+        type: object
+        required: [action, agentId, scenarioId]
+        properties:
+          action:
+            type: string
+            const: delete_scenario
+          agentId:
+            type: string
+            description: Agent ID to update
+          scenarioId:
+            type: string
+            description: Scenario ID to delete
 
       DeleteInput:
         type: object
@@ -679,7 +748,9 @@ p1_agent:
     oneOf:
       - $ref: '#/$defs/CreateInput'
       - $ref: '#/$defs/UpdateInput'
+      - $ref: '#/$defs/UpdateScenarioInput'
       - $ref: '#/$defs/DeleteInput'
+      - $ref: '#/$defs/DeleteScenarioInput'
       - $ref: '#/$defs/CloneInput'
       - $ref: '#/$defs/ImportInput'
       - $ref: '#/$defs/PreviewInput'
@@ -717,7 +788,9 @@ p1_agent:
       mapping:
         create: '#/$defs/CreateInput'
         update: '#/$defs/UpdateInput'
+        update_scenario: '#/$defs/UpdateScenarioInput'
         delete: '#/$defs/DeleteInput'
+        delete_scenario: '#/$defs/DeleteScenarioInput'
         clone: '#/$defs/CloneInput'
         import: '#/$defs/ImportInput'
         preview: '#/$defs/PreviewInput'
@@ -1340,6 +1413,36 @@ p1_agent:
             $ref: '#/$defs/AgentConfigDef'
           config:
             $ref: '#/$defs/AgentConfigDef'
+
+      UpdateScenarioOutput:
+        type: object
+        required: [success, agentId, action]
+        properties:
+          action:
+            type: string
+            const: update_scenario
+          success:
+            type: boolean
+            const: true
+          agentId:
+            type: string
+          agent:
+            $ref: '#/$defs/AgentConfigDef'
+          config:
+            $ref: '#/$defs/AgentConfigDef'
+
+      DeleteScenarioOutput:
+        type: object
+        required: [success, agentId, action]
+        properties:
+          action:
+            type: string
+            const: delete_scenario
+          success:
+            type: boolean
+            const: true
+          agentId:
+            type: string
 
       CloneOutput:
         type: object
@@ -2046,8 +2149,10 @@ p1_agent:
     oneOf:
       - $ref: '#/$defs/CreateOutput'
       - $ref: '#/$defs/UpdateOutput'
+      - $ref: '#/$defs/UpdateScenarioOutput'
       - $ref: '#/$defs/CloneOutput'
       - $ref: '#/$defs/DeleteOutput'
+      - $ref: '#/$defs/DeleteScenarioOutput'
       - $ref: '#/$defs/ImportOutput'
       - $ref: '#/$defs/PreviewOutput'
       - $ref: '#/$defs/GetOutput'

@@ -90,56 +90,97 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
 }
 
 /**
- * Substitute variables in text using namespace syntax: {knowledge:variableName}
+ * Substitute variables in text using JavaScript-like template syntax.
+ *
+ * Supported syntax:
+ * - ${knowledge:variableName} - Namespace syntax for knowledge variables
+ * - ${knowledge:variableName || 'fallback'} - With fallback value
+ * - ${variableName} - Simple variable syntax
+ * - ${variableName || 'fallback'} - Simple with fallback
+ *
  * Supported variables:
- * - {knowledge:name} - Full name
- * - {knowledge:firstName} - First name
- * - {knowledge:lastName} - Last name
- * - {knowledge:email} - Email
- * - {knowledge:timezone} - Timezone
- * - {knowledge:locale} - Locale
+ * - name - Full name
+ * - firstName - First name
+ * - lastName - Last name
+ * - email - Email
+ * - timezone - Timezone
+ * - locale - Locale
  *
- * Legacy syntax (deprecated but still supported):
- * - ${name}, ${firstName}, ${lastName}, ${email}, ${timezone}, ${locale}
- *
- * If a variable doesn't exist, it's removed from the text (not replaced with "undefined").
+ * If a variable doesn't exist and no fallback is provided, it's removed from the text.
  * Handles cleanup of surrounding whitespace/punctuation gracefully.
  */
 async function substituteVariables(text: string): Promise<string> {
   // Check if text contains any variable patterns
-  if (!text.includes('{knowledge:') && !text.includes('${')) {
+  if (!text.includes('${')) {
     return text;
   }
 
   const vars = await getUserInfoVariables();
   let result = text;
 
-  // Replace namespace syntax: {knowledge:variableName}
-  // Also handle cleanup of preceding space + comma when variable is empty
-  result = result.replace(/,?\s*\{knowledge:(\w+)\}/g, (match, varName) => {
-    const value = vars[varName as keyof UserInfoVariables];
-    if (value) {
-      // Keep the leading comma/space if present, add the value
-      const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
-      return prefix + value;
+  // Replace namespace syntax with optional fallback: ${knowledge:variableName || 'fallback'}
+  // Pattern: ${namespace:varName} or ${namespace:varName || 'fallback'} or ${namespace:varName || "fallback"}
+  result = result.replace(
+    /,?\s*\$\{knowledge:(\w+)(?:\s*\|\|\s*['"]([^'"]+)['"])?\}/g,
+    (match, varName, fallback) => {
+      const value = vars[varName as keyof UserInfoVariables];
+      if (value) {
+        // Keep the leading comma/space if present, add the value
+        const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
+        return prefix + value;
+      }
+      // Use fallback if provided, otherwise remove
+      if (fallback) {
+        const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
+        return prefix + fallback;
+      }
+      return '';
     }
-    // Remove the variable and any leading comma/space
-    return '';
-  });
+  );
 
-  // Replace legacy syntax: ${variableName}
-  result = result.replace(/,?\s*\$\{(\w+)\}/g, (match, varName) => {
-    const value = vars[varName as keyof UserInfoVariables];
-    if (value) {
-      const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
-      return prefix + value;
+  // Replace simple syntax with optional fallback: ${variableName || 'fallback'}
+  // Pattern: ${varName} or ${varName || 'fallback'} or ${varName || "fallback"}
+  result = result.replace(
+    /,?\s*\$\{(\w+)(?:\s*\|\|\s*['"]([^'"]+)['"])?\}/g,
+    (match, varName, fallback) => {
+      const value = vars[varName as keyof UserInfoVariables];
+      if (value) {
+        const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
+        return prefix + value;
+      }
+      // Use fallback if provided, otherwise remove
+      if (fallback) {
+        const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
+        return prefix + fallback;
+      }
+      return '';
     }
-    return '';
-  });
+  );
 
   // Clean up any double spaces left behind
   result = result.replace(/\s{2,}/g, ' ').trim();
 
+  return result;
+}
+
+/**
+ * Strip namespace markers (action, emotion, knowledge) from text for display.
+ * These markers are for TTS animation/emotion control and shouldn't appear in UI.
+ * Pattern: ${namespace:value}, ${namespace:value:option}, ${namespace:value || 'fallback'}
+ */
+function stripNamespaceMarkers(text: string): string {
+  if (!text || !text.includes('${')) {
+    return text;
+  }
+  // Strip ${action:...}, ${emotion:...}, ${knowledge:...} markers
+  // Pattern matches: ${namespace:value} or ${namespace:value:option} or ${namespace:value || 'fallback'}
+  const result = text
+    .replace(
+      /\$\{(?:action|emotion|knowledge):[\w]+(?::[^}|]+)?(?:\s*\|\|\s*['"][^'"]+['"])?\}\s*/gi,
+      ''
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
   return result;
 }
 import {
@@ -637,7 +678,7 @@ export class AvatarTool extends BaseTool {
           resultData.animation = animation;
           break;
         case 'speak': {
-          // Substitute variables in text (e.g., {knowledge:name} -> "John Doe")
+          // Substitute variables in text (e.g., ${name} -> "John Doe", ${firstName || 'there'} -> "John")
           const processedText = await substituteVariables(text!);
 
           // Get agent's TTS settings (SSOT for voice config)
@@ -676,11 +717,13 @@ export class AvatarTool extends BaseTool {
             const audioPath = `/session-assets/${encodeURIComponent(
               context!.agentId ?? ''
             )}/_tts_cache/${encodeURIComponent(cachedFilename!)}`;
+            // Strip namespace markers for display (${action:wave}, etc. shouldn't show in UI)
+            const displayText = stripNamespaceMarkers(processedText);
             const preview =
-              processedText.length > 100 ? processedText.slice(0, 100) + '...' : processedText;
+              displayText.length > 100 ? displayText.slice(0, 100) + '...' : displayText;
 
             // Parse animation markers from text even when using cached audio
-            // The {action:wave} markers should still trigger animations
+            // The ${action:wave} markers should still trigger animations
             const { parseActionMarkers } = await import('./kokoro-bridge');
             const animations = parseActionMarkers(processedText);
 
@@ -694,7 +737,7 @@ export class AvatarTool extends BaseTool {
               {
                 success: true,
                 audioPath,
-                text: processedText,
+                text: displayText,
                 cached: true,
                 animations: animations.length > 0 ? animations : undefined,
               },
@@ -905,12 +948,14 @@ export class AvatarTool extends BaseTool {
           }
 
           console.log('[AvatarTool] ✅ TTS generated successfully, audioPath:', audioPath);
+          // Strip namespace markers for display (${action:wave}, etc. shouldn't show in UI)
+          const displayText = stripNamespaceMarkers(processedText);
           const preview =
-            processedText && processedText.length > 100
-              ? processedText.slice(0, 100) + '...'
-              : processedText;
+            displayText && displayText.length > 100
+              ? displayText.slice(0, 100) + '...'
+              : displayText;
           message = `Avatar speaking: "${preview}"`;
-          resultData.text = processedText;
+          resultData.text = displayText;
           if (!streamed) {
             resultData.audioPath = audioPath;
 
@@ -960,7 +1005,7 @@ export class AvatarTool extends BaseTool {
             console.log('[AvatarTool] 👄 Phoneme timing:', ttsResult.phonemes.length, 'phonemes');
           }
           // Persist dialog content for session reopen (same pattern as scene state)
-          if (context?.agentId && context?.sessionId && processedText) {
+          if (context?.agentId && context?.sessionId && displayText) {
             const sessionPath = path.join(
               PathManager.getUserDataPath(),
               'agents',
@@ -968,7 +1013,7 @@ export class AvatarTool extends BaseTool {
               'sessions',
               context.sessionId
             );
-            void updateSessionDialogContent(sessionPath, processedText);
+            void updateSessionDialogContent(sessionPath, displayText);
           }
           break;
         }

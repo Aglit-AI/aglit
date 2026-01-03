@@ -14,7 +14,7 @@
 
 import type { AgentConfig, CallToolResult } from '@aglit-ai/types';
 import type { AgentManagementService } from '../agent/agent-management-service';
-import type { ToolApprovalService, PendingApprovalEntry } from '../agent/tool-approval-service';
+import type { PausedToolService, PendingApprovalEntry } from '../agent/paused-tool-service';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
 import { ApprovalsTool } from '../tool/first-party-providers/system/tools/approvals-tool';
 
@@ -62,7 +62,7 @@ export class VoiceIntentHandler {
 
   constructor(
     private agentManagementService: AgentManagementService,
-    private toolApprovalService: ToolApprovalService,
+    private toolApprovalService: PausedToolService,
     private toolsProviderService: ToolsProviderService
   ) {
     this.approvalsTool = new ApprovalsTool(agentManagementService, toolApprovalService);

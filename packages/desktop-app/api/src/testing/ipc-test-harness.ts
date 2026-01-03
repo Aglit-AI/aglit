@@ -1,17 +1,17 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { ToolApprovalService } from '../services/agent/tool-approval-service';
+import { PausedToolService } from '../services/agent/paused-tool-service';
 import {
-    ProviderDescriptor,
-    ProviderTool,
-    ToolExecutionContext,
-    ToolProviderAdapter,
+  ProviderDescriptor,
+  ProviderTool,
+  ToolExecutionContext,
+  ToolProviderAdapter,
 } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { InMemoryStorageManager } from './in-memory-storage-manager';
 import {
-    collectFirstPartyToolDefinitions,
-    FirstPartyToolDefinition,
+  collectFirstPartyToolDefinitions,
+  FirstPartyToolDefinition,
 } from '../services/tool/first-party-providers/tool-manifest';
 
 type StubProviderTool = ProviderTool & {
@@ -170,7 +170,7 @@ export const createDesktopAppTestHarness = async (): Promise<DesktopAppTestHarne
     undefined
   );
 
-  const toolApprovalService = new ToolApprovalService(storage as unknown as any);
+  const toolApprovalService = new PausedToolService(storage as unknown as any);
 
   const agentManagementService = new AgentManagementService(
     toolsProviderService,

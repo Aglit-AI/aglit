@@ -282,9 +282,10 @@ def preprocess_ssml(text: str) -> str:
     return result
 
 
-# Namespaced marker pattern: {namespace:value} or {namespace:value:option}
-# Examples: {action:wave}, {action:nod:loop}, {action:thinking:3.5}, {knowledge:weather}
-NAMESPACED_MARKER_REGEX = re.compile(r'\{(\w+):(\w+)(?::([^}]+))?\}')
+# Namespaced marker pattern: ${namespace:value} or ${namespace:value:option}
+# Examples: ${action:wave}, ${action:nod:loop}, ${action:thinking:3.5}, ${knowledge:weather}
+# Fallback syntax supported: ${namespace:value || 'default'} or ${namespace:value:option || 'default'}
+NAMESPACED_MARKER_REGEX = re.compile(r'\$\{(\w+):(\w+)(?::([^}|]+))?(?:\s*\|\|\s*[\'"]([^"\']+)[\'"])?\}')
 
 # Known marker namespaces
 MARKER_NAMESPACE_ACTION = 'action'      # Animation/action markers
@@ -296,30 +297,32 @@ def parse_markers(text: str) -> tuple[str, dict[str, list[dict]]]:
     """
     Parse namespaced markers from text and return clean text + markers by namespace.
 
-    Marker format: {namespace:value} or {namespace:value:option}
+    Marker format: ${namespace:value} or ${namespace:value:option}
+    Fallback syntax: ${namespace:value || 'default'} or ${namespace:value:option || 'default'}
 
     Supported namespaces:
       - action: Avatar animations
-        {action:wave}        - play animation once, starting at this position
-        {action:wave:loop}   - loop animation for entire speech duration
-        {action:wave:2.5}    - play animation for 2.5 seconds
+        ${action:wave}        - play animation once, starting at this position
+        ${action:wave:loop}   - loop animation for entire speech duration
+        ${action:wave:2.5}    - play animation for 2.5 seconds
 
       - knowledge: Knowledge injection (passed through to LLM context)
-        {knowledge:weather}  - inject weather knowledge
-        {knowledge:calendar} - inject calendar knowledge
+        ${knowledge:weather}  - inject weather knowledge
+        ${knowledge:calendar} - inject calendar knowledge
+        ${knowledge:firstName || 'friend'}  - with fallback if not available
 
       - emotion: Emotion expression
-        {emotion:happy}      - express emotion at this position
+        ${emotion:happy}      - express emotion at this position
 
     Returns: (clean_text, markers_by_namespace)
       markers_by_namespace: {
         "action": [{"name": "wave", "position": 0.25, "loop": False, "duration": None}],
-        "knowledge": [{"topic": "weather", "position": 0.0}],
+        "knowledge": [{"topic": "weather", "position": 0.0, "fallback": None}],
         "emotion": [{"name": "happy", "position": 0.5}]
       }
       position is 0.0-1.0 ratio through the text
     """
-    if not text or '{' not in text:
+    if not text or '${' not in text:
         return text, {}
 
     markers: dict[str, list[dict]] = {}
@@ -333,7 +336,8 @@ def parse_markers(text: str) -> tuple[str, dict[str, list[dict]]]:
 
         namespace = match.group(1).lower()
         value = match.group(2).lower()
-        option = match.group(3)
+        option = match.group(3).strip() if match.group(3) else None
+        fallback = match.group(4)  # Fallback value from || 'default' syntax
 
         # Calculate position as ratio of clean text
         clean_so_far = len(''.join(clean_parts))
@@ -350,6 +354,7 @@ def parse_markers(text: str) -> tuple[str, dict[str, list[dict]]]:
                 "position": position,  # 0.0 to 1.0
                 "loop": False,
                 "duration": None,
+                "fallback": fallback,
             }
             if option:
                 if option.lower() == 'loop':
@@ -367,6 +372,7 @@ def parse_markers(text: str) -> tuple[str, dict[str, list[dict]]]:
                 "topic": value,
                 "position": position,
                 "context": option,  # Optional additional context
+                "fallback": fallback,
             }
             markers[namespace].append(marker)
 
@@ -376,6 +382,7 @@ def parse_markers(text: str) -> tuple[str, dict[str, list[dict]]]:
                 "name": value,
                 "position": position,
                 "intensity": None,
+                "fallback": fallback,
             }
             if option:
                 try:
@@ -390,6 +397,7 @@ def parse_markers(text: str) -> tuple[str, dict[str, list[dict]]]:
                 "value": value,
                 "position": position,
                 "option": option,
+                "fallback": fallback,
             }
             markers[namespace].append(marker)
 
@@ -587,11 +595,15 @@ def synthesize(
     try:
         start = time.time()
 
-        # Step 1: Parse namespaced markers {action:wave}, {knowledge:weather}, etc.
+        # Step 1: Parse namespaced markers ${action:wave}, ${knowledge:weather}, etc.
         text_no_markers, markers = parse_markers(text)
         actions = markers.get(MARKER_NAMESPACE_ACTION, [])
         knowledge = markers.get(MARKER_NAMESPACE_KNOWLEDGE, [])
         emotions = markers.get(MARKER_NAMESPACE_EMOTION, [])
+
+        # Debug: Log the cleaned text to verify markers are stripped
+        log(f"Original text: '{text[:60]}...' " if len(text) > 60 else f"Original text: '{text}'")
+        log(f"Cleaned text: '{text_no_markers[:60]}...' " if len(text_no_markers) > 60 else f"Cleaned text: '{text_no_markers}'")
 
         if actions:
             log(f"Actions: {[a['name'] for a in actions]}")

@@ -227,14 +227,19 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
   }
 
   lines.push('');
-  lines.push('Variable Substitution: When speaking to the user via p1_avatar, use the namespace syntax:');
-  lines.push('  {knowledge:name} - Full name');
-  lines.push('  {knowledge:firstName} - First name');
-  lines.push('  {knowledge:lastName} - Last name');
-  lines.push('  {knowledge:email} - Email');
-  lines.push('  {knowledge:timezone} - Timezone');
-  lines.push('  {knowledge:locale} - Locale');
-  lines.push('Example: "Hello {knowledge:firstName}, how can I help you today?"');
+  lines.push(
+    'Variable Substitution: When speaking to the user via p1_avatar, use JavaScript-like template syntax:'
+  );
+  lines.push('  ${name} - Full name');
+  lines.push('  ${firstName} - First name');
+  lines.push('  ${lastName} - Last name');
+  lines.push('  ${email} - Email');
+  lines.push('  ${timezone} - Timezone');
+  lines.push('  ${locale} - Locale');
+  lines.push(
+    'Fallback syntax: ${firstName || \'friend\'} - Uses "friend" if firstName is not available'
+  );
+  lines.push('Example: "Hello ${firstName || \'there\'}, how can I help you today?"');
 
   return lines.join('\n');
 }
@@ -286,6 +291,7 @@ export interface BuildSystemPromptOptions {
   voiceMode?: boolean;
   voicePersonality?: VoicePersonality;
   userInfo?: UserInfo | null;
+  autoApproveTools?: boolean;
 }
 
 /**
@@ -346,6 +352,7 @@ export function buildSystemPromptWithAssets(
   let voiceMode: boolean | undefined;
   let voicePersonality: VoicePersonality | undefined;
   let userInfo: UserInfo | null | undefined;
+  let autoApproveTools: boolean | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
     memories = memoriesOrOptions;
@@ -356,6 +363,7 @@ export function buildSystemPromptWithAssets(
     voiceMode = memoriesOrOptions.voiceMode;
     voicePersonality = memoriesOrOptions.voicePersonality;
     userInfo = memoriesOrOptions.userInfo;
+    autoApproveTools = memoriesOrOptions.autoApproveTools;
   }
 
   const basePrompt = agent.systemPrompt?.trim();
@@ -383,6 +391,12 @@ export function buildSystemPromptWithAssets(
   //   '4. Use `p1_file_write` / `p1_file_update` for edits; never rely on direct shell redirections.',
   //   '5. Close finished sessions with `p1_terminal_session` `{"action":"close"}` to keep things tidy.',
   // ].join('\n');
+  const agentModeGuidance =
+    autoApproveTools === true
+      ? 'AGENT MODE: Enabled (tools auto-approve). For anything requiring explicit user approval/input (passwords, sending emails, mutating state), call p1_system manual_intervention to block until the user chooses an action.'
+      : autoApproveTools === false
+        ? 'AGENT MODE: Disabled (tools require approval). Still use p1_system manual_intervention whenever explicit human input/approval is needed (passwords, risky/stateful changes).'
+        : null;
   const sessionCompletionGuidance = [
     'Session Completion (CRITICAL):',
     '- You MUST call p1_system_finalize_message when you have completed the task or cannot make further progress.',
@@ -398,6 +412,9 @@ export function buildSystemPromptWithAssets(
   // Always lead with the MCP-only directive so it takes precedence
   parts.push(mcpOnlyInstruction);
   parts.push(toolReasonGuidance);
+  if (agentModeGuidance) {
+    parts.push(agentModeGuidance);
+  }
   // parts.push(terminalWorkflowChecklist);
 
   // Include the agent's identity

@@ -1,6 +1,7 @@
 import {
   AgentConfig,
   AgentExamplePhrase,
+  AgentScenario,
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
@@ -168,10 +169,10 @@ When speaking, you can trigger avatar animations that play **concurrently** with
 - \`idle\` - default standing pose
 
 **Examples:**
-- \`{action:wave} Hello, I'm [Aglit](/ˈæɡlɪt/)!\` - waves once at the start
-- \`{action:wave:loop} Hello, I'm [Aglit](/ˈæɡlɪt/)!\` - waves throughout the greeting
-- \`Let me think... {action:thinking} I've got it!\` - starts thinking mid-sentence
-- \`I'll look into that. {action:walking}\` - starts walking at the end
+- \`\${action:wave} Hello, I'm [Aglit](/ˈæɡlɪt/)!\` - waves once at the start
+- \`\${action:wave:loop} Hello, I'm [Aglit](/ˈæɡlɪt/)!\` - waves throughout the greeting
+- \`Let me think... \${action:thinking} I've got it!\` - starts thinking mid-sentence
+- \`I'll look into that. \${action:walking}\` - starts walking at the end
 
 Animation markers are stripped from displayed text. Users see clean text while the avatar performs synchronized gestures.
 
@@ -574,8 +575,8 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 ];
 
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
-  // Uses {action:wave} for wave animation, {knowledge:firstName} for personalized greeting
-  "{action:wave} Hello {knowledge:firstName}, I'm [Aglit](/ˈæɡlɪt/). I can control your computer and build AI for specialized tasks and routines.",
+  // Uses ${action:wave} for wave animation, ${firstName || 'there'} for personalized greeting with fallback
+  "${action:wave} Hello ${firstName || 'there'}, I'm [Aglit](/ˈæɡlɪt/). I can control your computer and build AI for specialized tasks and routines.",
 ];
 
 /**
@@ -615,10 +616,33 @@ export const ALL_ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   ...OSWORLD_BENCHMARK_PROMPTS,
 ];
 
+export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
+  {
+    id: 'blockchain-walkthrough',
+    name: 'Blockchain Explorer Demo',
+    description:
+      'Walkthrough that opens a blockchain explorer, enters a wallet, and narrates the flow.',
+    toolId: 'scenario_blockchain_walkthrough',
+    entryPoint: 'main.ts',
+    variables: {},
+    isVisibleInDropdown: false,
+  },
+  {
+    id: 'ledger-alignment-demo',
+    name: 'Ledger Alignment Demo',
+    description:
+      'Script placeholder for ledger alignment workflows (fill in variables before sharing).',
+    toolId: 'scenario_blockchain_walkthrough',
+    entryPoint: 'main.ts',
+    variables: {},
+    isVisibleInDropdown: false,
+  },
+];
+
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 43, // Bump: remove chatProvider/chatModel so root-agent uses system settings
+  version: 44, // Bump: add default blockchain explorer scenarios
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,

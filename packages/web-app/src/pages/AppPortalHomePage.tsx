@@ -1,8 +1,9 @@
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import {
+  type AgentScenario,
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
   type CreateUserWithOAuthRequest,
@@ -97,6 +98,7 @@ type AgentSummary = {
   name: string;
   shortDescription?: string | null;
   description?: string | null;
+  scenarios?: AgentScenario[];
 };
 
 type ConversationSummary = {
@@ -178,6 +180,10 @@ export function AppPortalHomePage() {
   const { user, isLoading: authLoading, signIn, signInWithApple, signOut, checkAuth } = useAuth();
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
+  const [openScenarioMenu, setOpenScenarioMenu] = useState<{
+    agentId: string;
+    mode: 'chat' | 'speak';
+  } | null>(null);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
   const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
   const openedAnywhereAccessDialogRef = useRef(false);
@@ -518,32 +524,37 @@ export function AppPortalHomePage() {
     totalChatPages,
   ]);
 
-  const openAgentChat = useCallback((agent: AgentSummary, mode: 'text' | 'voice' = 'text') => {
-    if (!agent.id) {
-      return;
-    }
+  const openAgentChat = useCallback(
+    (agent: AgentSummary, mode: 'text' | 'voice' = 'text', scenarioId?: string | null) => {
+      if (!agent.id) {
+        return;
+      }
 
-    const builderContext = getBuilderContextForAgentId(agent.id);
-    if (builderContext) {
-      const contextPayload = resolveRootAgentContext(builderContext.contextId);
-      const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
-        context: contextPayload.sessionContext,
-        examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+      const builderContext = getBuilderContextForAgentId(agent.id);
+      if (builderContext) {
+        const contextPayload = resolveRootAgentContext(builderContext.contextId);
+        const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
+          context: contextPayload.sessionContext,
+          examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+          mode,
+          ...(scenarioId ? { scenarioId } : {}),
+        });
+        const targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
+        window.location.assign(targetUrl);
+        return;
+      }
+
+      // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
+      const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
+      const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(agent.id, {
+        examplePhraseFilter,
         mode,
-      });
-      const targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
+        ...(scenarioId ? { scenarioId } : {}),
+      })}`;
       window.location.assign(targetUrl);
-      return;
-    }
-
-    // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
-    const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
-    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(agent.id, {
-      examplePhraseFilter,
-      mode,
-    })}`;
-    window.location.assign(targetUrl);
-  }, []);
+    },
+    []
+  );
 
   const openConversationChat = useCallback((conversation: ConversationSummary) => {
     const builderContext = getBuilderContextForAgentId(conversation.agentId);
@@ -566,6 +577,89 @@ export function AppPortalHomePage() {
 
     window.location.assign(targetUrl);
   }, []);
+
+  const handleScenarioSelect = useCallback(
+    (agent: AgentSummary, mode: 'text' | 'voice', scenario: AgentScenario) => {
+      setOpenScenarioMenu(null);
+      openAgentChat(agent, mode, scenario.id);
+    },
+    [openAgentChat]
+  );
+
+  const renderScenarioSplitButton = (
+    agent: AgentSummary,
+    mode: 'text' | 'voice',
+    label: string,
+    icon: ReactNode,
+    buttonClass: string,
+    caretClass: string
+  ) => {
+    const scenarios = (agent.scenarios ?? []).filter(
+      scenario => (scenario as any).isVisibleInDropdown !== false
+    );
+    const modeKey = mode === 'voice' ? 'speak' : 'chat';
+    const isOpen = openScenarioMenu?.agentId === agent.id && openScenarioMenu?.mode === modeKey;
+    if (scenarios.length === 0) {
+      return (
+        <button
+          type="button"
+          onClick={() => openAgentChat(agent, mode)}
+          className={`${buttonClass} rounded-xl`}
+        >
+          {icon}
+          {label}
+        </button>
+      );
+    }
+    return (
+      <div className="relative">
+        <div className="flex">
+          <button
+            type="button"
+            onClick={() => openAgentChat(agent, mode)}
+            className={`${buttonClass} rounded-l-xl`}
+          >
+            {icon}
+            {label}
+          </button>
+          <button
+            type="button"
+            aria-label={`${label} scenarios`}
+            disabled={!scenarios.length}
+            onClick={() =>
+              setOpenScenarioMenu(prev =>
+                prev && prev.agentId === agent.id && prev.mode === modeKey
+                  ? null
+                  : { agentId: agent.id, mode: modeKey }
+              )
+            }
+            className={`${caretClass} rounded-r-xl`}
+          >
+            <ChevronDown className="h-4 w-4" />
+          </button>
+        </div>
+        {isOpen && scenarios.length > 0 ? (
+          <div className="absolute right-0 z-40 mt-1 w-60 overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-xl">
+            <div className="max-h-64 overflow-y-auto divide-y divide-slate-800">
+              {scenarios.map(scenario => (
+                <button
+                  key={scenario.id}
+                  type="button"
+                  onClick={() => handleScenarioSelect(agent, mode, scenario)}
+                  className="w-full px-3 py-2 text-left text-sm text-slate-100 transition hover:bg-slate-800"
+                >
+                  <div className="font-semibold">{scenario.name}</div>
+                  <div className="text-xs text-slate-400">
+                    Entry: {scenario.entryPoint || 'main.ts'}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
 
   const loadAgents = useCallback(async () => {
     if (!user) {
@@ -2174,22 +2268,22 @@ export function AppPortalHomePage() {
                               </p>
                             </div>
                             <div className="mt-5 grid grid-cols-2 gap-2">
-                              <button
-                                type="button"
-                                onClick={() => openAgentChat(agent, 'chat')}
-                                className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
-                              >
-                                <MessageSquare className="h-4 w-4" />
-                                Chat
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openAgentChat(agent, 'speak')}
-                                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700/70 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-12px_rgba(15,23,42,0.8)] transition hover:-translate-y-[1px] hover:border-slate-500/70 hover:bg-slate-900"
-                              >
-                                <VoiceBars className="h-4 w-4" />
-                                Speak
-                              </button>
+                              {renderScenarioSplitButton(
+                                agent,
+                                'text',
+                                'Chat',
+                                <MessageSquare className="h-4 w-4" />,
+                                'inline-flex w-full items-center justify-center gap-2 border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]',
+                                'inline-flex items-center justify-center border border-blue-400/40 border-l-0 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]'
+                              )}
+                              {renderScenarioSplitButton(
+                                agent,
+                                'voice',
+                                'Speak',
+                                <VoiceBars className="h-4 w-4" />,
+                                'inline-flex w-full items-center justify-center gap-2 border border-slate-700/70 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-12px_rgba(15,23,42,0.8)] transition hover:-translate-y-[1px] hover:border-slate-500/70 hover:bg-slate-900',
+                                'inline-flex items-center justify-center border border-slate-700/70 border-l-0 bg-slate-900/80 px-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-12px_rgba(15,23,42,0.8)] transition hover:-translate-y-[1px] hover:border-slate-500/70 hover:bg-slate-900'
+                              )}
                             </div>
                           </div>
                         ))}

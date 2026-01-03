@@ -84,6 +84,7 @@ import { Dialog } from '../../Dialog';
 import { DocsExamples } from '../../docs/DocsExamples';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
+import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolDetailDialog } from '../ToolDetailDialog';
@@ -91,7 +92,15 @@ import { getStoredAudioDevice, storeAudioDevice } from '../VoiceWaveButton';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
-import { TextChatTimeline, type TextChatTimelineItem } from '../text/TextChatTimeline';
+import {
+  type AssistantChainMessage,
+  TextChatTimeline,
+  type TextChatTimelineItem,
+  areAssistantChainsEqual,
+  buildAssistantDialogChain,
+  buildAssistantMessageKey,
+  collapseAssistantTimelineItems,
+} from '../text/TextChatTimeline';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { VoiceChatContainer, preloadVRM } from '../voice';
 import { ChatDialogHeader } from './ChatDialogHeader';
@@ -3090,6 +3099,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [currentSession, props.hideToolEvents]
   );
 
+  const collapsedReasoningItems = useMemo(
+    () => collapseAssistantTimelineItems(timelineItems),
+    [timelineItems]
+  );
+
   const latestAssistantMessage = useMemo(
     () => getLatestAssistantMessage(timelineItems),
     [timelineItems]
@@ -3277,6 +3291,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [todoSelectedExecution, setTodoSelectedExecution] = useState<ToolExecutionRecord | null>(
     null
   );
+  const [isAssistantReasoningOpen, setIsAssistantReasoningOpen] = useState(false);
+  const [assistantReasoningMessages, setAssistantReasoningMessages] = useState<
+    AssistantChainMessage[] | null
+  >(null);
+  const [assistantReasoningTargetKey, setAssistantReasoningTargetKey] = useState<string | null>(
+    null
+  );
+  const assistantReasoningScrollRef = useRef<HTMLDivElement | null>(null);
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const clearPendingAttachment = useCallback(() => {
     setPendingAttachment(prev => {
@@ -3735,8 +3757,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!effectivePendingApproval) {
       return;
     }
+    const manualActionId =
+      effectivePendingApproval.type === 'manual'
+        ? (effectivePendingApproval.manualActions?.[0]?.id ?? undefined)
+        : undefined;
     void handleApproveTool(effectivePendingApproval.id, {
       pendingApproval: effectivePendingApproval,
+      manualActionId,
     });
   }, [effectivePendingApproval, handleApproveTool]);
 
@@ -3744,8 +3771,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!effectivePendingApproval) {
       return;
     }
+    if (effectivePendingApproval.type === 'manual') {
+      const manualActionId =
+        effectivePendingApproval.manualActions?.[1]?.id ??
+        effectivePendingApproval.manualActions?.[0]?.id;
+      void handleApproveTool(effectivePendingApproval.id, {
+        pendingApproval: effectivePendingApproval,
+        manualActionId: manualActionId ?? undefined,
+      });
+      return;
+    }
     setShowRejectReasonDialog(true);
-  }, [effectivePendingApproval]);
+  }, [effectivePendingApproval, handleApproveTool]);
 
   const handleAvatarViewApprovalDetails = useCallback(() => {
     if (!effectivePendingApproval) {
@@ -3848,6 +3885,85 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [setActiveStreamId, setExpandedStreamStartFrame, setMinimizedStreamIds]
   );
+
+  const findAssistantReasoningTarget = useCallback(
+    (targetKey?: string | null): AssistantChainMessage | null => {
+      if (!collapsedReasoningItems.length) {
+        return null;
+      }
+      if (targetKey) {
+        const match = collapsedReasoningItems.find(
+          entry =>
+            entry.type === 'message' &&
+            entry.data?.role === 'assistant' &&
+            buildAssistantMessageKey(entry.data as AssistantChainMessage) === targetKey
+        );
+        if (match) {
+          return match.data as AssistantChainMessage;
+        }
+      }
+      for (let i = collapsedReasoningItems.length - 1; i >= 0; i -= 1) {
+        const entry = collapsedReasoningItems[i];
+        if (entry.type === 'message' && entry.data?.role === 'assistant') {
+          return entry.data as AssistantChainMessage;
+        }
+      }
+      return null;
+    },
+    [collapsedReasoningItems]
+  );
+
+  const refreshAssistantReasoningMessages = useCallback(
+    (targetKey?: string | null) => {
+      const target = findAssistantReasoningTarget(targetKey);
+      if (!target) {
+        setAssistantReasoningMessages(null);
+        return null;
+      }
+      const chain = buildAssistantDialogChain(target);
+      setAssistantReasoningMessages(prev =>
+        prev && areAssistantChainsEqual(prev, chain) ? prev : chain
+      );
+      setAssistantReasoningTargetKey(buildAssistantMessageKey(target));
+      return target;
+    },
+    [findAssistantReasoningTarget]
+  );
+
+  const handleOpenVoiceReasoningDialog = useCallback(() => {
+    const target = refreshAssistantReasoningMessages(assistantReasoningTargetKey);
+    if (!target) {
+      return;
+    }
+    setIsAssistantReasoningOpen(true);
+    requestAnimationFrame(() => {
+      const node = assistantReasoningScrollRef.current;
+      if (node) {
+        node.scrollTop = node.scrollHeight;
+      }
+    });
+  }, [assistantReasoningTargetKey, refreshAssistantReasoningMessages]);
+
+  useEffect(() => {
+    if (!isAssistantReasoningOpen) {
+      return;
+    }
+    const target = refreshAssistantReasoningMessages(assistantReasoningTargetKey);
+    if (!target) {
+      setIsAssistantReasoningOpen(false);
+    }
+  }, [
+    assistantReasoningTargetKey,
+    isAssistantReasoningOpen,
+    refreshAssistantReasoningMessages,
+    collapsedReasoningItems,
+  ]);
+
+  useEffect(() => {
+    if (!isVoiceMode && isAssistantReasoningOpen) {
+      setIsAssistantReasoningOpen(false);
+    }
+  }, [isAssistantReasoningOpen, isVoiceMode]);
 
   // Callback for viewing tool execution dialog from todo Done pill
   const handleViewToolExecution = useCallback(
@@ -5259,6 +5375,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   onRejectPendingTool={handleAvatarRejectTool}
                   onApproveAllTools={handleAvatarApproveAllTools}
                   onViewApprovalDetails={handleAvatarViewApprovalDetails}
+                  onOpenReasoningDialog={handleOpenVoiceReasoningDialog}
                   onIntroReady={handleAvatarIntroReady}
                   introductionPhrases={
                     // Prepend suggested intro phrase (from finalize) if available
@@ -6007,16 +6124,33 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             // Capture the approval ID before closing
             const approvalId = effectivePendingApproval.id;
             const approvalData = effectivePendingApproval;
+            const manualActionId =
+              approvalData.type === 'manual'
+                ? (approvalData.manualActions?.[0]?.id ?? undefined)
+                : undefined;
             // Close dialog immediately to prevent race conditions when new approvals arrive
             handleCloseApprovalDialog();
             // Then process the approval
             void handleApproveTool(approvalId, {
               pendingApproval: approvalData,
+              manualActionId,
             });
           }
         }}
         onReject={() => {
           if (effectivePendingApproval) {
+            if (effectivePendingApproval.type === 'manual') {
+              const manualActionId =
+                effectivePendingApproval.manualActions?.[1]?.id ??
+                effectivePendingApproval.manualActions?.[0]?.id ??
+                undefined;
+              handleCloseApprovalDialog();
+              void handleApproveTool(effectivePendingApproval.id, {
+                pendingApproval: effectivePendingApproval,
+                manualActionId,
+              });
+              return;
+            }
             setShowRejectReasonDialog(true);
           }
         }}
@@ -6032,6 +6166,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Approval reminder removed - now displayed inline in the TextChatTimeline as pending approval banner
   const approvalDialogReminder = null;
+
+  const handleCloseAssistantReasoning = useCallback(() => {
+    setIsAssistantReasoningOpen(false);
+    setAssistantReasoningMessages(null);
+    setAssistantReasoningTargetKey(null);
+  }, []);
+
+  const assistantReasoningDialog =
+    isAssistantReasoningOpen && assistantReasoningMessages ? (
+      <AssistantReasoningDialog
+        isOpen={true}
+        onClose={handleCloseAssistantReasoning}
+        messages={assistantReasoningMessages}
+        formatTimestamp={formatTimestamp}
+        liveStreams={liveStreams}
+        resolveStreamById={timelineStreamResolver ?? undefined}
+        onStreamPreviewClick={handleReasoningStreamPreview}
+        compact={windowed}
+        scrollRef={assistantReasoningScrollRef}
+      />
+    ) : null;
 
   const rejectReasonDialog =
     showRejectReasonDialog && effectivePendingApproval ? (
@@ -6140,6 +6295,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {deleteDialog}
         {approvalDialog}
         {approvalDialogReminder}
+        {assistantReasoningDialog}
         {/* Tool execution dialog from todo Done pill */}
         {todoSelectedExecution && (
           <ToolDetailDialog
@@ -6370,6 +6526,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {deleteDialog}
         {approvalDialog}
         {approvalDialogReminder}
+        {assistantReasoningDialog}
         {rejectReasonDialog}
 
         {/* Fixed drag strip at top - stays above dialogs for window dragging */}
@@ -6444,6 +6601,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {/* Hide approval dialog when overlay is active - overlay handles approvals via VoiceChatContainer */}
       {!avatarOverlayActive && approvalDialog}
       {!avatarOverlayActive && approvalDialogReminder}
+      {assistantReasoningDialog}
       {/* Tool execution dialog from todo Done pill */}
       {todoSelectedExecution && (
         <ToolDetailDialog

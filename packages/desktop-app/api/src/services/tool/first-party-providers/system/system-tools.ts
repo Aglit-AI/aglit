@@ -26,7 +26,12 @@ import { inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentManagementService } from '../../../agent/agent-management-service';
-import { ToolApprovalService } from '../../../agent/tool-approval-service';
+import {
+  ManualActionChoice,
+  PausedToolService,
+  PendingApprovalEntry,
+  toSessionPausedAction,
+} from '../../../agent/paused-tool-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
 import { writeSuggestedPhrases } from '../../../agent/agent-suggested-phrases-storage';
@@ -45,6 +50,7 @@ import {
   getToolsUsedCount,
   killProcessBySessionId,
   sendDesktopSessionCompletedNotification,
+  setSessionPendingApproval,
   wasSessionFinalized,
 } from '../../../chat/chat-orchestrator-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
@@ -169,7 +175,7 @@ export class SystemToolsProvider {
     @inject(DesktopService) private readonly desktopService: DesktopService,
     @inject(WindowRecordingService)
     private readonly windowRecordingService: WindowRecordingService,
-    @inject(ToolApprovalService) private readonly toolApprovalService: ToolApprovalService
+    @inject(PausedToolService) private readonly toolApprovalService: PausedToolService
   ) {
     // System runtime tools
     this.listToolsTool = new ListToolNamesTool();
@@ -356,6 +362,8 @@ export class SystemToolsProvider {
             return this.handlePlayAudio(args, context);
           case 'play_video':
             return this.handlePlayVideo(args, context);
+          case 'manual_intervention':
+            return this.handleManualIntervention(args, context);
           default:
             return {
               content: [{ type: 'text', text: `Unknown p1_system action: ${action}` }],
@@ -2133,6 +2141,11 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const { action, toolExecutionId, reason, tool, targetSessionId } = args;
+    const manualActionId =
+      typeof (args as any)?.manualActionId === 'string' &&
+      (args as any).manualActionId.trim().length
+        ? (args as any).manualActionId.trim()
+        : undefined;
 
     if (!action || !['approve', 'reject'].includes(action)) {
       return {
@@ -2165,7 +2178,8 @@ export class SystemToolsProvider {
         const result = await this.agentService.approvePendingTool(
           agentId,
           toolExecutionId,
-          fallbackToolInfo
+          fallbackToolInfo,
+          manualActionId
         );
 
         return {
@@ -2214,6 +2228,160 @@ export class SystemToolsProvider {
         isError: true,
       };
     }
+  }
+
+  private normalizeManualActions(actionsInput: any): ManualActionChoice[] {
+    const DEFAULT_ACTIONS: ManualActionChoice[] = [
+      { id: 'done', label: 'Done' },
+      { id: 'find_alternative', label: 'Find alternative' },
+    ];
+
+    if (!Array.isArray(actionsInput)) {
+      return DEFAULT_ACTIONS;
+    }
+
+    const normalized: ManualActionChoice[] = [];
+    for (const raw of actionsInput.slice(0, 2)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const labelRaw =
+        typeof (raw as any).label === 'string' ? (raw as any).label.trim() : undefined;
+      if (!labelRaw) continue;
+      const wordLimit = labelRaw.split(/\s+/).slice(0, 3).join(' ');
+      const id =
+        typeof (raw as any).id === 'string' && (raw as any).id.trim()
+          ? (raw as any).id.trim()
+          : randomUUID();
+      normalized.push({
+        id,
+        label: wordLimit,
+        payload:
+          (raw as any).payload && typeof (raw as any).payload === 'object'
+            ? ((raw as any).payload as Record<string, any>)
+            : undefined,
+      });
+    }
+
+    return normalized.length > 0 ? normalized : DEFAULT_ACTIONS;
+  }
+
+  private async handleManualIntervention(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const sessionId =
+      (typeof args.sessionId === 'string' && args.sessionId.trim()) ||
+      (context?.sessionId ?? '').trim();
+
+    if (!sessionId) {
+      return {
+        content: [{ type: 'text', text: 'manual_intervention requires an active sessionId' }],
+        isError: true,
+      };
+    }
+
+    const summary =
+      typeof args.summary === 'string' && args.summary.trim().length > 0
+        ? args.summary.trim()
+        : null;
+    const details =
+      typeof args.details === 'string' && args.details.trim().length > 0 ? args.details.trim() : '';
+
+    if (!summary) {
+      return {
+        content: [{ type: 'text', text: 'manual_intervention requires a summary description' }],
+        isError: true,
+      };
+    }
+
+    const manualActions = this.normalizeManualActions(args.actions);
+    const nowIso = new Date().toISOString();
+    const manualEntry: PendingApprovalEntry = {
+      id: randomUUID(),
+      agentId: context?.agentId || 'root-agent',
+      toolName: 'p1_system_manual_intervention',
+      displayName: 'Manual intervention',
+      resolvedToolId: 'p1_system_manual_intervention',
+      arguments: {
+        ...args,
+        action: 'manual_intervention',
+        summary,
+        ...(details ? { details } : {}),
+        x_aglit_tool_reason: summary,
+      },
+      sessionId,
+      requestedAt: nowIso,
+      status: 'pending',
+      message: details || summary,
+      pausedType: 'manual',
+      manualActions,
+      windowId: context?.windowId,
+      windowName: context?.toolId,
+    };
+
+    setSessionPendingApproval(sessionId, true);
+    this.toolApprovalService.registerManualIntervention(manualEntry);
+
+    const pausedAction = toSessionPausedAction(manualEntry);
+    emitEventToSession(sessionId, {
+      type: 'paused_action_created',
+      data: pausedAction,
+    });
+
+    const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
+      manualEntry.id,
+      {
+        pollIntervalMs: 500,
+      }
+    );
+
+    if (approvalResult.status === 'aborted') {
+      return {
+        content: [{ type: 'text', text: 'Manual intervention aborted' }],
+        isError: true,
+        _meta: { result: { action: 'manual_intervention', success: false } },
+      };
+    }
+
+    if (approvalResult.status === 'rejected') {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: approvalResult.entry?.message || 'Manual intervention was rejected',
+          },
+        ],
+        isError: true,
+        _meta: { result: { action: 'manual_intervention', success: false } },
+      };
+    }
+
+    const chosenId =
+      approvalResult.entry?.chosenActionId || approvalResult.entry?.manualActions?.[0]?.id || null;
+    const chosenLabel =
+      approvalResult.entry?.manualActions?.find(action => action.id === chosenId)?.label ||
+      approvalResult.entry?.manualActions?.[0]?.label ||
+      null;
+
+    const successResult = {
+      action: 'manual_intervention',
+      success: true,
+      manualActionId: chosenId,
+      manualActionLabel: chosenLabel,
+      message: chosenLabel
+        ? `Manual action completed: ${chosenLabel}`
+        : 'Manual intervention completed.',
+    };
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: successResult.message,
+        },
+      ],
+      isError: false,
+      _meta: { result: successResult },
+    };
   }
 
   // ────────────────────────────────────────────

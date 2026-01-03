@@ -36,6 +36,7 @@ import { WebView } from 'react-native-webview';
 
 import {
   ActiveSessionSnapshot,
+  AgentScenario,
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
   ConversationSearchResult,
@@ -608,6 +609,7 @@ type AgentSummary = {
   shortDescription?: string;
   description?: string;
   picture?: string;
+  scenarios?: AgentScenario[] | null;
 };
 
 type BuildShortcut = {
@@ -624,7 +626,8 @@ type ActiveChatTarget = {
   sessionId?: string;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
-  mode?: 'text' | 'voice' | null;
+  mode?: 'text' | 'voice' | 'chat' | 'speak' | null;
+  scenarioId?: string | null;
 };
 
 const ROOT_AGENT_CONTEXT_IDS = {
@@ -869,7 +872,8 @@ type ChatPathOptions = {
   sessionId?: string | null;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
-  mode?: 'text' | 'voice' | null;
+  mode?: 'text' | 'voice' | 'chat' | 'speak' | null;
+  scenarioId?: string | null;
 };
 
 const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
@@ -883,12 +887,16 @@ const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): Ch
 };
 
 const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) => {
-  const { context, examplePhraseFilter, mode } = options;
+  const { context, examplePhraseFilter, mode, scenarioId } = options;
   if (typeof context === 'string' && context.trim().length > 0) {
     params.set('context', context.trim());
   }
-  if (mode === 'speak' || mode === 'chat') {
+  if (mode === 'speak' || mode === 'chat' || mode === 'voice' || mode === 'text') {
     params.set('mode', mode);
+  }
+  if (typeof scenarioId === 'string' && scenarioId.trim()) {
+    params.set('scenarioId', scenarioId.trim());
+    params.set('sceenario', scenarioId.trim());
   }
   if (!examplePhraseFilter) {
     return;
@@ -1182,6 +1190,10 @@ export default function App(): React.JSX.Element {
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
   const [chatReady, setChatReady] = useState(false);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
+  const [scenarioPickerTarget, setScenarioPickerTarget] = useState<{
+    agent: AgentSummary;
+    mode: 'chat' | 'speak';
+  } | null>(null);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [showStopAllConfirm, setShowStopAllConfirm] = useState(false);
   const [isStoppingAll, setIsStoppingAll] = useState(false);
@@ -5732,8 +5744,8 @@ true;
   const isOnLastChatPage = reachedLastLoadedChatPage && !hasMoreChatsAvailable;
 
   const openAgentChat = useCallback(
-    (agent: AgentSummary, mode: 'text' | 'voice' = 'text') => {
-      console.log('[openAgentChat] opening agent:', agent.id, agent.name);
+    (agent: AgentSummary, mode: 'chat' | 'speak' = 'chat', scenarioId?: string | null) => {
+      console.log('[openAgentChat] opening agent:', agent.id, agent.name, 'scenario:', scenarioId);
       // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
       const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
       queueActiveChat({
@@ -5741,6 +5753,7 @@ true;
         title: agent.name,
         examplePhraseFilter,
         mode,
+        scenarioId: scenarioId ?? undefined,
       });
     },
     [queueActiveChat]

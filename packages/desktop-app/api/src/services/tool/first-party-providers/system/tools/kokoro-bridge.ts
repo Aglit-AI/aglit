@@ -110,19 +110,21 @@ export interface TTSPhoneme {
 
 /**
  * Parse action markers from text for cached audio playback.
- * This extracts {action:name} markers and estimates their timing based on position.
+ * This extracts ${action:name} markers and estimates their timing based on position.
+ * Supports fallback syntax: ${action:name || 'fallback'}
  *
- * @param text - Text containing {action:name} markers
+ * @param text - Text containing ${action:name} markers
  * @param estimatedDuration - Estimated audio duration in seconds (default 3s for intro phrases)
  * @returns Array of TTSAnimation objects with timing
  */
 export function parseActionMarkers(text: string, estimatedDuration = 3.0): TTSAnimation[] {
-  if (!text || !text.includes('{action:')) {
+  if (!text || !text.includes('${action:')) {
     return [];
   }
 
   const animations: TTSAnimation[] = [];
-  const pattern = /\{action:(\w+)(?::([^}]+))?\}/gi;
+  // Pattern: ${action:name} or ${action:name:option} or ${action:name || 'fallback'}
+  const pattern = /\$\{action:(\w+)(?::([^}|]+))?(?:\s*\|\|\s*['"][^'"]+['"])?\}/gi;
   const textWithoutMarkers = text.replace(pattern, '');
   const totalLength = textWithoutMarkers.length || 1;
 
@@ -139,7 +141,7 @@ export function parseActionMarkers(text: string, estimatedDuration = 3.0): TTSAn
     // Calculate clean text before this marker
     cleanTextSoFar += text
       .slice(lastEnd, match.index)
-      .replace(/\{action:\w+(?::[^}]+)?\}/g, '').length;
+      .replace(/\$\{action:\w+(?::[^}|]+)?(?:\s*\|\|\s*['"][^'"]+['"])?\}/g, '').length;
 
     const name = match[1].toLowerCase();
     const option = match[2];
@@ -180,11 +182,11 @@ interface KokoroResponse {
   pong?: boolean;
   shutdown?: boolean;
   fatal?: boolean;
-  /** Animation timeline parsed from {action:name} markers */
+  /** Animation timeline parsed from ${action:name} markers */
   animations?: TTSAnimation[];
-  /** Knowledge injection markers parsed from {knowledge:topic} */
+  /** Knowledge injection markers parsed from ${knowledge:topic} */
   knowledge?: TTSKnowledge[];
-  /** Emotion markers parsed from {emotion:name} */
+  /** Emotion markers parsed from ${emotion:name} */
   emotions?: TTSEmotion[];
   /** Other namespaced markers */
   markers?: Record<string, TTSMarker[]>;
@@ -1376,11 +1378,11 @@ export function getVoiceKey(language?: string, gender?: string, accent?: string)
 export interface SpeakResult {
   outputPath: string;
   error?: string;
-  /** Animation markers from {action:name} */
+  /** Animation markers from ${action:name} */
   animations?: TTSAnimation[];
-  /** Knowledge markers from {knowledge:topic} */
+  /** Knowledge markers from ${knowledge:topic} */
   knowledge?: TTSKnowledge[];
-  /** Emotion markers from {emotion:name} */
+  /** Emotion markers from ${emotion:name} */
   emotions?: TTSEmotion[];
   /** Other namespaced markers */
   markers?: Record<string, TTSMarker[]>;

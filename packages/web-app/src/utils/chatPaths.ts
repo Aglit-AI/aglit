@@ -3,6 +3,7 @@ type ChatPathOptions = {
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
   mode?: 'text' | 'voice' | null;
+  scenarioId?: string | null;
 };
 
 const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
@@ -16,12 +17,15 @@ const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): Ch
 };
 
 const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) => {
-  const { context, examplePhraseFilter, mode } = options;
+  const { context, examplePhraseFilter, mode, scenarioId } = options;
   if (typeof context === 'string' && context.trim().length > 0) {
     params.set('context', context.trim());
   }
   if (mode === 'voice' || mode === 'text') {
     params.set('mode', mode);
+  }
+  if (typeof scenarioId === 'string' && scenarioId.trim()) {
+    params.set('scenarioId', scenarioId.trim());
   }
   if (!examplePhraseFilter) {
     return;

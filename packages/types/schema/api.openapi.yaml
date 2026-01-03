@@ -3499,6 +3499,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AgentExamplePhrase'
+        scenarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentScenario'
         introductionPhrases:
           type: array
           items:
@@ -3594,6 +3598,32 @@ components:
         sourceUrl:
           type: string
           description: Original URL from which the resource was imported.
+
+    AgentScenario:
+      type: object
+      description: Scripted demo scenario that executes tools via the published SDK.
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        isVisibleInDropdown:
+          type: boolean
+          description: When false, hide from scenario dropdowns in chat/speak buttons
+        toolId:
+          type: string
+          description: Backing custom tool ID to execute for this scenario.
+        entryPoint:
+          type: string
+          description: Relative path to the scenario entry script (default main.ts).
+        variables:
+          type: object
+          additionalProperties:
+            type: string
+          description: Static variables injected into the scenario environment.
 
     AgentExamplePhrase:
       type: object

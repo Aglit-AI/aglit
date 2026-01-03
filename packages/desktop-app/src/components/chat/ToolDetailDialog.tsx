@@ -111,6 +111,14 @@ function ToolDetailDialogComponent({
 
   // Determine if we're showing an approval or a completed execution
   const isApprovalMode = Boolean(pendingApproval && !execution?.result);
+  const isManualApproval = isApprovalMode && pendingApproval?.type === 'manual';
+  const manualActions = isManualApproval ? (pendingApproval?.manualActions ?? []) : [];
+  const primaryActionLabel = isManualApproval
+    ? (manualActions[0]?.label ?? 'Done')
+    : t('common.toolDetail.approval.approve');
+  const secondaryActionLabel = isManualApproval
+    ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
+    : t('common.toolDetail.approval.reject');
 
   // Get tool info - rely on displayName from the execution or approval
   const toolName = execution?.toolName || pendingApproval?.tool?.name || 'Tool';
@@ -505,16 +513,18 @@ function ToolDetailDialogComponent({
                     onApprove?.();
                   }
                 }}
-                disabled={!onToggleAgentMode}
+                disabled={!onToggleAgentMode || isManualApproval}
                 className={`py-1.5 px-2 text-[10px] font-medium rounded transition disabled:opacity-60 ${
                   isAgentModeEnabled
                     ? 'border border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
                     : 'bg-sky-600/80 text-white hover:bg-sky-500/80'
                 }`}
               >
-                {isAgentModeEnabled
-                  ? t('common.toolDetail.approval.agentModeOn')
-                  : t('common.toolDetail.approval.approveAll')}
+                {isManualApproval
+                  ? 'Manual action required'
+                  : isAgentModeEnabled
+                    ? t('common.toolDetail.approval.agentModeOn')
+                    : t('common.toolDetail.approval.approveAll')}
               </button>
               <button
                 type="button"
@@ -522,7 +532,7 @@ function ToolDetailDialogComponent({
                 onClick={handleApproveClick}
                 disabled={isApproving || isRejecting}
               >
-                {isApproving ? '...' : t('common.toolDetail.approval.approve')}
+                {isApproving ? '...' : primaryActionLabel}
               </button>
               <button
                 type="button"
@@ -530,7 +540,7 @@ function ToolDetailDialogComponent({
                 onClick={handleRejectClick}
                 disabled={isApproving || isRejecting}
               >
-                {isRejecting ? '...' : t('common.toolDetail.approval.reject')}
+                {isRejecting ? '...' : secondaryActionLabel}
               </button>
             </div>
           </div>

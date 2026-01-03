@@ -819,8 +819,41 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
     }
 
-    if (execution.arguments && Object.keys(execution.arguments).length > 0) {
-      const cliArgs = this.convertJsonToCliArgs(execution.arguments);
+    const normalizedArguments =
+      execution.arguments && typeof execution.arguments === 'object'
+        ? { ...(execution.arguments as Record<string, unknown>) }
+        : {};
+
+    const envOverrides: Record<string, string> = {};
+    const rawEnv = (normalizedArguments as Record<string, unknown>).env;
+    if (rawEnv && typeof rawEnv === 'object' && !Array.isArray(rawEnv)) {
+      for (const [key, value] of Object.entries(rawEnv as Record<string, unknown>)) {
+        if (value === undefined || value === null) continue;
+        const serialized =
+          typeof value === 'string'
+            ? value
+            : (() => {
+                try {
+                  return JSON.stringify(value);
+                } catch {
+                  return String(value);
+                }
+              })();
+        envOverrides[key] = serialized;
+      }
+    }
+
+    delete (normalizedArguments as Record<string, unknown>).env;
+
+    if (
+      typeof (normalizedArguments as Record<string, unknown>).context === 'string' &&
+      (normalizedArguments as Record<string, unknown>).context
+    ) {
+      envOverrides.CONTEXT = (normalizedArguments as Record<string, string>).context;
+    }
+
+    if (normalizedArguments && Object.keys(normalizedArguments).length > 0) {
+      const cliArgs = this.convertJsonToCliArgs(normalizedArguments as Record<string, any>);
       if (cliArgs) {
         shellCommand = `${shellCommand} ${cliArgs}`;
         console.log(`🔧 [USER-TOOLS] Appended CLI args for ${customTool.tool.name}: ${cliArgs}`);
@@ -833,6 +866,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       CUSTOM_TOOL_DIR: normalizedToolDir,
       CUSTOM_TOOL_SCRIPT: relativeScriptPath,
       CUSTOM_TOOL_LANGUAGE: inferredLanguage,
+      ...envOverrides,
     };
 
     const executionResult = await this.runCustomToolCommand(shellCommand, execution, {

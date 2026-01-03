@@ -30,13 +30,11 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
   Globe,
   Loader2,
   MessageCircle,
   Paperclip,
   Settings,
-  Sparkles,
   Terminal,
   User,
   Wrench,
@@ -52,10 +50,9 @@ import {
   buildSessionAssetUrl as convertSessionAssetUri,
   resolveSessionAssetSrc,
 } from '../../../utils/sessionAssetUtils';
-import { Dialog } from '../../Dialog';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
-import AssistantReasoningTimeline from '../AssistantReasoningTimeline';
+import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import {
@@ -336,7 +333,7 @@ interface TextChatTimelineProps {
   streamingText?: string;
 }
 
-type AssistantChainMessage = SessionConversation['messages'][number] & {
+export type AssistantChainMessage = SessionConversation['messages'][number] & {
   tools?: ToolExecutionRecord[];
 };
 
@@ -376,7 +373,7 @@ const cloneAssistantMessageForChain = (message: AssistantChainMessage): Assistan
   };
 };
 
-const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
+export const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
   const timestamp = toTimestampValue(message.timestamp) ?? 0;
   const explicitId =
     typeof (message as { id?: string }).id === 'string'
@@ -399,7 +396,9 @@ const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
 const cloneAssistantChainMessages = (chain: AssistantChainMessage[]): AssistantChainMessage[] =>
   chain.map(cloneAssistantMessageForChain);
 
-const buildAssistantDialogChain = (message: AssistantChainMessage): AssistantChainMessage[] => {
+export const buildAssistantDialogChain = (
+  message: AssistantChainMessage
+): AssistantChainMessage[] => {
   const chainSource = Array.isArray((message as AssistantMessageWithChain).__assistantChain)
     ? ((message as AssistantMessageWithChain).__assistantChain as AssistantChainMessage[])
     : [message];
@@ -421,7 +420,7 @@ const createToolKey = (tool: ToolExecutionRecord | null | undefined, fallback: s
   return resolveToolExecutionKey(tool, fallback);
 };
 
-const areAssistantChainsEqual = (
+export const areAssistantChainsEqual = (
   previous: AssistantChainMessage[] | undefined,
   next: AssistantChainMessage[]
 ): boolean => {
@@ -624,7 +623,7 @@ const sanitizeAssistantToolAssignments = (timelineItems: TextChatTimelineItem[])
   });
 };
 
-const collapseAssistantTimelineItems = (
+export const collapseAssistantTimelineItems = (
   timelineItems: TextChatTimelineItem[]
 ): TextChatTimelineItem[] => {
   if (!timelineItems || timelineItems.length === 0) {
@@ -3797,8 +3796,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         <div className="mt-6 flex w-full justify-start px-1 sm:px-3">
           <div className="w-full max-w-[720px] flex items-center gap-3 rounded-xl border border-blue-400/40 bg-slate-900/95 px-4 py-3 shadow-lg">
             <div>
-              <p className="text-sm font-semibold text-white">Tool approval pending</p>
-              <p className="text-xs text-slate-300/80">Review the request to approve or reject.</p>
+              <p className="text-sm font-semibold text-white">
+                {pendingToolApproval.type === 'manual'
+                  ? 'Manual action required'
+                  : 'Tool approval pending'}
+              </p>
+              <p className="text-xs text-slate-300/80">
+                {pendingToolApproval.type === 'manual'
+                  ? 'Complete the manual step to continue.'
+                  : 'Review the request to approve or reject.'}
+              </p>
             </div>
             <button
               type="button"
@@ -4078,46 +4085,22 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
       {/* Assistant Chain Dialog */}
       {assistantDialogPayload && (
-        <Dialog
+        <AssistantReasoningDialog
           isOpen={true}
           onClose={closeAssistantDialog}
-          title="Assistant reasoning"
-          maxWidth="4xl"
-          showCloseButton={true}
-          headerContent={
-            <div className="flex flex-col gap-3 border-b border-blue-400/15 bg-slate-950/85 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-              <div className="flex items-center gap-3">
-                <Sparkles className="h-5 w-5 text-cyan-300" />
-                <div>
-                  <p className="text-base font-semibold text-slate-100">Assistant reasoning</p>
-                  <p className="text-xs text-slate-400">Chronological activity for this session</p>
-                </div>
-              </div>
-              {onOpenTodoDialog ? (
-                <button
-                  type="button"
-                  onClick={onOpenTodoDialog}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-600/60 bg-slate-900/50 px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:border-sky-400/60 hover:text-sky-100"
-                >
-                  <ClipboardList className="h-4 w-4" />
-                  View todos
-                </button>
-              ) : null}
-            </div>
+          messages={assistantDialogPayload.messages}
+          formatTimestamp={formatTimestamp}
+          liveStreams={liveStreams}
+          resolveStreamById={resolveStreamById}
+          onStreamPreviewClick={(streamId, frameTimestamp) =>
+            onLiveStreamPreviewOpen?.(streamId, frameTimestamp)
           }
-        >
-          <AssistantReasoningTimeline
-            messages={assistantDialogPayload.messages}
-            formatTimestamp={formatTimestamp}
-            scrollRef={assistantDialogScrollRef}
-            liveStreams={liveStreams}
-            resolveStreamById={resolveStreamById}
-            onToolClick={setSelectedTool}
-            onStreamPreviewClick={(streamId, frameTimestamp) =>
-              onLiveStreamPreviewOpen?.(streamId, frameTimestamp)
-            }
-          />
-        </Dialog>
+          onToolClick={setSelectedTool}
+          onOpenTodoDialog={onOpenTodoDialog}
+          compact={!isDialogOpen}
+          scrollRef={assistantDialogScrollRef}
+          timelineClassName="max-h-[70vh] sm:max-h-[76vh]"
+        />
       )}
 
       {/* Tool Detail Dialog */}

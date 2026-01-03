@@ -1,13 +1,16 @@
 import { chatAPI } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import analyticsService from '../../analytics';
-import { getPublicChatAuthSessionId, getRemoteSessionId } from '../../config/api';
+import { getPublicChatAuthSessionId } from '../../config/api';
 import {
   decryptPayload,
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../../utils/requestEncryption';
-import { decryptBody as decryptSymmetricBody, isEncryptedPayload as isSymmetricEncryptedPayload } from '../../utils/symmetricCrypto';
+import {
+  decryptBody as decryptSymmetricBody,
+  isEncryptedPayload as isSymmetricEncryptedPayload,
+} from '../../utils/symmetricCrypto';
 import { signUrl, urlNeedsSigning } from '../../utils/requestSigning';
 
 const shouldEnableSessionEventsDebugLogging = (): boolean => {
@@ -507,7 +510,6 @@ class SessionEventsManager {
           throw new Error(`Failed to connect to session events stream: ${response.status}`);
         }
 
-        const remoteSessionId = getRemoteSessionId();
         const publicAuthSessionId = getPublicChatAuthSessionId();
         const isEncryptedStream = response.headers.get('x-aglit-encrypted') === '1';
 
@@ -559,7 +561,7 @@ class SessionEventsManager {
 
             try {
               let event = JSON.parse(payload);
-              if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
+              if (isEncryptedStream && isEncryptedEnvelope(event)) {
                 event = await decryptPayload(event as EncryptedPayloadEnvelope);
               } else if (
                 isEncryptedStream &&

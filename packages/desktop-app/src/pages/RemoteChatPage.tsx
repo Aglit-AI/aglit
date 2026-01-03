@@ -48,6 +48,7 @@ import {
   isEd25519Supported,
   storeKeyPair,
 } from '../utils/requestSigning';
+import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { buildSessionAssetUrl } from '../utils/sessionAssetUtils';
 import { hasCryptoKey, storeApiKey } from '../utils/symmetricCrypto';
 
@@ -322,6 +323,7 @@ export function RemoteChatPage() {
   const [sessionExampleFilterParam, setSessionExampleFilterParam] = useState<
     string | string[] | null
   >(null);
+  const pendingScenarioIdRef = useRef<string | null>(null);
   const sessionIdParamRef = useRef<string | null>(null);
   const encryptionRepairAttemptedRef = useRef(false);
   const publicCryptoUpgradeAttemptedRef = useRef(false);
@@ -1397,55 +1399,92 @@ export function RemoteChatPage() {
     sessionIdParamRef.current = sessionIdParam;
   }, [sessionIdParam]);
 
-  const handleSessionIdChange = useCallback((nextSessionId: string | null) => {
-    if (typeof nextSessionId !== 'string') {
-      return;
-    }
-    const trimmed = nextSessionId.trim();
-    if (!trimmed) {
-      return;
-    }
-
-    let didUpdate = false;
-    setSessionIdParam(prev => {
-      const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
-      if (normalizedPrev && normalizedPrev.length > 0 && normalizedPrev !== trimmed) {
-        return prev;
-      }
-      if (normalizedPrev !== trimmed) {
-        didUpdate = true;
-      }
-      return trimmed;
-    });
-
-    // Note: Do NOT update forkSessionId here. forkSessionId is only for forking FROM
-    // an existing session. Setting it to the current session ID would cause every
-    // follow-up message to create a new session (because handleStream checks if
-    // existingSessionId === forkedFromSessionId and creates a new session if true).
-
-    if (!didUpdate) {
-      return;
-    }
-
-    sessionIdParamRef.current = trimmed;
-
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    try {
-      const currentUrl = new URL(window.location.href);
-      const existing = currentUrl.searchParams.get('sessionId');
-      if (existing === trimmed) {
+  const handleSessionIdChange = useCallback(
+    (nextSessionId: string | null) => {
+      if (typeof nextSessionId !== 'string') {
         return;
       }
-      currentUrl.searchParams.set('sessionId', trimmed);
-      const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
-      window.history.replaceState({}, '', nextUrl);
-    } catch (error) {
-      console.warn('[RemoteChatPage] Failed to update sessionId in URL', error);
+      const trimmed = nextSessionId.trim();
+      if (!trimmed) {
+        return;
+      }
+
+      let didUpdate = false;
+      setSessionIdParam(prev => {
+        const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
+        if (normalizedPrev && normalizedPrev.length > 0 && normalizedPrev !== trimmed) {
+          return prev;
+        }
+        if (normalizedPrev !== trimmed) {
+          didUpdate = true;
+        }
+        return trimmed;
+      });
+
+      // Note: Do NOT update forkSessionId here. forkSessionId is only for forking FROM
+      // an existing session. Setting it to the current session ID would cause every
+      // follow-up message to create a new session (because handleStream checks if
+      // existingSessionId === forkedFromSessionId and creates a new session if true).
+
+      if (!didUpdate) {
+        return;
+      }
+
+      sessionIdParamRef.current = trimmed;
+
+      if (pendingScenarioIdRef.current && agent) {
+        const scenario = Array.isArray(agent.scenarios)
+          ? agent.scenarios.find(entry => entry.id === pendingScenarioIdRef.current)
+          : null;
+        if (scenario) {
+          pendingScenarioIdRef.current = null;
+          void runAgentScenario({
+            scenario,
+            agentId: agent.id || agentId || 'root-agent',
+            sessionId: trimmed,
+            context: sessionContextParam,
+          });
+        }
+      }
+
+      if (typeof window === 'undefined') {
+        return;
+      }
+
+      try {
+        const currentUrl = new URL(window.location.href);
+        const existing = currentUrl.searchParams.get('sessionId');
+        if (existing === trimmed) {
+          return;
+        }
+        currentUrl.searchParams.set('sessionId', trimmed);
+        const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      } catch (error) {
+        console.warn('[RemoteChatPage] Failed to update sessionId in URL', error);
+      }
+    },
+    [agent, agentId, sessionContextParam]
+  );
+
+  useEffect(() => {
+    if (!agent || !pendingScenarioIdRef.current || !sessionIdParamRef.current) {
+      return;
     }
-  }, []);
+    const scenario = Array.isArray(agent.scenarios)
+      ? agent.scenarios.find(entry => entry.id === pendingScenarioIdRef.current)
+      : null;
+    if (!scenario) {
+      return;
+    }
+    pendingScenarioIdRef.current = null;
+    void runAgentScenario({
+      scenario,
+      agentId: agent.id || agentId || 'root-agent',
+      sessionId: sessionIdParamRef.current,
+      context: sessionContextParam,
+    });
+  }, [agent, agentId, sessionContextParam]);
 
   useEffect(() => {
     if (!persistedSnapshotConfig) {
@@ -1630,9 +1669,15 @@ export function RemoteChatPage() {
     const sessionParam = params.get('sessionId');
     setSessionIdParam(sessionParam && sessionParam.trim().length > 0 ? sessionParam.trim() : null);
     const contextParam = params.get('context');
-    setSessionContextParam(
+    const normalizedContext = decodeScenarioContextParam(
       contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
     );
+    setSessionContextParam(normalizedContext);
+    const scenarioParam =
+      params.get('scenarioId') || params.get('scenario') || params.get('sceenario');
+    const normalizedScenario =
+      scenarioParam && scenarioParam.trim().length > 0 ? scenarioParam.trim() : null;
+    pendingScenarioIdRef.current = normalizedScenario;
     const modeParam = params.get('mode');
     // Track if an explicit mode param was provided - if so, respect it over config default
     if (modeParam === 'voice' || modeParam === 'text') {

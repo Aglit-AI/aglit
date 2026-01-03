@@ -1296,12 +1296,17 @@ type ChatDialogController = {
   approvalToolName: string;
   handleApproveTool: (
     toolExecutionId: string,
-    options?: { silent?: boolean; pendingApproval?: SessionPausedAction }
+    options?: {
+      silent?: boolean;
+      pendingApproval?: SessionPausedAction;
+      manualActionId?: string;
+    }
   ) => Promise<void>;
   handleRejectTool: (
     toolExecutionId: string,
     reason?: string,
-    pendingApprovalOverride?: SessionPausedAction
+    pendingApprovalOverride?: SessionPausedAction,
+    manualActionIdOverride?: string
   ) => Promise<boolean>;
   handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
   sendVoiceMessage: (text: string) => Promise<void>;
@@ -1485,7 +1490,8 @@ export function useChatDialogController({
     // Don't auto-focus if agent mode (autoApproveTools) is enabled - the tool will auto-approve
     // and we don't want to steal focus from whatever the user is working on
     const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
-    if (isAgentModeEnabled) {
+    const isManual = pendingToolApproval?.type === 'manual';
+    if (isAgentModeEnabled && !isManual) {
       return;
     }
     if (window.electronAPI?.focusApp) {
@@ -2962,7 +2968,11 @@ export function useChatDialogController({
   const handleApproveTool = useCallback(
     async (
       toolExecutionId: string,
-      options?: { silent?: boolean; pendingApproval?: SessionPausedAction }
+      options?: {
+        silent?: boolean;
+        pendingApproval?: SessionPausedAction;
+        manualActionId?: string;
+      }
     ) => {
       // Use provided pendingApproval or fall back to state
       const approval = options?.pendingApproval ?? pendingToolApproval;
@@ -2984,6 +2994,7 @@ export function useChatDialogController({
             toolExecutionId,
             tool: approval.tool,
             targetSessionId: approval.sessionId ?? currentSession?.id,
+            ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
           },
           agentId,
           x_aglit_tool_reason: 'UI: Approve pending tool',
@@ -3029,11 +3040,27 @@ export function useChatDialogController({
     async (
       toolExecutionId: string,
       reason?: string,
-      pendingApprovalOverride?: SessionPausedAction
+      pendingApprovalOverride?: SessionPausedAction,
+      manualActionIdOverride?: string
     ) => {
       // Use override if provided (e.g., from sticky approval after controller state was cleared)
       const approval = pendingApprovalOverride ?? pendingToolApproval;
       if (!approval) return false;
+
+      if (approval.type === 'manual') {
+        const targetActionId =
+          manualActionIdOverride ||
+          approval.manualActions?.[1]?.id ||
+          approval.manualActions?.[0]?.id ||
+          undefined;
+        await handleApproveTool(toolExecutionId, {
+          pendingApproval: approval,
+          manualActionId: targetActionId,
+          silent: true,
+        });
+        setRejectingToolId(null);
+        return true;
+      }
       setRejectingToolId(toolExecutionId);
       try {
         await executeTool({
@@ -3065,6 +3092,7 @@ export function useChatDialogController({
       agentId,
       currentSession?.id,
       info,
+      handleApproveTool,
       pendingToolApproval,
       pruneToolStreams,
       showError,
@@ -3663,7 +3691,7 @@ export function useChatDialogController({
         }
         // Check if agent mode (autoApproveTools) is enabled - skip notifications if so
         const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
-        if (isAgentModeEnabled) {
+        if (isAgentModeEnabled && pausedAction.type !== 'manual') {
           // Don't set pendingToolApproval or show notification - tool should auto-approve
           return;
         }

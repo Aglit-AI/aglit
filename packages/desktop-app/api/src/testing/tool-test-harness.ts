@@ -369,6 +369,7 @@ export class TestHarness {
     toolName: string;
     arguments?: Record<string, any>;
     sessionId?: string;
+    manualActionId?: string;
   }): Promise<any> {
     // Use p1_system tool with approve action
     const response = await fetch(
@@ -387,6 +388,7 @@ export class TestHarness {
               arguments: params.arguments ?? {},
             },
             targetSessionId: params.sessionId,
+            ...(params.manualActionId ? { manualActionId: params.manualActionId } : {}),
           },
           x_aglit_tool_reason: 'Test: Approve pending tool',
         }),

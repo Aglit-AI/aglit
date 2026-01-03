@@ -42,7 +42,7 @@ jest.mock('../tool/first-party-tools-provider-service', () => ({
 
 import type { ToolId } from '@aglit-ai/types';
 import { AgentManagementService } from './agent-management-service';
-import { ToolApprovalService } from './tool-approval-service';
+import { PausedToolService } from './paused-tool-service';
 import type { ProviderTool } from '../tool/tool-provider-types';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
 import { InMemoryStorageManager } from '../../testing/in-memory-storage-manager';

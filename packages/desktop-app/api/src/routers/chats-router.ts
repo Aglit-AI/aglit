@@ -6,7 +6,7 @@ import * as path from 'path';
 import { container } from 'tsyringe';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
-import { ToolApprovalService } from '../services/agent/tool-approval-service';
+import { PausedToolService } from '../services/agent/paused-tool-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import {
   ChatOrchestratorService,
@@ -57,7 +57,7 @@ export interface ChatsRouterDependencies {
   desktopService?: DesktopService;
   terminalService?: TerminalService;
   toolsProviderService?: any;
-  toolApprovalService?: ToolApprovalService;
+  toolApprovalService?: PausedToolService;
 }
 
 /**
@@ -113,7 +113,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     deps.liveStreamControllerService || container.resolve(LiveStreamControllerService);
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
-  const toolApprovalService = deps.toolApprovalService || container.resolve(ToolApprovalService);
+  const toolApprovalService = deps.toolApprovalService || container.resolve(PausedToolService);
   const toolsProviderService =
     deps.toolsProviderService ||
     (() => {

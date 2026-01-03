@@ -15,6 +15,7 @@ import {
 } from '@aglit-ai/types';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
+import MarkdownRenderer from '../../MarkdownRenderer';
 import { stripPhonemeSyntax } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
 // import { ThoughtBubble } from './ThoughtBubble'; // Temporarily disabled
@@ -168,6 +169,8 @@ interface VoiceChatContainerProps {
   onRejectPendingTool?: () => void;
   onApproveAllTools?: () => void;
   onViewApprovalDetails?: () => void;
+  /** Open assistant reasoning dialog */
+  onOpenReasoningDialog?: () => void;
   /** Called when avatar finishes entering and is ready for intro */
   onIntroReady?: () => void;
   /** Introduction phrases for the agent */
@@ -246,6 +249,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   onRejectPendingTool,
   onApproveAllTools,
   onViewApprovalDetails,
+  onOpenReasoningDialog,
   onIntroReady,
   introductionPhrases = [],
   hasExistingMessages = false,
@@ -255,13 +259,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   onStopTTS: _onStopTTS,
   disableSpeechQueue = false,
   compact = false,
-  isWakeWordListening = false,
+  isWakeWordListening: _isWakeWordListening = false,
   initialSceneState,
   avatarModelOverride,
   avatarSceneOverride,
   initialDialogContent,
   onDialogContentChange,
 }: VoiceChatContainerProps) {
+  // isWakeWordListening is tracked but not used for animation - avatar stays in idle while listening
+  void _isWakeWordListening;
   // Translation hook - unused now but keeping import for future i18n
   void useTypedTranslation;
   // Unique mount ID for this component instance - used to track intro across lazy session upgrades
@@ -293,6 +299,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const isProcessingSpeechRef = useRef(false);
   // Track if we're currently playing intro TTS (for greeting animation)
   const [isPlayingIntro, setIsPlayingIntro] = useState(false);
+  // Track if user sent a message and we're waiting for LLM response
+  // This is separate from isLoading which just reflects session state
+  const [isWaitingForResponse, setIsWaitingForResponse] = useState(false);
   // Current/last spoken text for dialog display - initialize from persisted content if available
   const [dialogText, setDialogText] = useState<string | null>(initialDialogContent ?? null);
 
@@ -441,7 +450,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
             updateDialogText(data.text);
           }
 
-          // Schedule animations from TTS markers (e.g., {action:wave}, {action:nod:loop})
+          // Schedule animations from TTS markers (e.g., ${action:wave}, ${action:nod:loop})
           // Uses deduped scheduler to prevent double-triggering if same animation
           // was already scheduled from another source
           if (data?.animations && data.animations.length > 0) {
@@ -544,6 +553,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const showApprovalActions = Boolean(
     pendingToolApproval && pendingToolApproval.status === 'pending'
   );
+  const isManualApproval =
+    pendingToolApproval?.type === 'manual' && pendingToolApproval.status === 'pending';
+  const manualActions = isManualApproval ? (pendingToolApproval?.manualActions ?? []) : [];
+  const approvalPrimaryLabel = isManualApproval ? (manualActions[0]?.label ?? 'Done') : 'Approve';
+  const approvalSecondaryLabel = isManualApproval
+    ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
+    : 'Reject';
 
   // Track previous approval status to detect transitions
   const prevApprovalStatusRef = useRef<string | null>(null);
@@ -625,6 +641,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     (!approvalJustCleared && !hasNewUserMessage ? lastDisplayedTextRef.current : '');
 
   const shouldRenderDialog = Boolean(effectiveDialogText || showApprovalActions);
+  const dialogIsInteractive = Boolean(onOpenReasoningDialog);
 
   // Auto-scroll dialog when content changes
   useEffect(() => {
@@ -666,7 +683,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     // Don't override animations when tool execution animation is active
     if (toolExecutionState.isActive) return;
 
-    // NOTE: Wave animation is triggered by {action:wave} marker in the intro phrase,
+    // NOTE: Wave animation is triggered by ${action:wave} marker in the intro phrase,
     // via the TTS animation timeline. No hardcoded greeting animation here.
 
     // Check if streamingText is actual content (not JSON system messages)
@@ -682,7 +699,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       if (currentAnimation !== 'idle') {
         setAnimation('idle');
       }
-    } else if (isLoading || isProcessing || hasRealStreamingText) {
+    } else if (hasRealStreamingText || isWaitingForResponse) {
+      // Thinking animation when:
+      // 1. We have actual streaming text from LLM
+      // 2. User sent a message and we're waiting for response (not just session being "active")
       if (phaseRef.current !== 'thinking') {
         setPhase('thinking');
       }
@@ -690,16 +710,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         setAnimation('thinking');
         setEmotion('thinking');
       }
-    } else if (isRecording) {
-      if (phaseRef.current !== 'listening') {
-        setPhase('listening');
-      }
-      if (currentAnimation !== 'listening') {
-        setAnimation('listening');
-        setEmotion('neutral');
-      }
-    } else if (isWakeWordListening) {
-      // Wake word listening - show "look around" animation to indicate listening for wake word
+    } else if (isRecording || isProcessing) {
+      // Recording or processing voice (STT) - stay in listening pose
       if (phaseRef.current !== 'listening') {
         setPhase('listening');
       }
@@ -708,6 +720,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         setEmotion('neutral');
       }
     } else {
+      // Idle state - includes wake word listening mode (avatar stays in idle while waiting for wake word)
       if (phaseRef.current !== 'idle') {
         setPhase('idle');
       }
@@ -718,14 +731,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
   }, [
     isLoaded,
-    isLoading,
+    isWaitingForResponse,
     isRecording,
     isProcessing,
     streamingText,
     effectivelySpeaking,
     toolExecutionState.isActive,
     currentAnimation,
-    isWakeWordListening,
     setAnimation,
     setEmotion,
   ]);
@@ -746,7 +758,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Entrance phase transition when avatar loads
   // Note: The wave/greeting animation is now triggered by the TTS response from the intro
-  // phrase tool call below, which includes proper duration timing from {action:wave} markers
+  // phrase tool call below, which includes proper duration timing from ${action:wave} markers
   useEffect(() => {
     if (isLoaded && phase === 'entering') {
       // Transition to listening after entrance animation completes
@@ -760,8 +772,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [isLoaded, phase, onIntroReady]);
 
   // Default intro phrase used when agent has no configured intro phrases
+  // Uses ${action:X} for animations, ${varName || 'fallback'} for variable substitution
+  // eslint-disable-next-line no-template-curly-in-string
   const DEFAULT_INTRO_PHRASE =
-    "{action:wave} Hello {knowledge:firstName}, I'm ready to help you today.";
+    "${action:wave} Hello ${firstName || 'there'}, I'm ready to help you today.";
 
   // Trigger intro phrase when avatar loads for a new session
   // Uses module-level Map to track across HMR and component remounts
@@ -832,7 +846,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
             updateDialogText(data.text);
           }
 
-          // Schedule animations from TTS markers (e.g., {action:wave})
+          // Schedule animations from TTS markers (e.g., ${action:wave})
           // Uses deduped scheduler to prevent double-triggering
           if (data?.animations && data.animations.length > 0) {
             console.log('[AvatarMode] Scheduling intro animations:', data.animations);
@@ -893,6 +907,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   useEffect(() => {
     // Only trigger on transition from not-loading to loading
     if (isLoading && !wasLoadingRef.current && !isPlayingIntro && !isTTSPlaying) {
+      // User just sent a message - mark as waiting for response
+      setIsWaitingForResponse(true);
       // Prefer short fillers for immediate feedback (70% chance)
       const useShort = Math.random() < 0.7;
       const pool = useShort ? SHORT_FILLERS : LONGER_FILLERS;
@@ -901,6 +917,23 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
     wasLoadingRef.current = isLoading;
   }, [isLoading, isPlayingIntro, isTTSPlaying, queueSpeech]);
+
+  // Clear isWaitingForResponse when we get streaming text or loading ends
+  // This ensures thinking animation stops when response arrives
+  useEffect(() => {
+    // Got streaming text - we have our response
+    const hasRealStreamingText =
+      streamingText &&
+      !streamingText.trim().startsWith('{') &&
+      !streamingText.trim().startsWith('[');
+    if (hasRealStreamingText && isWaitingForResponse) {
+      setIsWaitingForResponse(false);
+    }
+    // Loading ended - response complete
+    if (!isLoading && isWaitingForResponse) {
+      setIsWaitingForResponse(false);
+    }
+  }, [streamingText, isLoading, isWaitingForResponse]);
 
   // Queue tool reason when it changes (auto-narrate what the agent is doing)
   const lastSpokenReasonRef = useRef<string | null>(null);
@@ -1268,18 +1301,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                 >
                   <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                    {isApproving ? '...' : 'Approve'}
+                    {isApproving ? '...' : approvalPrimaryLabel}
                   </div>
                 </button>
                 <button
                   type="button"
                   onClick={() => onApproveAllTools?.()}
-                  disabled={isApproving || isRejecting}
+                  disabled={isApproving || isRejecting || isManualApproval}
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                 >
                   <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                    Approve All
+                    {isManualApproval ? 'Manual action' : 'Approve All'}
                   </div>
                 </button>
                 <button
@@ -1290,7 +1323,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                 >
                   <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                    {isRejecting ? '...' : 'Reject'}
+                    {isRejecting ? '...' : approvalSecondaryLabel}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onViewApprovalDetails?.()}
+                  disabled={!onViewApprovalDetails}
+                  className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+                  style={{ background: 'linear-gradient(135deg, #818cf8, #4338ca)' }}
+                >
+                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-indigo-100">
+                    Details
                   </div>
                 </button>
               </div>
@@ -1302,16 +1346,23 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
               <div className="pointer-events-auto">
                 {/* Outer frame border - clickable when pending approval */}
                 <div
-                  className={`relative rounded-lg p-[2px] ${showApprovalActions ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''}`}
+                  className={`relative rounded-lg p-[2px] ${
+                    dialogIsInteractive ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''
+                  }`}
                   style={{
                     background: 'linear-gradient(135deg, #3b82f6, #1e40af, #3b82f6)',
                   }}
-                  onClick={showApprovalActions ? () => onViewApprovalDetails?.() : undefined}
-                  role={showApprovalActions ? 'button' : undefined}
-                  tabIndex={showApprovalActions ? 0 : undefined}
+                  onClick={dialogIsInteractive ? () => onOpenReasoningDialog?.() : undefined}
+                  role={dialogIsInteractive ? 'button' : undefined}
+                  tabIndex={dialogIsInteractive ? 0 : undefined}
                   onKeyDown={
-                    showApprovalActions
-                      ? e => e.key === 'Enter' && onViewApprovalDetails?.()
+                    dialogIsInteractive
+                      ? e => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onOpenReasoningDialog?.();
+                          }
+                        }
                       : undefined
                   }
                 >
@@ -1334,7 +1385,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                       ref={dialogScrollRef}
                       className="text-white/95 text-sm leading-relaxed h-[80px] overflow-hidden line-clamp-4"
                     >
-                      {effectiveDialogText}
+                      <MarkdownRenderer
+                        content={effectiveDialogText}
+                        className="prose prose-invert prose-sm max-w-none text-white/95 line-clamp-4"
+                        enableBreaks
+                      />
                     </div>
                     {/* Thinking indicator when processing and queue is empty */}
                     {isProcessing && speechQueue.length === 0 && !isTTSPlaying && (

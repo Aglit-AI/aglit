@@ -3,6 +3,14 @@ import { inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 
+export type PausedActionType = 'tool' | 'manual';
+
+export interface ManualActionChoice {
+  id: string;
+  label: string;
+  payload?: Record<string, any>;
+}
+
 export interface PendingApprovalEntry {
   id: string;
   agentId: string;
@@ -22,6 +30,9 @@ export interface PendingApprovalEntry {
   windowId?: string;
   windowName?: string;
   appIcon?: string | null;
+  pausedType?: PausedActionType;
+  manualActions?: ManualActionChoice[];
+  chosenActionId?: string;
 }
 
 const STORAGE_NAMESPACE = 'tool-approvals';
@@ -32,7 +43,17 @@ interface ApprovalResolver {
 }
 
 @singleton()
-export class ToolApprovalService {
+/**
+ * PausedToolService
+ *
+ * Manages paused agent flows that require explicit user input:
+ * - Tool approvals (standard allow/deny)
+ * - Manual interventions (custom user actions like entering passwords or approving risky steps)
+ *
+ * Entries are persisted on disk so they survive restarts, and resolution is signaled
+ * to waiting callers via resolver callbacks.
+ */
+export class PausedToolService {
   private pendingApprovals = new Map<string, PendingApprovalEntry>();
   private approvalResolvers = new Map<string, ApprovalResolver>();
   // Track tool execution IDs that have active pollers waiting for resolution
@@ -54,12 +75,17 @@ export class ToolApprovalService {
 
   public resolvePendingApproval(
     toolExecutionId: string,
-    resolution: { status: 'approved' | 'rejected'; resolvedAt?: string; message?: string }
+    resolution: {
+      status: 'approved' | 'rejected';
+      resolvedAt?: string;
+      message?: string;
+      chosenActionId?: string;
+    }
   ): void {
     const entry = this.pendingApprovals.get(toolExecutionId);
     if (!entry) {
       console.warn(
-        `⚠️ [ToolApprovalService] Attempted to resolve unknown approval: ${toolExecutionId}`
+        `⚠️ [PausedToolService] Attempted to resolve unknown approval: ${toolExecutionId}`
       );
       return;
     }
@@ -69,6 +95,7 @@ export class ToolApprovalService {
       status: resolution.status,
       resolvedAt: resolution.resolvedAt ?? new Date().toISOString(),
       message: resolution.message,
+      ...(resolution.chosenActionId ? { chosenActionId: resolution.chosenActionId } : {}),
     };
     this.pendingApprovals.set(toolExecutionId, resolvedEntry);
     this.saveToStorage(resolvedEntry);
@@ -83,7 +110,7 @@ export class ToolApprovalService {
       resolver.resolve(resolvedEntry);
       this.approvalResolvers.delete(toolExecutionId);
     } else {
-      console.log(`ℹ️ [ToolApprovalService] No active listener for approval: ${toolExecutionId}`);
+      console.log(`ℹ️ [PausedToolService] No active listener for approval: ${toolExecutionId}`);
     }
   }
 
@@ -111,28 +138,25 @@ export class ToolApprovalService {
               clearedCount++;
             }
           } catch (err) {
-            console.warn(`⚠️ [ToolApprovalService] Failed to restore approval ${key}:`, err);
+            console.warn(`⚠️ [PausedToolService] Failed to restore approval ${key}:`, err);
             await this.storageManager.delete(STORAGE_NAMESPACE, key);
             clearedCount++;
           }
         }
         if (restoredCount > 0) {
           console.log(
-            `🔄 [ToolApprovalService] Restored ${restoredCount} pending approval(s) from storage`
+            `🔄 [PausedToolService] Restored ${restoredCount} pending approval(s) from storage`
           );
         }
         if (clearedCount > 0) {
           console.log(
-            `🗑️ [ToolApprovalService] Cleared ${clearedCount} resolved/stale approval(s) from storage`
+            `🗑️ [PausedToolService] Cleared ${clearedCount} resolved/stale approval(s) from storage`
           );
         }
       }
-      console.log('✅ [ToolApprovalService] Initialized approval state');
+      console.log('✅ [PausedToolService] Initialized approval state');
     } catch (error) {
-      console.error(
-        '❌ [ToolApprovalService] Failed to load approvals from storage:',
-        error
-      );
+      console.error('❌ [PausedToolService] Failed to load approvals from storage:', error);
     }
   }
 
@@ -140,10 +164,7 @@ export class ToolApprovalService {
     try {
       await this.storageManager.put(STORAGE_NAMESPACE, entry.id, entry);
     } catch (error) {
-      console.error(
-        `❌ [ToolApprovalService] Failed to save approval ${entry.id}:`,
-        error
-      );
+      console.error(`❌ [PausedToolService] Failed to save approval ${entry.id}:`, error);
     }
   }
 
@@ -151,20 +172,25 @@ export class ToolApprovalService {
     try {
       await this.storageManager.delete(STORAGE_NAMESPACE, toolExecutionId);
     } catch (error) {
-      console.error(
-        `❌ [ToolApprovalService] Failed to delete approval ${toolExecutionId}:`,
-        error
-      );
+      console.error(`❌ [PausedToolService] Failed to delete approval ${toolExecutionId}:`, error);
     }
   }
 
   registerPendingApproval(entry: PendingApprovalEntry): void {
-    const approvalEntry = {
+    const approvalEntry: PendingApprovalEntry = {
+      pausedType: entry.pausedType ?? 'tool',
       ...entry,
       status: entry.status ?? 'pending',
     };
     this.pendingApprovals.set(entry.id, approvalEntry);
     this.saveToStorage(approvalEntry);
+  }
+
+  registerManualIntervention(entry: PendingApprovalEntry): void {
+    this.registerPendingApproval({
+      ...entry,
+      pausedType: 'manual',
+    });
   }
 
   getPendingApproval(toolExecutionId: string): PendingApprovalEntry | undefined {
@@ -173,7 +199,12 @@ export class ToolApprovalService {
 
   consumePendingApproval(
     toolExecutionId: string,
-    resolution?: { status: 'approved' | 'rejected'; resolvedAt?: string; message?: string }
+    resolution?: {
+      status: 'approved' | 'rejected';
+      resolvedAt?: string;
+      message?: string;
+      chosenActionId?: string;
+    }
   ): PendingApprovalEntry | undefined {
     const entry = this.pendingApprovals.get(toolExecutionId);
     if (!entry) {
@@ -234,7 +265,7 @@ export class ToolApprovalService {
       if (!existingEntry) {
         // Entry was already consumed - this shouldn't normally happen, but treat as aborted
         console.warn(
-          `⚠️ [ToolApprovalService] waitForApprovalResolution called for non-existent entry: ${toolExecutionId}`
+          `⚠️ [PausedToolService] waitForApprovalResolution called for non-existent entry: ${toolExecutionId}`
         );
         return { status: 'aborted' };
       }
@@ -285,9 +316,11 @@ export class ToolApprovalService {
 }
 
 export function toSessionPausedAction(entry: PendingApprovalEntry): SessionPausedAction {
+  const pausedType: SessionPausedAction['type'] = entry.pausedType === 'manual' ? 'manual' : 'tool';
+
   return {
     id: entry.id,
-    type: 'tool',
+    type: pausedType,
     status: entry.status,
     createdAt: new Date(entry.requestedAt),
     updatedAt: entry.resolvedAt ? new Date(entry.resolvedAt) : undefined,
@@ -306,5 +339,7 @@ export function toSessionPausedAction(entry: PendingApprovalEntry): SessionPause
     windowName: entry.windowName,
     appIcon: entry.appIcon,
     message: entry.message,
+    manualActions: entry.manualActions,
+    chosenActionId: entry.chosenActionId,
   };
 }
