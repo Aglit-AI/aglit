@@ -146,6 +146,7 @@ import {
   addSpawnedObjectToSession,
   removeSpawnedObjectFromSession,
   updateSessionBackground,
+  updateSessionDialogContent,
   updateSessionLighting,
 } from '../../../../chat/chat-history-service';
 import {
@@ -661,31 +662,45 @@ export class AvatarTool extends BaseTool {
             }
           }
 
-          // Check for cached intro phrase audio (includes voice ID in cache key)
-          if (use_cached && context?.agentId && text) {
-            const cachedFilename = buildIntroPhraseFilename(text, voice);
-            const agentSessionsPath = getAgentSessionsPath(context.agentId);
-            const cachedFilePath = path.join(
-              agentSessionsPath,
-              INTRO_PHRASE_SESSION_ID,
-              INTRO_PHRASE_ASSET_SUBDIR,
-              cachedFilename
-            );
+          // Check for cached TTS audio (text + voice hash based caching)
+          // Always check cache first for short phrases - saves TTS latency
+          const cachedFilename =
+            context?.agentId && text ? buildIntroPhraseFilename(text, voice) : null;
+          const cacheDir = context?.agentId
+            ? path.join(getAgentSessionsPath(context.agentId), '_tts_cache')
+            : null;
+          const cachedFilePath =
+            cachedFilename && cacheDir ? path.join(cacheDir, cachedFilename) : null;
 
-            if (fs.existsSync(cachedFilePath)) {
-              const audioPath = `/session-assets/${encodeURIComponent(
-                context.agentId
-              )}/${INTRO_PHRASE_SESSION_ID}/${INTRO_PHRASE_ASSET_SUBDIR}/${encodeURIComponent(
-                cachedFilename
-              )}`;
-              const preview =
-                processedText.length > 100 ? processedText.slice(0, 100) + '...' : processedText;
-              return this.createSuccessResult(
-                { success: true, audioPath, text: processedText, cached: true },
-                'system',
-                `🔊 **Avatar Speaking (Cached)**\n\n"${preview}"`
-              );
-            }
+          if (cachedFilePath && !output_path && fs.existsSync(cachedFilePath)) {
+            const audioPath = `/session-assets/${encodeURIComponent(
+              context!.agentId ?? ''
+            )}/_tts_cache/${encodeURIComponent(cachedFilename!)}`;
+            const preview =
+              processedText.length > 100 ? processedText.slice(0, 100) + '...' : processedText;
+
+            // Parse animation markers from text even when using cached audio
+            // The {action:wave} markers should still trigger animations
+            const { parseActionMarkers } = await import('./kokoro-bridge');
+            const animations = parseActionMarkers(processedText);
+
+            console.log('[AvatarTool] 📦 Returning cached TTS audio:', {
+              text: text?.slice(0, 30) ?? '',
+              cached: true,
+              hasAnimations: animations.length > 0,
+            });
+
+            return this.createSuccessResult(
+              {
+                success: true,
+                audioPath,
+                text: processedText,
+                cached: true,
+                animations: animations.length > 0 ? animations : undefined,
+              },
+              'system',
+              `🔊 **Avatar Speaking (Cached)**\n\n"${preview}"`
+            );
           }
 
           // Resolve voice and language with auto-detection and voice blending
@@ -898,6 +913,23 @@ export class AvatarTool extends BaseTool {
           resultData.text = processedText;
           if (!streamed) {
             resultData.audioPath = audioPath;
+
+            // Cache the synthesized audio for future reuse (text + voice hash)
+            if (
+              cachedFilePath &&
+              cacheDir &&
+              !output_path &&
+              ttsResult?.path &&
+              ttsResult.path !== 'streamed'
+            ) {
+              try {
+                fs.mkdirSync(cacheDir, { recursive: true });
+                fs.copyFileSync(ttsResult.path, cachedFilePath);
+                console.log('[AvatarTool] 💾 Cached TTS audio:', text?.slice(0, 30) ?? '');
+              } catch (cacheErr) {
+                console.warn('[AvatarTool] Failed to cache TTS audio:', cacheErr);
+              }
+            }
           } else {
             resultData.audioPath = 'streamed';
             resultData.streamed = true;
@@ -926,6 +958,17 @@ export class AvatarTool extends BaseTool {
           if (ttsResult?.phonemes && ttsResult.phonemes.length > 0) {
             resultData.phonemes = ttsResult.phonemes;
             console.log('[AvatarTool] 👄 Phoneme timing:', ttsResult.phonemes.length, 'phonemes');
+          }
+          // Persist dialog content for session reopen (same pattern as scene state)
+          if (context?.agentId && context?.sessionId && processedText) {
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              context.agentId,
+              'sessions',
+              context.sessionId
+            );
+            void updateSessionDialogContent(sessionPath, processedText);
           }
           break;
         }
@@ -1040,6 +1083,18 @@ export class AvatarTool extends BaseTool {
 
       if (duration) {
         resultData.duration = duration;
+      }
+
+      // Debug: log resultData before returning to trace animation flow
+      if (action === 'speak') {
+        console.log('[AvatarTool] 📦 Returning resultData:', {
+          action,
+          hasAnimations: !!resultData.animations,
+          animationCount: resultData.animations?.length ?? 0,
+          animations: resultData.animations,
+          hasText: !!resultData.text,
+          textPreview: resultData.text?.slice(0, 50),
+        });
       }
 
       return this.createSuccessResult(resultData, 'system', message);

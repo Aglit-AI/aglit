@@ -12,10 +12,17 @@
 
 import { TestHarness } from '../../../../../testing/tool-test-harness';
 
+type Provider = 'gemini' | 'claude' | 'codex' | 'qwen';
+
 let harness: TestHarness;
 let serverAvailable = false;
 let toolId: string;
 let toolName: string;
+
+const CHAT_TEST_PROVIDER: Provider =
+  (process.env.CHAT_TEST_PROVIDER as Provider | undefined) ?? 'gemini';
+const CHAT_TEST_MODEL: string | undefined =
+  process.env.CHAT_TEST_MODEL ?? (CHAT_TEST_PROVIDER === 'gemini' ? 'gemini-2.5-flash' : undefined);
 
 function makeToolId(): string {
   // Must be parseable by backend tool ID router: "custom_<name>"
@@ -109,7 +116,9 @@ describe('Custom tool create + execute E2E', () => {
     expect(created?.id).toBe(toolId);
 
     const toolsPayload: any = await harness.getUserTools();
-    const customTools: any[] = Array.isArray(toolsPayload?.customTools) ? toolsPayload.customTools : [];
+    const customTools: any[] = Array.isArray(toolsPayload?.customTools)
+      ? toolsPayload.customTools
+      : [];
     expect(customTools.some(tool => tool?.id === toolId)).toBe(true);
 
     await harness.writeToolFile({
@@ -125,141 +134,133 @@ describe('Custom tool create + execute E2E', () => {
     await harness.cleanup();
   });
 
-  it(
-    'should create a custom tool and execute it successfully',
-    async () => {
-      if (!serverAvailable) {
-        throw new Error(`Server not available. Start with "pnpm run dev" to run this test.`);
-      }
+  it('should create a custom tool and execute it successfully', async () => {
+    if (!serverAvailable) {
+      throw new Error(`Server not available. Start with "pnpm run dev" to run this test.`);
+    }
 
-      const agent = await harness.createTestAgent({
-        id: `test-custom-tool-${toolId}`,
-        name: `Test Custom Tool (${toolId})`,
-        shortDescription: 'Test agent for custom tool create/execute',
-        toolIds: [toolId],
-      });
+    const agent = await harness.createTestAgent({
+      id: `test-custom-tool-${toolId}`,
+      name: `Test Custom Tool (${toolId})`,
+      shortDescription: 'Test agent for custom tool create/execute',
+      toolIds: [toolId],
+    });
 
-      const message = `hello from e2e ${Date.now()}`;
-      const execResult = await harness.executeCustomTool(toolId, { text: message }, agent.id, {
-        timeout: 30000,
-      });
+    const message = `hello from e2e ${Date.now()}`;
+    const execResult = await harness.executeCustomTool(toolId, { text: message }, agent.id, {
+      timeout: 30000,
+    });
 
-      if (!execResult.success) {
-        throw new Error(execResult.error ?? execResult.response ?? 'Custom tool execution failed');
-      }
+    if (!execResult.success) {
+      throw new Error(execResult.error ?? execResult.response ?? 'Custom tool execution failed');
+    }
 
-      expect(execResult.response).toContain(`SAY: ${message}`);
-      expect(execResult.rawResult?._meta?.exitCode).toBe(0);
-    },
-    90000
-  );
+    expect(execResult.response).toContain(`SAY: ${message}`);
+    expect(execResult.rawResult?._meta?.exitCode).toBe(0);
+  }, 90000);
 
-  it(
-    'should let an agent call the say tool from chat when prompted',
-    async () => {
-      if (!serverAvailable) {
-        throw new Error(`Server not available. Start with "pnpm run dev" to run this test.`);
-      }
+  it('should let an agent call the say tool from chat when prompted', async () => {
+    if (!serverAvailable) {
+      throw new Error(`Server not available. Start with "pnpm run dev" to run this test.`);
+    }
 
-      const agent = await harness.createTestAgent({
-        id: `test-chat-say-${toolId}`,
-        name: `Test Chat Say (${toolId})`,
-        shortDescription: 'Test agent that can only use the custom say tool',
-        provider: 'gemini',
-        model: 'gemini-2.5-flash',
-        toolIds: [toolId],
-        systemPrompt:
-          'You are a test agent. You have exactly one tool available: a custom "say" tool.\n' +
-          'When the user asks you to "say" something, you MUST call the tool once with the full phrase as `text`.\n' +
-          'After running the tool, respond with the tool output.',
-      });
+    const agent = await harness.createTestAgent({
+      id: `test-chat-say-${toolId}`,
+      name: `Test Chat Say (${toolId})`,
+      shortDescription: 'Test agent that can only use the custom say tool',
+      provider: CHAT_TEST_PROVIDER,
+      model: CHAT_TEST_MODEL,
+      toolIds: [toolId],
+      systemPrompt:
+        'You are a test agent. You have exactly one tool available: a custom "say" tool.\n' +
+        'When the user asks you to "say" something, you MUST call the tool once with the full phrase as `text`.\n' +
+        'After running the tool, respond with the tool output.',
+    });
 
-      const createChatResult = await harness.executeCustomTool(
-        'p1_chat',
-        {
-          initial_text: 'say hello world',
-          agent_id: agent.id,
-          enable_agent_mode: true,
-        },
-        'root-agent'
+    const createChatResult = await harness.executeCustomTool(
+      'p1_chat',
+      {
+        initial_text: 'say hello world',
+        agent_id: agent.id,
+        enable_agent_mode: true,
+      },
+      'root-agent'
+    );
+
+    if (!createChatResult.success) {
+      throw new Error(
+        createChatResult.error ?? createChatResult.response ?? 'Failed to create chat via tool'
+      );
+    }
+
+    const chatId: string | undefined =
+      (createChatResult.rawResult?._meta?.sessionId as string | undefined) ??
+      (createChatResult.sessionId as string | undefined);
+
+    if (!chatId) {
+      throw new Error(
+        `Create chat tool did not return sessionId: ${JSON.stringify(createChatResult.rawResult)}`
+      );
+    }
+
+    const timeoutMs = 90000;
+    const start = Date.now();
+    let lastPayload: any = null;
+    const approvedExecutionIds = new Set<string>();
+
+    while (Date.now() - start < timeoutMs) {
+      lastPayload = await harness.getChat(chatId, { agentId: agent.id });
+      const messages: any[] = Array.isArray(lastPayload?.conversation?.messages)
+        ? lastPayload.conversation.messages
+        : [];
+
+      const toolExecutions = messages.flatMap(msg =>
+        Array.isArray(msg?.toolExecutions) ? msg.toolExecutions : []
       );
 
-      if (!createChatResult.success) {
-        throw new Error(
-          createChatResult.error ?? createChatResult.response ?? 'Failed to create chat via tool'
-        );
-      }
-
-      const chatId: string | undefined =
-        (createChatResult.rawResult?._meta?.sessionId as string | undefined) ??
-        (createChatResult.sessionId as string | undefined);
-
-      if (!chatId) {
-        throw new Error(
-          `Create chat tool did not return sessionId: ${JSON.stringify(createChatResult.rawResult)}`
-        );
-      }
-
-      const timeoutMs = 90000;
-      const start = Date.now();
-      let lastPayload: any = null;
-      const approvedExecutionIds = new Set<string>();
-
-      while (Date.now() - start < timeoutMs) {
-        lastPayload = await harness.getChat(chatId, { agentId: agent.id });
-        const messages: any[] = Array.isArray(lastPayload?.conversation?.messages)
-          ? lastPayload.conversation.messages
-          : [];
-
-        const toolExecutions = messages.flatMap(msg =>
-          Array.isArray(msg?.toolExecutions) ? msg.toolExecutions : []
-        );
-
-        const sayExecutions = toolExecutions.filter(te => te?.toolName === toolId);
-        for (const execution of sayExecutions) {
-          const execId = execution?.id;
-          const status = execution?.status;
-          if (
-            typeof execId === 'string' &&
-            (status === 'pending' || status === 'running') &&
-            !approvedExecutionIds.has(execId)
-          ) {
-            approvedExecutionIds.add(execId);
-            try {
-              await harness.approvePendingTool({
-                agentId: agent.id,
-                toolExecutionId: execId,
-                toolName: toolId,
-                arguments: { text: 'hello world' },
-                sessionId: chatId,
-              });
-            } catch {
-              // Best-effort: agent may already have auto-approval enabled.
-            }
+      const sayExecutions = toolExecutions.filter(te => te?.toolName === toolId);
+      for (const execution of sayExecutions) {
+        const execId = execution?.id;
+        const status = execution?.status;
+        if (
+          typeof execId === 'string' &&
+          (status === 'pending' || status === 'running') &&
+          !approvedExecutionIds.has(execId)
+        ) {
+          approvedExecutionIds.add(execId);
+          try {
+            await harness.approvePendingTool({
+              agentId: agent.id,
+              toolExecutionId: execId,
+              toolName: toolId,
+              arguments: { text: 'hello world' },
+              sessionId: chatId,
+            });
+          } catch {
+            // Best-effort: agent may already have auto-approval enabled.
           }
         }
-
-        const hasCompletedSay = sayExecutions.some(
-          te => te?.status === 'completed' || te?.status === 'success'
-        );
-
-        if (hasCompletedSay) {
-          const outputJoined = sayExecutions
-            .map(te => te?.result ?? te?.output ?? te?.response ?? '')
-            .filter(Boolean)
-            .join('\n');
-          expect(outputJoined.toLowerCase()).toContain('say: hello world');
-          return;
-        }
-
-        await new Promise(resolve => setTimeout(resolve, 1000));
       }
 
-      throw new Error(
-        `Timed out waiting for agent to execute ${toolId}.\n\n` +
-          `Last chat payload: ${JSON.stringify(lastPayload, null, 2)}`
+      const hasCompletedSay = sayExecutions.some(
+        te => te?.status === 'completed' || te?.status === 'success'
       );
-    },
-    120000
-  );
+
+      if (hasCompletedSay) {
+        const outputJoined = sayExecutions
+          .map(te => te?.result ?? te?.output ?? te?.response ?? '')
+          .filter(Boolean)
+          .join('\n');
+        expect(outputJoined.toLowerCase()).toContain('say: hello world');
+        return;
+      }
+
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+
+    throw new Error(
+      `Timed out waiting for agent to execute ${toolId}.\n\n` +
+        `Last chat payload: ${JSON.stringify(lastPayload, null, 2)}`
+    );
+  }, 120000);
 });

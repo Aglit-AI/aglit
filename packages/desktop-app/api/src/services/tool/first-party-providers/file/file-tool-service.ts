@@ -59,6 +59,7 @@ export async function ensureTerminalSessionForFileOps(
       headless: true,
       windowId: autoTerminalId,
       sessionId: autoSessionId,
+      privacyMode: 'private',
     };
 
     await terminalService.getOrCreateSession(autoSessionId, securityOptions, context?.agentId);
@@ -77,6 +78,7 @@ export async function ensureTerminalSessionForFileOps(
       headless: true,
       windowId: resolvedTerminalId,
       sessionId: resolvedSessionId,
+      privacyMode: 'private',
     };
     await terminalService.getOrCreateSession(
       resolvedSessionId,

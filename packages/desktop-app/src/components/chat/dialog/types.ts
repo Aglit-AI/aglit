@@ -9,7 +9,10 @@ import type { ApiAgent } from '../../../types/api';
 
 export const ROOT_AGENT_ID = 'root-agent';
 
-export type ChatDialogMode = 'chat' | 'speak';
+export type ChatUIMode = 'text' | 'voice';
+
+/** @deprecated Use ChatUIMode instead */
+export type ChatDialogMode = ChatUIMode;
 
 export type StreamPreferences = {
   browser: boolean;
@@ -37,7 +40,7 @@ export type ChatDialogProps = {
   isOpen: boolean;
   onClose: () => void;
   agentId: string;
-  mode?: ChatDialogMode;
+  mode?: ChatUIMode;
   /**
    * When true, renders in compact floating window mode with a simplified header.
    * Used by the windowed mode overlay window.
@@ -89,10 +92,10 @@ export type ChatDialogProps = {
    */
   initialActiveStreamId?: string | null;
   /**
-   * Callback fired when the chat mode (chat/speak) changes.
+   * Callback fired when the UI mode (text/voice) changes.
    * Used by remote chat to persist the default mode preference.
    */
-  onModeChange?: (mode: ChatDialogMode) => void;
+  onModeChange?: (mode: ChatUIMode) => void;
 };
 
 export type ChatAgentSummary = {

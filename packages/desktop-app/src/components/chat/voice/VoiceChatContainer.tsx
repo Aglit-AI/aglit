@@ -116,7 +116,7 @@ interface TTSAnimation {
   duration?: number;
 }
 
-interface AvatarModeContainerProps {
+interface VoiceChatContainerProps {
   sessionId: string | null; // null when session not yet created (lazy session)
   streamingText?: string;
   onExitAvatarMode?: () => void;
@@ -186,6 +186,8 @@ interface AvatarModeContainerProps {
   disableSpeechQueue?: boolean;
   /** Compact mode for windowed overlay - removes min-height constraint */
   compact?: boolean;
+  /** Whether wake word listening is active (avatar mode waiting for wake word) */
+  isWakeWordListening?: boolean;
   /** Initial scene state to restore when opening a saved session */
   initialSceneState?: {
     background?: { type: 'color' | 'image'; color?: string; imageUrl?: string } | null;
@@ -214,12 +216,12 @@ interface AvatarModeContainerProps {
   onDialogContentChange?: (content: string) => void;
 }
 
-export const AvatarModeContainer = memo(function AvatarModeContainer({
+export const VoiceChatContainer = memo(function VoiceChatContainer({
   sessionId,
   streamingText,
   onExitAvatarMode: _onExitAvatarMode,
   audioLevel = 0,
-  micAudioLevel = 0,
+  micAudioLevel: _micAudioLevel = 0,
   isRecording = false,
   isProcessing = false,
   isTTSPlaying = false,
@@ -250,15 +252,16 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   agentId,
   voiceSessionId,
   onPlayTTS,
-  onStopTTS,
+  onStopTTS: _onStopTTS,
   disableSpeechQueue = false,
   compact = false,
+  isWakeWordListening = false,
   initialSceneState,
   avatarModelOverride,
   avatarSceneOverride,
   initialDialogContent,
   onDialogContentChange,
-}: AvatarModeContainerProps) {
+}: VoiceChatContainerProps) {
   // Translation hook - unused now but keeping import for future i18n
   void useTypedTranslation;
   // Unique mount ID for this component instance - used to track intro across lazy session upgrades
@@ -332,16 +335,53 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     setSpeechQueue(prev => [...prev, { text: trimmed, priority, id: crypto.randomUUID() }]);
   }, []);
 
+  // =========== ANIMATION DEDUPLICATION ===========
+  // Prevents same animation from being triggered twice within 500ms
+  // This handles cases where animations might come from multiple sources:
+  // - Main window and overlay window both processing the same event
+  // - Tool response and SSE event both triggering the same animation
+  const lastScheduledAnimationRef = useRef<{ name: string; time: number } | null>(null);
+  const scheduleAnimationDeduped = useCallback(
+    (animName: string, delayMs: number, durationMs?: number, isLoop?: boolean) => {
+      const now = Date.now();
+      const last = lastScheduledAnimationRef.current;
+
+      // Skip if same animation was scheduled within 500ms
+      if (last && last.name === animName && now - last.time < 500) {
+        console.log(
+          `[AvatarMode] Skipping duplicate animation: ${animName} (scheduled ${now - last.time}ms ago)`
+        );
+        return;
+      }
+
+      lastScheduledAnimationRef.current = { name: animName, time: now };
+
+      const timer = setTimeout(() => {
+        console.log(`[AvatarMode] Triggering animation: ${animName}`);
+        setAnimation(animName as AvatarAnimation);
+        // If animation has a specific duration and not looping, return to idle after
+        if (durationMs && !isLoop) {
+          setTimeout(() => setAnimation('idle'), durationMs);
+        }
+      }, delayMs);
+
+      return timer;
+    },
+    [setAnimation]
+  );
+
   // =========== SPEECH QUEUE PROCESSOR ===========
-  // Use ref for onPlayTTS to avoid effect re-triggering when callback changes identity
+  // Ref stores the latest onPlayTTS callback for use inside the async processor
   const onPlayTTSRef = useRef(onPlayTTS);
   useEffect(() => {
     onPlayTTSRef.current = onPlayTTS;
   }, [onPlayTTS]);
 
   // Single effect that processes the queue sequentially with priority ordering
+  // IMPORTANT: onPlayTTS is in dependencies so effect re-runs when TTS becomes available
+  // This ensures queued intro phrases are processed once useAudioRecorder initializes
   useEffect(() => {
-    const playTTS = onPlayTTSRef.current;
+    const playTTS = onPlayTTS; // Use prop directly for the availability check
     console.log(
       `[SpeechQueue] Check: queue=${speechQueue.length} processing=${isProcessingSpeechRef.current} agentId=${!!agentId} playTTS=${!!playTTS}`
     );
@@ -402,22 +442,18 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           }
 
           // Schedule animations from TTS markers (e.g., {action:wave}, {action:nod:loop})
+          // Uses deduped scheduler to prevent double-triggering if same animation
+          // was already scheduled from another source
           if (data?.animations && data.animations.length > 0) {
             console.log('[SpeechQueue] Scheduling animations:', data.animations);
-            const animTimers: NodeJS.Timeout[] = [];
             for (const anim of data.animations) {
-              const timer = setTimeout(() => {
-                console.log(`[SpeechQueue] Triggering animation: ${anim.name}`);
-                setAnimation(anim.name as AvatarAnimation);
-                // If animation has a specific duration, return to idle after
-                if (anim.duration && !anim.loop) {
-                  setTimeout(() => setAnimation('idle'), anim.duration * 1000);
-                }
-              }, anim.time * 1000);
-              animTimers.push(timer);
+              scheduleAnimationDeduped(
+                anim.name,
+                anim.time * 1000,
+                anim.duration ? anim.duration * 1000 : undefined,
+                anim.loop
+              );
             }
-            // Clean up timers on unmount (timers are short-lived so this is mainly for safety)
-            return () => animTimers.forEach(t => clearTimeout(t));
           }
 
           // Skip if already streamed via WebSocket (audioPath will be 'streamed')
@@ -431,7 +467,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
           console.error('[SpeechQueue] TTS failed:', result.error);
         }
       } catch (err) {
-        console.error('[AvatarModeContainer] Speech error:', err);
+        console.error('[VoiceChatContainer] Speech error:', err);
       } finally {
         // Note: Don't clear isPlayingIntro here - it gets cleared when TTS playback
         // actually finishes (tracked by isTTSPlaying going false)
@@ -440,7 +476,15 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         isProcessingSpeechRef.current = false;
       }
     })();
-  }, [speechQueue, agentId, sessionId, voiceSessionId, updateDialogText]);
+  }, [
+    speechQueue,
+    agentId,
+    sessionId,
+    voiceSessionId,
+    updateDialogText,
+    onPlayTTS,
+    scheduleAnimationDeduped,
+  ]);
 
   // Clear isPlayingIntro and dialogText when TTS playback actually finishes
   // This is separate from the speech queue processor because onPlayTTS returns
@@ -654,6 +698,15 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
         setAnimation('listening');
         setEmotion('neutral');
       }
+    } else if (isWakeWordListening) {
+      // Wake word listening - show "look around" animation to indicate listening for wake word
+      if (phaseRef.current !== 'listening') {
+        setPhase('listening');
+      }
+      if (currentAnimation !== 'listening') {
+        setAnimation('listening');
+        setEmotion('neutral');
+      }
     } else {
       if (phaseRef.current !== 'idle') {
         setPhase('idle');
@@ -672,6 +725,7 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     effectivelySpeaking,
     toolExecutionState.isActive,
     currentAnimation,
+    isWakeWordListening,
     setAnimation,
     setEmotion,
   ]);
@@ -690,13 +744,12 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
 
   // NOTE: Intro phrases are pre-generated at agent creation time, not at component mount.
 
-  // Entrance animation when avatar loads
-  // NOTE: Wave animation is triggered by {action:wave} marker in the intro phrase text,
-  // not hardcoded here. The TTS response includes an animation timeline that triggers animations.
+  // Entrance phase transition when avatar loads
+  // Note: The wave/greeting animation is now triggered by the TTS response from the intro
+  // phrase tool call below, which includes proper duration timing from {action:wave} markers
   useEffect(() => {
     if (isLoaded && phase === 'entering') {
-      // Transition to listening after entrance
-      // The greeting animation will be triggered by the TTS animation timeline
+      // Transition to listening after entrance animation completes
       const timer = setTimeout(() => {
         setPhase('listening');
         onIntroReady?.();
@@ -706,9 +759,14 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
     }
   }, [isLoaded, phase, onIntroReady]);
 
-  // Queue intro phrase when avatar loads for a new session
+  // Default intro phrase used when agent has no configured intro phrases
+  const DEFAULT_INTRO_PHRASE =
+    "{action:wave} Hello {knowledge:firstName}, I'm ready to help you today.";
+
+  // Trigger intro phrase when avatar loads for a new session
   // Uses module-level Map to track across HMR and component remounts
   // Uses mountId to ensure each new dialog open gets a fresh intro opportunity
+  // Always triggers via tool call - uses agent phrases if available, otherwise default
   useEffect(() => {
     const mountId = mountIdRef.current;
     const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId, mountId) : false;
@@ -716,10 +774,9 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} phrases=${introductionPhrases.length} agentId=${agentId} mountId=${mountId} hasInitialContent=${!!initialDialogContent}`
     );
 
-    // Skip if: already queued, no phrases, missing agent, avatar not loaded, has existing messages, or has restored content
+    // Skip if: already queued, missing agent, avatar not loaded, has existing messages, or has restored content
     if (
       alreadyQueued ||
-      introductionPhrases.length === 0 ||
       !agentId ||
       !isLoaded ||
       hasExistingMessages ||
@@ -728,32 +785,118 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
       return;
     }
 
-    const phrase = getRandomIntroPhrase();
-    if (phrase) {
-      introSpokenRef.current = true;
-      trackIntroQueued(agentId, sessionId, mountId);
-      console.log('[AvatarMode] Queuing intro:', phrase.slice(0, 30));
-      queueSpeech(phrase, 'intro');
-    }
+    // Get phrase from agent config or use default
+    const phrase = getRandomIntroPhrase() ?? DEFAULT_INTRO_PHRASE;
+    introSpokenRef.current = true;
+    trackIntroQueued(agentId, sessionId, mountId);
+    console.log('[AvatarMode] Triggering intro via tool:', phrase.slice(0, 50));
+
+    // Call avatar tool directly to speak the intro - this handles variable substitution
+    // and TTS generation on the backend, bypassing the speech queue
+    setIsPlayingIntro(true);
+    void (async () => {
+      try {
+        const result = await executeTool({
+          toolName: 'p1_avatar',
+          args: {
+            action: 'speak',
+            text: phrase,
+            use_cached: true, // Use cached audio if available
+          },
+          x_aglit_tool_reason: 'UI: Speak intro phrase',
+          agentId,
+          sessionId: voiceSessionId ?? sessionId ?? undefined,
+        });
+
+        if (result.success) {
+          const data = result.data as
+            | {
+                audioPath?: string;
+                streamed?: boolean;
+                animations?: TTSAnimation[];
+                text?: string;
+              }
+            | undefined;
+
+          // Debug: log full result structure to trace animation data
+          console.log('[AvatarMode] Intro tool result:', {
+            success: result.success,
+            hasData: !!data,
+            dataKeys: data ? Object.keys(data) : [],
+            animations: data?.animations,
+            text: data?.text?.slice(0, 50),
+          });
+
+          // Update dialog with processed text (variables substituted)
+          if (data?.text) {
+            updateDialogText(data.text);
+          }
+
+          // Schedule animations from TTS markers (e.g., {action:wave})
+          // Uses deduped scheduler to prevent double-triggering
+          if (data?.animations && data.animations.length > 0) {
+            console.log('[AvatarMode] Scheduling intro animations:', data.animations);
+            for (const anim of data.animations) {
+              scheduleAnimationDeduped(
+                anim.name,
+                anim.time * 1000,
+                anim.duration ? anim.duration * 1000 : undefined,
+                anim.loop
+              );
+            }
+          }
+
+          // Play audio if not streamed via WebSocket
+          const audioPath = data?.audioPath;
+          if (audioPath && audioPath !== 'streamed' && !data?.streamed) {
+            console.log('[AvatarMode] Playing intro audio from file');
+            await onPlayTTSRef.current?.(audioPath);
+          }
+        } else {
+          console.error('[AvatarMode] Intro TTS failed:', result.error);
+        }
+      } catch (err) {
+        console.error('[AvatarMode] Intro error:', err);
+      } finally {
+        // Don't clear isPlayingIntro here - it gets cleared when TTS playback finishes
+      }
+    })();
   }, [
     isLoaded,
     hasExistingMessages,
     introductionPhrases,
     getRandomIntroPhrase,
-    queueSpeech,
     agentId,
     sessionId,
+    voiceSessionId,
     initialDialogContent,
+    updateDialogText,
+    scheduleAnimationDeduped,
   ]);
 
   // Queue quick acknowledgment when loading starts (user submitted text)
   // This provides immediate audio feedback while waiting for LLM response
+  // Uses SSML with IPA phonemes to elongate sounds naturally (widely supported standard)
   const wasLoadingRef = useRef(false);
-  const ACKNOWLEDGMENTS = ['On it!', 'Let me think...', 'Working on it...', 'Got it!'];
+  const SHORT_FILLERS = [
+    '<phoneme alphabet="ipa" ph="hːmːː">Hmm</phoneme>...', // Extended "hmmm"
+    '<phoneme alphabet="ipa" ph="ʌːmː">Um</phoneme>...', // Extended "umm"
+    '<phoneme alphabet="ipa" ph="ʌːː">Uh</phoneme>... okay.', // "Uhh... okay"
+    'Alright...', // Natural trailing
+    '<phoneme alphabet="ipa" ph="mːː">Mm</phoneme> hmm...', // "Mm hmm"
+  ];
+  const LONGER_FILLERS = [
+    'One moment...',
+    'Let me see...',
+    '<phoneme alphabet="ipa" ph="hːmː">Hmm</phoneme>... let me check.',
+  ];
   useEffect(() => {
     // Only trigger on transition from not-loading to loading
     if (isLoading && !wasLoadingRef.current && !isPlayingIntro && !isTTSPlaying) {
-      const ack = ACKNOWLEDGMENTS[Math.floor(Math.random() * ACKNOWLEDGMENTS.length)];
+      // Prefer short fillers for immediate feedback (70% chance)
+      const useShort = Math.random() < 0.7;
+      const pool = useShort ? SHORT_FILLERS : LONGER_FILLERS;
+      const ack = pool[Math.floor(Math.random() * pool.length)];
       queueSpeech(ack, 'ack');
     }
     wasLoadingRef.current = isLoading;
@@ -1226,4 +1369,4 @@ export const AvatarModeContainer = memo(function AvatarModeContainer({
   );
 });
 
-export default AvatarModeContainer;
+export default VoiceChatContainer;

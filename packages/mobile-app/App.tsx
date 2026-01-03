@@ -624,7 +624,7 @@ type ActiveChatTarget = {
   sessionId?: string;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
-  mode?: 'chat' | 'speak' | null;
+  mode?: 'text' | 'voice' | null;
 };
 
 const ROOT_AGENT_CONTEXT_IDS = {
@@ -869,7 +869,7 @@ type ChatPathOptions = {
   sessionId?: string | null;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
-  mode?: 'chat' | 'speak' | null;
+  mode?: 'text' | 'voice' | null;
 };
 
 const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
@@ -5732,7 +5732,7 @@ true;
   const isOnLastChatPage = reachedLastLoadedChatPage && !hasMoreChatsAvailable;
 
   const openAgentChat = useCallback(
-    (agent: AgentSummary, mode: 'chat' | 'speak' = 'chat') => {
+    (agent: AgentSummary, mode: 'text' | 'voice' = 'text') => {
       console.log('[openAgentChat] opening agent:', agent.id, agent.name);
       // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
       const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
@@ -5747,7 +5747,7 @@ true;
   );
 
   const openRootAgentChat = useCallback(
-    (mode: 'chat' | 'speak' = 'chat') => {
+    (mode: 'text' | 'voice' = 'text') => {
       console.log('[openRootAgentChat] opening root agent with hero filter');
       queueActiveChat({
         agentId: ROOT_AGENT_ID,

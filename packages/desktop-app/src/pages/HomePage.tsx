@@ -1,7 +1,7 @@
 import analyticsService from '@/analytics';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
-import type { ChatDialogMode } from '@/components/chat/dialog/types';
+import type { ChatUIMode } from '@/components/chat/dialog/types';
 import { VoiceBarsIcon } from '@/components/icons/VoiceBarsIcon';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
@@ -60,7 +60,7 @@ const AgentCard = memo(function AgentCard({
     agentId: string,
     examplePhrase?: AgentExamplePhrase | string,
     options?: LaunchOptions,
-    mode?: ChatDialogMode
+    mode?: ChatUIMode
   ) => void;
   onNavigateToAgent: (agentId: string) => void;
   examplePhraseTagFilter?: string | string[] | null;
@@ -96,7 +96,7 @@ const AgentCard = memo(function AgentCard({
       <div className="mt-5 grid grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'chat')}
+          onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'text')}
           className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
         >
           <MessageSquare size={14} />
@@ -104,7 +104,7 @@ const AgentCard = memo(function AgentCard({
         </button>
         <button
           type="button"
-          onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'speak')}
+          onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'voice')}
           className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-600/60 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900"
         >
           <VoiceBarsIcon className="h-3.5 w-3.5" />
@@ -171,7 +171,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const preferredModelRef = useRef<string | undefined>(undefined);
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
-  const [sessionMode, setSessionMode] = useState<ChatDialogMode>('chat');
+  const [sessionMode, setSessionMode] = useState<ChatUIMode>('text');
   const [chatDialogKey, setChatDialogKey] = useState(0);
   const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(
     null
@@ -182,7 +182,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
-  const preferredChatMode = useProviderSettingsStore(state => state.preferredChatMode);
+  const preferredUIMode = useProviderSettingsStore(state => state.preferredUIMode);
 
   const applyRootAgentContext = useCallback(
     (
@@ -209,7 +209,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
-      setSessionMode('chat');
+      setSessionMode('text');
       setChatDialogKey(prev => prev + 1);
       setShowChatDialog(true);
     } catch (error) {
@@ -235,7 +235,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
-      setSessionMode('chat');
+      setSessionMode('text');
       setChatDialogKey(prev => prev + 1);
       setShowChatDialog(true);
     } catch (error) {
@@ -256,7 +256,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionInitialMessage('');
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
-      setSessionMode('chat');
+      setSessionMode('text');
       setChatDialogKey(prev => prev + 1);
       setShowChatDialog(true);
     } catch (error) {
@@ -273,7 +273,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionInitialMessage('');
     setSessionAutoLaunch(false);
     setSessionInitialSession(null);
-    setSessionMode('chat');
+    setSessionMode('text');
     applyRootAgentContext(null);
   }, [applyRootAgentContext]);
 
@@ -387,7 +387,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionInitialSession(pendingNavigation.session);
     setSessionInitialMessage('');
     setSessionAutoLaunch(false);
-    setSessionMode('chat');
+    setSessionMode('text');
     setChatDialogKey(prev => prev + 1);
     setShowChatDialog(true);
     consumeNavigation();
@@ -398,10 +398,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       agentId: string,
       examplePhrase?: AgentExamplePhrase | string,
       options?: LaunchOptions,
-      mode?: ChatDialogMode
+      mode?: ChatUIMode
     ) => {
       // Use preferred mode from settings if no explicit mode is provided
-      const effectiveMode = mode ?? preferredChatMode;
+      const effectiveMode = mode ?? preferredUIMode;
       const phraseObject = normalizeExamplePhrase(examplePhrase);
       const starterMessage = phraseObject?.phrase || '';
       const shouldAutoLaunch = Boolean(starterMessage);
@@ -453,7 +453,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setShowChatDialog(true);
       }
     },
-    [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, preferredChatMode]
+    [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, preferredUIMode]
   );
 
   const handleNavigateToAgent = useCallback(

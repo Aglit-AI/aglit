@@ -5,11 +5,12 @@
  * Captures face expressions (52 blendshapes), body pose, and hand movements
  * from the user's device camera and sends tracking data to the server.
  */
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { useEffect, useRef, useCallback, useState } from 'react';
-import { Holistic, Results as HolisticResults } from '@mediapipe/holistic';
 import { Camera } from '@mediapipe/camera_utils';
+import { Holistic, Results as HolisticResults } from '@mediapipe/holistic';
 import * as Kalidokit from 'kalidokit';
+
 import type { MimicRequest, MotionFrame } from './useAvatarController';
 
 interface BodyMimicCaptureProps {
@@ -317,7 +318,7 @@ export function BodyMimicCapture({
 
         // Initialize Holistic
         const holistic = new Holistic({
-          locateFile: (file) => {
+          locateFile: file => {
             return `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${file}`;
           },
         });
@@ -332,7 +333,7 @@ export function BodyMimicCapture({
           minTrackingConfidence: 0.5,
         });
 
-        holistic.onResults((results) => {
+        holistic.onResults(results => {
           if (mounted) {
             processResults(results);
           }
@@ -381,7 +382,7 @@ export function BodyMimicCapture({
 
       if (videoRef.current?.srcObject) {
         const tracks = (videoRef.current.srcObject as MediaStream).getTracks();
-        tracks.forEach((track) => track.stop());
+        tracks.forEach(track => track.stop());
         videoRef.current.srcObject = null;
       }
 

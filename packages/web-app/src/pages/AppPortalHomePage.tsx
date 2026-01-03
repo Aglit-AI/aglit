@@ -518,7 +518,7 @@ export function AppPortalHomePage() {
     totalChatPages,
   ]);
 
-  const openAgentChat = useCallback((agent: AgentSummary, mode: 'chat' | 'speak' = 'chat') => {
+  const openAgentChat = useCallback((agent: AgentSummary, mode: 'text' | 'voice' = 'text') => {
     if (!agent.id) {
       return;
     }

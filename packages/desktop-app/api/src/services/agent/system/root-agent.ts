@@ -627,6 +627,7 @@ export const ROOT_AGENT: AgentConfig = {
   examplePhrases: ALL_ROOT_AGENT_EXAMPLE_PHRASES,
   introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
   fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
+  wakeWords: ['Aglit', 'Aglet', 'a glit', 'hey aglit', 'hey aglet'],
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,

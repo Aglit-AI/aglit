@@ -20,8 +20,8 @@ type ChatDialogHeaderProps = {
   chatTitle?: string;
   onOpenSettings?: () => void;
   onExpand?: () => void;
-  // Mic button props for public chat avatar mode
-  isAvatarMode?: boolean;
+  // Mic button props for public chat voice mode
+  isVoiceMode?: boolean;
   isMicMuted?: boolean;
   onMicClick?: () => void;
 };
@@ -40,7 +40,7 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
   chatTitle,
   onOpenSettings,
   onExpand,
-  isAvatarMode = false,
+  isVoiceMode = false,
   isMicMuted = false,
   onMicClick,
 }: ChatDialogHeaderProps) {
@@ -141,8 +141,8 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
                     <MoreVertical className="h-3.5 w-3.5" />
                   </button>
                 ) : null}
-                {/* Mic button for public chat avatar mode - green when listening, red when muted */}
-                {isPublicChat && isAvatarMode && onMicClick ? (
+                {/* Mic button for public chat voice mode - green when listening, red when muted */}
+                {isPublicChat && isVoiceMode && onMicClick ? (
                   <button
                     type="button"
                     onClick={onMicClick}

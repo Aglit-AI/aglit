@@ -40,16 +40,7 @@ console.log(`🔧 [LocalTunnel] Module loaded, instance ID: ${moduleInstanceId}`
  * Used by subdomain resolver middleware for local dev routing.
  */
 export function getAgentIdFromLocalPort(port: number): string | null {
-  const allEntries = Array.from(portToAgentRegistry.entries());
-  console.log(
-    `🔍 [LocalTunnel] getAgentIdFromLocalPort(${port}) called in instance ${moduleInstanceId}`
-  );
-  console.log(
-    `🔍 [LocalTunnel] Registry has ${allEntries.length} entries: ${JSON.stringify(allEntries)}`
-  );
-  const result = portToAgentRegistry.get(port) ?? null;
-  console.log(`🔍 [LocalTunnel] Lookup result for port ${port}: ${result || 'NOT FOUND'}`);
-  return result;
+  return portToAgentRegistry.get(port) ?? null;
 }
 
 /**

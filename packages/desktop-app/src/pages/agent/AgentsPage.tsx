@@ -40,7 +40,7 @@ import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
-import type { ChatDialogMode } from '../../components/chat/dialog/types';
+import type { ChatUIMode } from '../../components/chat/dialog/types';
 import { DocsExamples } from '../../components/docs/DocsExamples';
 import { VoiceBarsIcon } from '../../components/icons/VoiceBarsIcon';
 import {
@@ -491,7 +491,7 @@ interface PublishingTabContentProps {
   localPublishState?: { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null;
   // Connectors props
   item: Agent;
-  onLaunchAgent: (agentId: string, message?: string, mode?: ChatDialogMode) => void;
+  onLaunchAgent: (agentId: string, message?: string, mode?: ChatUIMode) => void;
 }
 
 const PublishingTabContent = ({
@@ -1673,7 +1673,7 @@ export function AgentsPage() {
   const [_launchSessionModel, setLaunchSessionModel] = useState<string | undefined>(undefined);
   const [launchSessionInitialMessage, setLaunchSessionInitialMessage] = useState('');
   const [launchSessionAutoLaunch, setLaunchSessionAutoLaunch] = useState(false);
-  const [launchSessionMode, setLaunchSessionMode] = useState<ChatDialogMode>('chat');
+  const [launchSessionMode, setLaunchSessionMode] = useState<ChatUIMode>('text');
   const [launchChatDialogKey, setLaunchChatDialogKey] = useState(0);
   const [launchSessionProviderArgs, _setLaunchSessionProviderArgs] = useState<string[]>([]);
   const [launchSessionTagFilter, setLaunchSessionTagFilter] = useState<string | string[] | null>(
@@ -1704,7 +1704,7 @@ export function AgentsPage() {
     setLaunchSessionAgentId(null);
     setLaunchSessionInitialMessage('');
     setLaunchSessionAutoLaunch(false);
-    setLaunchSessionMode('chat');
+    setLaunchSessionMode('text');
     setLaunchSessionTagFilter(null);
   }, []);
 
@@ -2849,7 +2849,7 @@ export function AgentsPage() {
     async (
       agentId: string,
       examplePhrase?: AgentExamplePhrase | string,
-      mode: ChatDialogMode = 'chat'
+      mode: ChatUIMode = 'text'
     ) => {
       const agent = agents.find(a => a.id === agentId);
       const agentProvider = normalizeProviderInput(agent?.providerSettings?.chatProvider);
@@ -3041,7 +3041,7 @@ export function AgentsPage() {
         variant: 'secondary',
         size: 'md',
         icon: <VoiceBarsIcon className="h-4 w-4" />,
-        onClick: () => handleLaunchAgent(current.id, undefined, 'speak'),
+        onClick: () => handleLaunchAgent(current.id, undefined, 'voice'),
         tooltip: 'Start a live voice session with this agent',
       },
       {

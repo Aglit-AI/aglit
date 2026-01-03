@@ -5,7 +5,6 @@ import * as path from 'path';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../../../tools-provider-service';
-import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
   createTextAssetEventMetadata,
   ensureTerminalSessionForFileOps,
@@ -212,7 +211,7 @@ export class ViewFileTool {
       const maxContentLength =
         context?.maxToolResponseSize === null
           ? Infinity
-          : context?.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE;
+          : (context?.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE);
       const contentLength = displayContent.length;
       const isTruncated = contentLength > maxContentLength;
       let finalDisplayContent = isTruncated
@@ -275,16 +274,7 @@ export class ViewFileTool {
         `✅ [ViewFileTool:${executionId}] Viewed ${contentLength} characters from ${absolutePath}${isTruncated ? ' (truncated)' : ''}`
       );
 
-      // Flush terminal session backlog
-      const session = terminalService.getSession(windowId);
-      if (session) {
-        await terminalService.flushSessionBacklog(session);
-      }
-
-      return augmentResultWithTerminalHistory(result, sessionId, windowId, context?.agentId, {
-        includeInstructions: false,
-        metadataMode: 'minimal',
-      });
+      return result;
     } catch (error: any) {
       console.error(`❌ [ViewFileTool:${executionId}] Failed`, error);
       return {

@@ -240,7 +240,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     enable: (
       agentId: string,
       sessionId?: string | null,
-      mode?: 'chat' | 'speak',
+      mode?: 'text' | 'voice',
       initialData?: {
         agentName?: string;
         introductionPhrases?: string[];
@@ -252,7 +252,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('avatar-mode:enable', {
         agentId,
         sessionId: sessionId ?? null,
-        mode: mode ?? 'speak',
+        mode: mode ?? 'voice',
         agentName: initialData?.agentName,
         introductionPhrases: initialData?.introductionPhrases,
         examplePhrases: initialData?.examplePhrases,

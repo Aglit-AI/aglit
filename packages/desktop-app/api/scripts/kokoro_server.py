@@ -421,19 +421,26 @@ def calculate_animation_times(animations: list[dict], audio_duration: float) -> 
 
     Input:  [{"name": "wave", "position": 0.0, "loop": True}]
     Output: [{"name": "wave", "time": 0.0, "loop": True, "duration": 3.5}]
+
+    When no duration or loop is specified, defaults to playing the animation
+    for the remainder of the audio (same as loop but without looping).
     """
     result = []
     for anim in animations:
         time = anim["position"] * audio_duration
+        remaining_time = round(audio_duration - time, 3)
         entry = {
             "name": anim["name"],
             "time": round(time, 3),
         }
         if anim["loop"]:
             entry["loop"] = True
-            entry["duration"] = round(audio_duration - time, 3)  # Loop until end
+            entry["duration"] = remaining_time  # Loop until end
         elif anim["duration"]:
-            entry["duration"] = anim["duration"]
+            entry["duration"] = anim["duration"]  # Explicit duration
+        else:
+            # No duration specified - play for remainder of audio (but don't loop)
+            entry["duration"] = remaining_time
         result.append(entry)
     return result
 

@@ -3,7 +3,6 @@ import * as fs from 'fs';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
   createTextAssetEventMetadata,
   ensureParentDirectoryExists,
@@ -148,16 +147,7 @@ export class FileWriteTool {
         `✅ [FileWriteTool:${executionId}] Wrote ${bytesWritten} bytes to ${absolutePath}`
       );
 
-      // Flush terminal session backlog to ensure persistence after file write
-      const session = terminalService.getSession(windowId);
-      if (session) {
-        await terminalService.flushSessionBacklog(session);
-      }
-
-      return augmentResultWithTerminalHistory(result, sessionId, windowId, context?.agentId, {
-        includeInstructions: false,
-        metadataMode: 'minimal',
-      });
+      return result;
     } catch (error: any) {
       console.error(`❌ [FileWriteTool:${executionId}] Failed`, error);
       return {

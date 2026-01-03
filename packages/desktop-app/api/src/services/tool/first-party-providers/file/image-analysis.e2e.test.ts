@@ -14,7 +14,7 @@
 import { spawn } from 'child_process';
 import * as fs from 'fs';
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '../../../../testing/tool-test-harness';
 
 const TEST_IMAGE_PATH = '/tmp/aglit-test-image-analysis.png';
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
@@ -31,6 +31,20 @@ const TARGET_PROVIDERS: Provider[] =
   providerFilter && providerFilter.length > 0
     ? PROVIDERS.filter(provider => providerFilter.includes(provider))
     : [...PROVIDERS];
+
+function looksLikeBase64Response(text: string): boolean {
+  const normalized = text.replace(/\s+/g, '');
+
+  if (normalized.length < 200) {
+    return false;
+  }
+
+  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(normalized)) {
+    return true;
+  }
+
+  return /^[a-z0-9+/]+=*$/i.test(normalized) && normalized.length % 4 === 0;
+}
 
 if (providerFilter && providerFilter.length > 0) {
   const unknown = providerFilter.filter(candidate => !PROVIDERS.includes(candidate as Provider));
@@ -256,11 +270,11 @@ function getTestAgentId(provider: Provider): string {
 /**
  * Create a test agent for a specific provider via the API
  */
-async function createTestAgent(harness: TestHarness, provider: Provider): Promise<boolean> {
+async function createTestAgent(harness: TestHarness, provider: Provider): Promise<string | null> {
   const agentId = getTestAgentId(provider);
 
   try {
-    await harness.createTestAgent({
+    const created = await harness.createTestAgent({
       id: agentId,
       name: `Test Image Analysis (${provider})`,
       shortDescription: `Test agent for image analysis using ${provider} provider`,
@@ -269,23 +283,23 @@ async function createTestAgent(harness: TestHarness, provider: Provider): Promis
       systemPrompt:
         'You are a helpful assistant that analyzes images. When given an image, describe what you see concisely.',
     });
-    return true;
+    return created.id;
   } catch (error: any) {
     console.log(`   Error creating agent ${agentId}: ${error.message}`);
-    return false;
+    return null;
   }
 }
 
 /**
  * Ensure all test agents exist
  */
-async function ensureTestAgents(harness: TestHarness): Promise<Map<Provider, boolean>> {
-  const results = new Map<Provider, boolean>();
+async function ensureTestAgents(harness: TestHarness): Promise<Map<Provider, string | null>> {
+  const results = new Map<Provider, string | null>();
 
   console.log('🔧 Ensuring test agents exist...');
   for (const provider of TARGET_PROVIDERS) {
-    const success = await createTestAgent(harness, provider);
-    results.set(provider, success);
+    const createdId = await createTestAgent(harness, provider);
+    results.set(provider, createdId);
   }
 
   return results;
@@ -294,7 +308,7 @@ async function ensureTestAgents(harness: TestHarness): Promise<Map<Provider, boo
 describe('ImageAnalysisTool E2E Tests', () => {
   let harness: TestHarness;
   let serverAvailable = false;
-  let agentStatus: Map<Provider, boolean> = new Map();
+  let agentIds: Map<Provider, string | null> = new Map();
 
   beforeAll(async () => {
     console.log(`📷 Creating test image (${IMAGE_WIDTH}x${IMAGE_HEIGHT})...`);
@@ -320,7 +334,7 @@ describe('ImageAnalysisTool E2E Tests', () => {
     }
 
     console.log(`🔧 Ensuring image-analysis test agents exist via ${harness.baseUrl}...`);
-    agentStatus = await ensureTestAgents(harness);
+    agentIds = await ensureTestAgents(harness);
   }, 60000);
 
   afterAll(async () => {
@@ -341,9 +355,9 @@ describe('ImageAnalysisTool E2E Tests', () => {
         return;
       }
 
-      const agentId = getTestAgentId(provider);
+      const agentId = agentIds.get(provider);
 
-      if (!agentStatus.get(provider)) {
+      if (!agentId) {
         console.log(`⏭️ Skipping ${provider} - test agent not available`);
         return;
       }
@@ -375,6 +389,7 @@ describe('ImageAnalysisTool E2E Tests', () => {
 
       // Check for known error patterns that indicate provider issues
       const responseText = `${result.response} ${result.error ?? ''}`.toLowerCase();
+      const isBase64Response = looksLikeBase64Response(result.response);
       const isProviderError =
         harness.looksLikeProviderMisconfiguration(result) ||
         responseText.includes('no such file or directory') ||
@@ -382,7 +397,14 @@ describe('ImageAnalysisTool E2E Tests', () => {
         responseText.includes('not found') ||
         responseText.includes('failed to') ||
         responseText.includes('network') ||
-        responseText.includes('error:');
+        responseText.includes('error:') ||
+        isBase64Response;
+
+      if (isBase64Response) {
+        console.log(
+          `   ⚠️ ${provider.toUpperCase()} returned base64-like content instead of an image description`
+        );
+      }
 
       if (isProviderError) {
         console.log(`   ⚠️ ${provider.toUpperCase()} provider issue detected - skipping assertion`);

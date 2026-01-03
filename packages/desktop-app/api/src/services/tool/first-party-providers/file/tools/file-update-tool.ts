@@ -3,7 +3,6 @@ import * as fs from 'fs';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
   buildSessionPath,
   createTextAssetEventMetadata,
@@ -246,16 +245,7 @@ export class FileUpdateTool {
 
       console.log(`✅ [FileUpdateTool:${executionId}] ${summary.replace(/`/g, '')}`);
 
-      // Flush terminal session backlog to ensure persistence after file update
-      const session = terminalService.getSession(windowId);
-      if (session) {
-        await terminalService.flushSessionBacklog(session);
-      }
-
-      return augmentResultWithTerminalHistory(result, sessionId, windowId, context?.agentId, {
-        includeInstructions: false,
-        metadataMode: 'minimal',
-      });
+      return result;
     } catch (error: any) {
       console.error(`❌ [FileUpdateTool:${executionId}] Failed`, error);
       return {

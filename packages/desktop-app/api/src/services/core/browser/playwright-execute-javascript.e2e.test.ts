@@ -33,10 +33,7 @@ const SANDBOXED_BROWSER_PROFILE = {
   settings: {
     securitySettings: {
       // Having allowedOrigins triggers Playwright instead of OSA on macOS
-      allowedOrigins: [
-        'https://example.com/*',
-        'https://*.example.com/*',
-      ],
+      allowedOrigins: ['https://example.com/*', 'https://*.example.com/*'],
     },
   },
 };
@@ -170,8 +167,11 @@ async function executeToolAPI(
   args: Record<string, any>,
   sessionId?: string
 ): Promise<ToolResult> {
-  // Use 'hidden' as default to prevent tests from appearing in recent conversations
-  const runSessionId = sessionId ?? 'hidden';
+  // Use a stable-but-unique session ID when not provided so the browser tooling
+  // can create session files (hidden sessions skip session dirs and break follow-ups).
+  const runSessionId =
+    sessionId ??
+    `playwright-js-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
   try {
     const response = await fetch(`${SERVER_URL}/agents/${TEST_AGENT_ID}/tools/execute`, {
@@ -291,7 +291,6 @@ describe('Playwright JavaScript Execution', () => {
     const navResult = await executeToolAPI('p1_browser', {
       action: 'navigate',
       url: 'https://example.com',
-      
     });
 
     if (navResult.success) {
@@ -322,9 +321,7 @@ describe('Playwright JavaScript Execution', () => {
    */
   function requireServerAndSession(): void {
     if (!serverHealth.available) {
-      throw new Error(
-        `Server not available: ${serverHealth.reason}. Start with "pnpm run dev".`
-      );
+      throw new Error(`Server not available: ${serverHealth.reason}. Start with "pnpm run dev".`);
     }
     if (!profileCreated) {
       throw new Error('Browser profile creation failed');
@@ -347,7 +344,6 @@ describe('Playwright JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return 2 + 2',
-          
         },
         sessionId
       );
@@ -356,8 +352,7 @@ describe('Playwright JavaScript Execution', () => {
 
       expect(result.success).toBe(true);
       const containsFour =
-        result.response.includes('4') ||
-        JSON.stringify(result.rawResult).includes('"result":4');
+        result.response.includes('4') || JSON.stringify(result.rawResult).includes('"result":4');
       expect(containsFour).toBe(true);
     });
 
@@ -370,7 +365,6 @@ describe('Playwright JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return document.querySelector("h1")?.textContent',
-          
         },
         sessionId
       );
@@ -401,7 +395,6 @@ describe('Playwright JavaScript Execution', () => {
               hasH1: !!document.querySelector('h1')
             };
           `,
-          
         },
         sessionId
       );
@@ -427,7 +420,6 @@ describe('Playwright JavaScript Execution', () => {
               setTimeout(() => resolve({ delayed: true, timestamp: Date.now() }), 100);
             });
           `,
-          
         },
         sessionId
       );
@@ -448,7 +440,6 @@ describe('Playwright JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'throw new Error("Intentional test error from Playwright")',
-          
         },
         sessionId
       );
@@ -472,7 +463,6 @@ describe('Playwright JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return undefined',
-          
         },
         sessionId
       );
@@ -484,7 +474,6 @@ describe('Playwright JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return null',
-          
         },
         sessionId
       );
@@ -505,7 +494,6 @@ describe('Playwright JavaScript Execution', () => {
             const paragraphs = document.querySelectorAll('p').length;
             return { hrefs, paragraphs, linkCount: links.length };
           `,
-          
         },
         sessionId
       );
@@ -536,7 +524,6 @@ describe('Playwright JavaScript Execution', () => {
         'p1_browser',
         {
           action: 'list',
-          
         },
         sessionId
       );
@@ -547,8 +534,8 @@ describe('Playwright JavaScript Execution', () => {
       // Should show at least one browser session
       expect(
         result.response.includes('example.com') ||
-        result.response.includes(windowId!) ||
-        result.response.includes('session')
+          result.response.includes(windowId!) ||
+          result.response.includes('session')
       ).toBe(true);
     });
   });

@@ -15,7 +15,7 @@ import analyticsService from '../analytics';
 import { getChatAPI } from '../api/chat-api';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
-import type { ChatDialogMode } from '../components/chat/dialog/types';
+import type { ChatUIMode } from '../components/chat/dialog/types';
 import {
   clearPublicChatAuthSessionId,
   clearRemoteSessionToken,
@@ -318,7 +318,7 @@ export function RemoteChatPage() {
   const hasExplicitModeParamRef = useRef(false);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
-  const [chatModeParam, setChatModeParam] = useState<ChatDialogMode>('chat');
+  const [chatModeParam, setChatModeParam] = useState<ChatUIMode>('text');
   const [sessionExampleFilterParam, setSessionExampleFilterParam] = useState<
     string | string[] | null
   >(null);
@@ -520,7 +520,7 @@ export function RemoteChatPage() {
   // Debounce to avoid spamming config updates
   const modeUpdateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleModeChange = useCallback(
-    (newMode: ChatDialogMode) => {
+    (newMode: ChatUIMode) => {
       // Update local state immediately
       setChatModeParam(newMode);
 
@@ -541,7 +541,7 @@ export function RemoteChatPage() {
           args: {
             action: 'update_config',
             agentId: targetAgentId,
-            defaultVoiceMode: newMode === 'speak',
+            defaultVoiceMode: newMode === 'voice',
           },
           x_aglit_tool_reason: `UI: Update default voice mode for ${targetAgentId}`,
         }).catch(error => {
@@ -1591,7 +1591,7 @@ export function RemoteChatPage() {
     }
     if (persistedSnapshotConfig?.defaultVoiceMode === true) {
       console.log('[RemoteChatPage] Applying defaultVoiceMode: speak');
-      setChatModeParam('speak');
+      setChatModeParam('voice');
     }
   }, [persistedSnapshotConfig?.defaultVoiceMode]);
 
@@ -1635,7 +1635,7 @@ export function RemoteChatPage() {
     );
     const modeParam = params.get('mode');
     // Track if an explicit mode param was provided - if so, respect it over config default
-    if (modeParam === 'speak' || modeParam === 'chat') {
+    if (modeParam === 'voice' || modeParam === 'text') {
       hasExplicitModeParamRef.current = true;
       setChatModeParam(modeParam);
     }

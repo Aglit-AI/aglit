@@ -2077,7 +2077,7 @@ This README is generated once per session and provides guidance for analyzing te
 
       // Persist final stream snapshot with terminated message
       const streamContext = this.getTerminalStreamContext(session);
-      if (streamContext) {
+      if (streamContext && session.privacyMode !== 'private') {
         const now = Date.now();
         const windowName =
           session.workingDirectory ||
@@ -3476,6 +3476,10 @@ This README is generated once per session and provides guidance for analyzing te
     session: TerminalSession,
     event: Pick<LiveStream, 'frame' | 'timestamp'>
   ): Promise<void> {
+    if (session.privacyMode === 'private') {
+      return;
+    }
+
     const context = this.getTerminalStreamContext(session);
     if (!context) {
       return;
@@ -3533,6 +3537,10 @@ This README is generated once per session and provides guidance for analyzing te
     rawChunk?: string
   ): Promise<void> {
     if (!chunk || chunk.length === 0) {
+      return;
+    }
+
+    if (session.privacyMode === 'private') {
       return;
     }
 

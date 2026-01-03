@@ -6,16 +6,44 @@ p1_system_transcribe_speech:
   displayName: Transcribe
   categories: [System, Audio]
   description: |
-    Transcribe audio files to text using Whisper. Supports 99 languages with automatic language detection.
-    Options include model size selection and speaker diarization for multi-speaker audio.
+    Transcribe audio to text using Whisper with speaker diarization.
+
+    **File Mode:** Pass audio_path to transcribe an existing file.
+
+    **Live Recording Mode:** Capture system audio (for meetings, calls, etc.):
+    - action='start': Begin recording (optionally specify app like 'zoom', 'teams', 'chrome')
+    - action='stop': Stop recording and get transcription with speaker labels
+    - action='status': Check if currently recording
+
+    Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc.
+    Supported apps: zoom, teams, slack, discord, webex, facetime, chrome, safari, firefox, edge, arc
   inputSchema:
     type: object
     additionalProperties: false
-    required: [audio_path]
     properties:
+      action:
+        type: string
+        enum: [start, stop, status]
+        description: |
+          Live recording action:
+          - start: Begin capturing system/app audio
+          - stop: Stop recording and transcribe with speaker diarization
+          - status: Check if currently recording
+
+          If omitted, uses file transcription mode (requires audio_path).
+      app:
+        type: string
+        description: |
+          For action='start': App to capture audio from.
+          Supported: zoom, teams, slack, discord, webex, facetime, chrome, safari, firefox, edge, arc.
+          Can also pass a bundle ID directly (e.g., 'us.zoom.xos').
+          If omitted, captures all system audio.
       audio_path:
         type: string
-        description: Path to the audio file to transcribe (supports mp3, wav, webm, flac, m4a, ogg)
+        description: |
+          For file mode: Path to the audio file to transcribe.
+          Supports mp3, wav, webm, flac, m4a, ogg.
+          Required if action is not specified.
       model:
         type: string
         enum: [tiny, base, small, medium, large-v2, large-v3, turbo]
@@ -37,26 +65,40 @@ p1_system_transcribe_speech:
         type: boolean
         default: false
         description: |
-          Enable speaker diarization to identify and label different speakers in the audio.
-          When enabled, each transcribed segment will include a speaker label (SPEAKER_00, SPEAKER_01, etc.).
-          Requires the whisper-diarize-local Python environment to be installed.
+          For file mode: Enable speaker diarization to identify different speakers.
+          When enabled, each segment includes a speaker label (SPEAKER_00, SPEAKER_01, etc.).
+          Note: Live recording mode (action='start/stop') always enables diarization.
       num_speakers:
         type: integer
         minimum: 1
         maximum: 20
         description: |
-          Hint for the expected number of speakers when diarization is enabled.
+          Hint for the expected number of speakers.
           If not specified, the number of speakers is automatically detected.
+          Works for both file mode (with diarize=true) and live recording mode.
       word_timestamps:
         type: boolean
         default: false
-        description: Include word-level timestamps in the output segments.
+        description: Include word-level timestamps in the output segments (file mode only).
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Whether the transcription succeeded
+        description: Whether the operation succeeded
+      action:
+        type: string
+        enum: [started, stopped]
+        description: For live recording mode - which action was performed
+      sessionId:
+        type: string
+        description: For live recording mode - unique session identifier
+      source:
+        type: string
+        description: For live recording mode - audio source (app name or 'System Audio')
+      isRecording:
+        type: boolean
+        description: For status action - whether currently recording
       text:
         type: string
         description: Full transcribed text (with speaker labels if diarization enabled)
@@ -86,7 +128,7 @@ p1_system_transcribe_speech:
               description: Transcribed text for this segment
             speaker:
               type: string
-              description: Speaker label (only present when diarization is enabled)
+              description: Speaker label (SPEAKER_00, SPEAKER_01, etc.)
             words:
               type: array
               description: Word-level timestamps (only present when word_timestamps is true)
@@ -103,16 +145,22 @@ p1_system_transcribe_speech:
                     type: number
       speakers:
         type: array
-        description: List of unique speaker labels (only present when diarization is enabled)
+        description: List of unique speaker labels detected
         items:
           type: string
       speaker_count:
         type: integer
-        description: Number of speakers detected (only present when diarization is enabled)
+        description: Number of speakers detected
+      audio_path:
+        type: string
+        description: For live recording mode - path where audio was saved
+      startTime:
+        type: string
+        description: For live recording mode - ISO timestamp when recording started
       diarization_backend:
         type: string
-        description: Backend used for diarization (only present when diarization is enabled)
+        description: Backend used for diarization
       error:
         type: string
-        description: Error message if transcription failed
+        description: Error message if operation failed
     required: [success]

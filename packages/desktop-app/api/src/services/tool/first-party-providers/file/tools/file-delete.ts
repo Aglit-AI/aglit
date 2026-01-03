@@ -3,7 +3,6 @@ import * as fs from 'fs';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
   ensureTerminalSessionForFileOps,
   formatFileSize,
@@ -102,16 +101,7 @@ export class FileDeleteTool {
 
       console.log(`✅ [FileDeleteTool:${executionId}] Deleted ${absolutePath}`);
 
-      // Flush terminal session backlog
-      const session = terminalService.getSession(windowId);
-      if (session) {
-        await terminalService.flushSessionBacklog(session);
-      }
-
-      return augmentResultWithTerminalHistory(result, sessionId, windowId, context?.agentId, {
-        includeInstructions: false,
-        metadataMode: 'minimal',
-      });
+      return result;
     } catch (error: any) {
       console.error(`❌ [FileDeleteTool:${executionId}] Failed`, error);
       return {

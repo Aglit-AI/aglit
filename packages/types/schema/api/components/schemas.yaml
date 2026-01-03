@@ -443,6 +443,14 @@ components:
           items:
             type: string
           description: Quick acknowledgment phrases the agent uses while processing complex tasks in voice mode.
+        wakeWords:
+          type: array
+          items:
+            type: string
+          description: |
+            Wake words that activate voice mode for this agent. Include phonetic variations
+            and common ASR misrecognitions (e.g., "Aglit", "Aglet", "a glit", "hey aglit").
+            The system will listen for any of these words to trigger voice processing.
         assets:
           type: array
           items:

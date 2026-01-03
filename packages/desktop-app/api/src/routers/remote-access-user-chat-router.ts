@@ -426,14 +426,6 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       remoteSessionService
     );
 
-    console.log(`🔐 [2FA] Session validation result (path=${req.path}, method=${req.method}):`, {
-      hasSession: !!session,
-      sessionId: session?.sessionId?.slice(0, 8) ?? null,
-      reason,
-      tokenSource: source,
-      hasToken: !!token,
-    });
-
     if (session) {
       remoteReq.remoteSession = session;
 
@@ -461,9 +453,6 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         const sigInfo = getSignatureInfo(remoteReq);
 
         if (!sigInfo.nonce || !sigInfo.signature || !sigInfo.source) {
-          console.warn(
-            `⚠️ [UserChat] Missing signature for request (session=${session.sessionId}, method=${method}, path=${req.originalUrl.split('?')[0]})`
-          );
           return response.status(401).json({
             authenticated: false,
             requiresTwoFactor: true,
@@ -1565,16 +1554,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const trimmedSessionId = sessionId.trim();
         const sessionsService = container.resolve(ChatHistoryService);
         let conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
-
-        // DEBUG: Log tool execution count from getConversationById
-        console.log('[DEBUG GET /chats/:sessionId]', {
-          sessionId: trimmedSessionId,
-          agentId,
-          hasConversation: Boolean(conversation),
-          toolCount: conversation?.toolExecutions?.length ?? 0,
-          messageCount: conversation?.messages?.length ?? 0,
-          sessionPath: conversation?.sessionPath,
-        });
 
         if (!conversation) {
           // Fallback to main server in case local reconstruction fails (e.g., tunnel timing or fs access)

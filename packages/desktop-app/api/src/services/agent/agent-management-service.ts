@@ -3796,16 +3796,13 @@ export class AgentManagementService {
   async listAgents(req: Request, res: Response) {
     try {
       const { userId } = req.params;
-      // Get all available agents from the default agents configuration
+      // Get all available agents - return full agent configs including introductionPhrases, etc.
       const allAgents = await this.getAllAgents();
 
-      // Map to the expected format for the frontend
-      const agents = allAgents.map(agent => ({
-        id: agent.id,
-        name: agent.name || agent.id,
+      // Return full agent data with userId added, but exclude systemPrompt (too large)
+      const agents = allAgents.map(({ systemPrompt: _, ...agent }) => ({
+        ...agent,
         userId,
-        systemPrompt: agent.systemPrompt,
-        tools: agent.toolIds || [],
       }));
 
       res.json({ agents });

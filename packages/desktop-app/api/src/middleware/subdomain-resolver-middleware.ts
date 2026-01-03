@@ -256,14 +256,10 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
       // from our internal registry - this cannot be spoofed because the registry
       // is only populated by our own tunnel provider
       const tunnelProvider = getTunnelProvider();
-      console.log(`🔍 [Subdomain] TUNNEL_PROVIDER=${tunnelProvider}, checking for local tunnel...`);
       if (tunnelProvider === 'local') {
         const localPortHeader = req.headers['x-local-tunnel-port'];
         const forwardedHostHeader = req.headers['x-forwarded-host'];
         const originalHostHeader = req.headers['x-original-host'];
-        console.log(
-          `🔍 [Subdomain] Local tunnel mode - x-local-tunnel-port header: ${localPortHeader}`
-        );
 
         const parsePortFromHost = (hostValue: unknown): number | null => {
           const raw =
@@ -296,22 +292,10 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
           localPort ??
           parsePortFromHost(forwardedHostHeader) ??
           parsePortFromHost(originalHostHeader);
-        if (localPort == null && forwardedPort != null) {
-          console.log(
-            `🔍 [Subdomain] Derived local tunnel port from forwarded host: ${forwardedPort}`
-          );
-        }
-
-        console.log(`🔍 [Subdomain] Parsed port: ${forwardedPort ?? localPort}`);
 
         const resolvedPort = forwardedPort ?? localPort;
         if (resolvedPort && !isNaN(resolvedPort)) {
           const agentId = getAgentIdFromLocalPort(resolvedPort);
-          console.log(
-            `🔍 [Subdomain] Registry lookup result for port ${resolvedPort}: ${
-              agentId || 'NOT FOUND'
-            }`
-          );
 
           if (agentId) {
             req.resolvedAgent = {
@@ -319,11 +303,8 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
               subdomainHash: `local-port-${resolvedPort}`,
               isVerified: true, // Internal registry lookup, trusted
             };
-            console.log(`✅ [Subdomain] Resolved agent ${agentId} from local port ${resolvedPort}`);
             return next();
           }
-        } else {
-          console.log(`⚠️ [Subdomain] No x-local-tunnel-port header found`);
         }
       }
 

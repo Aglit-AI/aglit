@@ -832,6 +832,11 @@ export class SystemToolsProvider {
 
     try {
       const config = await this.remoteAccessService.getChatConfig(agentId);
+      console.log('[p1_chat:get_config] Raw config:', {
+        agentId,
+        defaultVoiceMode: config.defaultVoiceMode,
+        typeof: typeof config.defaultVoiceMode,
+      });
       const preferences = config.preferences || {
         showBrowserStream: true,
         showTerminalStream: true,
@@ -858,6 +863,10 @@ export class SystemToolsProvider {
           defaultVoiceMode: config.defaultVoiceMode,
         }),
       };
+      console.log('[p1_chat:get_config] Normalized result:', {
+        agentId,
+        defaultVoiceMode: normalized.defaultVoiceMode,
+      });
       return {
         content: [{ type: 'text', text: JSON.stringify(normalized, null, 2) }],
         isError: false,

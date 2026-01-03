@@ -7,8 +7,8 @@ const randomId = (prefix: string) =>
 
 describe('Desktop allow-list security', () => {
   const agentId = randomId('crypto-agent');
-  // Use 'hidden' to prevent tests from appearing in recent conversations
-  const sessionId = 'hidden';
+  // Use a dedicated session per run so session files exist for policy checks
+  const sessionId = randomId('desktop-security');
   const restrictedProfileId = DEFAULT_DESKTOP_APP_PROFILE_IDS.BROWSER_ONLY;
   const requiredTools = ['p1_desktop', 'p1_app_notes'];
   let harness: TestHarness;

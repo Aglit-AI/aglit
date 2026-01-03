@@ -11,7 +11,6 @@
  * 4. Hand bone name conversion
  * 5. Euler to quaternion conversion
  */
-
 import type { MotionFrame } from './useAvatarController';
 
 // Face blendshape to VRM expression mapping (from VRMAvatar.tsx)
@@ -121,7 +120,7 @@ describe('BodyMimicCapture', () => {
 
       const quaternion = frame.pose!.head;
       expect(quaternion).toHaveLength(4);
-      quaternion.forEach((v) => expect(typeof v).toBe('number'));
+      quaternion.forEach(v => expect(typeof v).toBe('number'));
     });
   });
 
@@ -170,7 +169,7 @@ describe('BodyMimicCapture', () => {
         face: { jawOpen: 0.5, eyeBlinkLeft: 1.0, mouthSmileLeft: 0.0 },
       };
 
-      Object.values(frame.face!).forEach((value) => {
+      Object.values(frame.face!).forEach(value => {
         expect(value).toBeGreaterThanOrEqual(0);
         expect(value).toBeLessThanOrEqual(1);
       });
@@ -179,7 +178,7 @@ describe('BodyMimicCapture', () => {
 
   describe('Pose Bone Mapping', () => {
     it('should support all standard VRM humanoid bones', () => {
-      SUPPORTED_POSE_BONES.forEach((boneName) => {
+      SUPPORTED_POSE_BONES.forEach(boneName => {
         expect(typeof boneName).toBe('string');
         expect(boneName.length).toBeGreaterThan(0);
       });
@@ -241,7 +240,7 @@ describe('BodyMimicCapture', () => {
       expect(Object.keys(frame.leftHand!)).toContain('thumbProximal');
       expect(Object.keys(frame.rightHand!)).toContain('thumbProximal');
 
-      Object.values(frame.leftHand!).forEach((quat) => {
+      Object.values(frame.leftHand!).forEach(quat => {
         expect(quat).toHaveLength(4);
       });
     });
@@ -281,7 +280,7 @@ describe('BodyMimicCapture', () => {
         { x: 0, y: 180, z: 0 },
       ];
 
-      testRotations.forEach((rotation) => {
+      testRotations.forEach(rotation => {
         const quat = eulerToQuaternion(rotation);
         const magnitude = Math.sqrt(quat[0] ** 2 + quat[1] ** 2 + quat[2] ** 2 + quat[3] ** 2);
         expect(magnitude).toBeCloseTo(1, 5);

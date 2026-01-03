@@ -2,7 +2,7 @@ type ChatPathOptions = {
   sessionId?: string | null;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
-  mode?: 'chat' | 'speak' | null;
+  mode?: 'text' | 'voice' | null;
 };
 
 const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
@@ -20,7 +20,7 @@ const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) 
   if (typeof context === 'string' && context.trim().length > 0) {
     params.set('context', context.trim());
   }
-  if (mode === 'speak' || mode === 'chat') {
+  if (mode === 'voice' || mode === 'text') {
     params.set('mode', mode);
   }
   if (!examplePhraseFilter) {

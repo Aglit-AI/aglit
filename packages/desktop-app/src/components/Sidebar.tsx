@@ -158,7 +158,7 @@ export const Sidebar = memo(function Sidebar({
               enable: (
                 agentId: string,
                 sessionId: string | null,
-                mode: 'chat' | 'speak',
+                mode: 'text' | 'voice',
                 options?: { skipMinimize?: boolean }
               ) => Promise<{ success: boolean }>;
             };
@@ -167,7 +167,7 @@ export const Sidebar = memo(function Sidebar({
       ).electronAPI;
 
       if (electronAPI?.avatarMode?.enable) {
-        electronAPI.avatarMode.enable(resolvedAgentId, sessionId, 'speak', {
+        electronAPI.avatarMode.enable(resolvedAgentId, sessionId, 'voice', {
           // Don't minimize when opening existing sessions
           skipMinimize: isExistingSession,
         });

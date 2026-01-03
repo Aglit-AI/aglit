@@ -484,8 +484,10 @@ export class ChatTool extends ChatInvocationTool {
     const message = args.message.trim();
     const { invokeSessionHidden } = await import('../../../../chat/chat-orchestrator-service');
 
-    // Use a temporary session ID (not persisted)
-    const ephemeralSessionId = `hidden-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    // Use 'hidden' as the session ID - this is recognized by filters to skip persistence
+    // and exclude from conversation lists. Using exact 'hidden' matches the pattern checks
+    // in agent-management-service.ts (e.g., sessionPath.endsWith('/hidden'))
+    const ephemeralSessionId = 'hidden';
 
     try {
       const result = await invokeSessionHidden({

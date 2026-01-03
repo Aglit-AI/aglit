@@ -144,6 +144,105 @@ def get_model(model_size: str = "base") -> WhisperModel:
     return _model_cache[model_size]
 
 
+def transcribe_buffer(
+    audio_data_b64: str,
+    model_size: str = "base",
+    language: Optional[str] = None,
+    sample_rate: int = 16000
+) -> Dict[str, Any]:
+    """Transcribe audio directly from base64-encoded PCM buffer (16-bit, mono)."""
+    import base64
+
+    try:
+        start = time.time()
+
+        # Decode base64 to bytes
+        audio_bytes = base64.b64decode(audio_data_b64)
+
+        # Convert bytes to numpy array (16-bit signed PCM -> float32)
+        audio_array = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        duration = len(audio_array) / sample_rate
+
+        # Resample if not 16kHz
+        if sample_rate != 16000:
+            try:
+                import scipy.signal
+                audio_array = scipy.signal.resample(audio_array, int(len(audio_array) * 16000 / sample_rate))
+            except ImportError:
+                import librosa
+                audio_array = librosa.resample(audio_array, orig_sr=sample_rate, target_sr=16000)
+
+        model = get_model(model_size)
+
+        # Apply audio preprocessing ONLY for English
+        if PREPROCESSING_AVAILABLE and language == 'en':
+            audio_array = preprocess_audio(audio_array, sr=16000, verbose=False)
+
+        # Low-latency tuning
+        beam_size_env = os.environ.get("AGLIT_STT_BEAM_SIZE")
+        best_of_env = os.environ.get("AGLIT_STT_BEST_OF")
+        try:
+            beam_size = int(beam_size_env) if beam_size_env else 5
+        except ValueError:
+            beam_size = 5
+        try:
+            best_of = int(best_of_env) if best_of_env else 5
+        except ValueError:
+            best_of = 5
+
+        segments_iter, info = model.transcribe(
+            audio_array,
+            language=language,
+            beam_size=beam_size,
+            best_of=best_of,
+            temperature=0.0,
+            vad_filter=True,
+            vad_parameters=dict(
+                min_silence_duration_ms=500,
+                speech_pad_ms=200,
+            ),
+        )
+
+        # Collect segments
+        segments = []
+        full_text = []
+        for segment in segments_iter:
+            seg_data = {
+                "start": segment.start,
+                "end": segment.end,
+                "text": segment.text.strip(),
+            }
+            if hasattr(segment, 'no_speech_prob'):
+                seg_data["no_speech_prob"] = segment.no_speech_prob
+            if hasattr(segment, 'avg_logprob'):
+                seg_data["avg_logprob"] = segment.avg_logprob
+            segments.append(seg_data)
+            full_text.append(segment.text.strip())
+
+        text = " ".join(full_text)
+        elapsed = time.time() - start
+
+        detected_lang = info.language if info else "unknown"
+        lang_prob = info.language_probability if info else 0
+        log(f"Buffer transcribed {duration:.1f}s audio in {elapsed:.2f}s: lang={detected_lang} (prob={lang_prob:.2f})")
+        if len(text) > 50:
+            log(f"  Text: '{text[:50]}...'")
+
+        return {
+            "text": text,
+            "language": info.language if info else (language or "en"),
+            "language_probability": info.language_probability if info else 1.0,
+            "duration": duration,
+            "elapsed": elapsed,
+            "segments": segments,
+        }
+    except Exception as e:
+        log(f"Buffer transcription error: {e}")
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return {"error": str(e)}
+
+
 def transcribe(audio_path: str, model_size: str = "base", language: Optional[str] = None) -> Dict[str, Any]:
     """Transcribe audio file using faster-whisper."""
     try:
@@ -162,11 +261,23 @@ def transcribe(audio_path: str, model_size: str = "base", language: Optional[str
             audio_array = preprocess_audio(audio_array, sr=sr, verbose=False)
 
         # Transcribe
+        # Low-latency tuning: allow beam/best_of overrides via env to trade accuracy for speed
+        beam_size_env = os.environ.get("AGLIT_STT_BEAM_SIZE")
+        best_of_env = os.environ.get("AGLIT_STT_BEST_OF")
+        try:
+            beam_size = int(beam_size_env) if beam_size_env else 5
+        except ValueError:
+            beam_size = 5
+        try:
+            best_of = int(best_of_env) if best_of_env else 5
+        except ValueError:
+            best_of = 5
+
         segments_iter, info = model.transcribe(
             audio_array,
             language=language,
-            beam_size=5,
-            best_of=5,
+            beam_size=beam_size,
+            best_of=best_of,
             temperature=0.0,
             vad_filter=True,  # Filter out non-speech
             vad_parameters=dict(
@@ -287,20 +398,28 @@ def main() -> int:
             break
 
         audio_path = request.get("audio_path")
-        if not audio_path:
-            print(json.dumps({"id": request_id, "error": "Missing audio_path"}), flush=True)
-            continue
+        audio_data = request.get("audio_data")  # base64-encoded PCM buffer
 
-        if not os.path.exists(audio_path):
-            print(json.dumps({"id": request_id, "error": f"File not found: {audio_path}"}), flush=True)
+        if not audio_path and not audio_data:
+            print(json.dumps({"id": request_id, "error": "Missing audio_path or audio_data"}), flush=True)
             continue
 
         model = request.get("model", "base")
         language = request.get("language")
 
-        log(f"Transcribe request: model={model}, language={language or 'AUTO-DETECT'}, path={audio_path}")
+        if audio_data:
+            # Handle direct buffer transcription (faster, no file I/O)
+            sample_rate = request.get("sample_rate", 16000)
+            log(f"Transcribe buffer: model={model}, language={language or 'AUTO-DETECT'}, sample_rate={sample_rate}")
+            result = transcribe_buffer(audio_data, model, language, sample_rate)
+        else:
+            # Handle file-based transcription
+            if not os.path.exists(audio_path):
+                print(json.dumps({"id": request_id, "error": f"File not found: {audio_path}"}), flush=True)
+                continue
 
-        result = transcribe(audio_path, model, language)
+            log(f"Transcribe file: model={model}, language={language or 'AUTO-DETECT'}, path={audio_path}")
+            result = transcribe(audio_path, model, language)
         result["id"] = request_id
 
         print(json.dumps(result), flush=True)

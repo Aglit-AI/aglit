@@ -51,6 +51,8 @@ export interface VoiceEvent {
     | 'session_stop_command'
     | 'session_created'
     | 'voice_approval_result'
+    | 'wake_word_listening'
+    | 'wake_word_detected'
     | 'warning'
     | 'error'
     | 'pong';
@@ -82,6 +84,12 @@ export interface VoiceEvent {
   sessionId?: string;
   /** Agent ID (for session_created) */
   agentId?: string;
+  /** Whether wake word listening is active (for wake_word_listening) */
+  active?: boolean;
+  /** Wake words being listened for (for wake_word_listening) */
+  wakeWords?: string[];
+  /** Wake word that was detected (for wake_word_detected) */
+  wakeWord?: string;
 }
 
 interface UseAudioRecorderOptions {

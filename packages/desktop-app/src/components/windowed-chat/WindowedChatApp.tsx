@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { ChatDialog } from '../chat/dialog/ChatDialog';
-import type { ChatDialogMode } from '../chat/dialog/types';
+import type { ChatUIMode } from '../chat/dialog/types';
 
 // Local type for the windowed chat API (avoids global type conflicts)
 interface WindowedChatAPI {
@@ -24,7 +24,7 @@ interface WindowedChatAPI {
     callback: (state: {
       agentId: string;
       sessionId: string | null;
-      mode?: ChatDialogMode;
+      mode?: ChatUIMode;
       agentName?: string;
       examplePhraseTagFilter?: string | string[];
     }) => void
@@ -33,7 +33,7 @@ interface WindowedChatAPI {
     isActive: boolean;
     agentId: string | null;
     sessionId: string | null;
-    mode?: ChatDialogMode;
+    mode?: ChatUIMode;
     agentName?: string;
     examplePhraseTagFilter?: string | string[];
   }>;
@@ -48,7 +48,7 @@ export function WindowedChatApp() {
   // Session state
   const [agentId, setAgentId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [mode, setMode] = useState<ChatDialogMode>('speak');
+  const [mode, setMode] = useState<ChatUIMode>('voice');
   const [examplePhraseTagFilter, setExamplePhraseTagFilter] = useState<
     string | string[] | undefined
   >();
@@ -139,7 +139,7 @@ export function WindowedChatApp() {
   // Render ChatDialog in windowed mode
   // ChatDialog handles everything - voice, session, tools, avatar vs chat, etc.
   // Apply CSS zoom for chat mode only (smaller text) - avatar mode stays at 100%
-  const zoomStyle = mode === 'chat' ? { zoom: 0.9 } : undefined;
+  const zoomStyle = mode === 'text' ? { zoom: 0.9 } : undefined;
 
   return (
     <div className="w-full h-full" style={zoomStyle}>

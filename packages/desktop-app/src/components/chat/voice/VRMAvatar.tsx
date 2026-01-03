@@ -291,6 +291,9 @@ const ANIMATION_FILES: Record<string, string> = {
   wave: 'models/greeting.fbx',
   running: 'models/running.fbx',
   typing: 'models/typing.fbx',
+  thinking: 'models/thinking.fbx',
+  listening: 'models/thinking.fbx', // Reuse thinking animation for listening/wake word mode
+  look_around: 'models/thinking.fbx', // Alias for wake word listening state
 };
 
 /**

@@ -11,8 +11,8 @@ interface VoiceWaveButtonProps {
   audioLevel: number; // 0-1 normalized audio level
   size?: number;
   className?: string;
-  /** When true, button stays in active (red) state even if not recording - for avatar mode mute */
-  isAvatarMode?: boolean;
+  /** When true, button stays in active (red) state even if not recording - for voice mode mute */
+  isVoiceMode?: boolean;
 }
 
 // Base height multipliers for each bar (creates waveform shape - middle taller)
@@ -60,14 +60,14 @@ export function VoiceWaveButton({
   audioLevel,
   size = 32,
   className = '',
-  isAvatarMode = false,
+  isVoiceMode = false,
 }: VoiceWaveButtonProps) {
   const isRecording = recordingState === 'recording';
   const isConnecting = recordingState === 'connecting' || recordingState === 'starting';
   const isProcessing = recordingState === 'processing';
   const isIdle = recordingState === 'idle';
-  // Show active state when recording OR connecting OR in avatar mode (even if muted)
-  const isActive = isRecording || isConnecting || isAvatarMode;
+  // Show active state when recording OR connecting OR in voice mode (even if muted)
+  const isActive = isRecording || isConnecting || isVoiceMode;
   // Detect when user is actually speaking (audio above threshold)
   const isDetectingAudio = isRecording && audioLevel > AUDIO_DETECTION_THRESHOLD;
 

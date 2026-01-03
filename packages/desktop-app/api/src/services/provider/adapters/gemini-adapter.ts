@@ -712,8 +712,18 @@ export class GeminiAdapter implements ProviderAdapter {
     projectPath: string,
     env?: Record<string, string | undefined>
   ): Record<string, string> {
+    // IMPORTANT: DO NOT REMOVE these timeout settings!
+    // Long-running MCP tools (e.g., browser automation, file downloads, AI processing)
+    // will fail without these timeouts. The default MCP timeout is too short.
+    // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
+    // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
+    // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
+    const mcpTimeoutMs = String(2147483647);
+
     const merged: Record<string, string> = {
       AGLIT_SESSION_PATH: projectPath,
+      MCP_TIMEOUT: mcpTimeoutMs,
+      MCP_TOOL_TIMEOUT: mcpTimeoutMs,
     };
 
     if (process.env.PATH) {

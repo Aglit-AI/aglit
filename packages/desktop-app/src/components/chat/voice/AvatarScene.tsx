@@ -2,7 +2,7 @@ import { memo, useMemo } from 'react';
 
 import { getAvatarScene, getDefaultAvatarScene } from '@aglit-ai/types';
 
-import { VRMAvatar, type PhonemeScheduleEntry } from './VRMAvatar';
+import { type PhonemeScheduleEntry, VRMAvatar } from './VRMAvatar';
 import type { SceneState, SpawnedObject } from './useAvatarController';
 
 type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';

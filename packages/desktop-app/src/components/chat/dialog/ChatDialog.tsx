@@ -84,16 +84,16 @@ import { Dialog } from '../../Dialog';
 import { DocsExamples } from '../../docs/DocsExamples';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
-import { ChatFollowUpPanel } from '../ChatFollowUpPanel';
 import { ChatPublishDialog } from '../ChatPublishDialog';
-import { ChatTimeline, type ChatTimelineItem } from '../ChatTimeline';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { getStoredAudioDevice, storeAudioDevice } from '../VoiceWaveButton';
-import { AvatarModeContainer, preloadVRM } from '../avatar';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
+import { ChatInputPanel } from '../shared/ChatInputPanel';
+import { TextChatTimeline, type TextChatTimelineItem } from '../text/TextChatTimeline';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
+import { VoiceChatContainer, preloadVRM } from '../voice';
 import { ChatDialogHeader } from './ChatDialogHeader';
 import {
   type ChatConfigSection,
@@ -913,10 +913,10 @@ const shouldEndpointPartial = (value: string): boolean => {
 function buildTimelineItems(
   session: SessionConversation | null,
   hideToolEvents: boolean
-): ChatTimelineItem[] {
+): TextChatTimelineItem[] {
   if (!session) return [];
 
-  const items: ChatTimelineItem[] = [];
+  const items: TextChatTimelineItem[] = [];
 
   if (session.messages) {
     session.messages.forEach(message => {
@@ -962,7 +962,7 @@ function buildTimelineItems(
   const createSyntheticMessage = (
     timestampMs: number,
     tools: ToolExecutionRecord[] = []
-  ): ChatTimelineItem => ({
+  ): TextChatTimelineItem => ({
     type: 'message',
     timestamp: new Date(timestampMs),
     data: {
@@ -983,8 +983,8 @@ function buildTimelineItems(
 
   if (!hasAssistantMessages && toolItems.length > 0) {
     // Group tools by 30-second windows
-    const toolGroups: ChatTimelineItem[][] = [];
-    let currentGroup: ChatTimelineItem[] = [];
+    const toolGroups: TextChatTimelineItem[][] = [];
+    let currentGroup: TextChatTimelineItem[] = [];
 
     toolItems.forEach(toolItem => {
       if (currentGroup.length === 0) {
@@ -1032,8 +1032,8 @@ function buildTimelineItems(
     const finalizeTimestamp = items[finalizeMessageIndex].timestamp.getTime();
 
     // Find thoughts that come after finalize
-    const thoughtsAfterFinalize: ChatTimelineItem[] = [];
-    const otherItems: ChatTimelineItem[] = [];
+    const thoughtsAfterFinalize: TextChatTimelineItem[] = [];
+    const otherItems: TextChatTimelineItem[] = [];
 
     items.forEach(item => {
       const isThoughtAfterFinalize =
@@ -1084,8 +1084,8 @@ function buildTimelineItems(
   }
 
   // Associate tools with their preceding assistant message based on timestamp proximity
-  const timeline: ChatTimelineItem[] = [];
-  const syntheticToolPlaceholders: ChatTimelineItem[] = [];
+  const timeline: TextChatTimelineItem[] = [];
+  const syntheticToolPlaceholders: TextChatTimelineItem[] = [];
   const addedToolKeys = new Set<string>(); // Track which tools have been added to prevent duplicates
   const pendingTools: Array<{
     key: string;
@@ -1093,7 +1093,7 @@ function buildTimelineItems(
     timestamp: number;
   }> = [];
 
-  const getChronologicalTimestamp = (item: ChatTimelineItem): number => {
+  const getChronologicalTimestamp = (item: TextChatTimelineItem): number => {
     const override = (item as any)?.__originalTimestampMs;
     if (typeof override === 'number' && Number.isFinite(override)) {
       return override;
@@ -1128,7 +1128,7 @@ function buildTimelineItems(
     return timeline.length - 1;
   };
 
-  const transferSyntheticToolsToMessage = (messageItem: ChatTimelineItem) => {
+  const transferSyntheticToolsToMessage = (messageItem: TextChatTimelineItem) => {
     if (syntheticToolPlaceholders.length === 0) {
       return;
     }
@@ -1216,7 +1216,7 @@ function buildTimelineItems(
           addedToolKeys.add(idKey ?? derivedKey);
         });
       }
-      const messageEntry: ChatTimelineItem = {
+      const messageEntry: TextChatTimelineItem = {
         ...item,
         data: {
           ...item.data,
@@ -1480,7 +1480,7 @@ function resolveToolReason(tools: ToolExecutionRecord[] | undefined): string | n
 }
 
 function getLatestAssistantMessage(
-  timeline: ChatTimelineItem[]
+  timeline: TextChatTimelineItem[]
 ): SessionConversation['messages'][number] | null {
   for (let index = timeline.length - 1; index >= 0; index -= 1) {
     const entry = timeline[index];
@@ -1551,7 +1551,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     messagePlaceholder,
     isOpen,
     agentId,
-    mode = 'chat',
+    mode = 'text',
     windowed = false,
     useOverlayChrome = false,
     useCardChrome = true,
@@ -1628,9 +1628,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [renameSubmitting, setRenameSubmitting] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
-  // Only enable avatar mode when explicitly opened in speak mode
+  // Only enable voice mode when explicitly opened in voice mode
   // Don't auto-enable based on session's stored voiceMode - that's just for persistence
-  const [isAvatarMode, setIsAvatarMode] = useState(() => mode === 'speak');
+  const [isVoiceMode, setIsVoiceMode] = useState(() => mode === 'voice');
   // Track mic mute state - when muted, stays in avatar mode but doesn't send audio
   const [isMicMuted, setIsMicMuted] = useState(false);
   const [autoApproveTools, setAutoApproveTools] = useState(false);
@@ -1648,7 +1648,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Use agent-specific TTS voice (SSOT) with fallback to default
   const ttsVoice = agent?.providerSettings?.ttsVoice ?? DEFAULT_NEW_AGENT_VOICE_ID;
   const avatarModel = useProviderSettingsStore(state => state.avatarModel);
-  const setPreferredChatMode = useProviderSettingsStore(state => state.setPreferredChatMode);
+  const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
     null
   );
@@ -1710,7 +1710,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Auto-enable avatar overlay mode when chat dialog opens
   const avatarOverlayEnabledRef = useRef(false);
   // Start as true if we have Electron overlay - hide dialog immediately
-  const [avatarOverlayActive, setAvatarOverlayActive] = useState(hasElectronOverlay);
+  // But not when skipAutoOverlay is true (e.g., expand from overlay to main app)
+  const [avatarOverlayActive, setAvatarOverlayActive] = useState(
+    hasElectronOverlay && !skipAutoOverlay
+  );
 
   // Enable overlay immediately when dialog opens - no sessionId required
   // Session will be created lazily when first message is sent
@@ -1729,7 +1732,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             enable: (
               agentId: string,
               sessionId?: string | null,
-              mode?: 'chat' | 'speak',
+              mode?: 'text' | 'voice',
               initialData?: {
                 agentName?: string;
                 introductionPhrases?: string[];
@@ -1816,11 +1819,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!isOpen) {
       avatarOverlayEnabledRef.current = false;
       setAvatarOverlayActive(false);
-    } else if (hasElectronOverlay) {
+    } else if (hasElectronOverlay && !skipAutoOverlay) {
       // When reopening in Electron, hide dialog immediately again
+      // But not when skipAutoOverlay is true (e.g., expand from overlay)
       setAvatarOverlayActive(true);
     }
-  }, [isOpen, hasElectronOverlay]);
+  }, [isOpen, hasElectronOverlay, skipAutoOverlay]);
 
   // Listen for overlay closed events to restore dialog
   useEffect(() => {
@@ -2463,6 +2467,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [voiceAssistantResponse, setVoiceAssistantResponse] = useState<string | null>(null);
   // Last user message sent via chat (shown briefly in avatar mode like transcription)
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
+  // Wake word listening state - avatar shows "looking around" animation when waiting for wake word
+  const [isWakeWordListening, setIsWakeWordListening] = useState(false);
   const lastUserMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Timer to auto-clear voice transcription (fade away user message after display)
   const voiceTranscriptionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2513,7 +2519,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const fillerActiveRef = useRef<boolean>(false);
   const lastFillerIndexRef = useRef<number>(-1);
   // Legacy auto-speak refs - still used for cleanup during interrupts
-  // The actual auto-speak processing is now handled by AvatarModeContainer's sentence-chunking
+  // The actual auto-speak processing is now handled by VoiceChatContainer's sentence-chunking
   const autoSpeakQueueRef = useRef<string[]>([]);
   const autoSpeakBufferRef = useRef<string>('');
   const autoSpeakDisabledRef = useRef<boolean>(false);
@@ -2684,7 +2690,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // Disable audio in main window when overlay handles it
     disabled: !windowed && hasElectronOverlay,
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
-    enableIntentClassification: isAvatarMode, // ASR correction + noise filtering in avatar mode
+    enableIntentClassification: isVoiceMode, // ASR correction + noise filtering in avatar mode
     serverLoop: voiceServerLoopEnabled,
     onTranscription: text => {
       const trimmed = text.trim();
@@ -2799,12 +2805,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       // Handle filtered transcriptions (noise, background speech, etc.)
       // Just ignore silently - could add UI feedback later if needed
+
+      // Handle wake word listening state changes
+      if (event.type === 'wake_word_listening') {
+        setIsWakeWordListening(event.active === true);
+      }
+
+      // Handle wake word detected - stop wake word listening, start processing
+      if (event.type === 'wake_word_detected') {
+        setIsWakeWordListening(false);
+      }
     },
   });
 
   useEffect(() => {
     // Only play TTS from tool executions in avatar mode
-    if (!isAvatarMode) {
+    if (!isVoiceMode) {
       return;
     }
     const executions = currentSession?.toolExecutions ?? [];
@@ -2826,16 +2842,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     for (const execution of executions) {
       if (!execution?.id || playedSpeakAudioRef.current.has(execution.id)) {
-        continue;
-      }
-      // Skip UI-initiated speaks - they're handled by AvatarModeContainer's speech queue
-      const source = (execution.metadata as Record<string, unknown> | undefined)?.source;
-      const isUiTool = source === 'user' || source === 'ui';
-      if (isUiTool) {
-        continue;
-      }
-      const reason = execution.arguments?.x_aglit_tool_reason;
-      if (typeof reason === 'string' && reason.trim().startsWith('UI:')) {
         continue;
       }
       const audioInfo = resolveSpeakAudioFromExecution(execution);
@@ -2864,7 +2870,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
       void playTTSAudioFromUrl(audioInfo.audioPath);
     }
-  }, [currentSession?.toolExecutions, isAvatarMode, playTTSAudioFromUrl, stopTTSPlayback]);
+  }, [currentSession?.toolExecutions, isVoiceMode, playTTSAudioFromUrl, stopTTSPlayback]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevSessionIdRef = useRef<string | null>(null);
@@ -2890,10 +2896,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       window.clearTimeout(partialCommitTimerRef.current);
       partialCommitTimerRef.current = null;
     }
-  }, [currentSession?.id, isAvatarMode]);
+  }, [currentSession?.id, isVoiceMode]);
 
   // Persist voice mode when toggling avatar mode
-  const isAvatarModeInitializedRef = useRef(false);
+  const isVoiceModeInitializedRef = useRef(false);
   const lastPersistedVoiceModeRef = useRef<{ sessionId: string; voiceMode: boolean } | null>(null);
   useEffect(() => {
     // Only persist if we have a valid session
@@ -2904,9 +2910,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     // Skip if this is the initial render AND we're in chat mode (default)
     // But DO persist if starting in voice mode
-    if (!isAvatarModeInitializedRef.current) {
-      isAvatarModeInitializedRef.current = true;
-      if (!isAvatarMode) {
+    if (!isVoiceModeInitializedRef.current) {
+      isVoiceModeInitializedRef.current = true;
+      if (!isVoiceMode) {
         // Starting in chat mode (default) - no need to persist
         return;
       }
@@ -2916,14 +2922,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // Skip if we already persisted this exact value for this session
     if (
       lastPersistedVoiceModeRef.current?.sessionId === targetSessionId &&
-      lastPersistedVoiceModeRef.current?.voiceMode === isAvatarMode
+      lastPersistedVoiceModeRef.current?.voiceMode === isVoiceMode
     ) {
       return;
     }
 
     // Track this toggle to avoid UI flicker from session context reload
-    voiceModeOverrideRef.current = { value: isAvatarMode, timestamp: Date.now() };
-    lastPersistedVoiceModeRef.current = { sessionId: targetSessionId, voiceMode: isAvatarMode };
+    voiceModeOverrideRef.current = { value: isVoiceMode, timestamp: Date.now() };
+    lastPersistedVoiceModeRef.current = { sessionId: targetSessionId, voiceMode: isVoiceMode };
 
     // Fire-and-forget tool call to persist voice mode (uses correct backend routing)
     void executeTool({
@@ -2932,19 +2938,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         action: 'set_voice_mode',
         sessionId: targetSessionId,
         agentId,
-        voiceMode: isAvatarMode,
+        voiceMode: isVoiceMode,
       },
       agentId,
       x_aglit_tool_reason: 'UI: Update voice mode',
     }).catch(error => {
       console.warn('⚠️ [ChatDialog] Error persisting voice mode:', error);
     });
-  }, [isAvatarMode, agentId, currentSession?.id, sessionId]);
+  }, [isVoiceMode, agentId, currentSession?.id, sessionId]);
 
   // Notify parent of mode changes (used by remote chat to persist default mode)
   useEffect(() => {
-    onModeChange?.(isAvatarMode ? 'speak' : 'chat');
-  }, [isAvatarMode, onModeChange]);
+    onModeChange?.(isVoiceMode ? 'voice' : 'text');
+  }, [isVoiceMode, onModeChange]);
 
   // Restore voice mode from session context when switching sessions
   const prevVoiceModeSessionRef = useRef<string | null>(null);
@@ -2964,30 +2970,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     } else {
       voiceModeOverrideRef.current = null;
       // Don't auto-restore voice mode from session context - only enable on explicit user action
-      // Reset to chat mode when switching sessions (unless explicitly in speak mode)
+      // Reset to text mode when switching sessions (unless explicitly in voice mode)
       if (
         previousSessionId &&
         previousSessionId !== activeSessionId &&
-        isAvatarMode &&
-        mode !== 'speak'
+        isVoiceMode &&
+        mode !== 'voice'
       ) {
-        setIsAvatarMode(false);
+        setIsVoiceMode(false);
       }
     }
 
     prevVoiceModeSessionRef.current = activeSessionId;
-  }, [currentSession?.id, currentSession?.sessionContext?.voiceMode, isAvatarMode]);
+  }, [currentSession?.id, currentSession?.sessionContext?.voiceMode, isVoiceMode]);
 
   // Voice WebSocket and recording management for avatar mode
   // Consolidated into a single effect to avoid race conditions
   // - In main window with Electron overlay: do nothing, overlay handles voice
   // - In overlay window: start recording (which connects WS + mic)
   // - In main window without overlay: just connect WS for text input
-  const prevIsAvatarModeRef = useRef(isAvatarMode);
+  const prevIsAvatarModeRef = useRef(isVoiceMode);
   useEffect(() => {
     const wasAvatarMode = prevIsAvatarModeRef.current;
-    prevIsAvatarModeRef.current = isAvatarMode;
-    const isEnteringAvatarMode = !wasAvatarMode && isAvatarMode;
+    prevIsAvatarModeRef.current = isVoiceMode;
+    const isEnteringAvatarMode = !wasAvatarMode && isVoiceMode;
 
     // Main window with Electron overlay: let overlay handle voice exclusively
     if (!windowed && hasElectronOverlay) {
@@ -3002,18 +3008,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (windowed && recordingState === 'idle') {
         // Overlay window: start recording (connects WS + mic)
         startRecording().catch(() => {
-          setIsAvatarMode(false);
+          setIsVoiceMode(false);
         });
       } else if (!isWebSocketConnected) {
         // Main window or recording already active: just connect WS
         void connectWebSocket();
       }
-    } else if (!isAvatarMode && isWebSocketConnected) {
+    } else if (!isVoiceMode && isWebSocketConnected) {
       // Leaving avatar mode: disconnect
       disconnectWebSocket();
     }
   }, [
-    isAvatarMode,
+    isVoiceMode,
     recordingState,
     startRecording,
     windowed,
@@ -3037,7 +3043,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!api?.onFocusChange) return;
 
     const unsubscribe = api.onFocusChange((focused: boolean) => {
-      if (!isAvatarMode) return; // Only manage voice when in avatar mode
+      if (!isVoiceMode) return; // Only manage voice when in avatar mode
 
       if (focused) {
         // Window gained focus - resume voice if not already connected
@@ -3056,7 +3062,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return unsubscribe;
   }, [
     windowed,
-    isAvatarMode,
+    isVoiceMode,
     isWebSocketConnected,
     recordingState,
     startRecording,
@@ -3066,10 +3072,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Sync llmResponse from voice server loop to voiceAssistantResponse for avatar display
   useEffect(() => {
-    if (llmResponse && isAvatarMode) {
+    if (llmResponse && isVoiceMode) {
       setVoiceAssistantResponse(llmResponse);
     }
-  }, [llmResponse, isAvatarMode]);
+  }, [llmResponse, isVoiceMode]);
 
   // Performance monitoring
   usePerformanceMonitor('ChatDialog');
@@ -3099,11 +3105,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return false;
     }
     // In avatar mode, show example chips when idle (no timeline items)
-    if (isAvatarMode) {
+    if (isVoiceMode) {
       return timelineItems.length === 0;
     }
     return timelineItems.length === 0;
-  }, [isAvatarMode, loading, streamingOutput, timelineItems.length]);
+  }, [isVoiceMode, loading, streamingOutput, timelineItems.length]);
 
   const hasActiveToolExecution = useMemo(
     () =>
@@ -3124,7 +3130,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [isTTSPlaying]);
 
   useEffect(() => {
-    if (!isAvatarMode || fillerPhrases.length === 0) {
+    if (!isVoiceMode || fillerPhrases.length === 0) {
       if (fillerTimerRef.current !== null) {
         window.clearTimeout(fillerTimerRef.current);
         fillerTimerRef.current = null;
@@ -3203,7 +3209,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId,
     fillerPhrases,
     hasActiveToolExecution,
-    isAvatarMode,
+    isVoiceMode,
     isTTSPlaying,
     loading,
     micAudioLevel,
@@ -3214,15 +3220,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     playTTSAudioFromUrl,
   ]);
 
-  // NOTE: Auto-speak for streaming text is now handled by AvatarModeContainer's
+  // NOTE: Auto-speak for streaming text is now handled by VoiceChatContainer's
   // sentence-chunking logic, which provides lower latency by speaking sentences
   // as they stream in. This effect only clears refs when not in avatar mode.
   useEffect(() => {
-    if (!isAvatarMode) {
+    if (!isVoiceMode) {
       lastStreamingOutputRef.current = '';
       autoSpeakBufferRef.current = '';
     }
-  }, [isAvatarMode]);
+  }, [isVoiceMode]);
 
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
@@ -3230,10 +3236,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Clear avatar approval dialog when exiting avatar mode
   useEffect(() => {
-    if (!isAvatarMode && showAvatarApprovalDialog) {
+    if (!isVoiceMode && showAvatarApprovalDialog) {
       setShowAvatarApprovalDialog(false);
     }
-  }, [isAvatarMode, showAvatarApprovalDialog]);
+  }, [isVoiceMode, showAvatarApprovalDialog]);
 
   const introSpokenRef = useRef(false);
   const autoSpeakStartRef = useRef(false);
@@ -3709,7 +3715,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handleFollowUpSuggestionClick = useCallback(
     (suggestion: string) => {
       // Show user message in avatar mode (like voice transcription)
-      if (isAvatarMode && suggestion.trim()) {
+      if (isVoiceMode && suggestion.trim()) {
         if (lastUserMessageTimerRef.current) {
           clearTimeout(lastUserMessageTimerRef.current);
         }
@@ -3722,7 +3728,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Use handleExamplePhraseClick which auto-submits the message
       handleExamplePhraseClick(suggestion);
     },
-    [handleExamplePhraseClick, isAvatarMode]
+    [handleExamplePhraseClick, isVoiceMode]
   );
 
   const handleAvatarApproveTool = useCallback(() => {
@@ -3750,9 +3756,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [effectivePendingApproval]);
 
   // Called when avatar finishes walking in and is ready for intro phrase
-  // The intro phrase selection and TTS is now handled inside AvatarModeContainer
+  // The intro phrase selection and TTS is now handled inside VoiceChatContainer
   const handleAvatarIntroReady = useCallback(() => {
-    // Intro phrases are now handled in AvatarModeContainer
+    // Intro phrases are now handled in VoiceChatContainer
   }, []);
 
   const avatarApprovalLoadingState = useMemo(() => {
@@ -4310,7 +4316,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     // Show user message briefly in avatar mode (like voice transcription)
-    if (isAvatarMode && trimmedMessage) {
+    if (isVoiceMode && trimmedMessage) {
       // Clear any existing timer
       if (lastUserMessageTimerRef.current) {
         clearTimeout(lastUserMessageTimerRef.current);
@@ -4335,7 +4341,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     pendingAttachmentSummary,
     readAttachmentAsBase64,
     showError,
-    isAvatarMode,
+    isVoiceMode,
   ]);
 
   const handleQueue = useCallback(async () => {
@@ -4511,10 +4517,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       try {
         // Enter avatar mode and start live voice pipeline
         // The pipeline handles: Mic → VAD → STT → LLM → TTS → Speaker
-        setIsAvatarMode(true);
-        // Persist preference so next session opens in speak mode (fire-and-forget)
-        setPreferredChatMode('speak').catch(err => {
-          console.warn('[ChatDialog] Failed to persist chat mode preference:', err);
+        setIsVoiceMode(true);
+        // Persist preference so next session opens in voice mode (fire-and-forget)
+        setPreferredUIMode('voice').catch(err => {
+          console.warn('[ChatDialog] Failed to persist UI mode preference:', err);
         });
         setVoiceTranscription(null);
         if (voiceTranscriptionTimerRef.current) {
@@ -4528,7 +4534,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       } catch (error) {
         console.error('❌ Failed to start live chat:', error);
         showError(`Failed to start live chat: ${error}`);
-        setIsAvatarMode(false);
+        setIsVoiceMode(false);
       }
       return;
     }
@@ -4544,14 +4550,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           clearTimeout(voiceTranscriptionTimerRef.current);
           voiceTranscriptionTimerRef.current = null;
         }
-        setIsAvatarMode(false);
-        // Persist preference so next session opens in chat mode (fire-and-forget)
-        setPreferredChatMode('chat').catch(err => {
-          console.warn('[ChatDialog] Failed to persist chat mode preference:', err);
+        setIsVoiceMode(false);
+        // Persist preference so next session opens in text mode (fire-and-forget)
+        setPreferredUIMode('text').catch(err => {
+          console.warn('[ChatDialog] Failed to persist UI mode preference:', err);
         });
       } catch (error) {
         console.error('❌ Failed to stop live chat:', error);
-        setIsAvatarMode(false);
+        setIsVoiceMode(false);
       } finally {
         setIdle();
       }
@@ -4568,7 +4574,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     showError,
     voiceSessionId,
     windowed,
-    setPreferredChatMode,
+    setPreferredUIMode,
   ]);
 
   // Simple mic toggle for windowed mode - currently unused but may be needed later
@@ -4581,9 +4587,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
-    // Only auto-start voice when explicitly opened in speak mode
-    // Don't reset isAvatarMode here - it may have been restored from session context
-    if (mode !== 'speak') {
+    // Only auto-start voice when explicitly opened in voice mode
+    // Don't reset isVoiceMode here - it may have been restored from session context
+    if (mode !== 'voice') {
       autoSpeakStartRef.current = false;
       return;
     }
@@ -4622,7 +4628,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Handler to exit avatar mode
   const handleExitAvatarMode = useCallback(() => {
-    setIsAvatarMode(false);
+    setIsVoiceMode(false);
     setIsMicMuted(false); // Reset mute state when exiting
     if (recordingState === 'recording') {
       stopRecording();
@@ -4642,7 +4648,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             enable?: (
               agentId: string,
               sessionId: string | null,
-              mode: 'chat' | 'speak',
+              mode: 'text' | 'voice',
               initialData?: {
                 agentName?: string;
                 introductionPhrases?: string[];
@@ -5189,7 +5195,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onOpenSettings={() => handleOpenSettingsDialog()}
           chatTitle={sessionTitle}
           onExpand={hasElectronOverlay ? handlePopOutToOverlay : undefined}
-          isAvatarMode={isAvatarMode}
+          isVoiceMode={isVoiceMode}
           isMicMuted={isMicMuted}
           onMicClick={handleHeaderMicToggle}
         />
@@ -5223,9 +5229,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }`}
         >
           <div className={`flex flex-1 min-h-0 flex-col ${windowed ? 'gap-0' : 'gap-3'}`}>
-            {isAvatarMode ? (
+            {isVoiceMode ? (
               <div className={`flex flex-1 w-full ${windowed ? '' : 'min-h-[400px]'}`}>
-                <AvatarModeContainer
+                <VoiceChatContainer
                   sessionId={sessionIdForStreams ?? sessionId ?? ''}
                   isRecording={recordingState === 'recording'}
                   isProcessing={recordingState === 'processing'}
@@ -5269,15 +5275,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   initialSceneState={(() => {
                     const sceneState = currentSession?.sessionContext?.sceneState;
                     if (sceneState) {
-                      console.log(
-                        '[ChatDialog] Passing initialSceneState to AvatarModeContainer:',
-                        {
-                          sessionId: currentSession?.id,
-                          objectCount: (sceneState as any)?.spawnedObjects?.length ?? 0,
-                          hasBackground: !!(sceneState as any)?.background,
-                          hasLighting: !!(sceneState as any)?.lighting,
-                        }
-                      );
+                      console.log('[ChatDialog] Passing initialSceneState to VoiceChatContainer:', {
+                        sessionId: currentSession?.id,
+                        objectCount: (sceneState as any)?.spawnedObjects?.length ?? 0,
+                        hasBackground: !!(sceneState as any)?.background,
+                        hasLighting: !!(sceneState as any)?.lighting,
+                      });
                     }
                     return sceneState as any;
                   })()}
@@ -5286,6 +5289,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   avatarSceneOverride={agent?.providerSettings?.avatarScene}
                   compact={windowed}
                   liveStreams={liveStreams}
+                  isWakeWordListening={isWakeWordListening}
                 />
               </div>
             ) : (
@@ -5293,7 +5297,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 ref={timelineContainerRef}
                 className="flex flex-1 min-h-0 w-full overflow-hidden"
               >
-                <ChatTimeline
+                <TextChatTimeline
                   items={timelineItems}
                   session={sessionForTimeline}
                   latestAssistantMessage={latestAssistantMessage}
@@ -5386,7 +5390,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             </div>
           </div>
         ) : null}
-        <ChatFollowUpPanel
+        <ChatInputPanel
           providerOptions={[]}
           currentProvider={undefined}
           onProviderChange={undefined}
@@ -5406,7 +5410,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onMicrophoneClick={handleMicrophoneClick}
           recordingState={recordingState}
           audioLevel={micAudioLevel}
-          isAvatarMode={isAvatarMode}
+          isVoiceMode={isVoiceMode}
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
           layout={inlineMode ? 'inline' : 'default'}
@@ -5643,11 +5647,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ).avatarOverlayAPI;
       if (api?.resizeWindow) {
         // Shrink back - use -1 for width to keep current, reset height
-        const baseHeight = dockStreamsAvailable && !isAvatarMode ? 680 : 600;
+        const baseHeight = dockStreamsAvailable && !isVoiceMode ? 680 : 600;
         api.resizeWindow(-1, baseHeight);
       }
     }
-  }, [windowed, dockStreamsAvailable, isAvatarMode]);
+  }, [windowed, dockStreamsAvailable, isVoiceMode]);
 
   const settingsDialog = (
     <ChatSessionSettingsDialog
@@ -5791,7 +5795,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     effectivePendingApproval &&
     !autoApproveTools &&
     dismissedApprovalId !== effectivePendingApprovalId &&
-    (!isAvatarMode || showAvatarApprovalDialog) &&
+    (!isVoiceMode || showAvatarApprovalDialog) &&
     // Don't show in main app when overlay is active - overlay handles approvals
     !avatarOverlayActive
   );
@@ -5826,7 +5830,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     // Use deriveStreamTargetHints to extract appId, windowId, etc. from tool arguments
-    // This matches the logic used in ChatTimeline for tool preview resolution
+    // This matches the logic used in TextChatTimeline for tool preview resolution
     const toolMeta = (approvalSource.tool as Record<string, any> | undefined)?.metadata;
     const hints = deriveStreamTargetHints(args, [
       toolMeta && typeof toolMeta === 'object' ? toolMeta : undefined,
@@ -6026,7 +6030,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       />
     ) : null;
 
-  // Approval reminder removed - now displayed inline in the ChatTimeline as pending approval banner
+  // Approval reminder removed - now displayed inline in the TextChatTimeline as pending approval banner
   const approvalDialogReminder = null;
 
   const rejectReasonDialog =
@@ -6207,7 +6211,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
             {/* Mic toggle button with device selector dropdown - only in avatar/voice mode */}
-            {isAvatarMode && (
+            {isVoiceMode && (
               <div className="relative">
                 {(() => {
                   const selectedDeviceLabel = audioDevices.find(
@@ -6437,7 +6441,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {settingsDialog}
       {renameDialog}
       {deleteDialog}
-      {/* Hide approval dialog when overlay is active - overlay handles approvals via AvatarModeContainer */}
+      {/* Hide approval dialog when overlay is active - overlay handles approvals via VoiceChatContainer */}
       {!avatarOverlayActive && approvalDialog}
       {!avatarOverlayActive && approvalDialogReminder}
       {/* Tool execution dialog from todo Done pill */}

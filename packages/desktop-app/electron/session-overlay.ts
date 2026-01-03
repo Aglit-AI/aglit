@@ -11,8 +11,8 @@
 import { BrowserWindow, ipcMain, screen, app } from 'electron';
 import * as path from 'path';
 
-// Mode for the overlay window (chat = text only, speak = avatar mode)
-type OverlayMode = 'chat' | 'speak';
+// Mode for the overlay window (text = text only, voice = avatar mode)
+type OverlayMode = 'text' | 'voice';
 
 // State for a single avatar overlay window
 interface AvatarWindowState {
@@ -45,8 +45,10 @@ const state: SessionOverlayManagerState = {
 };
 
 // Target pool size - keep this many windows preloaded
-// Each window uses ~50MB. Pool of 3 enables instant opening.
-const PRELOAD_POOL_SIZE = 3;
+// Each window uses ~50MB. Set to 0 to disable preloading.
+// Preloading disabled: hidden windows were causing duplicate audio playback
+// and startup is fast enough without preloading now.
+const PRELOAD_POOL_SIZE = 0;
 
 // Note: Dialog panels are now per-window (stored in AvatarWindowState.dialogPanelWindow)
 
@@ -347,7 +349,7 @@ export async function enableSessionOverlay(
   mainWindow: BrowserWindow,
   agentId: string,
   sessionId: string | null = null,
-  mode: OverlayMode = 'speak',
+  mode: OverlayMode = 'voice',
   agentName?: string,
   introductionPhrases?: string[],
   examplePhrases?: string[],
@@ -1193,7 +1195,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
   isActive: boolean;
   agentId: string | null;
   sessionId: string | null;
-  mode?: 'chat' | 'speak';
+  mode?: 'text' | 'voice';
   position: { x: number; y: number };
   isFocused: boolean;
   windowCount: number;
@@ -1216,7 +1218,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
   // Return general state - find focused window's info
   let focusedAgentId: string | null = null;
   let focusedSessionId: string | null = null;
-  let focusedMode: 'chat' | 'speak' | undefined;
+  let focusedMode: 'text' | 'voice' | undefined;
   if (state.focusedWindowKey) {
     const focused = state.windows.get(state.focusedWindowKey);
     if (focused) {
@@ -1368,7 +1370,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       }: {
         agentId: string;
         sessionId?: string | null;
-        mode?: 'chat' | 'speak';
+        mode?: 'text' | 'voice';
         agentName?: string;
         introductionPhrases?: string[];
         examplePhrases?: string[];
@@ -1382,7 +1384,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           mainWindow,
           agentId,
           sessionId ?? null,
-          mode ?? 'speak',
+          mode ?? 'voice',
           agentName,
           introductionPhrases,
           examplePhrases,

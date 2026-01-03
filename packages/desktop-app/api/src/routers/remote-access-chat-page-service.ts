@@ -531,11 +531,6 @@ export function setRemoteSessionCookie(res: Response, token: string, host?: stri
     REMOTE_SESSION_COOKIE_MAX_AGE_MS && Number.isFinite(REMOTE_SESSION_COOKIE_MAX_AGE_MS)
       ? { ...cookieOptions, maxAge: REMOTE_SESSION_COOKIE_MAX_AGE_MS }
       : cookieOptions;
-  console.log(`🍪 [SetCookie] Setting ${REMOTE_SESSION_COOKIE}:`, {
-    host,
-    tokenPrefix: token?.slice(0, 8),
-    options: { ...options, maxAge: options.maxAge ?? 'session' },
-  });
   res.cookie(REMOTE_SESSION_COOKIE, token, options);
 }
 

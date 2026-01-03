@@ -22,7 +22,6 @@ import {
   resolveModelForSession,
 } from '../../common/capture-analysis-helper';
 import { SystemSettingsService } from '../../../../system-settings-service';
-import { augmentResultWithTerminalHistory } from '../../terminal/terminal-history-service';
 import {
   ensureTerminalSessionForFileOps,
   formatFileSize,
@@ -242,6 +241,15 @@ export class ImageAnalysisTool {
           ? rawArgs.model.trim()
           : 'default';
 
+      const agentVisionProvider = normalizeProviderInput(
+        agentConfig.providerSettings?.visionProvider as string | undefined
+      ) as Provider | undefined;
+      const agentChatProvider = normalizeProviderInput(
+        agentConfig.providerSettings?.chatProvider as string | undefined
+      ) as Provider | undefined;
+      const agentVisionModel = agentConfig.providerSettings?.visionModel;
+      const agentChatModel = agentConfig.providerSettings?.chatModel;
+
       const contextVisionProvider =
         (context?.visionProvider as Provider | undefined) ??
         (sessionConfig?.visionProvider
@@ -250,9 +258,9 @@ export class ImageAnalysisTool {
       const provider =
         normalizedRequestedProvider ??
         contextVisionProvider ??
+        agentVisionProvider ??
+        agentChatProvider ??
         systemVisionProvider ??
-        (agentConfig.providerSettings?.visionProvider as Provider | undefined) ??
-        (agentConfig.providerSettings?.chatProvider as Provider | undefined) ??
         systemProvider ??
         'claude';
       const model =
@@ -263,6 +271,8 @@ export class ImageAnalysisTool {
               : sessionConfig?.visionModel === null
                 ? null
                 : null) ??
+            agentVisionModel ??
+            agentChatModel ??
             systemVisionModel ??
             (await resolveModelForSession(agentConfig, sessionPath)))
           : requestedModel;
@@ -334,13 +344,7 @@ export class ImageAnalysisTool {
         },
       };
 
-      return augmentResultWithTerminalHistory(
-        baseResult,
-        sessionId || 'default',
-        resolvedTerminalId || 'default',
-        context?.agentId,
-        { includeInstructions: false, metadataMode: 'minimal' }
-      );
+      return baseResult;
     } catch (error: any) {
       console.error(`❌ [ImageAnalysisTool:${executionId}] Error analyzing image:`, error);
       const fallbackPath =

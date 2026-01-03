@@ -489,8 +489,11 @@ export class TestHarness {
     agentId: string,
     options?: ExecuteToolOptions
   ): Promise<ToolExecutionResult> {
-    // Use 'hidden' as the default sessionId to prevent tests from appearing in recent conversations
-    const sessionId = options?.sessionId ?? 'hidden';
+    // Use a per-invocation sessionId unless explicitly provided. Hidden sessions break
+    // multi-step flows (e.g., Codex chat) because no session files get written.
+    const sessionId =
+      options?.sessionId ??
+      `test-${toolName}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const timeout = options?.timeout ?? 60000;
 
     const controller = new AbortController();

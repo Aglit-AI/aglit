@@ -108,6 +108,68 @@ export interface TTSPhoneme {
   end: number;
 }
 
+/**
+ * Parse action markers from text for cached audio playback.
+ * This extracts {action:name} markers and estimates their timing based on position.
+ *
+ * @param text - Text containing {action:name} markers
+ * @param estimatedDuration - Estimated audio duration in seconds (default 3s for intro phrases)
+ * @returns Array of TTSAnimation objects with timing
+ */
+export function parseActionMarkers(text: string, estimatedDuration = 3.0): TTSAnimation[] {
+  if (!text || !text.includes('{action:')) {
+    return [];
+  }
+
+  const animations: TTSAnimation[] = [];
+  const pattern = /\{action:(\w+)(?::([^}]+))?\}/gi;
+  const textWithoutMarkers = text.replace(pattern, '');
+  const totalLength = textWithoutMarkers.length || 1;
+
+  let match;
+  let cleanTextSoFar = 0;
+
+  // Reset lastIndex for global regex
+  pattern.lastIndex = 0;
+
+  // Track position in original text
+  let lastEnd = 0;
+
+  while ((match = pattern.exec(text)) !== null) {
+    // Calculate clean text before this marker
+    cleanTextSoFar += text
+      .slice(lastEnd, match.index)
+      .replace(/\{action:\w+(?::[^}]+)?\}/g, '').length;
+
+    const name = match[1].toLowerCase();
+    const option = match[2];
+    const position = cleanTextSoFar / totalLength;
+    const time = position * estimatedDuration;
+
+    const animation: TTSAnimation = {
+      name,
+      time: Math.round(time * 1000) / 1000, // Round to 3 decimal places
+      duration: estimatedDuration - time, // Play for remainder of audio
+    };
+
+    if (option) {
+      if (option.toLowerCase() === 'loop') {
+        animation.loop = true;
+      } else {
+        const dur = parseFloat(option);
+        if (!isNaN(dur)) {
+          animation.duration = dur;
+        }
+      }
+    }
+
+    animations.push(animation);
+    lastEnd = match.index + match[0].length;
+  }
+
+  return animations;
+}
+
 interface KokoroResponse {
   id: string;
   output_path?: string;
@@ -141,6 +203,8 @@ class KokoroServer {
       timeout: NodeJS.Timeout;
     }
   > = new Map();
+  /** Deduplicate concurrent requests for the same text+voice combo */
+  private pendingByTextVoice = new Map<string, Promise<KokoroResponse>>();
   private startPromise: Promise<void> | null = null;
   private isReady = false;
   private restartCount = 0;
@@ -281,6 +345,16 @@ class KokoroServer {
     speed: number = 1.2,
     lang: string = 'en-us'
   ): Promise<KokoroResponse> {
+    // Deduplicate by text+voice combo - return existing pending request if same text/voice
+    const dedupeKey = `${text}::${voice}`;
+    const existingRequest = this.pendingByTextVoice.get(dedupeKey);
+    if (existingRequest) {
+      console.log(
+        `🔊 [KokoroServer] Deduplicating TTS request for: "${text.slice(0, 30)}${text.length > 30 ? '...' : ''}"`
+      );
+      return existingRequest;
+    }
+
     if (!this.isReady || !this.process) {
       await this.start();
     }
@@ -295,11 +369,11 @@ class KokoroServer {
       lang,
     };
 
-    return new Promise((resolve, reject) => {
+    const promise = new Promise<KokoroResponse>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(id);
         reject(new Error('TTS request timeout'));
-      }, 60000); // 1 minute per request
+      }, 15000); // 15 seconds per request (reduced from 60s)
 
       this.pendingRequests.set(id, { resolve, reject, timeout });
 
@@ -312,6 +386,12 @@ class KokoroServer {
         reject(new Error(`Failed to send request: ${e.message}`));
       }
     });
+
+    // Track pending request by text+voice for deduplication
+    this.pendingByTextVoice.set(dedupeKey, promise);
+    promise.finally(() => this.pendingByTextVoice.delete(dedupeKey));
+
+    return promise;
   }
 
   /**
@@ -472,27 +552,38 @@ const DEFAULT_SPEED = 1.3;
 export type KokoroLangCode =
   | 'en-us' // American English
   | 'en-gb' // British English
-  | 'cmn'   // Mandarin Chinese (NOT 'zh' or 'zh-cn')
-  | 'yue'   // Cantonese
-  | 'ja'    // Japanese
-  | 'ko'    // Korean
-  | 'hi'    // Hindi
-  | 'es'    // Spanish
+  | 'cmn' // Mandarin Chinese (NOT 'zh' or 'zh-cn')
+  | 'yue' // Cantonese
+  | 'ja' // Japanese
+  | 'ko' // Korean
+  | 'hi' // Hindi
+  | 'es' // Spanish
   | 'fr-fr' // French
-  | 'de'    // German
-  | 'it'    // Italian
+  | 'de' // German
+  | 'it' // Italian
   | 'pt-br' // Portuguese (Brazil)
-  | 'ru'    // Russian
-  | 'pl'    // Polish
-  | 'nl';   // Dutch
+  | 'ru' // Russian
+  | 'pl' // Polish
+  | 'nl'; // Dutch
 
 /** User-facing language code (ISO-like) */
 export type UserLangCode =
-  | 'en' | 'en-us' | 'en-gb'
-  | 'zh' | 'yue'
-  | 'ja' | 'ko' | 'hi'
-  | 'es' | 'fr' | 'de' | 'it' | 'pt'
-  | 'ru' | 'pl' | 'nl';
+  | 'en'
+  | 'en-us'
+  | 'en-gb'
+  | 'zh'
+  | 'yue'
+  | 'ja'
+  | 'ko'
+  | 'hi'
+  | 'es'
+  | 'fr'
+  | 'de'
+  | 'it'
+  | 'pt'
+  | 'ru'
+  | 'pl'
+  | 'nl';
 
 interface LanguageVoiceConfig {
   voice: string;
@@ -685,7 +776,13 @@ export function resolveVoiceAndLanguage(
   requestedVoice: string | undefined,
   requestedLang: string | undefined,
   text?: string
-): { voice: string; lang: KokoroLangCode; detectedLang?: string; blended?: boolean; warning?: string } {
+): {
+  voice: string;
+  lang: KokoroLangCode;
+  detectedLang?: string;
+  blended?: boolean;
+  warning?: string;
+} {
   // 1. Auto-detect language from text if not explicitly provided
   const detectedLang = text ? detectLanguage(text) : 'en';
   const language = requestedLang || detectedLang;

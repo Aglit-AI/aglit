@@ -41,8 +41,8 @@ interface ProviderSettingsState {
   // Avatar overlay mode (floating desktop-wide avatar window)
   avatarOverlayEnabled: boolean;
 
-  // Preferred chat mode (chat or speak) - persisted preference
-  preferredChatMode: 'chat' | 'speak';
+  // Preferred UI mode (text or voice) - persisted preference
+  preferredUIMode: 'text' | 'voice';
 
   isLoading: boolean;
   isInitialized: boolean;
@@ -65,8 +65,8 @@ interface ProviderSettingsState {
   /** Update avatar overlay mode setting */
   setAvatarOverlayEnabled: (enabled: boolean) => Promise<void>;
 
-  /** Update preferred chat mode setting */
-  setPreferredChatMode: (mode: 'chat' | 'speak') => Promise<void>;
+  /** Update preferred UI mode setting */
+  setPreferredUIMode: (mode: 'text' | 'voice') => Promise<void>;
 }
 
 export const useProviderSettingsStore = create<ProviderSettingsState>()(
@@ -78,7 +78,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'getEndpointsForCapability',
       'setAgentModeEnabled',
       'setAvatarOverlayEnabled',
-      'setPreferredChatMode',
+      'setPreferredUIMode',
       'isLoading',
       'error',
     ],
@@ -118,8 +118,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // Avatar overlay mode - default off
     avatarOverlayEnabled: false,
 
-    // Preferred chat mode - default to speak (voice mode)
-    preferredChatMode: 'speak',
+    // Preferred UI mode - default to voice mode
+    preferredUIMode: 'voice',
 
     isLoading: false,
     isInitialized: false,
@@ -160,8 +160,13 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           agentModeEnabled: (settings as any).agentModeEnabled ?? false,
           // Avatar overlay mode setting
           avatarOverlayEnabled: (settings as any).avatarOverlayEnabled ?? false,
-          // Preferred chat mode setting
-          preferredChatMode: (settings as any).preferredChatMode ?? 'speak',
+          // Preferred UI mode setting (migrate old values)
+          preferredUIMode: (() => {
+            const stored = (settings as any).preferredUIMode ?? (settings as any).preferredChatMode;
+            if (stored === 'chat') return 'text';
+            if (stored === 'speak') return 'voice';
+            return stored ?? 'voice';
+          })(),
           isLoading: false,
           isInitialized: true,
           error: null,
@@ -229,22 +234,22 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       }
     },
 
-    setPreferredChatMode: async (mode: 'chat' | 'speak') => {
-      const previousMode = get().preferredChatMode;
+    setPreferredUIMode: async (mode: 'text' | 'voice') => {
+      const previousMode = get().preferredUIMode;
       try {
         // Update local state immediately for responsiveness
-        set({ preferredChatMode: mode });
+        set({ preferredUIMode: mode });
 
         // Persist to backend
-        const response = await typedApi.put('/system/user-settings', { preferredChatMode: mode });
+        const response = await typedApi.put('/system/user-settings', { preferredUIMode: mode });
 
         if (!response.success) {
-          throw new Error('Failed to save preferred chat mode setting');
+          throw new Error('Failed to save preferred UI mode setting');
         }
       } catch (err) {
-        console.error('[ProviderSettingsStore] Failed to update preferred chat mode setting:', err);
+        console.error('[ProviderSettingsStore] Failed to update preferred UI mode setting:', err);
         // Revert on failure
-        set({ preferredChatMode: previousMode });
+        set({ preferredUIMode: previousMode });
       }
     },
   }))

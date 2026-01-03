@@ -416,4 +416,320 @@ describe('TranscribeSpeechTool E2E', () => {
       });
     });
   });
+
+  describe('Live recording mode', () => {
+    const diarizeAvailable = isWhisperDiarizeAvailable();
+
+    // Helper to play audio in background using afplay (macOS)
+    async function playAudioInBackground(audioPath: string): Promise<() => void> {
+      const proc = spawn('afplay', [audioPath], { stdio: 'ignore' });
+      return () => {
+        try {
+          proc.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
+      };
+    }
+
+    // Helper to generate longer audio by repeating text
+    async function generateLongAudio(durationSeconds: number): Promise<string> {
+      const sentences = [
+        'Hello, this is a test of the live recording system.',
+        'The quick brown fox jumps over the lazy dog.',
+        'How are you doing today? I hope everything is going well.',
+        'This is speaker one talking about various topics.',
+        'Let me tell you about something interesting.',
+        'The weather today is quite nice, perfect for a walk.',
+        'Technology has changed the way we communicate.',
+        'Thank you for your time and attention.',
+      ];
+
+      const outputFiles: string[] = [];
+      const targetDuration = durationSeconds;
+      let currentDuration = 0;
+      let sentenceIndex = 0;
+
+      // Generate enough audio clips
+      while (currentDuration < targetDuration) {
+        const text = sentences[sentenceIndex % sentences.length];
+        const outputPath = path.join(
+          os.tmpdir(),
+          `live-test-segment-${Date.now()}-${sentenceIndex}.wav`
+        );
+
+        const speakResult = await speak({
+          text,
+          voice: sentenceIndex % 2 === 0 ? 'en-US-male' : 'en-US-female',
+          outputPath,
+        });
+
+        if (!speakResult.error && fs.existsSync(speakResult.outputPath)) {
+          outputFiles.push(speakResult.outputPath);
+          tempFiles.push(speakResult.outputPath);
+          // Estimate ~3 seconds per sentence
+          currentDuration += 3;
+        }
+        sentenceIndex++;
+
+        // Safety limit
+        if (sentenceIndex > 20) break;
+      }
+
+      // Concatenate all segments
+      const combinedPath = path.join(os.tmpdir(), `live-test-combined-${Date.now()}.wav`);
+      tempFiles.push(combinedPath);
+      await concatenateWavFiles(outputFiles, combinedPath);
+
+      return combinedPath;
+    }
+
+    (diarizeAvailable && isFFmpegAvailable() ? describe : describe.skip)(
+      'With audio capture support',
+      () => {
+        it('should start and stop recording with status checks', async () => {
+          if (!serverAvailable) {
+            throw new Error('Server not available. Start with "pnpm run dev".');
+          }
+
+          // Step 1: Start recording
+          console.log('\n--- Starting Live Recording Test ---');
+          const startResult = await harness.executeTool(
+            'p1_system_transcribe_speech',
+            {
+              action: 'start',
+              num_speakers: 2,
+            },
+            'root-agent',
+            { timeout: 30000 }
+          );
+
+          expect(startResult.success).toBe(true);
+          const startMeta = startResult.rawResult?._meta?.result ?? startResult.rawResult;
+          expect(startMeta?.action).toBe('started');
+          expect(startMeta?.sessionId).toBeDefined();
+          console.log(`Recording started: session=${startMeta?.sessionId}`);
+
+          // Step 2: Check status
+          const statusResult = await harness.executeTool(
+            'p1_system_transcribe_speech',
+            { action: 'status' },
+            'root-agent',
+            { timeout: 10000 }
+          );
+
+          expect(statusResult.success).toBe(true);
+          const statusMeta = statusResult.rawResult?._meta?.result ?? statusResult.rawResult;
+          expect(statusMeta?.isRecording).toBe(true);
+          console.log(
+            `Status: recording=${statusMeta?.isRecording}, duration=${statusMeta?.duration}s`
+          );
+
+          // Step 3: Wait briefly (no actual audio playing in this basic test)
+          await new Promise(resolve => setTimeout(resolve, 2000));
+
+          // Step 4: Stop recording
+          const stopResult = await harness.executeTool(
+            'p1_system_transcribe_speech',
+            {
+              action: 'stop',
+              model: 'base',
+            },
+            'root-agent',
+            { timeout: 120000 }
+          );
+
+          expect(stopResult.success).toBe(true);
+          const stopMeta = stopResult.rawResult?._meta?.result ?? stopResult.rawResult;
+          expect(stopMeta?.action).toBe('stopped');
+          expect(stopMeta?.duration).toBeGreaterThan(0);
+          expect(stopMeta?.audio_path).toBeDefined();
+
+          console.log(`Recording stopped: duration=${stopMeta?.duration}s`);
+          console.log(`Audio saved to: ${stopMeta?.audio_path}`);
+
+          // Clean up the audio file
+          if (stopMeta?.audio_path && fs.existsSync(stopMeta.audio_path)) {
+            tempFiles.push(stopMeta.audio_path);
+          }
+        }, 180000);
+
+        it('should capture and transcribe 30 seconds of audio playback', async () => {
+          if (!serverAvailable) {
+            throw new Error('Server not available. Start with "pnpm run dev".');
+          }
+
+          console.log('\n--- 30 Second Live Recording Test ---');
+
+          // Step 1: Generate ~30 seconds of audio
+          console.log('Generating test audio (~30 seconds)...');
+          const audioPath = await generateLongAudio(30);
+          expect(fs.existsSync(audioPath)).toBe(true);
+          console.log(`Generated audio: ${audioPath}`);
+
+          // Step 2: Start recording system audio
+          console.log('Starting live recording...');
+          const startResult = await harness.executeTool(
+            'p1_system_transcribe_speech',
+            {
+              action: 'start',
+              num_speakers: 2,
+            },
+            'root-agent',
+            { timeout: 30000 }
+          );
+
+          expect(startResult.success).toBe(true);
+          const startMeta = startResult.rawResult?._meta?.result ?? startResult.rawResult;
+          console.log(`Recording started: session=${startMeta?.sessionId}`);
+
+          // Step 3: Play the audio through system speakers
+          console.log('Playing audio through speakers...');
+          const stopPlayback = await playAudioInBackground(audioPath);
+
+          // Step 4: Wait for the audio to play (~30 seconds + buffer)
+          console.log('Waiting for audio playback (30s)...');
+          await new Promise(resolve => setTimeout(resolve, 32000));
+
+          // Stop playback
+          stopPlayback();
+
+          // Step 5: Stop recording and get transcription
+          console.log('Stopping recording and transcribing...');
+          const stopResult = await harness.executeTool(
+            'p1_system_transcribe_speech',
+            {
+              action: 'stop',
+              model: 'base',
+            },
+            'root-agent',
+            { timeout: 180000 }
+          );
+
+          expect(stopResult.success).toBe(true);
+          const stopMeta = stopResult.rawResult?._meta?.result ?? stopResult.rawResult;
+
+          console.log('\n--- Live Recording Results ---');
+          console.log(`Duration: ${stopMeta?.duration?.toFixed(1)}s`);
+          console.log(`Speakers detected: ${stopMeta?.speaker_count}`);
+          console.log(`Speaker IDs: ${stopMeta?.speakers?.join(', ')}`);
+          console.log(`Audio path: ${stopMeta?.audio_path}`);
+          console.log(`\nTranscription:\n${stopMeta?.text || '(No speech detected)'}`);
+
+          // Verify we got transcription (if audio was captured)
+          // Note: This may fail if Screen Recording permission is not granted
+          if (stopMeta?.text && stopMeta.text.length > 0) {
+            expect(stopMeta.duration).toBeGreaterThan(10); // At least 10 seconds captured
+            expect(stopMeta.speaker_count).toBeGreaterThanOrEqual(1);
+
+            // Check for expected content
+            const text = stopMeta.text.toLowerCase();
+            const hasExpectedContent =
+              text.includes('hello') ||
+              text.includes('test') ||
+              text.includes('recording') ||
+              text.includes('fox') ||
+              text.includes('weather');
+            expect(hasExpectedContent).toBe(true);
+          } else {
+            console.log(
+              '\n⚠️ No audio captured. This may be due to:\n' +
+                '  1. Screen Recording permission not granted\n' +
+                '  2. System audio not available\n' +
+                '  3. Audio playback volume too low'
+            );
+          }
+
+          // Clean up
+          if (stopMeta?.audio_path && fs.existsSync(stopMeta.audio_path)) {
+            tempFiles.push(stopMeta.audio_path);
+          }
+        }, 300000); // 5 minute timeout
+
+        it('should handle stopping when not recording', async () => {
+          if (!serverAvailable) {
+            throw new Error('Server not available. Start with "pnpm run dev".');
+          }
+
+          const result = await harness.executeTool(
+            'p1_system_transcribe_speech',
+            { action: 'stop' },
+            'root-agent',
+            { timeout: 10000 }
+          );
+
+          expect(result.success).toBe(false);
+          expect(result.error).toBeDefined();
+          expect(result.error?.toLowerCase()).toContain('no active recording');
+        }, 30000);
+
+        it('should report status when not recording', async () => {
+          if (!serverAvailable) {
+            throw new Error('Server not available. Start with "pnpm run dev".');
+          }
+
+          const result = await harness.executeTool(
+            'p1_system_transcribe_speech',
+            { action: 'status' },
+            'root-agent',
+            { timeout: 10000 }
+          );
+
+          expect(result.success).toBe(true);
+          const meta = result.rawResult?._meta?.result ?? result.rawResult;
+          expect(meta?.isRecording).toBe(false);
+        }, 30000);
+
+        it('should prevent starting multiple recordings', async () => {
+          if (!serverAvailable) {
+            throw new Error('Server not available. Start with "pnpm run dev".');
+          }
+
+          // Start first recording
+          const start1 = await harness.executeTool(
+            'p1_system_transcribe_speech',
+            { action: 'start' },
+            'root-agent',
+            { timeout: 30000 }
+          );
+          expect(start1.success).toBe(true);
+
+          // Try to start second recording
+          const start2 = await harness.executeTool(
+            'p1_system_transcribe_speech',
+            { action: 'start' },
+            'root-agent',
+            { timeout: 10000 }
+          );
+          expect(start2.success).toBe(false);
+          expect(start2.error?.toLowerCase()).toContain('already recording');
+
+          // Clean up - stop the first recording
+          const stopResult = await harness.executeTool(
+            'p1_system_transcribe_speech',
+            { action: 'stop' },
+            'root-agent',
+            { timeout: 120000 }
+          );
+
+          if (
+            stopResult.rawResult?._meta?.result?.audio_path &&
+            fs.existsSync(stopResult.rawResult._meta.result.audio_path)
+          ) {
+            tempFiles.push(stopResult.rawResult._meta.result.audio_path);
+          }
+        }, 180000);
+      }
+    );
+
+    (!diarizeAvailable ? describe : describe.skip)('Live recording not available', () => {
+      it('should skip live recording tests when whisper-diarize-local is not installed', () => {
+        console.log('\n--- Live Recording Tests Skipped ---');
+        console.log('To enable live recording tests, run:');
+        console.log('  node scripts/setup-python-deps.js --env whisper-diarize-local');
+        console.log('And ensure Screen Recording permission is granted.');
+        expect(true).toBe(true);
+      });
+    });
+  });
 });

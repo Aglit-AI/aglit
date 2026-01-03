@@ -95,6 +95,7 @@ type ExtractedLLMInfo = {
   autoApproveTools?: boolean;
   voiceMode?: boolean;
   sceneState?: SessionSceneState;
+  lastDialogContent?: string | null;
 };
 
 const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
@@ -261,14 +262,6 @@ export class ChatHistoryService {
       sessionId,
     ]);
 
-    // DEBUG: Log session path resolution
-    console.log('[DEBUG getConversationById] resolving path', {
-      sessionId,
-      agentId,
-      sessionPath,
-      exists: fs.existsSync(sessionPath),
-    });
-
     if (!fs.existsSync(sessionPath)) {
       console.warn(`⚠️  [SessionHistoryService] Session not found: ${sessionPath}`);
       return null;
@@ -278,14 +271,6 @@ export class ChatHistoryService {
     const conversation = await this.reconstructConversation(metadata, {
       includeMessages: true,
       includeToolExecutions: true,
-    });
-
-    // DEBUG: Log conversation result
-    console.log('[DEBUG getConversationById] result', {
-      sessionId,
-      hasConversation: Boolean(conversation),
-      toolCount: conversation?.toolExecutions?.length ?? 0,
-      messageCount: conversation?.messages?.length ?? 0,
     });
 
     // For direct session lookups, return an empty conversation if the session exists but has no data yet
@@ -561,6 +546,7 @@ export class ChatHistoryService {
       autoApproveTools,
       voiceMode,
       sceneState,
+      lastDialogContent,
     } = extractedInfo;
 
     // Always load messages for title generation, even if not requested
@@ -723,6 +709,7 @@ ${toolsList}
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
       ...(voiceMode !== undefined ? { voiceMode } : {}),
       ...(sceneState ? { sceneState } : {}),
+      ...(lastDialogContent ? { lastDialogContent } : {}),
     };
 
     const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
@@ -1399,6 +1386,8 @@ ${toolsList}
     const voiceMode =
       typeof sessionConfig?.voiceMode === 'boolean' ? sessionConfig.voiceMode : undefined;
     const sceneState = sessionConfig?.sceneState as SessionSceneState | undefined;
+    const lastDialogContent =
+      typeof sessionConfig?.lastDialogContent === 'string' ? sessionConfig.lastDialogContent : null;
 
     const sessionChatProvider = sessionConfig?.providerSettings?.chatProvider;
 
@@ -1430,6 +1419,7 @@ ${toolsList}
           ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
           ...(voiceMode !== undefined ? { voiceMode } : {}),
           ...(sceneState ? { sceneState } : {}),
+          ...(lastDialogContent ? { lastDialogContent } : {}),
         };
       }
     }
@@ -1467,6 +1457,7 @@ ${toolsList}
                 ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
                 ...(voiceMode !== undefined ? { voiceMode } : {}),
                 ...(sceneState ? { sceneState } : {}),
+                ...(lastDialogContent ? { lastDialogContent } : {}),
               };
             }
           } catch (error) {
@@ -1491,6 +1482,7 @@ ${toolsList}
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
       ...(voiceMode !== undefined ? { voiceMode } : {}),
       ...(sceneState ? { sceneState } : {}),
+      ...(lastDialogContent ? { lastDialogContent } : {}),
     };
   }
 
@@ -1879,6 +1871,8 @@ export interface SessionConfigPayload {
   autoApproveTools?: boolean;
   /** Voice mode: session was started in voice/avatar mode */
   voiceMode?: boolean;
+  /** Last dialog content in avatar mode (for persistence across session reopen) */
+  lastDialogContent?: string | null;
   [key: string]: any;
 }
 
@@ -2222,6 +2216,37 @@ export async function updateSessionLighting(
     console.log(`✅ [SessionConfig] Updated lighting for session`);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update lighting:', error);
+  }
+}
+
+/**
+ * Update last dialog content for avatar mode (persisted across session reopen)
+ */
+export async function updateSessionDialogContent(
+  sessionPath: string,
+  content: string | null
+): Promise<void> {
+  if (!sessionPath) return;
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch {
+      config = {};
+      config.createdAt = new Date().toISOString();
+    }
+
+    config.lastDialogContent = content;
+    config.updatedAt = new Date().toISOString();
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to update dialog content:', error);
   }
 }
 
