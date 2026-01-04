@@ -66,6 +66,7 @@ export interface Agent {
   scenarios?: AgentScenario[];
   introductionPhrases?: string[];
   fillerPhrases?: string[];
+  wakeWords?: string[];
   assets?: AgentAsset[];
   importSource?: {
     agentId?: string;
@@ -409,6 +410,7 @@ const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
     fillerPhrases: normalizeIntroductionPhrases(
       (agent as { fillerPhrases?: unknown }).fillerPhrases
     ),
+    wakeWords: normalizeIntroductionPhrases((agent as { wakeWords?: unknown }).wakeWords),
     assets: normalizeAgentAssets(agent.assets as AgentAsset[] | undefined),
     scenarios: normalizeAgentScenarios(agent.scenarios as AgentScenario[] | undefined),
     importSource: agent.importSource,

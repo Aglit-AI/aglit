@@ -284,6 +284,11 @@ const toAgentSummary = (input: Agent | ApiAgent | null | undefined): ChatAgentSu
     ? rawToolIds.filter((id): id is ToolId => typeof id === 'string' && isValidToolId(id))
     : undefined;
   const inputVersion = (input as { version?: unknown }).version;
+  // Extract wake words from agent config
+  const rawWakeWords = (input as { wakeWords?: unknown }).wakeWords;
+  const wakeWords = Array.isArray(rawWakeWords)
+    ? rawWakeWords.map(w => (typeof w === 'string' ? w.trim() : '')).filter(Boolean)
+    : undefined;
   return {
     id: input.id,
     name: input.name,
@@ -297,6 +302,7 @@ const toAgentSummary = (input: Agent | ApiAgent | null | undefined): ChatAgentSu
     toolIds,
     securityConfig,
     providerSettings: inputProviderSettings,
+    wakeWords,
   };
 };
 

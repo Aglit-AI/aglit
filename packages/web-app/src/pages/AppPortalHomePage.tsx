@@ -595,7 +595,7 @@ export function AppPortalHomePage() {
     caretClass: string
   ) => {
     const scenarios = (agent.scenarios ?? []).filter(
-      scenario => (scenario as any).isVisibleInDropdown !== false
+      scenario => (scenario as any).isVisibleInDropdown === true
     );
     const modeKey = mode === 'voice' ? 'speak' : 'chat';
     const isOpen = openScenarioMenu?.agentId === agent.id && openScenarioMenu?.mode === modeKey;

@@ -642,7 +642,7 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
-  version: 44, // Bump: add default blockchain explorer scenarios
+  version: 51, // Bump: add Ryan wake words and fix wakeWords sync to frontend
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
@@ -651,7 +651,27 @@ export const ROOT_AGENT: AgentConfig = {
   examplePhrases: ALL_ROOT_AGENT_EXAMPLE_PHRASES,
   introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
   fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
-  wakeWords: ['Aglit', 'Aglet', 'a glit', 'hey aglit', 'hey aglet'],
+  wakeWords: [
+    'Aglit',
+    'Aglet',
+    'a glit',
+    'hey aglit',
+    'hey aglet',
+    'eyeglit',
+    'eye glit',
+    'iglot',
+    'egglet',
+    'I glit',
+    'iglit',
+    'Haglett',
+    'haglet',
+    'Brian',
+    'brian',
+    'Bryan',
+    'bryan',
+    'Ryan',
+    'ryan',
+  ],
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,

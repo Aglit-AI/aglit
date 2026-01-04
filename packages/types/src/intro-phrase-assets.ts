@@ -14,25 +14,44 @@ const fnv1aHash = (value: string): string => {
 
 /**
  * Build cache filename for intro phrase.
- * Includes voice ID in hash so different voices have different cache files.
+ * Includes voice ID and speed in hash so different settings have different cache files.
+ * @param phrase - The text to synthesize
+ * @param voiceId - Optional voice ID (e.g., 'af_sky')
+ * @param speed - Optional speed multiplier (e.g., 1.5)
  */
-export const buildIntroPhraseFilename = (phrase: string, voiceId?: string): string => {
+export const buildIntroPhraseFilename = (
+  phrase: string,
+  voiceId?: string,
+  speed?: number
+): string => {
   const normalized = normalizeIntroPhrase(phrase);
-  // Include voice ID in hash so cache is invalidated when voice changes
-  const hashInput = voiceId ? `${normalized}::${voiceId}` : normalized;
+  // Include voice ID and speed in hash so cache is invalidated when settings change
+  // Round speed to 2 decimal places to avoid floating point issues
+  const speedStr = speed !== undefined ? speed.toFixed(2) : '';
+  const hashInput = [normalized, voiceId || '', speedStr].filter(Boolean).join('::');
   const hash = fnv1aHash(hashInput);
   return `intro-${hash}.wav`;
 };
 
-export const buildIntroPhraseAssetRelativePath = (phrase: string, voiceId?: string): string => {
-  return `${INTRO_PHRASE_ASSET_SUBDIR}/${buildIntroPhraseFilename(phrase, voiceId)}`;
+export const buildIntroPhraseAssetRelativePath = (
+  phrase: string,
+  voiceId?: string,
+  speed?: number
+): string => {
+  return `${INTRO_PHRASE_ASSET_SUBDIR}/${buildIntroPhraseFilename(phrase, voiceId, speed)}`;
 };
 
-export const buildIntroPhraseAssetPath = (agentId: string, phrase: string, voiceId?: string): string => {
+export const buildIntroPhraseAssetPath = (
+  agentId: string,
+  phrase: string,
+  voiceId?: string,
+  speed?: number
+): string => {
   const encodedAgent = encodeURIComponent(agentId);
   return `/session-assets/${encodedAgent}/${INTRO_PHRASE_SESSION_ID}/${buildIntroPhraseAssetRelativePath(
     phrase,
-    voiceId
+    voiceId,
+    speed
   )}`;
 };
 

@@ -292,8 +292,7 @@ const ANIMATION_FILES: Record<string, string> = {
   running: 'models/running.fbx',
   typing: 'models/typing.fbx',
   thinking: 'models/thinking.fbx',
-  listening: 'models/thinking.fbx', // Reuse thinking animation for listening/wake word mode
-  look_around: 'models/thinking.fbx', // Alias for wake word listening state
+  listening: 'models/thinking.fbx', // Use thinking pose while listening/session active
 };
 
 /**
@@ -1324,11 +1323,16 @@ export const VRMAvatar = memo(function VRMAvatar({
 
       // Some animations should play once (not loop)
       const oneTimeAnimations = ['greeting', 'wave', 'nod', 'shake_head', 'celebrate'];
+      // Hold animations play once and hold at the final pose (don't return to idle)
+      // Used for poses that should persist while a condition is true (e.g., thinking while waiting)
+      const holdAnimations = ['thinking', 'listening'];
       const isOneTime = oneTimeAnimations.includes(animation);
-      if (isOneTime) {
+      const isHold = holdAnimations.includes(animation);
+      if (isOneTime || isHold) {
         action.setLoop(THREE.LoopOnce, 1);
-        // Clamp to last frame so we can smoothly fade out to idle
-        // Without clamping, bones snap to T-pose when animation ends
+        // Clamp to last frame so avatar holds the pose
+        // For one-time: smoothly fade out to idle after
+        // For hold: stay in pose until animation changes
         action.clampWhenFinished = true;
       }
 
@@ -1336,8 +1340,9 @@ export const VRMAvatar = memo(function VRMAvatar({
       action.play();
       currentActionRef.current = action;
 
-      // Listen for animation finish on one-time animations
-      if (isOneTime && mixerRef.current) {
+      // Listen for animation finish on one-time animations (NOT hold animations)
+      // Hold animations stay in their final pose until explicitly changed
+      if (isOneTime && !isHold && mixerRef.current) {
         const mixer = mixerRef.current;
         const finishedAnimation = animation; // Capture current animation name
         const onFinished = (event: THREE.Event & { action: THREE.AnimationAction }) => {

@@ -344,7 +344,7 @@ class KokoroServer {
     text: string,
     outputPath: string,
     voice: string = 'af_nicole:0.8+am_adam:0.2',
-    speed: number = 1.2,
+    speed: number = 1.5, // Match DEFAULT_SPEED constant
     lang: string = 'en-us'
   ): Promise<KokoroResponse> {
     // Deduplicate by text+voice combo - return existing pending request if same text/voice
@@ -539,7 +539,7 @@ export const AVAILABLE_VOICES: Record<string, string> = {
 };
 
 const DEFAULT_VOICE = 'af_nicole:0.6+am_adam:0.4'; // Blended voice: more depth
-const DEFAULT_SPEED = 1.3;
+const DEFAULT_SPEED = 1.5;
 
 // ============================================================================
 // Kokoro Language Codes (espeak-ng compatible)

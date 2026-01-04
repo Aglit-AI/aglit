@@ -117,4 +117,6 @@ export type ChatAgentSummary = {
   };
   /** Provider settings (chat/vision provider and model) */
   providerSettings?: ProviderModelSettings;
+  /** Wake words for voice activation */
+  wakeWords?: string[];
 };

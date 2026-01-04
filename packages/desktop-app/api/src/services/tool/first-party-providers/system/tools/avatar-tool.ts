@@ -703,10 +703,13 @@ export class AvatarTool extends BaseTool {
             }
           }
 
-          // Check for cached TTS audio (text + voice hash based caching)
+          // Calculate effective TTS speed early (for cache key and TTS generation)
+          const ttsSpeed = typeof speed === 'number' && Number.isFinite(speed) ? speed : agentSpeed;
+
+          // Check for cached TTS audio (text + voice + speed hash based caching)
           // Always check cache first for short phrases - saves TTS latency
           const cachedFilename =
-            context?.agentId && text ? buildIntroPhraseFilename(text, voice) : null;
+            context?.agentId && text ? buildIntroPhraseFilename(text, voice, ttsSpeed) : null;
           const cacheDir = context?.agentId
             ? path.join(getAgentSessionsPath(context.agentId), '_tts_cache')
             : null;
@@ -808,9 +811,6 @@ export class AvatarTool extends BaseTool {
               audioPath = outputPath;
             }
           }
-
-          // Use explicit speed from args, or fall back to agent's configured speed
-          const ttsSpeed = typeof speed === 'number' && Number.isFinite(speed) ? speed : agentSpeed;
 
           // Check for custom TTS provider
           let ttsResult: {

@@ -228,9 +228,9 @@ interface VoiceSession {
   wakeWords: string[];
   /** Rolling buffer of transcribed text for context before wake word */
   rollingTextBuffer: string;
-  /** Audio buffer for 500ms batch transcription */
+  /** Audio buffer for current utterance (VAD-based) */
   wakeWordAudioBuffer: Buffer[];
-  /** Interval for 500ms batch processing */
+  /** Interval for batch processing (legacy - kept for compatibility) */
   wakeWordTranscribeInterval: NodeJS.Timeout | null;
   /** Whether wake word has been detected (capturing until pause) */
   wakeWordDetected: boolean;
@@ -240,6 +240,17 @@ interface VoiceSession {
     afterText: string; // Text after wake word until pause
     detectedAt: number; // Timestamp of detection
   } | null;
+  // ─── VAD state for wake word detection ───────────────────────────────────
+  /** Whether VAD detects speech for wake word listening */
+  wakeWordIsSpeaking: boolean;
+  /** When speech started for wake word listening */
+  wakeWordSpeechStartTime: number | null;
+  /** Pre-speech buffer for wake word (captures audio before speech detected) */
+  wakeWordPreSpeechBuffer: Buffer[];
+  /** Cooldown until - don't listen for wake word until after this timestamp */
+  wakeWordCooldownUntil: number;
+  /** When true, system is waiting for wake word - ignores regular transcriptions until wake word is heard */
+  awaitingWakeWord: boolean;
 }
 
 class VoiceWebSocketService {
@@ -455,6 +466,12 @@ class VoiceWebSocketService {
       wakeWordTranscribeInterval: null,
       wakeWordDetected: false,
       wakeWordContext: null,
+      // VAD state for wake word
+      wakeWordIsSpeaking: false,
+      wakeWordSpeechStartTime: null,
+      wakeWordPreSpeechBuffer: [],
+      wakeWordCooldownUntil: 0,
+      awaitingWakeWord: false, // Will be set to true when wake words are configured
     };
 
     if (e2eEnabled) {
@@ -574,20 +591,27 @@ class VoiceWebSocketService {
           diarize: msg.diarize === true, // Default to false for faster response
           enableIntentClassification: msg.enableIntentClassification === true,
           serverLoop: msg.serverLoop === true,
-          wakeWords: msg.wakeWords || ['Aglit', 'Aglet', 'a glit'],
+          // Use wakeWords from config, or build defaults from agent name
+          wakeWords: msg.wakeWords?.length
+            ? msg.wakeWords
+            : this.buildDefaultWakeWords(msg.agentName),
         };
 
         // ─── Wake Word Mode (always on for voice) ─────────────────────────────
         // Voice mode always uses wake word detection to filter noise
-        const newWakeWords = session.config.wakeWords || ['Aglit', 'Aglet', 'a glit'];
+        // Use wake words from config - this should be set by the UI from agent settings
+        const newWakeWords = session.config.wakeWords?.length
+          ? session.config.wakeWords
+          : this.buildDefaultWakeWords(session.config.agentName);
         const wakeWordsChanged = JSON.stringify(session.wakeWords) !== JSON.stringify(newWakeWords);
         session.wakeWordEnabled = true; // Always enabled for voice mode
         session.wakeWords = newWakeWords;
+        session.awaitingWakeWord = true; // Start awaiting wake word - ignore speech until wake word detected
 
         if (wakeWordsChanged || !session.wakeWordTranscribeInterval) {
           // Start/restart wake word listening
           console.log(
-            `👂 [VoiceWS] Voice mode active, listening for wake words: ${session.wakeWords.join(', ')}`
+            `👂 [VoiceWS] Voice mode active - awaitingWakeWord: ${session.awaitingWakeWord}, agentName: "${session.config.agentName}", wakeWords: ${session.wakeWords.join(', ')}`
           );
           this.startWakeWordListening(session);
           this.sendJson(session.ws, {
@@ -684,22 +708,77 @@ class VoiceWebSocketService {
     if (!session.frameCount) session.frameCount = 0;
     session.frameCount++;
 
-    // ─── Continuous Wake Word Detection ─────────────────────────────────────
-    // Voice mode always uses wake word detection. Accumulate audio for 500ms
-    // batch transcription. The batch processing happens in the interval timer.
-    session.wakeWordAudioBuffer.push(decryptedData);
-
-    // Calculate audio energy for silence detection (used after wake word is detected)
+    // Calculate audio energy for VAD
     const energy = this.calculateEnergy(decryptedData);
     const isSpeech = energy > VAD_SPEECH_THRESHOLD;
+    const isSilence = energy < VAD_SILENCE_THRESHOLD;
 
-    // Track last speech time for pause detection
+    // ─── VAD-based Wake Word Detection ──────────────────────────────────────
+    // Instead of fixed intervals, use VAD to detect complete utterances:
+    // 1. Keep a pre-speech buffer (last ~250ms before speech)
+    // 2. When speech starts, buffer audio
+    // 3. When silence detected after speech, transcribe complete utterance
+    // 4. Check for wake word in transcription
+    // 5. After processing, pause listening briefly to avoid continuous TV transcription
+    const now = Date.now();
+    if (
+      session.wakeWordEnabled &&
+      !session.wakeWordDetected &&
+      now >= session.wakeWordCooldownUntil
+    ) {
+      // Maintain pre-speech ring buffer (captures audio before speech detected)
+      session.wakeWordPreSpeechBuffer.push(decryptedData);
+      if (session.wakeWordPreSpeechBuffer.length > PRE_SPEECH_BUFFER_FRAMES) {
+        session.wakeWordPreSpeechBuffer.shift();
+      }
+
+      if (isSpeech) {
+        session.lastSpeechTime = Date.now();
+
+        if (!session.wakeWordIsSpeaking) {
+          // Speech just started - include pre-speech buffer
+          session.wakeWordIsSpeaking = true;
+          session.wakeWordSpeechStartTime = Date.now();
+          session.wakeWordAudioBuffer = [...session.wakeWordPreSpeechBuffer];
+          console.log(`👂 [WakeWord] Speech started (energy: ${energy.toFixed(4)})`);
+        }
+        // Add current frame to buffer
+        session.wakeWordAudioBuffer.push(decryptedData);
+      } else if (session.wakeWordIsSpeaking) {
+        // Still add audio during brief pauses
+        session.wakeWordAudioBuffer.push(decryptedData);
+
+        // Check if enough silence to end utterance
+        const silenceDuration = Date.now() - session.lastSpeechTime;
+        const speechDuration = session.wakeWordSpeechStartTime
+          ? Date.now() - session.wakeWordSpeechStartTime
+          : 0;
+
+        if (
+          silenceDuration > VAD_SILENCE_DURATION_MS &&
+          speechDuration > VAD_MIN_SPEECH_DURATION_MS
+        ) {
+          // Silence detected after sufficient speech - transcribe utterance
+          console.log(
+            `👂 [WakeWord] Speech ended after ${speechDuration}ms (silence: ${silenceDuration}ms)`
+          );
+          session.wakeWordIsSpeaking = false;
+          session.wakeWordSpeechStartTime = null;
+          // Transcribe the complete utterance
+          void this.transcribeWakeWordUtterance(session);
+        }
+      }
+    }
+
+    // Track last speech time for pause detection (used after wake word is detected)
     if (isSpeech) {
       session.lastSpeechTime = Date.now();
     }
 
     // If wake word was detected, check for pause to flush utterance
     if (session.wakeWordDetected) {
+      // Continue buffering audio after wake word
+      session.wakeWordAudioBuffer.push(decryptedData);
       const silenceDuration = Date.now() - session.lastSpeechTime;
       this.checkWakeWordPauseFlush(session, silenceDuration);
     }
@@ -1068,6 +1147,14 @@ class VoiceWebSocketService {
                   );
                   session.isProcessing = false;
                   return; // Don't send - this is probably TTS echo, not user speech
+                }
+                // When awaiting wake word, ignore regular messages (they should come through wake word path)
+                if (session.awaitingWakeWord) {
+                  console.log(
+                    `🎤 [VoiceWS] Awaiting wake word - ignoring: "${transcription.substring(0, 50)}..."`
+                  );
+                  session.isProcessing = false;
+                  return; // Don't send - waiting for wake word
                 }
                 // Regular message - fall through to send transcription
                 voiceLog(`🎤 [VoiceWS] Regular message, falling through to transcription`);
@@ -1655,6 +1742,28 @@ class VoiceWebSocketService {
       const type = event.type as string | undefined;
       if (type && type.startsWith('tool_')) {
         voiceLog(`⏱️ [VoiceWS] Tool event: ${type} (+${Date.now() - invocationStartTime}ms)`);
+
+        // Extract speak text from avatar speak tool to show in chat dialog
+        // This ensures the user sees what the assistant said in voice mode
+        const data = event.data as Record<string, unknown> | undefined;
+        const toolName = (data?.toolName as string) || (data?.name as string) || '';
+        const args = data?.arguments as Record<string, unknown> | undefined;
+        const isAvatarSpeak =
+          (toolName === 'p1_avatar' || toolName === 'p1_system_speak') &&
+          args?.action === 'speak' &&
+          typeof args?.text === 'string';
+
+        if (isAvatarSpeak && type === 'tool_start') {
+          const speakText = args?.text as string;
+          voiceLog(`🗣️ [VoiceWS] Avatar speak detected: "${speakText.slice(0, 50)}..."`);
+          // Send the speak text as llm response so it appears in chat dialog
+          if (!llmStarted) {
+            llmStarted = true;
+            this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
+          }
+          this.sendJson(ws, { type: 'llm_chunk', text: speakText, timestamp: Date.now() });
+        }
+
         session.ttsDisabled = true;
         session.ttsBuffer = '';
         session.ttsQueue = [];
@@ -1712,6 +1821,21 @@ class VoiceWebSocketService {
       }
       if (type === 'session_stop') {
         this.clearProviderSubscription(session);
+      }
+      // Handle session_pause (tool requiring approval)
+      // Notify client so voice mode can show approval UI or exit gracefully
+      if (type === 'session_pause') {
+        const reason = (event as { reason?: string }).reason;
+        voiceLog(`⏸️ [VoiceWS] Session paused: ${reason}`);
+        this.sendJson(ws, {
+          type: 'session_paused',
+          reason: reason || 'pending_approval',
+          timestamp: Date.now(),
+        });
+        // Clear TTS state since we're waiting for user approval
+        session.ttsDisabled = true;
+        session.ttsBuffer = '';
+        session.ttsQueue = [];
       }
     };
 
@@ -2058,11 +2182,24 @@ class VoiceWebSocketService {
   // ─── Wake Word Detection ────────────────────────────────────────────────────
 
   /**
+   * Build default wake words from agent name.
+   * Uses the first word of the name as fallback when no wakeWords configured.
+   */
+  private buildDefaultWakeWords(agentName?: string): string[] {
+    if (!agentName) {
+      return [];
+    }
+    // Use first word of agent name (e.g., "Aglit" from "Aglit Assistant")
+    const firstName = agentName.split(/\s+/)[0];
+    return [firstName];
+  }
+
+  /**
    * Start wake word listening mode.
-   * Begins 500ms batch transcription to continuously monitor for wake word.
+   * Uses VAD to detect complete utterances and transcribe them.
    */
   private startWakeWordListening(session: VoiceSession): void {
-    // Clear any existing interval
+    // Clear any existing state
     this.stopWakeWordListening(session);
 
     // Reset wake word state
@@ -2070,16 +2207,14 @@ class VoiceWebSocketService {
     session.wakeWordAudioBuffer = [];
     session.wakeWordDetected = false;
     session.wakeWordContext = null;
-    session.lastSpeechTime = Date.now(); // Initialize for silence detection
+    session.lastSpeechTime = Date.now();
 
-    // Start 500ms interval for batch transcription
-    session.wakeWordTranscribeInterval = setInterval(() => {
-      void this.processWakeWordBatch(session);
-    }, 500);
+    // Reset VAD state for wake word
+    session.wakeWordIsSpeaking = false;
+    session.wakeWordSpeechStartTime = null;
+    session.wakeWordPreSpeechBuffer = [];
 
-    console.log(
-      `👂 [WakeWord] Started 500ms batch transcription, listening for: ${session.wakeWords.join(', ')}`
-    );
+    console.log(`👂 [WakeWord] Started VAD-based listening for: ${session.wakeWords.join(', ')}`);
     voiceLog(`👂 [WakeWord] Started listening for: ${session.wakeWords.join(', ')}`);
   }
 
@@ -2094,14 +2229,18 @@ class VoiceWebSocketService {
     session.wakeWordAudioBuffer = [];
     session.wakeWordDetected = false;
     session.wakeWordContext = null;
+    // Reset VAD state
+    session.wakeWordIsSpeaking = false;
+    session.wakeWordSpeechStartTime = null;
+    session.wakeWordPreSpeechBuffer = [];
     voiceLog(`👂 [WakeWord] Stopped listening`);
   }
 
   /**
-   * Process accumulated audio in 500ms batch for wake word detection.
-   * Uses Whisper tiny model for fast transcription.
+   * Transcribe a complete VAD-detected utterance for wake word detection.
+   * Called when silence is detected after speech ends.
    */
-  private async processWakeWordBatch(session: VoiceSession): Promise<void> {
+  private async transcribeWakeWordUtterance(session: VoiceSession): Promise<void> {
     // Skip if no audio accumulated or session closed
     if (session.wakeWordAudioBuffer.length === 0) return;
     if (session.ws.readyState !== WebSocket.OPEN) return;
@@ -2110,15 +2249,27 @@ class VoiceWebSocketService {
     const audioBuffer = Buffer.concat(session.wakeWordAudioBuffer);
     session.wakeWordAudioBuffer = [];
 
-    // Skip if audio is too short (less than 100ms)
-    const minBytes = 0.1 * SAMPLE_RATE * BYTES_PER_SAMPLE;
-    if (audioBuffer.length < minBytes) return;
+    // Skip if audio is too short (less than 200ms)
+    const minBytes = 0.2 * SAMPLE_RATE * BYTES_PER_SAMPLE;
+    if (audioBuffer.length < minBytes) {
+      console.log(`👂 [WakeWord] Utterance too short (${audioBuffer.length} bytes), skipping`);
+      return;
+    }
+
+    // Calculate audio duration for logging
+    const audioDurationMs = (audioBuffer.length / BYTES_PER_SAMPLE / SAMPLE_RATE) * 1000;
+    const energy = this.calculateEnergy(audioBuffer);
+
+    console.log(
+      `👂 [WakeWord] Processing utterance: ${audioDurationMs.toFixed(0)}ms, energy: ${energy.toFixed(4)}`
+    );
 
     try {
-      // Use Whisper tiny model for fast transcription
+      // Use base model for better accuracy in wake word detection
+      // Force English to reduce hallucinations from multilingual model
       const result = await transcribeAudioBuffer(audioBuffer, {
-        model: 'tiny',
-        language: session.config.language,
+        model: 'base',
+        language: 'en',
       });
 
       if (result.error) {
@@ -2136,17 +2287,19 @@ class VoiceWebSocketService {
           // Update rolling buffer with new text
           this.updateRollingTextBuffer(session, text);
 
-          // Check for wake word in the new text
+          // Check for wake word in the transcription
           if (!session.wakeWordDetected) {
             this.checkForWakeWord(session, text);
-          } else {
-            // Wake word already detected - accumulate after-text
-            session.wakeWordContext!.afterText += ' ' + text;
           }
         }
       }
+
+      // Set cooldown after processing to avoid continuous TV transcription
+      // Only listen again after 3 seconds of silence
+      session.wakeWordCooldownUntil = Date.now() + 3000;
+      console.log(`👂 [WakeWord] Pausing wake word listening for 3s`);
     } catch (err) {
-      console.error(`❌ [WakeWord] Batch transcription error:`, err);
+      console.error(`❌ [WakeWord] Utterance transcription error:`, err);
     }
   }
 
@@ -2163,42 +2316,97 @@ class VoiceWebSocketService {
 
   /**
    * Check if any wake word appears in transcribed text.
-   * Uses case-insensitive match against all configured wake words.
+   * Uses case-insensitive match with fuzzy phonetic matching for common mistranscriptions.
    */
   private checkForWakeWord(session: VoiceSession, newText: string): void {
     if (!session.wakeWords || session.wakeWords.length === 0) return;
 
     const searchText = newText.toLowerCase();
 
-    // Check each wake word variation
+    // Common Whisper mistranscriptions of "Aglit" - add these as fallback matches
+    const aglitFuzzyPatterns = [
+      'aglit',
+      'aglet',
+      'a glit',
+      'a glet',
+      'hey aglit',
+      'hey aglet',
+      'eyeglit',
+      'eye glit',
+      'iglot',
+      'egglet',
+      'i glit',
+      'iglit',
+      'haglett',
+      'haglet',
+      'ugly',
+      'eaglet',
+      'a glitch',
+      'a clip',
+      'ag lit',
+      'ag let',
+      'i clicked',
+      'i click',
+      'a click',
+      'aiglette',
+      'aiglet',
+      'aagllet',
+      'egglit',
+    ];
+
+    // Check each wake word variation (exact match first)
     for (const wakeWord of session.wakeWords) {
       const wakeWordLower = wakeWord.toLowerCase();
       const wakeWordIndex = searchText.indexOf(wakeWordLower);
 
       if (wakeWordIndex !== -1) {
-        // Wake word detected!
-        session.wakeWordDetected = true;
-        session.wakeWordContext = {
-          beforeText: session.rollingTextBuffer.slice(-500),
-          afterText: newText.slice(wakeWordIndex + wakeWord.length),
-          detectedAt: Date.now(),
-        };
-
-        console.log(`👂 [WakeWord] Detected "${wakeWord}" in "${newText}" - capturing until pause`);
-        voiceLog(
-          `👂 [WakeWord] Detected "${wakeWord}" with context before:`,
-          session.wakeWordContext.beforeText.slice(-100)
-        );
-
-        // Notify client
-        this.sendJson(session.ws, {
-          type: 'wake_word_detected',
-          wakeWord: wakeWord,
-          timestamp: Date.now(),
-        });
-        return; // Stop after first match
+        this.triggerWakeWordDetection(session, wakeWord, newText, wakeWordIndex);
+        return;
       }
     }
+
+    // Fuzzy match for Aglit variations if any wake word contains "aglit"
+    const hasAglitWakeWord = session.wakeWords.some(w => w.toLowerCase().includes('aglit'));
+    if (hasAglitWakeWord) {
+      for (const pattern of aglitFuzzyPatterns) {
+        const patternIndex = searchText.indexOf(pattern);
+        if (patternIndex !== -1) {
+          console.log(`👂 [WakeWord] Fuzzy match: "${pattern}" in "${newText}"`);
+          this.triggerWakeWordDetection(session, pattern, newText, patternIndex);
+          return;
+        }
+      }
+    }
+  }
+
+  /**
+   * Trigger wake word detection with the matched word.
+   */
+  private triggerWakeWordDetection(
+    session: VoiceSession,
+    matchedWord: string,
+    fullText: string,
+    matchIndex: number
+  ): void {
+    session.wakeWordDetected = true;
+    session.wakeWordContext = {
+      beforeText: session.rollingTextBuffer.slice(-500),
+      afterText: fullText.slice(matchIndex + matchedWord.length),
+      detectedAt: Date.now(),
+    };
+
+    console.log(`👂 [WakeWord] Detected "${matchedWord}" in "${fullText}" - capturing until pause`);
+    voiceLog(
+      `👂 [WakeWord] Detected "${matchedWord}" with context before:`,
+      session.wakeWordContext.beforeText.slice(-100)
+    );
+
+    // Notify client
+    this.sendJson(session.ws, {
+      type: 'wake_word_detected',
+      wakeWord: matchedWord,
+      timestamp: Date.now(),
+    });
   }
 
   /**
@@ -2211,16 +2419,17 @@ class VoiceWebSocketService {
     // Use same silence threshold as regular VAD
     if (silenceDuration >= VAD_SILENCE_DURATION_MS) {
       // Pause detected - flush the wake word utterance
-      const fullContext =
-        session.wakeWordContext.beforeText.trim() + ' ' + session.wakeWordContext.afterText.trim();
+      // Only use afterText (text after the wake word) - don't include the wake word itself
+      // This provides a cleaner UX where users see their actual query, not "Hey Aglit, ..."
+      const userQuery = session.wakeWordContext.afterText.trim();
 
       console.log(
-        `👂 [WakeWord] Pause detected - processing utterance (${fullContext.length} chars)`
+        `👂 [WakeWord] Pause detected - processing query (${userQuery.length} chars): "${userQuery.slice(0, 50)}..."`
       );
-      voiceLog(`👂 [WakeWord] Full context:`, fullContext);
+      voiceLog(`👂 [WakeWord] User query (after wake word):`, userQuery);
 
-      // Process the complete utterance through normal pipeline
-      void this.processWakeWordUtterance(session, fullContext);
+      // Process the query (text after wake word) through normal pipeline
+      void this.processWakeWordUtterance(session, userQuery);
 
       // Reset wake word state (but keep listening)
       session.wakeWordDetected = false;
@@ -2237,6 +2446,14 @@ class VoiceWebSocketService {
 
     const cleanText = text.trim();
     voiceLog(`👂 [WakeWord] Processing utterance:`, cleanText);
+
+    // IMPORTANT: Keep awaitingWakeWord = true during processing!
+    // Previously we set it to false here, which allowed regular transcription
+    // path to process audio while invokeSession was running (10-20 seconds).
+    // This caused multiple concurrent invocations and the "stuck" issue.
+    // The wake word utterance is already being processed through this path,
+    // so we don't need to disable wake word gating.
+    voiceLog(`👂 [WakeWord] Processing utterance (awaitingWakeWord stays true to block noise)`);
 
     // Send transcription to client (same as regular transcription)
     this.sendJson(session.ws, {
@@ -2260,9 +2477,33 @@ class VoiceWebSocketService {
           voiceMode: true,
           streamId,
         });
+
+        // Response complete - awaitingWakeWord is already true, just log
+        voiceLog(`👂 [WakeWord] Response complete - continuing to await wake word`);
+
+        // Notify client that we're ready for next wake word
+        this.sendJson(session.ws, {
+          type: 'wake_word_listening',
+          active: true,
+          wakeWords: session.wakeWords,
+        });
       } catch (err) {
         voiceLog(`⚠️ [WakeWord] Failed to invoke session:`, err);
+        // awaitingWakeWord is already true, just notify client
+        this.sendJson(session.ws, {
+          type: 'wake_word_listening',
+          active: true,
+          wakeWords: session.wakeWords,
+        });
       }
+    } else {
+      // If not in server loop mode, client will handle the response
+      // awaitingWakeWord stays true, notify client
+      this.sendJson(session.ws, {
+        type: 'wake_word_listening',
+        active: true,
+        wakeWords: session.wakeWords,
+      });
     }
   }
 }

@@ -49,6 +49,7 @@ export interface VoiceEvent {
     | 'tts_end'
     | 'interrupt'
     | 'session_stop_command'
+    | 'session_paused'
     | 'session_created'
     | 'voice_approval_result'
     | 'wake_word_listening'
@@ -115,6 +116,8 @@ interface UseAudioRecorderOptions {
   enableIntentClassification?: boolean;
   /** Enable server-side LLM loop (avoid client round-trip) */
   serverLoop?: boolean;
+  /** Wake words for voice activation (from agent config) */
+  wakeWords?: string[];
   /** Callback when user speech is transcribed */
   onTranscription?: (text: string, speakers?: SpeakerSegment[]) => void;
   /** Callback when partial transcription is received */
@@ -148,6 +151,8 @@ interface UseAudioRecorderResult {
   llmResponse: string | null;
   /** Whether WebSocket is connected (independent of mic state) */
   isWebSocketConnected: boolean;
+  /** Whether TTS is streaming via WebSocket (separate from file-based TTS) */
+  isWebSocketTTSPlaying: boolean;
   /** Connect WebSocket without starting mic (for text-only mode) */
   connectWebSocket: () => Promise<void>;
   /** Disconnect WebSocket (call when exiting avatar mode) */
@@ -223,6 +228,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     isTTSPlaying = false,
     enableIntentClassification = false,
     serverLoop = false,
+    wakeWords,
     onTranscription,
     onPartialTranscription,
     onTranscriptionFiltered,
@@ -239,6 +245,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const [transcription, setTranscription] = useState<string | null>(null);
   const [speakerSegments, setSpeakerSegments] = useState<SpeakerSegment[]>([]);
   const [isWebSocketConnected, setIsWebSocketConnected] = useState<boolean>(false);
+  const [isWebSocketTTSPlaying, setIsWebSocketTTSPlaying] = useState<boolean>(false);
 
   // Refs for cleanup
   const wsRef = useRef<WebSocket | null>(null);
@@ -259,6 +266,29 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const BARGE_IN_GRACE_PERIOD_MS = 800;
   // Silence period in ms after TTS ends to filter echo tail
   const POST_TTS_SILENCE_MS = 400;
+
+  // Refs to track latest config values (for sending after WS connects)
+  const configRef = useRef({
+    agentName,
+    wakeWords,
+    agentId,
+    sessionId,
+    language,
+    sampleRate,
+    enableIntentClassification,
+    serverLoop,
+  });
+  // Keep refs updated with latest values
+  configRef.current = {
+    agentName,
+    wakeWords,
+    agentId,
+    sessionId,
+    language,
+    sampleRate,
+    enableIntentClassification,
+    serverLoop,
+  };
   // Track if E2E encryption is enabled for this session
   const e2eEnabledRef = useRef<boolean>(false);
   // Auto-reconnect state
@@ -330,8 +360,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     }
   }, [disabled, debug]);
 
-  // Update WebSocket config when sessionId changes (e.g., when currentSession loads)
-  // This ensures voice approvals work correctly with the actual chat session ID
+  // Update WebSocket config when session/agent config changes
+  // This ensures wake words and other settings are updated when agent loads
   useEffect(() => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -346,10 +376,20 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         sampleRate,
         enableIntentClassification,
         serverLoop,
+        wakeWords,
         introViaClient: true,
       })
     );
-  }, [sessionId, agentId, agentName, language, sampleRate, enableIntentClassification, serverLoop]);
+  }, [
+    sessionId,
+    agentId,
+    agentName,
+    language,
+    sampleRate,
+    enableIntentClassification,
+    serverLoop,
+    wakeWords,
+  ]);
 
   // Log helper
   const log = useCallback(
@@ -586,11 +626,16 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             break;
 
           case 'tts_start':
-            // Don't change recording state - stay in recording mode
+            // Track WebSocket TTS playback separately from file-based TTS
+            // This is critical for avatar animations and thinking state
+            log('📢 WebSocket TTS started');
+            setIsWebSocketTTSPlaying(true);
             break;
 
           case 'tts_end':
-            // Already in recording state - no change needed
+            // TTS streaming ended
+            log('📢 WebSocket TTS ended');
+            setIsWebSocketTTSPlaying(false);
             break;
 
           case 'interrupt':
@@ -618,6 +663,16 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
               action: msg.action,
               spokenResponse: msg.spokenResponse,
               originalTranscription: msg.originalTranscription,
+              timestamp: msg.timestamp,
+            });
+            break;
+
+          case 'session_paused':
+            // Session paused - likely waiting for tool approval
+            log('Session paused:', msg.reason);
+            onEvent?.({
+              type: 'session_paused',
+              reason: msg.reason,
               timestamp: msg.timestamp,
             });
             break;
@@ -785,17 +840,19 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       wsRef.current = ws;
       setIsWebSocketConnected(true);
 
-      // Send config
+      // Send config using refs to get latest values (agent may have loaded while connecting)
+      const cfg = configRef.current;
       ws.send(
         JSON.stringify({
           type: 'config',
-          sessionId,
-          agentId,
-          agentName,
-          language,
-          sampleRate,
-          enableIntentClassification,
-          serverLoop,
+          sessionId: cfg.sessionId,
+          agentId: cfg.agentId,
+          agentName: cfg.agentName,
+          language: cfg.language,
+          sampleRate: cfg.sampleRate,
+          enableIntentClassification: cfg.enableIntentClassification,
+          serverLoop: cfg.serverLoop,
+          wakeWords: cfg.wakeWords,
           introViaClient: true,
         })
       );
@@ -844,6 +901,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     agentId,
     sessionId,
     agentName,
+    wakeWords,
     language,
     sampleRate,
     enableIntentClassification,
@@ -1250,6 +1308,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     llmResponse,
     // New: WebSocket lifecycle (independent of mic)
     isWebSocketConnected,
+    isWebSocketTTSPlaying,
     connectWebSocket,
     disconnectWebSocket,
     sendTextMessage,

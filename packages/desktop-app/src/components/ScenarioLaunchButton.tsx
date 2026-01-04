@@ -31,7 +31,7 @@ export function ScenarioLaunchButton({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const visibleScenarios = scenarios.filter(
-    scenario => (scenario as any).isVisibleInDropdown !== false
+    scenario => (scenario as any).isVisibleInDropdown === true
   );
   const hasScenarios = visibleScenarios.length > 0;
 

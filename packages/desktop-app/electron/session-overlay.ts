@@ -224,10 +224,9 @@ function createAvatarWindow(
         }
         if (!anyFocused) {
           state.focusedWindowKey = null;
-          // No overlay is focused - notify this window to pause voice
-          if (!avatarWindow.isDestroyed()) {
-            avatarWindow.webContents.send('session-overlay:focus', { focused: false });
-          }
+          // No overlay is focused (focus went to another app like Terminal)
+          // Do NOT notify the window - it should keep listening
+          // Only send focused:false when ANOTHER overlay window gains focus
         }
       }, 100);
     }

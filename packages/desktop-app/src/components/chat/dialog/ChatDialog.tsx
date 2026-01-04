@@ -2478,6 +2478,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
   // Wake word listening state - avatar shows "looking around" animation when waiting for wake word
   const [isWakeWordListening, setIsWakeWordListening] = useState(false);
+  // Counter to trigger greeting animation on focus (incremented on focus gain)
+  const [greetingTrigger, setGreetingTrigger] = useState(0);
   const lastUserMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Timer to auto-clear voice transcription (fade away user message after display)
   const voiceTranscriptionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2522,6 +2524,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [currentPhonemeSchedule, setCurrentPhonemeSchedule] = useState<
     Array<{ phoneme: string; start: number; end: number }>
   >([]);
+
   const playedSpeakAudioRef = useRef<Set<string>>(new Set());
   const fillerTimerRef = useRef<number | null>(null);
   const fillerCooldownRef = useRef<number>(0);
@@ -2688,6 +2691,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     llmResponse, // Streaming LLM response text from voice server loop
     // WebSocket lifecycle (independent of mic)
     isWebSocketConnected,
+    isWebSocketTTSPlaying, // TTS streaming via WebSocket (separate from file-based TTS)
     connectWebSocket,
     disconnectWebSocket,
   } = useAudioRecorder({
@@ -2701,6 +2705,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
     enableIntentClassification: isVoiceMode, // ASR correction + noise filtering in avatar mode
     serverLoop: voiceServerLoopEnabled,
+    wakeWords: agent?.wakeWords, // Wake words from agent config for voice activation
     onTranscription: text => {
       const trimmed = text.trim();
       // Ignore empty or very short transcriptions (likely noise/silence)
@@ -2812,6 +2817,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // The approval service will emit events that update the UI
       }
 
+      // Handle session paused (waiting for tool approval)
+      if (event.type === 'session_paused') {
+        // Show message that approval is needed
+        setVoiceAssistantResponse('Waiting for approval...');
+        // The approval dialog should already be visible via the normal session events
+        // but this ensures voice mode users know to check for approvals
+      }
+
       // Handle filtered transcriptions (noise, background speech, etc.)
       // Just ignore silently - could add UI feedback later if needed
 
@@ -2826,6 +2839,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     },
   });
+
+  // Combined TTS state: true if either file-based TTS or WebSocket TTS is playing
+  // This is critical for avatar animations, thinking state, and filler phrase timing
+  const effectiveTTSPlaying = isTTSPlaying || isWebSocketTTSPlaying;
 
   useEffect(() => {
     // Only play TTS from tool executions in avatar mode
@@ -3055,7 +3072,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!isVoiceMode) return; // Only manage voice when in avatar mode
 
       if (focused) {
-        // Window gained focus - resume voice if not already connected
+        // Window gained focus - trigger greeting animation and resume voice
+        setGreetingTrigger(prev => prev + 1);
         if (!isWebSocketConnected && recordingState === 'idle') {
           startRecording().catch(console.error);
         }
@@ -3138,10 +3156,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // TTS is now generated on-demand (takes ~0.5s per phrase after warmup)
 
   useEffect(() => {
-    if (!isTTSPlaying) {
+    if (!effectiveTTSPlaying) {
       fillerActiveRef.current = false;
     }
-  }, [isTTSPlaying]);
+  }, [effectiveTTSPlaying]);
 
   useEffect(() => {
     if (!isVoiceMode || fillerPhrases.length === 0) {
@@ -3154,7 +3172,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     const isUserSpeaking = recordingState === 'recording' && micAudioLevel > 0.05;
     const shouldConsiderFiller =
-      !isTTSPlaying && !isUserSpeaking && (loading || hasActiveToolExecution);
+      !effectiveTTSPlaying && !isUserSpeaking && (loading || hasActiveToolExecution);
 
     if (!shouldConsiderFiller) {
       if (fillerTimerRef.current !== null) {
@@ -3224,7 +3242,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     fillerPhrases,
     hasActiveToolExecution,
     isVoiceMode,
-    isTTSPlaying,
+    effectiveTTSPlaying,
     loading,
     micAudioLevel,
     pickFillerPhrase,
@@ -5351,9 +5369,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   sessionId={sessionIdForStreams ?? sessionId ?? ''}
                   isRecording={recordingState === 'recording'}
                   isProcessing={recordingState === 'processing'}
-                  isTTSPlaying={isTTSPlaying}
+                  isTTSPlaying={effectiveTTSPlaying}
                   isLoading={loading}
-                  audioLevel={isTTSPlaying ? ttsAudioLevel : micAudioLevel}
+                  audioLevel={effectiveTTSPlaying ? ttsAudioLevel : micAudioLevel}
                   micAudioLevel={micAudioLevel}
                   phonemeSchedule={currentPhonemeSchedule}
                   audioStartTime={ttsAudioStartTime}
@@ -5407,6 +5425,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   compact={windowed}
                   liveStreams={liveStreams}
                   isWakeWordListening={isWakeWordListening}
+                  triggerGreeting={greetingTrigger}
                 />
               </div>
             ) : (

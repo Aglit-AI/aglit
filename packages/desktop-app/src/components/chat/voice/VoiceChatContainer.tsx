@@ -21,6 +21,17 @@ import { AvatarScene } from './AvatarScene';
 // import { ThoughtBubble } from './ThoughtBubble'; // Temporarily disabled
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
 
+// Debug logging for voice mode state transitions
+// Enable with: AGLIT_VOICE_DEBUG=1 pnpm run dev
+const VOICE_DEBUG =
+  typeof window !== 'undefined' &&
+  (window as { AGLIT_VOICE_DEBUG?: boolean }).AGLIT_VOICE_DEBUG === true;
+const voiceDebugLog = (...args: unknown[]): void => {
+  if (VOICE_DEBUG) {
+    console.log('[VoiceMode]', ...args);
+  }
+};
+
 // Module-level tracking for intro phrases to persist across HMR and component remounts
 // Key format: `${agentId}:${sessionId}` - tracks if intro was queued for this agent/session
 // For lazy sessions (no sessionId yet), we use a unique mount ID to allow intros on each new dialog open
@@ -217,6 +228,8 @@ interface VoiceChatContainerProps {
   initialDialogContent?: string | null;
   /** Callback when dialog content changes (for persistence) */
   onDialogContentChange?: (content: string) => void;
+  /** Trigger greeting animation (e.g., on window focus) - incremented to trigger */
+  triggerGreeting?: number;
 }
 
 export const VoiceChatContainer = memo(function VoiceChatContainer({
@@ -265,9 +278,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   avatarSceneOverride,
   initialDialogContent,
   onDialogContentChange,
+  triggerGreeting,
 }: VoiceChatContainerProps) {
-  // isWakeWordListening is tracked but not used for animation - avatar stays in idle while listening
-  void _isWakeWordListening;
+  // isWakeWordListening is used to keep avatar in idle during wake word detection
+  const isWakeWordListening = _isWakeWordListening;
   // Translation hook - unused now but keeping import for future i18n
   void useTypedTranslation;
   // Unique mount ID for this component instance - used to track intro across lazy session upgrades
@@ -537,6 +551,21 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
   }, [initialSceneState, restoreSceneState, sessionId]);
 
+  // Trigger greeting animation on focus (when triggerGreeting increments)
+  const prevTriggerGreetingRef = useRef(triggerGreeting);
+  useEffect(() => {
+    if (
+      triggerGreeting !== undefined &&
+      prevTriggerGreetingRef.current !== triggerGreeting &&
+      isLoaded &&
+      phase !== 'entering'
+    ) {
+      // Play greeting animation for ~2 seconds
+      scheduleAnimationDeduped('greeting', 0, 2000, false);
+    }
+    prevTriggerGreetingRef.current = triggerGreeting;
+  }, [triggerGreeting, isLoaded, phase, scheduleAnimationDeduped]);
+
   const trimmedFollowUps = useMemo(
     () =>
       suggestedFollowUps
@@ -710,8 +739,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         setAnimation('thinking');
         setEmotion('thinking');
       }
-    } else if (isRecording || isProcessing) {
+    } else if ((isRecording || isProcessing) && !isWakeWordListening) {
       // Recording or processing voice (STT) - stay in listening pose
+      // But NOT in wake word mode - that stays in idle
       if (phaseRef.current !== 'listening') {
         setPhase('listening');
       }
@@ -720,7 +750,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         setEmotion('neutral');
       }
     } else {
-      // Idle state - includes wake word listening mode (avatar stays in idle while waiting for wake word)
+      // Idle state - includes wake word listening mode (recording for wake word but avatar stays idle)
       if (phaseRef.current !== 'idle') {
         setPhase('idle');
       }
@@ -734,6 +764,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     isWaitingForResponse,
     isRecording,
     isProcessing,
+    isWakeWordListening,
     streamingText,
     effectivelySpeaking,
     toolExecutionState.isActive,
@@ -761,9 +792,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // phrase tool call below, which includes proper duration timing from ${action:wave} markers
   useEffect(() => {
     if (isLoaded && phase === 'entering') {
-      // Transition to listening after entrance animation completes
+      // Transition to idle after entrance animation completes
+      // The intro phrase will trigger greeting animation, then return to idle
       const timer = setTimeout(() => {
-        setPhase('listening');
+        setPhase('idle');
         onIntroReady?.();
       }, 4000);
 
@@ -890,24 +922,29 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Queue quick acknowledgment when loading starts (user submitted text)
   // This provides immediate audio feedback while waiting for LLM response
-  // Uses SSML with IPA phonemes to elongate sounds naturally (widely supported standard)
-  const wasLoadingRef = useRef(false);
+  // Filler phrases to buy time while waiting for LLM response
+  // Keep these natural and conversational - avoid robotic phrases
+  // Initialize with current isLoading to avoid false transition detection on mount
+  const wasLoadingRef = useRef(isLoading);
   const SHORT_FILLERS = [
-    '<phoneme alphabet="ipa" ph="hːmːː">Hmm</phoneme>...', // Extended "hmmm"
-    '<phoneme alphabet="ipa" ph="ʌːmː">Um</phoneme>...', // Extended "umm"
-    '<phoneme alphabet="ipa" ph="ʌːː">Uh</phoneme>... okay.', // "Uhh... okay"
-    'Alright...', // Natural trailing
-    '<phoneme alphabet="ipa" ph="mːː">Mm</phoneme> hmm...', // "Mm hmm"
+    'Hmm, let me think...',
+    'Okay, one moment...',
+    'Alright, let me check...',
+    'Sure, give me a sec...',
+    'Let me see...',
   ];
   const LONGER_FILLERS = [
-    'One moment...',
-    'Let me see...',
-    '<phoneme alphabet="ipa" ph="hːmː">Hmm</phoneme>... let me check.',
+    'Okay, give me just a moment to think about that...',
+    'Let me look into that for you...',
+    'Hmm, let me figure this out...',
+    'Alright, working on it...',
+    'One moment while I check...',
   ];
   useEffect(() => {
     // Only trigger on transition from not-loading to loading
     if (isLoading && !wasLoadingRef.current && !isPlayingIntro && !isTTSPlaying) {
       // User just sent a message - mark as waiting for response
+      voiceDebugLog('Filler trigger (normal mode):', { isLoading, isPlayingIntro, isTTSPlaying });
       setIsWaitingForResponse(true);
       // Prefer short fillers for immediate feedback (70% chance)
       const useShort = Math.random() < 0.7;
@@ -918,7 +955,35 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     wasLoadingRef.current = isLoading;
   }, [isLoading, isPlayingIntro, isTTSPlaying, queueSpeech]);
 
-  // Clear isWaitingForResponse when we get streaming text or loading ends
+  // Server loop mode filler trigger - fires when user message is added to queue
+  // In server loop mode, isLoading may not toggle since session is invoked server-side
+  // NOTE: In server loop mode, we only set isWaitingForResponse but DON'T queue TTS fillers
+  // because executeTool calls from the client can conflict with the server's session.
+  // We still show visual text feedback in the dialog though.
+  const prevUserMessageCountRef = useRef(0);
+  useEffect(() => {
+    // Only trigger in server loop mode when user message count increases
+    if (!disableSpeechQueue) return; // Only for server loop mode
+    const currentCount = userMessageQueue.length;
+    if (currentCount > prevUserMessageCountRef.current && !isPlayingIntro && !isTTSPlaying) {
+      // New user message - set waiting for response to show thinking animation
+      // Show filler text in dialog but DON'T speak it (avoids race condition with server)
+      voiceDebugLog('Server loop mode: setting isWaitingForResponse (visual only):', {
+        msgCount: currentCount,
+        isPlayingIntro,
+        isTTSPlaying,
+      });
+      setIsWaitingForResponse(true);
+      // Show visual feedback in dialog (no TTS to avoid server conflicts)
+      const useShort = Math.random() < 0.7;
+      const pool = useShort ? SHORT_FILLERS : LONGER_FILLERS;
+      const filler = pool[Math.floor(Math.random() * pool.length)];
+      updateDialogText(filler);
+    }
+    prevUserMessageCountRef.current = currentCount;
+  }, [userMessageQueue.length, disableSpeechQueue, isPlayingIntro, isTTSPlaying, updateDialogText]);
+
+  // Clear isWaitingForResponse when we get streaming text, loading ends, or TTS starts
   // This ensures thinking animation stops when response arrives
   useEffect(() => {
     // Got streaming text - we have our response
@@ -927,13 +992,20 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       !streamingText.trim().startsWith('{') &&
       !streamingText.trim().startsWith('[');
     if (hasRealStreamingText && isWaitingForResponse) {
+      voiceDebugLog('Clearing isWaitingForResponse: got streaming text');
       setIsWaitingForResponse(false);
     }
     // Loading ended - response complete
     if (!isLoading && isWaitingForResponse) {
+      voiceDebugLog('Clearing isWaitingForResponse: loading ended');
       setIsWaitingForResponse(false);
     }
-  }, [streamingText, isLoading, isWaitingForResponse]);
+    // TTS started playing - response is being spoken (important for voice-only responses)
+    if (isTTSPlaying && isWaitingForResponse) {
+      voiceDebugLog('Clearing isWaitingForResponse: TTS started');
+      setIsWaitingForResponse(false);
+    }
+  }, [streamingText, isLoading, isTTSPlaying, isWaitingForResponse]);
 
   // Queue tool reason when it changes (auto-narrate what the agent is doing)
   const lastSpokenReasonRef = useRef<string | null>(null);
