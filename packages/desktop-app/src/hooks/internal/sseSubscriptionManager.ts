@@ -589,12 +589,18 @@ class SSESubscriptionManager {
         session.hasPendingApproval = true;
         this.notifyListeners();
       }
+      // Forward to sessionEventsManager so per-session handlers receive it
+      // This is critical: the per-session SSE might not be ready yet, but the global
+      // stream is always active. By forwarding, we ensure the event is processed.
+      sessionEventsManager.injectEvent(sessionId, event);
     } else if (eventType === 'paused_action_resolved') {
       // Tool approval resolved
       if (session) {
         session.hasPendingApproval = false;
         this.notifyListeners();
       }
+      // Forward to sessionEventsManager
+      sessionEventsManager.injectEvent(sessionId, event);
     }
   }
 

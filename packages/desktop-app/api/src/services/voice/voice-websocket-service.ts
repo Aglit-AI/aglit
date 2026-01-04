@@ -42,6 +42,9 @@ import {
   addSubscriber,
   removeSubscriber,
   getActiveProviderInvocations,
+  subscribeToGlobalSessionEvents,
+  unsubscribeFromGlobalSessionEvents,
+  GlobalSessionEventSubscriber,
 } from '../chat/chat-orchestrator-service';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -67,6 +70,7 @@ import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
 import { filterGibberish } from './gibberish-filter';
 import { loadConversationHistory } from '../tool/first-party-providers/system/tools/chat-history-service';
+import { ROOT_AGENT_FILLER_PHRASES } from '../agent/system/root-agent';
 
 // Voice logging - disabled by default to avoid I/O latency
 // Set AGLIT_VOICE_DEBUG=1 to enable verbose file logging
@@ -238,6 +242,7 @@ interface VoiceSession {
   wakeWordContext: {
     beforeText: string; // ~500 chars before wake word
     afterText: string; // Text after wake word until pause
+    fullText: string; // Full transcribed text including wake word
     detectedAt: number; // Timestamp of detection
   } | null;
   // ─── VAD state for wake word detection ───────────────────────────────────
@@ -251,6 +256,10 @@ interface VoiceSession {
   wakeWordCooldownUntil: number;
   /** When true, system is waiting for wake word - ignores regular transcriptions until wake word is heard */
   awaitingWakeWord: boolean;
+  /** Conversation grace period - timestamp until which wake word is not required after TTS ends */
+  conversationGraceUntil: number;
+  /** Global session event subscriber (for paused_action_created, etc.) */
+  globalSessionSubscriber?: GlobalSessionEventSubscriber;
 }
 
 class VoiceWebSocketService {
@@ -472,6 +481,7 @@ class VoiceWebSocketService {
       wakeWordPreSpeechBuffer: [],
       wakeWordCooldownUntil: 0,
       awaitingWakeWord: false, // Will be set to true when wake words are configured
+      conversationGraceUntil: 0, // Timestamp until which wake word is not required after TTS
     };
 
     if (e2eEnabled) {
@@ -569,6 +579,11 @@ class VoiceWebSocketService {
               `🎤 [VoiceWS] Closing duplicate session ${existingVoiceSessionId} for chat ${newSessionId}`
             );
             this.cleanupStreamingSession(existingSession);
+            // Clean up global session subscriber before closing
+            if (existingSession.globalSessionSubscriber) {
+              unsubscribeFromGlobalSessionEvents(existingSession.globalSessionSubscriber);
+              existingSession.globalSessionSubscriber = undefined;
+            }
             existingSession.ws.close(4000, 'Replaced by new connection');
             this.sessions.delete(existingVoiceSessionId);
           }
@@ -622,6 +637,143 @@ class VoiceWebSocketService {
         }
 
         this.chatSessionIndex.set(session.config.sessionId, session.id);
+
+        // Subscribe to global session events to receive events even before stream subscriber is ready
+        // This ensures we get notified immediately when events arrive, avoiding race conditions
+        if (session.globalSessionSubscriber) {
+          unsubscribeFromGlobalSessionEvents(session.globalSessionSubscriber);
+        }
+        const chatSessionId = session.config.sessionId;
+        let globalLlmStarted = false;
+        session.globalSessionSubscriber = (
+          eventSessionId: string,
+          _agentId: string | undefined,
+          event: Record<string, unknown>
+        ) => {
+          const type = event.type as string;
+          // Debug: log ALL events received to trace the issue
+          console.log(
+            `📡 [VoiceWS] Global event received: ${type} for session ${eventSessionId} (our session: ${chatSessionId})`
+          );
+          if (eventSessionId !== chatSessionId) return;
+
+          // Handle paused_action_created from global events
+          if (type === 'paused_action_created') {
+            console.log(
+              `⏸️ [VoiceWS] Sending session_paused to client for session ${chatSessionId}`
+            );
+            this.sendJson(session.ws, {
+              type: 'session_paused',
+              reason: 'pending_approval',
+              data: event.data,
+              timestamp: Date.now(),
+            });
+            console.log(`⏸️ [VoiceWS] session_paused sent successfully`);
+
+            // Clear any pending TTS from the response (we'll speak the approval message instead)
+            session.ttsBuffer = '';
+            session.ttsQueue = [];
+
+            // Speak the approval request for voice feedback
+            const pausedData = event.data as
+              | {
+                  tool?: {
+                    displayName?: string;
+                    name?: string;
+                    arguments?: { x_aglit_tool_reason?: string };
+                  };
+                  message?: string;
+                }
+              | undefined;
+            const toolName = pausedData?.tool?.displayName || pausedData?.tool?.name || 'a tool';
+            const toolReason = pausedData?.tool?.arguments?.x_aglit_tool_reason;
+            const approvalMessage = toolReason
+              ? `I need your approval: ${toolReason}`
+              : `I need your approval to use ${toolName}.`;
+
+            console.log(`🗣️ [VoiceWS] Speaking approval message: "${approvalMessage}"`);
+            // Send as dialog text
+            this.sendJson(session.ws, {
+              type: 'llm_chunk',
+              text: approvalMessage,
+              timestamp: Date.now(),
+            });
+            // Speak it via TTS (don't set ttsDisabled so this can play)
+            void this.speakFiller(session, approvalMessage, session.config.language || 'en');
+            return;
+          }
+
+          // Handle text_delta - send as llm_chunk for dialog updates
+          if (type === 'text_delta') {
+            const delta = (event as { delta?: string }).delta;
+            if (typeof delta === 'string' && delta.length > 0) {
+              if (!globalLlmStarted) {
+                globalLlmStarted = true;
+                this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+              }
+              this.sendJson(session.ws, { type: 'llm_chunk', text: delta, timestamp: Date.now() });
+            }
+            return;
+          }
+
+          // Handle tool_start/tool_started for avatar speak - send speak text as llm_chunk
+          if (type === 'tool_start' || type === 'tool_started') {
+            const data = event.data as Record<string, unknown> | undefined;
+            const toolName = (data?.toolName as string) || (data?.name as string) || '';
+            const args = data?.arguments as Record<string, unknown> | undefined;
+            const isAvatarSpeak =
+              (toolName === 'p1_avatar' || toolName === 'p1_system_speak') &&
+              args?.action === 'speak' &&
+              typeof args?.text === 'string';
+            if (isAvatarSpeak) {
+              const speakText = args?.text as string;
+              voiceLog(
+                `🗣️ [VoiceWS] Global: Avatar speak detected: "${speakText.slice(0, 50)}..."`
+              );
+              if (!globalLlmStarted) {
+                globalLlmStarted = true;
+                this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+              }
+              this.sendJson(session.ws, {
+                type: 'llm_chunk',
+                text: speakText,
+                timestamp: Date.now(),
+              });
+            }
+            return;
+          }
+
+          // Handle message_start - signal LLM is starting to respond
+          if (type === 'message_start') {
+            if (!globalLlmStarted) {
+              globalLlmStarted = true;
+              this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+            }
+            return;
+          }
+
+          // Handle message_added - signal LLM response complete
+          if (type === 'message_added') {
+            const message = (event as { message?: { content?: string } }).message;
+            if (message?.content) {
+              this.sendJson(session.ws, {
+                type: 'llm_end',
+                text: message.content,
+                timestamp: Date.now(),
+              });
+            }
+            return;
+          }
+
+          // Handle session_stop - clear LLM state for next turn
+          if (type === 'session_stop' || type === 'stopped') {
+            globalLlmStarted = false;
+            return;
+          }
+        };
+        subscribeToGlobalSessionEvents(session.globalSessionSubscriber);
+        voiceLog(`📡 [VoiceWS] Subscribed to global session events for ${chatSessionId}`);
+
         this.sendJson(session.ws, { type: 'config_ack', config: session.config });
         break;
       }
@@ -1148,13 +1300,22 @@ class VoiceWebSocketService {
                   session.isProcessing = false;
                   return; // Don't send - this is probably TTS echo, not user speech
                 }
-                // When awaiting wake word, ignore regular messages (they should come through wake word path)
-                if (session.awaitingWakeWord) {
+                // When awaiting wake word, ignore regular messages UNLESS we're in conversation grace period
+                // Grace period allows follow-up questions without wake word for 10 seconds after TTS ends
+                const inGracePeriod = session.conversationGraceUntil > Date.now();
+                if (session.awaitingWakeWord && !inGracePeriod) {
                   console.log(
                     `🎤 [VoiceWS] Awaiting wake word - ignoring: "${transcription.substring(0, 50)}..."`
                   );
                   session.isProcessing = false;
                   return; // Don't send - waiting for wake word
+                }
+                if (inGracePeriod) {
+                  voiceLog(
+                    `💬 [VoiceWS] In conversation grace period - allowing message without wake word`
+                  );
+                  // Reset grace period after processing (one follow-up per response)
+                  session.conversationGraceUntil = 0;
                 }
                 // Regular message - fall through to send transcription
                 voiceLog(`🎤 [VoiceWS] Regular message, falling through to transcription`);
@@ -1182,7 +1343,13 @@ class VoiceWebSocketService {
       );
 
       // If enabled, invoke the chat session server-side to avoid client round-trip.
+      console.log(
+        `🔄 [VoiceWS] Server loop check: serverLoop=${session.config.serverLoop}, chatSessionId=${chatSessionId}, agentId=${agentId}`
+      );
       if (session.config.serverLoop && chatSessionId && agentId) {
+        console.log(
+          `🔄 [VoiceWS] Starting server-side invocation for: "${effectiveTranscription}"`
+        );
         void this.startServerSideInvocation(
           session,
           effectiveTranscription,
@@ -1535,6 +1702,12 @@ class VoiceWebSocketService {
     this.clearUtteranceBuffer(session);
     this.stopWakeWordListening(session);
 
+    // Clean up global session event subscription
+    if (session.globalSessionSubscriber) {
+      unsubscribeFromGlobalSessionEvents(session.globalSessionSubscriber);
+      session.globalSessionSubscriber = undefined;
+    }
+
     // Clear audio buffers to prevent memory leaks
     session.audioBuffer = [];
     session.interruptBuffer = [];
@@ -1700,6 +1873,75 @@ class VoiceWebSocketService {
     return null;
   }
 
+  /**
+   * Get filler phrases for an agent - uses agent's custom phrases or falls back to root agent defaults.
+   */
+  private async getFillerPhrases(agentId: string): Promise<string[]> {
+    try {
+      const AgentManagementService = container.resolve('AgentManagementService') as {
+        getAgent: (id: string) => Promise<{ fillerPhrases?: string[] } | null>;
+      };
+      const agent = await AgentManagementService.getAgent(agentId);
+      if (agent?.fillerPhrases && agent.fillerPhrases.length > 0) {
+        return agent.fillerPhrases;
+      }
+    } catch (error) {
+      voiceLog(`⚠️ [VoiceWS] Failed to get agent filler phrases: ${error}`);
+    }
+    // Fall back to root agent filler phrases (canonical source)
+    return ROOT_AGENT_FILLER_PHRASES;
+  }
+
+  /**
+   * Speak a filler phrase via TTS and stream to the client.
+   * This reduces perceived latency by giving immediate audio feedback.
+   */
+  private async speakFiller(session: VoiceSession, text: string, language: string): Promise<void> {
+    const startTime = Date.now();
+    const chatSessionId = session.config.sessionId;
+
+    console.log(`🗣️ [VoiceWS] speakFiller called: "${text}", sessionId=${chatSessionId}`);
+
+    if (!chatSessionId || session.ws.readyState !== WebSocket.OPEN) {
+      console.log(`🗣️ [VoiceWS] speakFiller SKIPPED: no sessionId or ws not open`);
+      return;
+    }
+
+    try {
+      const { voice, lang } = getVoiceForLanguage(language);
+      console.log(`🗣️ [VoiceWS] Speaking filler: "${text}" with voice ${voice}, lang=${lang}`);
+
+      // Start TTS stream to client
+      const streamStarted = this.startTTSStream(chatSessionId, 'wav');
+      console.log(`🗣️ [VoiceWS] TTS stream started: ${streamStarted}`);
+
+      await speakStreaming(
+        { text, voice, lang, speed: 1.4 }, // Slightly faster for filler
+        {
+          onChunk: (chunk: Buffer) => {
+            const sent = this.sendTTSChunk(chatSessionId, chunk);
+            if (!sent) {
+              console.warn(`🗣️ [VoiceWS] Failed to send TTS chunk`);
+            }
+          },
+          onDone: () => {
+            this.endTTSStream(chatSessionId);
+            const elapsed = Date.now() - startTime;
+            console.log(`🗣️ [VoiceWS] Filler TTS complete in ${elapsed}ms`);
+          },
+          onError: (message: string) => {
+            console.error(`⚠️ [VoiceWS] Filler TTS error: ${message}`);
+            this.endTTSStream(chatSessionId);
+          },
+          chunkMs: 100, // Smaller chunks for faster perceived start
+        }
+      );
+    } catch (error) {
+      console.error(`⚠️ [VoiceWS] speakFiller error:`, error);
+      this.endTTSStream(chatSessionId);
+    }
+  }
+
   private async startServerSideInvocation(
     session: VoiceSession,
     text: string,
@@ -1712,6 +1954,19 @@ class VoiceWebSocketService {
     if (!text || !text.trim()) {
       return;
     }
+
+    // Immediately send a filler phrase to reduce perceived latency
+    // The filler is both shown in dialog (llm_chunk) and spoken (TTS)
+    const fillerPhrases = await this.getFillerPhrases(agentId);
+    const filler = fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
+    console.log(`🗣️ [VoiceWS] Sending filler phrase: "${filler}"`);
+
+    // Send filler to dialog immediately
+    this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+    this.sendJson(session.ws, { type: 'llm_chunk', text: filler, timestamp: Date.now() });
+
+    // Generate and stream filler TTS in background (don't await - let invocation proceed)
+    void this.speakFiller(session, filler, session.config.language || 'en');
 
     // Session is created lazily by invokeSession when the first message is sent
     // No explicit session creation needed - the session ID is just an identifier
@@ -1822,11 +2077,11 @@ class VoiceWebSocketService {
       if (type === 'session_stop') {
         this.clearProviderSubscription(session);
       }
-      // Handle session_pause (tool requiring approval)
+      // Handle session_pause or paused_action_created (tool requiring approval)
       // Notify client so voice mode can show approval UI or exit gracefully
-      if (type === 'session_pause') {
-        const reason = (event as { reason?: string }).reason;
-        voiceLog(`⏸️ [VoiceWS] Session paused: ${reason}`);
+      if (type === 'session_pause' || type === 'paused_action_created') {
+        const reason = (event as { reason?: string }).reason || 'pending_approval';
+        voiceLog(`⏸️ [VoiceWS] Session paused (${type}): ${reason}`);
         this.sendJson(ws, {
           type: 'session_paused',
           reason: reason || 'pending_approval',
@@ -2082,7 +2337,20 @@ class VoiceWebSocketService {
         : audioData;
     session.ws.send(dataToSend);
     this.sendJson(session.ws, { type: 'tts_end', format });
+    // Start conversation grace period - allow speaking without wake word for 10 seconds
+    this.startConversationGracePeriod(session);
     return true;
+  }
+
+  /**
+   * Start conversation grace period after TTS ends.
+   * During this period, user can speak without needing to say the wake word.
+   */
+  private startConversationGracePeriod(session: VoiceSession, durationMs: number = 10000): void {
+    session.conversationGraceUntil = Date.now() + durationMs;
+    voiceLog(
+      `💬 [VoiceWS] Conversation grace period started - ${durationMs / 1000}s to respond without wake word`
+    );
   }
 
   /**
@@ -2111,6 +2379,8 @@ class VoiceWebSocketService {
       session.ws.send(dataToSend);
     }
     this.sendJson(session.ws, { type: 'tts_end', format });
+    // Start conversation grace period - allow speaking without wake word for 10 seconds
+    this.startConversationGracePeriod(session);
     return true;
   }
 
@@ -2162,6 +2432,8 @@ class VoiceWebSocketService {
       this.activeTtsStreams.delete(chatSessionId);
     }
     this.sendJson(session.ws, { type: 'tts_end', format });
+    // Start conversation grace period - allow speaking without wake word for 10 seconds
+    this.startConversationGracePeriod(session);
     return true;
   }
 
@@ -2265,11 +2537,14 @@ class VoiceWebSocketService {
     );
 
     try {
-      // Use base model for better accuracy in wake word detection
+      // Use small model for wake word detection (medium was too slow to load)
       // Force English to reduce hallucinations from multilingual model
+      // Skip confidence filter - we tolerate lower confidence for wake word detection
+      // because short phrases like "Hey Lucas" often have higher no_speech_prob
       const result = await transcribeAudioBuffer(audioBuffer, {
-        model: 'base',
+        model: 'small',
         language: 'en',
+        skipConfidenceFilter: true,
       });
 
       if (result.error) {
@@ -2323,35 +2598,23 @@ class VoiceWebSocketService {
 
     const searchText = newText.toLowerCase();
 
-    // Common Whisper mistranscriptions of "Aglit" - add these as fallback matches
-    const aglitFuzzyPatterns = [
-      'aglit',
-      'aglet',
-      'a glit',
-      'a glet',
-      'hey aglit',
-      'hey aglet',
-      'eyeglit',
-      'eye glit',
-      'iglot',
-      'egglet',
-      'i glit',
-      'iglit',
-      'haglett',
-      'haglet',
-      'ugly',
-      'eaglet',
-      'a glitch',
-      'a clip',
-      'ag lit',
-      'ag let',
-      'i clicked',
-      'i click',
-      'a click',
-      'aiglette',
-      'aiglet',
-      'aagllet',
-      'egglit',
+    // Common Whisper mistranscriptions of "Lucas" - add these as fallback matches
+    const lucasFuzzyPatterns = [
+      'lucas',
+      'lukas',
+      'luke',
+      'luca',
+      'hey lucas',
+      'hey lukas',
+      'hey luke',
+      'look us',
+      'look as',
+      'lucas,',
+      'dukka',
+      'duka',
+      'nuka',
+      'ducas',
+      'lookas',
     ];
 
     // Check each wake word variation (exact match first)
@@ -2365,10 +2628,10 @@ class VoiceWebSocketService {
       }
     }
 
-    // Fuzzy match for Aglit variations if any wake word contains "aglit"
-    const hasAglitWakeWord = session.wakeWords.some(w => w.toLowerCase().includes('aglit'));
-    if (hasAglitWakeWord) {
-      for (const pattern of aglitFuzzyPatterns) {
+    // Fuzzy match for Lucas variations if any wake word contains "lucas"
+    const hasLucasWakeWord = session.wakeWords.some(w => w.toLowerCase().includes('lucas'));
+    if (hasLucasWakeWord) {
+      for (const pattern of lucasFuzzyPatterns) {
         const patternIndex = searchText.indexOf(pattern);
         if (patternIndex !== -1) {
           console.log(`👂 [WakeWord] Fuzzy match: "${pattern}" in "${newText}"`);
@@ -2392,6 +2655,7 @@ class VoiceWebSocketService {
     session.wakeWordContext = {
       beforeText: session.rollingTextBuffer.slice(-500),
       afterText: fullText.slice(matchIndex + matchedWord.length),
+      fullText: fullText,
       detectedAt: Date.now(),
     };
 
@@ -2419,14 +2683,13 @@ class VoiceWebSocketService {
     // Use same silence threshold as regular VAD
     if (silenceDuration >= VAD_SILENCE_DURATION_MS) {
       // Pause detected - flush the wake word utterance
-      // Only use afterText (text after the wake word) - don't include the wake word itself
-      // This provides a cleaner UX where users see their actual query, not "Hey Aglit, ..."
-      const userQuery = session.wakeWordContext.afterText.trim();
+      // Use full text including wake word (e.g., "Hey Lucas, what's the weather?")
+      const userQuery = session.wakeWordContext.fullText.trim();
 
       console.log(
         `👂 [WakeWord] Pause detected - processing query (${userQuery.length} chars): "${userQuery.slice(0, 50)}..."`
       );
-      voiceLog(`👂 [WakeWord] User query (after wake word):`, userQuery);
+      voiceLog(`👂 [WakeWord] User query:`, userQuery);
 
       // Process the query (text after wake word) through normal pipeline
       void this.processWakeWordUtterance(session, userQuery);
@@ -2467,12 +2730,47 @@ class VoiceWebSocketService {
     if (session.config.serverLoop) {
       try {
         const agentId = session.config.agentId || 'root-agent';
+        const chatSessionId = session.config.sessionId;
+
+        // Check for pending approvals before invoking
+        // If there's a pending approval, notify the user instead of trying to invoke
+        const { PausedToolService: PTS } = require('../agent/paused-tool-service');
+        const pausedToolService = container.resolve(PTS) as any;
+        const pendingApprovals =
+          pausedToolService.getPendingApprovalsForSession?.(chatSessionId) || [];
+
+        if (pendingApprovals.length > 0) {
+          voiceLog(
+            `⏸️ [WakeWord] Session has ${pendingApprovals.length} pending approval(s) - notifying user`
+          );
+          // Notify client that there's a pending approval
+          this.sendJson(session.ws, {
+            type: 'session_paused',
+            reason: 'pending_approval',
+            message: 'There is a pending tool approval. Please approve or reject it first.',
+            timestamp: Date.now(),
+          });
+          // Send as LLM response so it shows in the dialog
+          this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+          this.sendJson(session.ws, {
+            type: 'llm_chunk',
+            text: 'There is a pending approval. Please check the approval dialog.',
+            timestamp: Date.now(),
+          });
+          this.sendJson(session.ws, {
+            type: 'llm_end',
+            text: 'There is a pending approval. Please check the approval dialog.',
+            timestamp: Date.now(),
+          });
+          return;
+        }
+
         const streamId = randomUUID();
         session.activeStreamId = streamId;
 
         await invokeSession({
           agentId,
-          sessionId: session.config.sessionId,
+          sessionId: chatSessionId,
           query: cleanText,
           voiceMode: true,
           streamId,

@@ -1598,6 +1598,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     errorBanner,
     clearErrorBanner,
     pendingToolApproval,
+    setPendingToolApproval,
     approvingToolId,
     rejectingToolId,
     liveStreams,
@@ -1826,14 +1827,32 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Reset avatar overlay state when dialog closes/opens
   useEffect(() => {
     if (!isOpen) {
+      // Dialog is closing - disable the overlay window too
       avatarOverlayEnabledRef.current = false;
       setAvatarOverlayActive(false);
+
+      // Actually close the overlay window to prevent duplicates when reopening
+      const electronAPI = (
+        window as unknown as {
+          electronAPI?: {
+            avatarMode?: {
+              disable: (sessionIdOrKey?: string) => Promise<{ success: boolean }>;
+            };
+          };
+        }
+      ).electronAPI;
+      if (electronAPI?.avatarMode?.disable && sessionId) {
+        console.log('[ChatDialog] Dialog closing, disabling overlay for session:', sessionId);
+        electronAPI.avatarMode.disable(sessionId).catch(err => {
+          console.warn('[ChatDialog] Failed to disable overlay on close:', err);
+        });
+      }
     } else if (hasElectronOverlay && !skipAutoOverlay) {
       // When reopening in Electron, hide dialog immediately again
       // But not when skipAutoOverlay is true (e.g., expand from overlay)
       setAvatarOverlayActive(true);
     }
-  }, [isOpen, hasElectronOverlay, skipAutoOverlay]);
+  }, [isOpen, hasElectronOverlay, skipAutoOverlay, sessionId]);
 
   // Listen for overlay closed events to restore dialog
   useEffect(() => {
@@ -2819,10 +2838,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       // Handle session paused (waiting for tool approval)
       if (event.type === 'session_paused') {
-        // Show message that approval is needed
-        setVoiceAssistantResponse('Waiting for approval...');
-        // The approval dialog should already be visible via the normal session events
-        // but this ensures voice mode users know to check for approvals
+        // Set pending approval from WebSocket data (for voice mode / overlay window)
+        // This is needed because the overlay may not receive SSE events
+        const pausedData = (event as { data?: SessionPausedAction }).data;
+        if (pausedData && pausedData.id) {
+          console.log(
+            '[ChatDialog] Voice WS session_paused - setting pendingToolApproval:',
+            pausedData.id
+          );
+          setPendingToolApproval(pausedData);
+        } else {
+          // Fallback: just show message if no data
+          setVoiceAssistantResponse('Waiting for approval...');
+        }
       }
 
       // Handle filtered transcriptions (noise, background speech, etc.)
@@ -3950,8 +3978,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleOpenVoiceReasoningDialog = useCallback(() => {
     const target = refreshAssistantReasoningMessages(assistantReasoningTargetKey);
+    // Always open the dialog, even during filler/thinking state when no target exists yet
+    // If no messages, set an empty array so the dialog still renders (shows loading/empty state)
     if (!target) {
-      return;
+      setAssistantReasoningMessages([]);
     }
     setIsAssistantReasoningOpen(true);
     requestAnimationFrame(() => {

@@ -10,7 +10,6 @@ import { useToast } from '../../../../hooks/useToast';
 import { executeTool } from '../../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../../types/api';
 import { encodeScenarioContext } from '../../../../utils/scenarios';
-import { runAgentScenario } from '../../../../utils/scenarios';
 import { ApiKeyGenerator } from '../shared/ApiKeyGenerator';
 import { RemoteChatLinkCard } from '../shared/RemoteChatLinkCard';
 import { ConnectorsTab } from './ConnectorsTab';
@@ -48,7 +47,12 @@ interface PublishingTabProps {
   localPublishState?: { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null;
   // Connectors props
   agent?: ApiAgent | null;
-  onLaunchAgent?: (agentId: string, message?: string, mode?: ChatDialogMode) => void;
+  onLaunchAgent?: (
+    agentId: string,
+    message?: string,
+    mode?: ChatDialogMode,
+    windowed?: boolean
+  ) => void;
 }
 
 const SCENARIO_CONTEXT_PRESETS: Record<string, Record<string, string>> = {
@@ -167,28 +171,10 @@ export function PublishingTab({
     }));
   };
 
-  const handleLaunchScenario = async (scenario: AgentScenario) => {
-    if (!agentId) {
-      toast.error('Select an agent before launching a scenario.');
-      return;
-    }
-    try {
-      await runAgentScenario({
-        scenario,
-        agentId,
-        context: scenarioContexts[scenario.id] ?? null,
-      });
-      toast.success(`Launched "${scenario.name}"`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      toast.error(`Failed to launch scenario: ${message}`);
-    }
-  };
-
-  const handleCopyScenarioLink = async (scenario: AgentScenario) => {
+  const buildScenarioUrl = async (scenario: AgentScenario): Promise<string | null> => {
     if (!publicChatUrl) {
-      toast.error('Publish this agent to copy a public scenario link.');
-      return;
+      toast.error('Publish this agent to share or launch a scenario.');
+      return null;
     }
     const rawContext = scenarioContexts[scenario.id] ?? scenarioContextDefaults[scenario.id] ?? '';
     let parsedContext: any = {};
@@ -197,27 +183,45 @@ export function PublishingTab({
         parsedContext = JSON.parse(rawContext);
       } catch (error) {
         toast.error('Context must be valid JSON before copying the link.');
-        return;
+        return null;
       }
     }
     const encodedContext = encodeScenarioContext(parsedContext);
     if (!encodedContext) {
       toast.error('Unable to encode scenario context.');
-      return;
+      return null;
     }
     let url: URL;
     try {
       url = new URL(publicChatUrl);
     } catch (error) {
       toast.error('Public chat URL is invalid.');
-      return;
+      return null;
     }
     url.searchParams.set('sceenario', scenario.id);
     url.searchParams.set('scenarioId', scenario.id);
     url.searchParams.set('context', encodedContext);
+    return url.toString();
+  };
+
+  const handleLaunchScenario = async (scenario: AgentScenario) => {
+    if (onLaunchAgent && agentId) {
+      // Launch inside the desktop app (windowed chat) instead of opening the public link
+      onLaunchAgent(agentId, `Run scenario: ${scenario.name}`, 'voice', true);
+      return;
+    }
+
+    const url = await buildScenarioUrl(scenario);
+    if (!url) return;
+    window.open(url, '_blank', 'noreferrer');
+  };
+
+  const handleCopyScenarioLink = async (scenario: AgentScenario) => {
+    const url = await buildScenarioUrl(scenario);
+    if (!url) return;
 
     try {
-      await navigator.clipboard.writeText(url.toString());
+      await navigator.clipboard.writeText(url);
       setCopiedScenarioId(scenario.id);
       setTimeout(() => setCopiedScenarioId(null), 2000);
       toast.success('Scenario link copied');
@@ -231,14 +235,30 @@ export function PublishingTab({
       isPublicChatPublished && publicChatUrl
         ? `Your agent is published at: ${publicChatUrl}`
         : 'Publish chats online for anyone to use while your computer is online and the Aglit AI desktop app is running.',
-    actions: [
-      {
-        label: isPublicChatPublished ? 'Configure' : 'Publish',
-        onClick: onOpenPublishDialog,
-        icon: <Sparkles className="h-4 w-4" />,
-        variant: isPublicChatPublished ? 'secondary' : 'primary',
-      },
-    ],
+    actions:
+      isPublicChatPublished && publicChatUrl
+        ? [
+            {
+              label: 'Open public chat',
+              onClick: onOpenPublicChatUrl,
+              icon: <ExternalLink className="h-4 w-4" />,
+              variant: 'primary',
+            },
+            {
+              label: 'Configure',
+              onClick: onOpenPublishDialog,
+              icon: <Sparkles className="h-4 w-4" />,
+              variant: 'secondary',
+            },
+          ]
+        : [
+            {
+              label: 'Publish',
+              onClick: onOpenPublishDialog,
+              icon: <Sparkles className="h-4 w-4" />,
+              variant: 'primary',
+            },
+          ],
     content:
       isPublicChatPublished && publicChatUrl ? (
         <RemoteChatLinkCard

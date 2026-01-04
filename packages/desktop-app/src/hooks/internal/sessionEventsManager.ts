@@ -259,6 +259,49 @@ class SessionEventsManager {
   }
 
   /**
+   * Inject an event from an external source (e.g., global SSE stream).
+   * This is used to forward critical events like paused_action_created that might
+   * arrive via the global active sessions stream before the per-session SSE is ready.
+   */
+  injectEvent(sessionId: string, event: SessionEvent): void {
+    // Create store if it doesn't exist (session might not be subscribed yet)
+    let store = this.sessions.get(sessionId);
+    if (!store) {
+      // Create a minimal store - agentId will be updated when proper subscription happens
+      store = {
+        sessionId,
+        agentId: '',
+        events: [],
+        lastEventTime: Date.now(),
+        connectionState: 'disconnected',
+        retryAttempt: 0,
+      };
+      this.sessions.set(sessionId, store);
+      sessionEventsDebugLog(
+        `📡 [SessionEventsManager] Created store for injected event: ${sessionId}`
+      );
+    }
+
+    // Process the event as if it came from the SSE stream
+    const normalizedType = ((event as any).type || '').trim().toLowerCase();
+    sessionEventsDebugLog(
+      `💉 [SessionEventsManager] Injecting event: ${normalizedType} for session ${sessionId}`
+    );
+
+    // Store the event
+    store.events.push(event);
+    this.trimEvents(store);
+    store.lastEventTime = Date.now();
+
+    // Use immediate notification for critical events
+    if (normalizedType === 'paused_action_created' || normalizedType === 'paused_action_resolved') {
+      this.notifyListenersImmediate(sessionId);
+    } else {
+      this.notifyListeners(sessionId);
+    }
+  }
+
+  /**
    * Start tracking events for a session
    */
   async subscribeToSession(sessionId: string, agentId: string): Promise<void> {

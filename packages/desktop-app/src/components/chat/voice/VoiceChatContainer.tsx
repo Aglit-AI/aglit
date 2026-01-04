@@ -639,6 +639,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     streamingText ||
     '';
   const displayDialogText = stripPhonemeSyntax(rawDialogText);
+  const [dialogHasOverflow, setDialogHasOverflow] = useState(false);
+  const [dialogCanScrollUp, setDialogCanScrollUp] = useState(false);
+  const [dialogCanScrollDown, setDialogCanScrollDown] = useState(false);
 
   // Preserve last displayed text to avoid flash of empty content during transitions
   // (e.g., when streamingText clears but TTS queue hasn't processed yet)
@@ -670,14 +673,36 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     (!approvalJustCleared && !hasNewUserMessage ? lastDisplayedTextRef.current : '');
 
   const shouldRenderDialog = Boolean(effectiveDialogText || showApprovalActions);
-  const dialogIsInteractive = Boolean(onOpenReasoningDialog);
+  // Always allow dialog click to open reasoning; handler is optional but usually provided
+  const dialogIsInteractive = true;
 
-  // Auto-scroll dialog when content changes
+  // Measure overflow and reset scroll to top when content changes
   useEffect(() => {
-    if (dialogScrollRef.current) {
-      dialogScrollRef.current.scrollTop = dialogScrollRef.current.scrollHeight;
+    const node = dialogScrollRef.current;
+    if (node) {
+      node.scrollTop = 0;
     }
+    const checkOverflow = () => {
+      const current = dialogScrollRef.current;
+      if (!current) return;
+      const hasOverflow = current.scrollHeight - current.clientHeight > 1;
+      setDialogHasOverflow(hasOverflow);
+      setDialogCanScrollUp(current.scrollTop > 2);
+      setDialogCanScrollDown(current.scrollTop + current.clientHeight < current.scrollHeight - 2);
+    };
+    checkOverflow();
+    const timeout = setTimeout(checkOverflow, 50);
+    return () => clearTimeout(timeout);
   }, [effectiveDialogText]);
+
+  const handleDialogScroll = useCallback(() => {
+    const node = dialogScrollRef.current;
+    if (!node) return;
+    setDialogCanScrollUp(node.scrollTop > 2);
+    const hasOverflow = node.scrollHeight - node.clientHeight > 1;
+    setDialogHasOverflow(hasOverflow);
+    setDialogCanScrollDown(node.scrollTop + node.clientHeight < node.scrollHeight - 2);
+  }, []);
 
   // Effective speaking state - either from avatar controller or TTS playback
   const effectivelySpeaking = isSpeaking || isTTSPlaying;
@@ -957,9 +982,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Server loop mode filler trigger - fires when user message is added to queue
   // In server loop mode, isLoading may not toggle since session is invoked server-side
-  // NOTE: In server loop mode, we only set isWaitingForResponse but DON'T queue TTS fillers
-  // because executeTool calls from the client can conflict with the server's session.
-  // We still show visual text feedback in the dialog though.
+  // NOTE: Server loop mode filler phrases are now handled server-side in voice-websocket-service.ts
+  // The server sends filler text via 'llm_chunk' and speaks it via TTS streaming.
+  // We only need to set isWaitingForResponse here for the thinking animation.
   const prevUserMessageCountRef = useRef(0);
   useEffect(() => {
     // Only trigger in server loop mode when user message count increases
@@ -967,21 +992,16 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     const currentCount = userMessageQueue.length;
     if (currentCount > prevUserMessageCountRef.current && !isPlayingIntro && !isTTSPlaying) {
       // New user message - set waiting for response to show thinking animation
-      // Show filler text in dialog but DON'T speak it (avoids race condition with server)
-      voiceDebugLog('Server loop mode: setting isWaitingForResponse (visual only):', {
+      // Filler text and TTS are handled server-side (voice-websocket-service.ts)
+      voiceDebugLog('Server loop mode: setting isWaitingForResponse:', {
         msgCount: currentCount,
         isPlayingIntro,
         isTTSPlaying,
       });
       setIsWaitingForResponse(true);
-      // Show visual feedback in dialog (no TTS to avoid server conflicts)
-      const useShort = Math.random() < 0.7;
-      const pool = useShort ? SHORT_FILLERS : LONGER_FILLERS;
-      const filler = pool[Math.floor(Math.random() * pool.length)];
-      updateDialogText(filler);
     }
     prevUserMessageCountRef.current = currentCount;
-  }, [userMessageQueue.length, disableSpeechQueue, isPlayingIntro, isTTSPlaying, updateDialogText]);
+  }, [userMessageQueue.length, disableSpeechQueue, isPlayingIntro, isTTSPlaying]);
 
   // Clear isWaitingForResponse when we get streaming text, loading ends, or TTS starts
   // This ensures thinking animation stops when response arrives
@@ -1439,7 +1459,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   }
                 >
                   {/* Inner dialog box */}
-                  <div className="bg-slate-900/95 backdrop-blur-sm rounded-md px-5 py-3">
+                  <div className="bg-slate-900/95 backdrop-blur-sm rounded-md px-5 py-3 relative">
                     {/* Speaker name tag */}
                     <div className="absolute -top-3 left-4">
                       <div
@@ -1455,14 +1475,25 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                     {/* Dialog text - assistant response only */}
                     <div
                       ref={dialogScrollRef}
-                      className="text-white/95 text-sm leading-relaxed h-[80px] overflow-hidden line-clamp-4"
+                      className="text-white/95 text-sm leading-relaxed h-[68px] overflow-y-auto pr-1"
+                      onScroll={handleDialogScroll}
                     >
                       <MarkdownRenderer
                         content={effectiveDialogText}
-                        className="prose prose-invert prose-sm max-w-none text-white/95 line-clamp-4"
+                        className="prose prose-invert prose-sm max-w-none text-white/95"
                         enableBreaks
                       />
                     </div>
+                    {dialogHasOverflow && dialogCanScrollUp ? (
+                      <div className="pointer-events-none absolute top-2 right-2">
+                        <div className="w-0 h-0 border-l-[5px] border-r-[5px] border-b-[7px] border-l-transparent border-r-transparent border-b-slate-200/90 drop-shadow-md animate-pulse" />
+                      </div>
+                    ) : null}
+                    {dialogHasOverflow && dialogCanScrollDown ? (
+                      <div className="pointer-events-none absolute bottom-2 right-2">
+                        <div className="w-0 h-0 border-l-[5px] border-r-[5px] border-t-[7px] border-l-transparent border-r-transparent border-t-slate-200/90 drop-shadow-md animate-pulse" />
+                      </div>
+                    ) : null}
                     {/* Thinking indicator when processing and queue is empty */}
                     {isProcessing && speechQueue.length === 0 && !isTTSPlaying && (
                       <div className="flex items-center gap-1 mt-2">

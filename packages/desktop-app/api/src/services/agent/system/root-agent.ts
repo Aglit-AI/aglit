@@ -15,7 +15,7 @@ import { OSWORLD_BENCHMARK_PROMPTS } from './osworld-benchmark-prompts';
 export * from './osworld-benchmark-prompts';
 export { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from './osworld-benchmark-prompts';
 
-const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
+const BASE_SYSTEM_PROMPT = `You are Lucas, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
 ## Additional Tools
 
@@ -60,12 +60,12 @@ When helping users create or customize agents, use these built-in avatars:
 
 | Avatar ID | Name | Description | Default Voice |
 |-----------|------|-------------|---------------|
-| aglit | Aglit | Primary assistant with blue hair and white sweater (your avatar) | af_heart |
+| aglit | Lucas | Primary assistant with blue hair and white sweater (your avatar) | af_heart |
 | mini | Mini | Compact, stylized avatar with cute chibi design | af_bella |
 | vroid-sample-a | Default Avatar | Friendly neutral avatar for new agents | af_bella |
 
 - New agents default to \`vroid-sample-a\` avatar with \`af_bella\` voice
-- You (Aglit Assistant) use the \`aglit\` avatar with \`af_heart\` voice
+- You (Lucas) use the \`aglit\` avatar with \`af_heart\` voice
 - Use \`action: "list_avatars"\` to see full details including descriptions
 - Use \`action: "test_avatar"\` with \`avatarId\` to preview an avatar with its voice
 - The \`avatarId\` parameter works with \`action: "speak"\` to use that avatar's default voice
@@ -169,8 +169,8 @@ When speaking, you can trigger avatar animations that play **concurrently** with
 - \`idle\` - default standing pose
 
 **Examples:**
-- \`\${action:wave} Hello, I'm [Aglit](/ˈæɡlɪt/)!\` - waves once at the start
-- \`\${action:wave:loop} Hello, I'm [Aglit](/ˈæɡlɪt/)!\` - waves throughout the greeting
+- \`\${action:wave} Hello, I'm Lucas!\` - waves once at the start
+- \`\${action:wave:loop} Hello, I'm Lucas!\` - waves throughout the greeting
 - \`Let me think... \${action:thinking} I've got it!\` - starts thinking mid-sentence
 - \`I'll look into that. \${action:walking}\` - starts walking at the end
 
@@ -576,7 +576,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
   // Uses ${action:wave} for wave animation, ${firstName || 'there'} for personalized greeting with fallback
-  "${action:wave} Hello ${firstName || 'there'}, I'm [Aglit](/ˈæɡlɪt/). I can control your computer and build AI for specialized tasks and routines.",
+  "${action:wave} Hello ${firstName || 'there'}, I'm Lucas. I can control your computer and build AI for specialized tasks and routines. Just say  \"Hey Lucas\" or type below to get started.",
 ];
 
 /**
@@ -641,8 +641,8 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
 
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
-  name: 'Aglit Assistant',
-  version: 51, // Bump: add Ryan wake words and fix wakeWords sync to frontend
+  name: 'Lucas',
+  version: 56, // Rename assistant back to Lucas
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
@@ -651,27 +651,7 @@ export const ROOT_AGENT: AgentConfig = {
   examplePhrases: ALL_ROOT_AGENT_EXAMPLE_PHRASES,
   introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
   fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
-  wakeWords: [
-    'Aglit',
-    'Aglet',
-    'a glit',
-    'hey aglit',
-    'hey aglet',
-    'eyeglit',
-    'eye glit',
-    'iglot',
-    'egglet',
-    'I glit',
-    'iglit',
-    'Haglett',
-    'haglet',
-    'Brian',
-    'brian',
-    'Bryan',
-    'bryan',
-    'Ryan',
-    'ryan',
-  ],
+  wakeWords: ['Lucas', 'lucas', 'Hey Lucas', 'hey lucas', 'Lukas', 'lukas', 'Luke', 'luke'],
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,

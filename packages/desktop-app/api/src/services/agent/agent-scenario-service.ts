@@ -213,9 +213,29 @@ export class AgentScenarioService {
     if (!fs.existsSync(versionPath)) {
       const version = {
         id: toolId,
-        version: 0,
+        tool: {
+          id: toolId,
+          name: toolId,
+          normalizedName: toolId,
+          description: 'Narrated blockchain explorer walkthrough using the Aglit SDK',
+          categories: ['Demo', 'crypto'],
+          inputSchema: {
+            type: 'object',
+            properties: {
+              address: { type: 'string', description: 'Wallet address to inspect' },
+              explorerUrl: { type: 'string', description: 'Explorer URL' },
+              persona: { type: 'string', description: 'Name/persona for narration' },
+            },
+          },
+          outputSchema: { type: 'object' },
+          type: 'code',
+          body: { kind: 'code', filePath: 'main.ts', language: 'typescript' },
+        },
+        testCases: [],
         createdAt: new Date().toISOString(),
-        description: 'Bundled blockchain explorer scenario script',
+        updatedAt: new Date().toISOString(),
+        version: 0,
+        isLatest: true,
       };
       fs.writeFileSync(versionPath, JSON.stringify(version, null, 2), 'utf-8');
     }

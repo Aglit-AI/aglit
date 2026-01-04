@@ -8,7 +8,16 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { AlertCircle, Bot, Clock, ExternalLink, Globe, Settings, Terminal, Wrench } from 'lucide-react';
+import {
+  AlertCircle,
+  Bot,
+  Clock,
+  ExternalLink,
+  Globe,
+  Settings,
+  Terminal,
+  Wrench,
+} from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../MarkdownRenderer';
@@ -581,7 +590,7 @@ export const AssistantReasoningTimeline = memo(
                       }`}
                     />
                   </span>
-                  <div className="ml-6 flex flex-col gap-3 text-sm text-slate-100">
+                  <div className="ml-6 flex flex-col gap-3 text-[13px] sm:text-sm text-slate-100">
                     <div className="flex items-start gap-3">
                       <div className="basis-3/4 min-w-0">
                         <MarkdownRenderer

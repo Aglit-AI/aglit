@@ -516,16 +516,18 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
 
   const handleLaunchScenario = useCallback(
-    (agentId: string, scenario: AgentScenario, options?: LaunchOptions, mode?: ChatUIMode) => {
+    (agentId: string, scenario: AgentScenario, options?: LaunchOptions, _mode?: ChatUIMode) => {
+      const voiceMode: ChatUIMode = 'voice';
       setPendingScenarioLaunch({
         agentId,
         scenario,
-        mode: mode ?? preferredUIMode,
+        mode: voiceMode,
         context: sessionContext,
       });
-      void handleLaunchAgent(agentId, undefined, options, mode);
+      // Force voice mode and auto-launch for the scenario
+      void handleLaunchAgent(agentId, undefined, options, voiceMode);
     },
-    [handleLaunchAgent, preferredUIMode, sessionContext]
+    [handleLaunchAgent, sessionContext]
   );
 
   const handleNavigateToAgent = useCallback(

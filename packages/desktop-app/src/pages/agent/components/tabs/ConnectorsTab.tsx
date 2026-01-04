@@ -35,7 +35,12 @@ type ConnectorProvider =
 
 interface ConnectorsTabProps {
   item: ApiAgent;
-  onLaunchAgent: (agentId: string, message?: string, mode?: ChatDialogMode) => void;
+  onLaunchAgent: (
+    agentId: string,
+    message?: string,
+    mode?: ChatDialogMode,
+    windowed?: boolean
+  ) => void;
 }
 
 interface InstallationInfoResponse {

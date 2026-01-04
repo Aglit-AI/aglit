@@ -214,7 +214,8 @@ class MoonshineServer {
     // Kill any orphaned server processes from previous runs
     try {
       const { execSync } = require('child_process');
-      const serverScript = STT_BACKEND === 'moonshine' ? 'moonshine_server.py' : 'whisper_server.py';
+      const serverScript =
+        STT_BACKEND === 'moonshine' ? 'moonshine_server.py' : 'whisper_server.py';
       execSync(`pkill -f "${serverScript}" 2>/dev/null || true`, { stdio: 'ignore' });
     } catch {
       // Ignore errors - no orphans to kill
@@ -356,12 +357,14 @@ class MoonshineServer {
 
   /**
    * Transcribe directly from PCM buffer (16-bit, mono, 16kHz) - faster, skips file I/O
+   * @param disableVad - If true, disables Whisper's internal VAD. Use when caller has already done VAD.
    */
   async transcribeBuffer(
     audioBuffer: Buffer,
     model: string = 'base',
     language?: string,
-    sampleRate: number = 16000
+    sampleRate: number = 16000,
+    disableVad: boolean = false
   ): Promise<MoonshineResponse> {
     if (!this.isReady || !this.process) {
       await this.start();
@@ -375,6 +378,7 @@ class MoonshineServer {
       model,
       language,
       sample_rate: sampleRate,
+      disable_vad: disableVad,
     };
 
     return new Promise((resolve, reject) => {
@@ -1220,6 +1224,8 @@ export interface TranscribeOptions {
   diarize?: boolean;
   /** Number of speakers (if known) - helps clustering accuracy - Whisper only */
   numSpeakers?: number;
+  /** Skip confidence-based filtering (useful for wake word detection where we tolerate lower confidence) */
+  skipConfidenceFilter?: boolean;
 }
 
 export interface WhisperSpeakerSegment {
@@ -1323,11 +1329,15 @@ export async function transcribeAudioBuffer(
 
   try {
     const server = getMoonshineServer();
+    // Disable Whisper's internal VAD since the caller (voice-websocket-service)
+    // has already done VAD/speech detection before sending audio here.
+    // This prevents Whisper from rejecting audio that we've already determined has speech.
     const response = await server.transcribeBuffer(
       audioBuffer,
       options.model || 'base',
       options.language,
-      16000 // sample rate
+      16000, // sample rate
+      true // disableVad - caller already did VAD
     );
 
     if (response.error) {
@@ -1342,8 +1352,10 @@ export async function transcribeAudioBuffer(
       segments: response.segments || [],
     };
 
-    // Apply quality filtering to remove hallucinations
-    const result = filterTranscriptionResult(rawResult, response.language_probability);
+    // Apply quality filtering to remove hallucinations (unless skipped for wake word detection)
+    const result = options.skipConfidenceFilter
+      ? rawResult
+      : filterTranscriptionResult(rawResult, response.language_probability);
 
     console.log(
       `🎤 [STTBridge] transcribeAudioBuffer result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`

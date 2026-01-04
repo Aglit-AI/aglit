@@ -1293,6 +1293,7 @@ type ChatDialogController = {
   streamingOutput: string;
   errorBanner: string | null;
   pendingToolApproval: SessionPausedAction | null;
+  setPendingToolApproval: Dispatch<SetStateAction<SessionPausedAction | null>>;
   approvingToolId: string | null;
   rejectingToolId: string | null;
   liveStreams: LiveStream[];
@@ -5029,6 +5030,7 @@ export function useChatDialogController({
     streamingOutput,
     errorBanner,
     pendingToolApproval,
+    setPendingToolApproval, // Exposed for WebSocket event handling in voice mode
     approvingToolId,
     rejectingToolId,
     liveStreams,

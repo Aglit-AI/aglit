@@ -148,9 +148,15 @@ def transcribe_buffer(
     audio_data_b64: str,
     model_size: str = "base",
     language: Optional[str] = None,
-    sample_rate: int = 16000
+    sample_rate: int = 16000,
+    disable_vad: bool = False
 ) -> Dict[str, Any]:
-    """Transcribe audio directly from base64-encoded PCM buffer (16-bit, mono)."""
+    """Transcribe audio directly from base64-encoded PCM buffer (16-bit, mono).
+
+    Args:
+        disable_vad: If True, disable Whisper's internal VAD filter. Useful when
+                     the caller has already done VAD and wants all audio transcribed.
+    """
     import base64
 
     try:
@@ -190,17 +196,22 @@ def transcribe_buffer(
         except ValueError:
             best_of = 5
 
+        # Use VAD filter unless explicitly disabled
+        # Caller should disable VAD if they've already done speech detection
+        use_vad = not disable_vad
+        vad_params = dict(
+            min_silence_duration_ms=500,
+            speech_pad_ms=200,
+        ) if use_vad else None
+
         segments_iter, info = model.transcribe(
             audio_array,
             language=language,
             beam_size=beam_size,
             best_of=best_of,
             temperature=0.0,
-            vad_filter=True,
-            vad_parameters=dict(
-                min_silence_duration_ms=500,
-                speech_pad_ms=200,
-            ),
+            vad_filter=use_vad,
+            vad_parameters=vad_params,
         )
 
         # Collect segments
@@ -410,8 +421,9 @@ def main() -> int:
         if audio_data:
             # Handle direct buffer transcription (faster, no file I/O)
             sample_rate = request.get("sample_rate", 16000)
-            log(f"Transcribe buffer: model={model}, language={language or 'AUTO-DETECT'}, sample_rate={sample_rate}")
-            result = transcribe_buffer(audio_data, model, language, sample_rate)
+            disable_vad = request.get("disable_vad", False)
+            log(f"Transcribe buffer: model={model}, language={language or 'AUTO-DETECT'}, sample_rate={sample_rate}, disable_vad={disable_vad}")
+            result = transcribe_buffer(audio_data, model, language, sample_rate, disable_vad)
         else:
             # Handle file-based transcription
             if not os.path.exists(audio_path):

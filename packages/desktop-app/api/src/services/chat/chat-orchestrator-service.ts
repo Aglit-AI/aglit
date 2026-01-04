@@ -197,6 +197,7 @@ function broadcastSessionEventGlobally(
   event: Record<string, unknown>
 ): void {
   // Only broadcast certain event types that are important for global listeners
+  // Note: text_delta, message_start, message_added are needed for voice mode to update dialog text
   const broadcastableEventTypes = new Set([
     'paused_action_created',
     'paused_action_resolved',
@@ -204,8 +205,13 @@ function broadcastSessionEventGlobally(
     'session_finalized',
     'todos_updated',
     'tool_started',
+    'tool_start', // Both variants used
     'tool_complete',
     'tool_error',
+    // Voice mode events - needed for dialog text updates
+    'text_delta',
+    'message_start',
+    'message_added',
   ]);
 
   if (!event.type || !broadcastableEventTypes.has(event.type as string)) {

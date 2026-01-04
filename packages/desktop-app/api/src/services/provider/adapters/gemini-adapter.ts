@@ -1035,7 +1035,14 @@ export class GeminiAdapter implements ProviderAdapter {
       const coreTools = Array.isArray(toolsConfig.core) ? toolsConfig.core : null;
       const disabledTools = Array.isArray(toolsConfig.disabled) ? toolsConfig.disabled : [];
       const allowedTools = Array.isArray(toolsConfig.allowed) ? toolsConfig.allowed : [];
-      const blockedTools = ['browser', 'code_execution', 'shell', 'web_search', 'search'];
+      const blockedTools = [
+        'browser',
+        'code_execution',
+        'shell',
+        'run_shell_command',
+        'web_search',
+        'search',
+      ];
       const requiresCoreRestriction = !Array.isArray(coreTools) || coreTools.length > 0;
       if (requiresCoreRestriction) {
         toolsConfig.core = [];

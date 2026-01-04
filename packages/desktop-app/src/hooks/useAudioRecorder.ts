@@ -669,11 +669,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
           case 'session_paused':
             // Session paused - likely waiting for tool approval
-            log('Session paused:', msg.reason);
+            log('Session paused:', msg.reason, msg.data);
+            // Spread message to pass all fields through (data contains paused action)
             onEvent?.({
+              ...msg,
               type: 'session_paused',
-              reason: msg.reason,
-              timestamp: msg.timestamp,
             });
             break;
 

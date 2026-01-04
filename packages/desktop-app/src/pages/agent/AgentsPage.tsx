@@ -491,7 +491,7 @@ interface PublishingTabContentProps {
   localPublishState?: { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null;
   // Connectors props
   item: Agent;
-  onLaunchAgent: (agentId: string, message?: string, mode?: ChatUIMode) => void;
+  onLaunchAgent: (agentId: string, message?: string, mode?: ChatUIMode, windowed?: boolean) => void;
 }
 
 const PublishingTabContent = ({
@@ -1679,6 +1679,7 @@ export function AgentsPage() {
   const [launchSessionTagFilter, setLaunchSessionTagFilter] = useState<string | string[] | null>(
     null
   );
+  const [launchSessionWindowed, setLaunchSessionWindowed] = useState(false);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [systemDefaultProvider, setSystemDefaultProvider] = useState<Provider>('claude');
@@ -2849,7 +2850,8 @@ export function AgentsPage() {
     async (
       agentId: string,
       examplePhrase?: AgentExamplePhrase | string,
-      mode: ChatUIMode = 'text'
+      mode: ChatUIMode = 'text',
+      windowed = false
     ) => {
       const agent = agents.find(a => a.id === agentId);
       const agentProvider = normalizeProviderInput(agent?.providerSettings?.chatProvider);
@@ -2874,6 +2876,7 @@ export function AgentsPage() {
       setLaunchSessionAutoLaunch(shouldAutoLaunch);
       setLaunchSessionMode(mode);
       setLaunchSessionTagFilter(phraseTags);
+      setLaunchSessionWindowed(windowed);
       setLaunchChatDialogKey(prev => prev + 1);
 
       try {
@@ -3466,6 +3469,7 @@ export function AgentsPage() {
           mode={launchSessionMode}
           providerArgs={launchSessionProviderArgs}
           examplePhraseTagFilter={launchSessionTagFilter}
+          windowed={launchSessionWindowed}
         />
       )}
 
