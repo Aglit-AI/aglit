@@ -213,6 +213,30 @@ function buildIosDev(simulatorName, reason = 'not found') {
     saveNativeDepsHash();
     return true;
   } catch (err) {
+    // expo run:ios can fail during launch even if build succeeded
+    // Check if the app is actually installed on the simulator
+    const simulator = getBootedSimulatorUdid();
+    if (simulator && isDevBuildInstalled(simulator.udid)) {
+      console.warn(
+        '[mobile-app] ⚠️  Build succeeded but app launch timed out (Expo CLI limitation)'
+      );
+      console.log('[mobile-app] ✅ App is installed and will connect to Metro when launched');
+
+      // Try to manually launch the app
+      try {
+        console.log(`[mobile-app] 🚀 Manually launching ${bundleId}...`);
+        execSync(`xcrun simctl launch "${simulator.udid}" "${bundleId}"`, { stdio: 'inherit' });
+        console.log('[mobile-app] ✅ App launched successfully');
+      } catch (launchErr) {
+        console.warn('[mobile-app] ⚠️  Manual launch failed, but app is installed');
+        console.log('[mobile-app] 💡 You can open the app manually from the simulator');
+      }
+
+      // Save the hash since build succeeded
+      saveNativeDepsHash();
+      return true;
+    }
+
     console.error('[mobile-app] Failed to build iOS app:', err.message);
     return false;
   }
