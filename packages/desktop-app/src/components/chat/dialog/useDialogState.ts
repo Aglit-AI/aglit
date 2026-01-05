@@ -8,10 +8,7 @@ import { useCallback, useState } from 'react';
 
 import type { components } from '@aglit-ai/types';
 
-import type {
-  ChatConfigSection,
-  ChatSessionSettingsTab,
-} from './ChatSessionSettingsDialog';
+import type { ChatConfigSection, ChatSessionSettingsTab } from './ChatSessionSettingsDialog';
 
 type Agent = components['schemas']['Agent'];
 
@@ -57,8 +54,6 @@ interface UseDialogStateResult {
   // Delete dialog
   deleteDialogOpen: boolean;
   setDeleteDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  deleteSubmitting: boolean;
-  setDeleteSubmitting: React.Dispatch<React.SetStateAction<boolean>>;
   openDeleteDialog: () => void;
   closeDeleteDialog: () => void;
 
@@ -96,7 +91,6 @@ export function useDialogState(): UseDialogStateResult {
 
   // Delete dialog
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
   // Reject reason dialog
   const [showRejectReasonDialog, setShowRejectReasonDialog] = useState(false);
@@ -159,7 +153,6 @@ export function useDialogState(): UseDialogStateResult {
 
   const closeDeleteDialog = useCallback(() => {
     setDeleteDialogOpen(false);
-    setDeleteSubmitting(false);
   }, []);
 
   // Reject reason dialog handlers
@@ -212,8 +205,6 @@ export function useDialogState(): UseDialogStateResult {
     // Delete
     deleteDialogOpen,
     setDeleteDialogOpen,
-    deleteSubmitting,
-    setDeleteSubmitting,
     openDeleteDialog,
     closeDeleteDialog,
 

@@ -1,0 +1,163 @@
+import { useCallback } from 'react';
+
+import type { SessionConversation } from '@aglit-ai/types';
+
+import { executeTool } from '../../../hooks/useToolsAPI';
+import { systemTools } from '../../../generated/tool-client';
+
+interface SessionProfiles {
+  browserProfileId?: string | null;
+  terminalProfileId?: string | null;
+  desktopAppProfileId?: string | null;
+}
+
+interface UseSessionActionsParams {
+  currentSession: SessionConversation | null;
+  agentId?: string | null;
+  sessionId?: string | null;
+  sessionProfileIds: SessionProfiles;
+  abortStreaming: () => Promise<void>;
+  showError: (message: string) => void;
+  setCloseResourcesLoading: (loading: boolean) => void;
+}
+
+export function useSessionActions({
+  currentSession,
+  agentId,
+  sessionId,
+  sessionProfileIds,
+  abortStreaming,
+  showError,
+  setCloseResourcesLoading,
+}: UseSessionActionsParams) {
+  const handleCancelTodo = useCallback(
+    async (todoId: string) => {
+      const targetAgentId = currentSession?.agentId ?? agentId;
+      const targetSessionId = currentSession?.id ?? sessionId;
+
+      if (!targetAgentId || !targetSessionId) {
+        console.warn('[ChatDialog] Cannot cancel todo: missing agentId or sessionId');
+        return;
+      }
+
+      try {
+        const result = await systemTools.todo(
+          {
+            action: 'mark_done',
+            todoId,
+            cancelledType: 'other',
+            cancelledReason: 'Cancelled by user',
+          },
+          'User cancelled todo item',
+          {
+            agentId: targetAgentId,
+            sessionId: targetSessionId,
+            source: 'user',
+            hiddenFromConversation: true,
+            userInitiated: true,
+          }
+        );
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to cancel todo');
+        }
+      } catch (error) {
+        console.error('[ChatDialog] Failed to cancel todo:', error);
+        showError('Failed to cancel task. Please try again.');
+      }
+    },
+    [agentId, currentSession?.agentId, currentSession?.id, sessionId, showError]
+  );
+
+  const handleCloseResources = useCallback(async () => {
+    const targetSessionId = currentSession?.id ?? sessionId ?? null;
+    if (!targetSessionId) {
+      showError('Session has not started yet.');
+      return;
+    }
+
+    try {
+      setCloseResourcesLoading(true);
+      await abortStreaming();
+
+      const agentIdentifier = currentSession?.agentId ?? agentId ?? undefined;
+      await executeTool({
+        toolName: 'p1_system',
+        args: { action: 'stop_session', sessionId: targetSessionId },
+        x_aglit_tool_reason: 'UI: Stop chat session',
+        agentId: agentIdentifier,
+      }).catch(error => {
+        console.warn(`⚠️ Failed to cancel session ${targetSessionId}:`, error);
+      });
+
+      const closeTasks: Promise<unknown>[] = [];
+
+      if (sessionProfileIds.browserProfileId) {
+        closeTasks.push(
+          systemTools
+            .browserProfile(
+              {
+                action: 'close_resources',
+                profileId: sessionProfileIds.browserProfileId,
+                sessionId: targetSessionId,
+              },
+              'Closing browser resources for session'
+            )
+            .catch(error => {
+              console.warn('⚠️ Failed to close browser resources:', error);
+            })
+        );
+      }
+
+      if (sessionProfileIds.terminalProfileId) {
+        closeTasks.push(
+          systemTools
+            .terminalProfile(
+              {
+                action: 'close_resources',
+                profileId: sessionProfileIds.terminalProfileId,
+                sessionId: targetSessionId,
+              },
+              'Closing terminal resources for session'
+            )
+            .catch(error => {
+              console.warn('⚠️ Failed to close terminal resources:', error);
+            })
+        );
+      }
+
+      if (sessionProfileIds.desktopAppProfileId) {
+        closeTasks.push(
+          systemTools
+            .desktopProfile(
+              { action: 'close_resources', profileId: sessionProfileIds.desktopAppProfileId },
+              'Closing desktop app resources for session'
+            )
+            .catch(error => {
+              console.warn('⚠️ Failed to close desktop app resources:', error);
+            })
+        );
+      }
+
+      await Promise.all(closeTasks);
+    } catch (error) {
+      console.error('❌ Failed to close session resources:', error);
+      showError('Failed to close session resources.');
+    } finally {
+      setCloseResourcesLoading(false);
+    }
+  }, [
+    abortStreaming,
+    agentId,
+    currentSession?.agentId,
+    currentSession?.id,
+    sessionId,
+    sessionProfileIds,
+    showError,
+    setCloseResourcesLoading,
+  ]);
+
+  return {
+    handleCancelTodo,
+    handleCloseResources,
+  };
+}

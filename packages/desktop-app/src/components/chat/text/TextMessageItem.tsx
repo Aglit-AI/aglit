@@ -1,28 +1,140 @@
-import React, { Fragment, memo, useEffect, useMemo, useRef } from 'react';
+import React, { memo, useEffect, useMemo, useRef } from 'react';
 
 import type {
-  LiveStream,
   SessionConversation,
   SessionMessageAttachment,
-  SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { BOT_NAME } from '@aglit-ai/types';
 import { MessageCircle, Paperclip, User } from 'lucide-react';
 
-import { stripPastedTags } from '../PastedContentInput';
-import {
-  buildAssistantMessageKey,
-  decodeCodexMarkersForPlainText,
-  isSameAssistantMessage,
-  stripCodexBoldWrapper,
-} from './textMessageUtils';
+import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../../MarkdownRenderer';
-import { SecureImage } from '../../shared/SecureMedia';
+import { stripPastedTags } from '../PastedContentInput';
 import { resolveToolExecutionKey } from '../toolIdentifiers';
-import { flattenStructuredData } from '../utils/flattenStructuredData';
 import { resolveToolDisplayName } from '../utils/toolDisplay';
-import { formatAttachmentSize, formatAttachmentUrl, hasMarkdown, hasRenderableContent } from './textTimelineUtils';
+
+// ==================== Inline Helpers ====================
+
+const toTimestampValue = (value: Date | string | number | undefined): number | null => {
+  if (!value) return null;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const parsed = new Date(value);
+    const ms = parsed.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+};
+
+const decodeCodexMarkersForPlainText = (text: string): string => {
+  if (typeof text !== 'string' || text.length === 0) return '';
+  if (!text.includes('&lt;')) return text;
+  return text.replace(/&lt;(\/?[^<>]+)&gt;/g, (_match, inner) => `<${inner}>`);
+};
+
+const stripCodexBoldWrapper = (text: string): string => {
+  if (typeof text !== 'string') return '';
+  const trimmed = text.trim();
+  const match = trimmed.match(/^\*\*([\s\S]+?)\*\*$/);
+  return match ? match[1].trim() : text;
+};
+
+const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
+  const timestamp = toTimestampValue(message.timestamp) ?? 0;
+  const explicitId =
+    typeof (message as { id?: string }).id === 'string' ? (message as { id?: string }).id! : '';
+  const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId : '';
+  const contentSignature =
+    typeof message.content === 'string'
+      ? message.content
+      : (() => {
+          try {
+            return JSON.stringify(message.content ?? '');
+          } catch {
+            return String(message.content ?? '');
+          }
+        })();
+  return `${toolUseId}::${explicitId}::${timestamp}::${contentSignature}`;
+};
+
+const isSameAssistantMessage = (
+  candidate: AssistantChainMessage | null,
+  latest: SessionConversation['messages'][number] | null
+): boolean => {
+  if (!candidate || !latest) return false;
+  if (candidate === latest) return true;
+  const candidateTs = toTimestampValue(candidate.timestamp);
+  const latestTs = toTimestampValue(latest.timestamp);
+  if (candidateTs !== null && latestTs !== null) return candidateTs === latestTs;
+  const candidateId = candidate.toolUseId || (candidate as any).id || null;
+  const latestId = (latest as any).toolUseId || (latest as any).id || null;
+  if (candidateId && latestId && candidateId === latestId) return true;
+  if (typeof candidate.content === 'string' && typeof latest.content === 'string') {
+    return candidate.content === latest.content;
+  }
+  return false;
+};
+
+const formatAttachmentUrl = (
+  session: SessionConversation,
+  attachment: SessionMessageAttachment
+): string | undefined => {
+  if (attachment.localUri) return attachment.localUri;
+  const relative =
+    typeof attachment.relativePath === 'string' && attachment.relativePath.trim().length > 0
+      ? attachment.relativePath
+          .trim()
+          .replace(/^\.\/+/, '')
+          .replace(/^\/+/, '')
+      : undefined;
+  const sessionScopedUri =
+    relative && relative.length > 0
+      ? `${SESSION_ASSET_SCHEME}agents/${session.agentId}/sessions/${session.id}/${relative}`
+      : undefined;
+  const candidates = [
+    attachment.sessionAssetUri,
+    sessionScopedUri,
+    relative?.startsWith('/') ? relative : undefined,
+  ];
+  return resolveSessionAssetSrc(candidates);
+};
+
+const formatAttachmentSize = (bytes?: number): string | null => {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return null;
+  if (bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const formatted =
+    value >= 10 || unitIndex === 0 ? Math.round(value).toString() : value.toFixed(1);
+  return `${formatted} ${units[unitIndex]}`;
+};
+
+const hasMarkdown = (content: string): boolean => {
+  if (typeof content !== 'string') return false;
+  const markdownPatterns = [
+    /^#{1,6}\s/m,
+    /\*\*[^*]+\*\*/,
+    /\*[^*]+\*/,
+    /`[^`]+`/,
+    /```[\s\S]*?```/,
+    /^\s*[-*+]\s/m,
+    /^\s*\d+\.\s/m,
+    /\[([^\]]+)\]\(([^)]+)\)/,
+    /!\[([^\]]*)\]\(([^)]+)\)/,
+    /^>\s/m,
+    /aglit-ai(?:-dev)?:\/\/session\//,
+  ];
+  return markdownPatterns.some(pattern => pattern.test(content));
+};
 
 export type AssistantChainMessage = SessionConversation['messages'][number] & {
   tools?: ToolExecutionRecord[];
@@ -37,14 +149,10 @@ interface MessageItemProps {
   onToggleMessageCollapsed: (key: string) => void;
   formatTimestamp: (date: Date) => string;
   onToolBadgeClick?: (tool: ToolExecutionRecord) => void;
-  pendingToolApproval?: SessionPausedAction | null;
-  onOpenApprovalDialog?: () => void;
   onAssistantCardClick?: (messageKey: string, message: AssistantChainMessage) => void;
   isSessionActive: boolean;
   wasSessionManuallyStopped: boolean;
   truncateToOneLine?: boolean;
-  liveStreams: LiveStream[];
-  resolveStreamById?: (streamId: string) => LiveStream | null;
   agentName?: string | null;
 }
 
@@ -116,14 +224,10 @@ export const MessageItem = memo(function MessageItem({
   onToggleMessageCollapsed: _onToggleMessageCollapsed,
   formatTimestamp,
   onToolBadgeClick,
-  pendingToolApproval,
-  onOpenApprovalDialog,
   onAssistantCardClick,
   isSessionActive,
   wasSessionManuallyStopped,
   truncateToOneLine = false,
-  liveStreams,
-  resolveStreamById,
   agentName,
 }: MessageItemProps) {
   const message = item.data;
@@ -145,9 +249,9 @@ export const MessageItem = memo(function MessageItem({
     typeof message.content === 'string'
       ? message.content
       : Array.isArray(message.content)
-        ? message.content
-            .filter(item => item && (item as any).type === 'text' && typeof (item as any).text === 'string')
-            .map(item => (item as any).text as string)
+        ? (message.content as any[])
+            .filter((item: any) => item && item.type === 'text' && typeof item.text === 'string')
+            .map((item: any) => item.text as string)
             .join('\n')
         : '';
   const messageText = stripPastedTags(rawMessageText);
@@ -190,13 +294,7 @@ export const MessageItem = memo(function MessageItem({
   };
 
   const iconNode = isAssistantMessage ? (
-    BOT_NAME ? (
-      <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-sky-300">
-        {BOT_NAME}
-      </span>
-    ) : (
-      <MessageCircle size={16} className="text-sky-300" />
-    )
+    <MessageCircle size={16} className="text-sky-300" />
   ) : isUserMessage ? (
     <User size={16} className="text-sky-200" />
   ) : (
@@ -213,14 +311,19 @@ export const MessageItem = memo(function MessageItem({
   const showAssistantThinkingStyle =
     isThought &&
     !isFinalMessage &&
-    (wasSessionManuallyStopped || (isSessionActive && !isLatestAssistant) || (!isSessionActive && !shouldGlow));
+    (wasSessionManuallyStopped ||
+      (isSessionActive && !isLatestAssistant) ||
+      (!isSessionActive && !shouldGlow));
 
   const assistantTextBaseClass = isFinalMessage
     ? 'text-white text-sm'
     : showAssistantThinkingStyle
       ? 'text-slate-200/85 text-sm italic'
       : 'text-slate-100 text-sm';
-  const assistantTextClass = [assistantTextBaseClass, shouldGlow ? 'assistant-text-glow italic' : '']
+  const assistantTextClass = [
+    assistantTextBaseClass,
+    shouldGlow ? 'assistant-text-glow italic' : '',
+  ]
     .filter(Boolean)
     .join(' ');
   const assistantTruncatedTextClass = assistantTextBaseClass;
@@ -339,7 +442,7 @@ export const MessageItem = memo(function MessageItem({
             >
               {toolDisplayList.map((tool, toolIdx) => {
                 const normalizedToolId = tool.toolId || tool.toolName || 'unknown_tool';
-                const toolReason = resolveToolDisplayName(tool) || normalizedToolId;
+                const toolReason = String(resolveToolDisplayName(tool) || normalizedToolId);
                 return (
                   <button
                     key={`${tool.toolUseId || tool.id || normalizedToolId}-${toolIdx}`}
@@ -361,4 +464,3 @@ export const MessageItem = memo(function MessageItem({
 });
 
 MessageItem.displayName = 'MessageItem';
-

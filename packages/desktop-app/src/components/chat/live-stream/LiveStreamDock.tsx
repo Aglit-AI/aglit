@@ -4,6 +4,7 @@ import type { LiveStream } from '@aglit-ai/types';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { Dialog } from '../../Dialog';
 import { CollapsedStreamPreview } from './CollapsedStreamPreview';
 import { LiveStreamWindow } from './LiveStreamWindow';
 
@@ -17,7 +18,12 @@ interface LiveStreamDockStream {
 interface LiveStreamDockProps {
   streams: LiveStreamDockStream[];
   placement: LiveStreamDockPlacement;
-  onOpenStream: (sessionId: string, streamId: string) => void;
+  /** Controlled expanded stream id (if provided, dock renders the full view) */
+  expandedStreamId?: string | null;
+  /** Notify parent when expanded stream changes */
+  onExpandedChange?: (streamId: string | null) => void;
+  /** Optional handler for opening a stream (defaults to onExpandedChange) */
+  onOpenStream?: (sessionId: string, streamId: string) => void;
   onMinimizeStream?: (streamId: string) => void;
   onCloseStream?: (streamId: string) => void;
   className?: string;
@@ -56,7 +62,7 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
   sessionId: string;
   streamId: string;
   placement: LiveStreamDockPlacement;
-  onOpen: () => void;
+  onOpen?: () => void;
   onMinimize?: () => void;
   onClose?: () => void;
   hideUserActionsFromAgent?: boolean;
@@ -155,6 +161,8 @@ const LiveStreamDockItem = memo(function LiveStreamDockItem({
 export const LiveStreamDock = memo(function LiveStreamDock({
   streams,
   placement,
+  expandedStreamId = null,
+  onExpandedChange,
   onOpenStream,
   onMinimizeStream,
   onCloseStream,
@@ -173,6 +181,15 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   const validStreams = useMemo(
     () => streams.filter(s => Boolean(s?.sessionId) && Boolean(s?.streamId)),
     [streams]
+  );
+  const expandedSessionId = useMemo(
+    () => validStreams.find(s => s.streamId === expandedStreamId)?.sessionId ?? null,
+    [expandedStreamId, validStreams]
+  );
+  const expandedEntry = useLiveStreamStore(state =>
+    expandedSessionId && expandedStreamId
+      ? (state.streams[expandedSessionId]?.[expandedStreamId] ?? null)
+      : null
   );
   const topScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const sideScrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -218,6 +235,17 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     setIsCollapsed(prev => !prev);
   }, []);
 
+  const handleOpen = useCallback(
+    (sessionId: string, streamId: string) => {
+      if (onOpenStream) {
+        onOpenStream(sessionId, streamId);
+      } else {
+        onExpandedChange?.(streamId);
+      }
+    },
+    [onExpandedChange, onOpenStream]
+  );
+
   if (validStreams.length === 0) {
     return null;
   }
@@ -230,7 +258,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
       key={`collapsed-${s.sessionId}:${s.streamId}`}
       sessionId={s.sessionId}
       streamId={s.streamId}
-      onExpand={() => onOpenStream(s.sessionId, s.streamId)}
+      onExpand={() => handleOpen(s.sessionId, s.streamId)}
     />
   ));
 
@@ -241,7 +269,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
       sessionId={s.sessionId}
       streamId={s.streamId}
       placement={placement}
-      onOpen={() => onOpenStream(s.sessionId, s.streamId)}
+      onOpen={() => handleOpen(s.sessionId, s.streamId)}
       onMinimize={onMinimizeStream ? () => onMinimizeStream(s.streamId) : undefined}
       onClose={onCloseStream ? () => onCloseStream(s.streamId) : undefined}
       hideUserActionsFromAgent={hideUserActionsFromAgent}
@@ -257,7 +285,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     const gapClass = micro ? 'gap-1.5' : 'gap-3';
     const paddingClass = micro ? 'py-1 px-2' : 'py-0.5 sm:py-1 pr-1';
     const justifyClass = micro ? 'justify-center' : 'justify-start';
-    return (
+    const content = (
       <div className={outerClassName}>
         <div
           className={mergeClasses(
@@ -273,6 +301,44 @@ export const LiveStreamDock = memo(function LiveStreamDock({
           </div>
         </div>
       </div>
+    );
+    return (
+      <>
+        {content}
+        {expandedEntry ? (
+          <Dialog
+            isOpen={true}
+            onClose={() => onExpandedChange?.(null)}
+            maxWidth="6xl"
+            showCloseButton
+            headerContent={null}
+            zIndex={100003}
+            variant="default"
+            contentClassName="p-0 overflow-hidden"
+            overlayPaddingClassName="px-4 sm:px-8 py-8"
+          >
+            <LiveStreamWindow
+              event={expandedEntry}
+              variant="full"
+              showControls={true}
+              onClose={() => {
+                if (expandedStreamId) {
+                  onCloseStream?.(expandedStreamId);
+                }
+                onExpandedChange?.(null);
+              }}
+              onMinimize={() => {
+                if (expandedStreamId) {
+                  onMinimizeStream?.(expandedStreamId);
+                }
+                onExpandedChange?.(null);
+              }}
+              onExpand={() => onExpandedChange?.(null)}
+              hideUserActionsFromAgent={hideUserActionsFromAgent}
+            />
+          </Dialog>
+        ) : null}
+      </>
     );
   }
 
@@ -316,7 +382,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     </button>
   ) : null;
 
-  return (
+  const content = (
     <div className={outerClassName}>
       <div className={stickyClasses}>
         <div className={`relative ${maxHeightClass}`}>
@@ -332,5 +398,44 @@ export const LiveStreamDock = memo(function LiveStreamDock({
         </div>
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {content}
+      {expandedEntry ? (
+        <Dialog
+          isOpen={true}
+          onClose={() => onExpandedChange?.(null)}
+          maxWidth="6xl"
+          showCloseButton
+          headerContent={null}
+          zIndex={100003}
+          variant="default"
+          contentClassName="p-0 overflow-hidden"
+          overlayPaddingClassName="px-4 sm:px-8 py-8"
+        >
+          <LiveStreamWindow
+            event={expandedEntry}
+            variant="full"
+            showControls={true}
+            onClose={() => {
+              if (expandedStreamId) {
+                onCloseStream?.(expandedStreamId);
+              }
+              onExpandedChange?.(null);
+            }}
+            onMinimize={() => {
+              if (expandedStreamId) {
+                onMinimizeStream?.(expandedStreamId);
+              }
+              onExpandedChange?.(null);
+            }}
+            onExpand={() => onExpandedChange?.(null)}
+            hideUserActionsFromAgent={hideUserActionsFromAgent}
+          />
+        </Dialog>
+      ) : null}
+    </>
   );
 });

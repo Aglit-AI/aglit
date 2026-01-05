@@ -1,7 +1,5 @@
 import {
   Fragment,
-  type KeyboardEvent,
-  type MouseEvent,
   memo,
   useCallback,
   useEffect,
@@ -12,61 +10,30 @@ import {
 } from 'react';
 
 import type {
-  LiveStream,
   SessionConversation,
-  SessionMessageAttachment,
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import {
-  TOOL_ICON_BROWSER,
-  TOOL_ICON_SYSTEM,
-  TOOL_ICON_TERMINAL,
-  deriveStreamTitle,
-} from '@aglit-ai/types';
-import {
-  AlertCircle,
-  AlertTriangle,
-  Bot,
-  ChevronLeft,
-  ChevronRight,
-  Globe,
-  Loader2,
-  MessageCircle,
-  Paperclip,
-  Settings,
-  Terminal,
-  User,
-  Wrench,
-} from 'lucide-react';
+import { deriveStreamTitle } from '@aglit-ai/types';
+import { AlertCircle, Bot, ChevronLeft, ChevronRight, Loader2, User, Wrench } from 'lucide-react';
 
+import { useAgentStore } from '../../../stores/agentStore';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
 } from '../../../utils/annotationMetadata';
-import { useAgentStore } from '../../../stores/agentStore';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
-import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
-import { useTextChatTimelineController } from './useTextChatTimelineController';
-import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import {
-  SESSION_ASSET_SCHEME,
   buildSessionAssetUrl as convertSessionAssetUri,
   resolveSessionAssetSrc,
 } from '../../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
-import { stripPastedTags } from '../PastedContentInput';
 import { ToolDetailDialog } from '../ToolDetailDialog';
-import { canonicalizeToolIdentifier, normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
-import { flattenStructuredData } from '../utils/flattenStructuredData';
-import {
-  doesExecutionMatchPendingApproval,
-  resolveToolAppIcon,
-  resolveToolDisplayName,
-  resolveToolOperationLabel,
-} from '../utils/toolDisplay';
+import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
+import { doesExecutionMatchPendingApproval } from '../utils/toolDisplay';
 import { computeClickOverlay, resolveToolPreviewFrame } from '../utils/toolPreview';
 import {
   formatToolReasonText,
@@ -76,103 +43,17 @@ import {
 import { MessageItem } from './TextMessageItem';
 import {
   ToolItem,
-  deriveStreamIcon,
-  deriveStreamLabel,
-  getToolExpandedPlainTextDefault,
   getToolResultAnnotationDefault,
-  getToolResultContentItemsDefault,
   getToolResultImagesDefault,
-  getToolResultTextDefault,
-  isBrowserToolExecution,
-  renderToolContentBlocksDefault,
-  resolveStreamForExecution,
-  resolveToolIdForComparison,
   summarizeUserAction,
 } from './TextToolItem';
-
-const getSpecialSystemIcon = (toolId: string): React.ReactNode | null => {
-  const normalized = toolId.toLowerCase();
-  if (!normalized.startsWith('p1_system_')) {
-    return null;
-  }
-  const iconClass = 'h-3.5 w-3.5 text-sky-200';
-  if (
-    normalized.includes('create_or_update_tool') ||
-    normalized.includes('publish_local_agent_tool') ||
-    normalized.includes('unpublish_local_agent_tool')
-  ) {
-    return <Wrench className={iconClass} />;
-  }
-  if (normalized.includes('browser_profile')) {
-    return <Globe className={iconClass} />;
-  }
-  if (normalized.includes('terminal_profile') || normalized.includes('container_profile')) {
-    return <Terminal className={iconClass} />;
-  }
-  if (normalized.includes('agent')) {
-    return <Bot className={iconClass} />;
-  }
-  // Default settings icon for all other system tools (e.g., finalize, view_live_streams)
-  return <Settings className={iconClass} />;
-};
-
-const preserveCodexMarkerText = (text: string): string => {
-  if (typeof text !== 'string' || text.length === 0) {
-    return '';
-  }
-
-  if (!text.includes('**<')) {
-    return text;
-  }
-
-  const markerPattern = /\*\*<(\/?[^<>]+)>\*\*/g;
-  return text.replace(markerPattern, (_match, inner) => `&lt;${inner}&gt;`);
-};
-
-const decodeCodexMarkersForPlainText = (text: string): string => {
-  if (typeof text !== 'string' || text.length === 0) {
-    return '';
-  }
-  if (!text.includes('&lt;')) {
-    return text;
-  }
-  return text.replace(/&lt;(\/?[^<>]+)&gt;/g, (_match, inner) => `<${inner}>`);
-};
-
-const stripCodexBoldWrapper = (text: string): string => {
-  if (typeof text !== 'string') {
-    return '';
-  }
-  const trimmed = text.trim();
-  const match = trimmed.match(/^\*\*([\s\S]+?)\*\*$/);
-  if (match) {
-    return match[1].trim();
-  }
-  return text;
-};
-
-/**
- * Tools that are completely hidden from UI. These are wrapper tools that call
- * the internal tools/execute endpoint - the nested tools emit their own events
- * and will appear in the timeline, so we don't need to show the wrapper.
- */
-const HIDDEN_WRAPPER_TOOLS = new Set<string>(['p1_system_execute_tools']);
+import { useTextChatTimelineController } from './useTextChatTimelineController';
 
 type ToolPreviewData = {
   frameSrc: string | null;
   overlay: { xPercent: number; yPercent: number } | null;
   streamLabel: string | null;
   streamIcon: string | null;
-};
-
-const toIdentifierString = (value: unknown): string | undefined => {
-  if (typeof value === 'string' && value.trim().length > 0) {
-    return value.trim();
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(value);
-  }
-  return undefined;
 };
 
 const isClickToolIdentifier = (normalizedToolId: string): boolean => {
@@ -325,25 +206,13 @@ const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boo
  * Checks if a tool execution was initiated by the user (via UI action)
  * User-initiated tools are displayed as user messages, not tool cards
  */
-const isUserInitiatedTool = (execution: ToolExecutionRecord): boolean => {
-  const args = execution?.arguments as Record<string, unknown> | undefined;
-  return args?.__userInitiated === true;
-};
-
 // ==================== Timeline Building ====================
 
 /**
  * Builds timeline items from session data.
- * This converts session messages and tool executions into a sorted timeline.
+ * Currently only message items are rendered; tool executions show as pills within messages.
  */
-export function buildTimelineItems(
-  session: SessionConversation | null,
-  hideToolEvents: boolean,
-  dedupeToolExecutions: (
-    executions: ToolExecutionRecord[],
-    provider: string
-  ) => ToolExecutionRecord[]
-): TextChatTimelineItem[] {
+export function buildTimelineItems(session: SessionConversation | null): TextChatTimelineItem[] {
   if (!session) return [];
 
   const items: TextChatTimelineItem[] = [];
@@ -369,19 +238,6 @@ export function buildTimelineItems(
     });
   }
 
-  // Process tool executions
-  if (!hideToolEvents && session.toolExecutions) {
-    const dedupedExecutions = dedupeToolExecutions(
-      session.toolExecutions,
-      session.sessionContext?.providerSettings?.chatProvider ?? 'unknown'
-    );
-    dedupedExecutions.forEach(execution => {
-      // Skip user-initiated tools - they're shown as user messages
-      if (isUserInitiatedTool(execution)) return;
-      items.push({ type: 'tool', timestamp: new Date(execution.timestamp), data: execution });
-    });
-  }
-
   // Sort by timestamp
   items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
@@ -389,34 +245,10 @@ export function buildTimelineItems(
 }
 
 export interface TextChatTimelineItem {
-  type: 'message' | 'tool' | 'tool-group' | 'user_actions';
+  type: 'message';
   timestamp: Date;
   data: any;
 }
-
-/**
- * Tool deduplication helper - removes duplicate tool executions from the same provider.
- * This is needed because some providers (like Codex) may emit duplicate tool events.
- */
-const dedupeToolExecutions = (
-  executions: ToolExecutionRecord[],
-  provider: string
-): ToolExecutionRecord[] => {
-  if (!executions || executions.length === 0) return [];
-
-  // Only dedupe for providers known to have duplicate issues
-  const needsDedupe = provider.toLowerCase().includes('codex');
-  if (!needsDedupe) return executions;
-
-  const seen = new Map<string, ToolExecutionRecord>();
-  executions.forEach(exec => {
-    const key = `${exec.toolName}:${exec.id || ''}:${new Date(exec.timestamp).getTime()}`;
-    if (!seen.has(key)) {
-      seen.set(key, exec);
-    }
-  });
-  return Array.from(seen.values());
-};
 
 /**
  * TextChatTimeline Props - Simplified with store-based data fetching.
@@ -445,9 +277,6 @@ interface TextChatTimelineProps {
 
   // Formatting utility
   formatTimestamp: (date: Date) => string;
-
-  // Timeline building config
-  hideToolEvents?: boolean;
 
   // Action callbacks (require parent context)
   onApproveTool?: (executionId: string, payload?: unknown) => Promise<void>;
@@ -986,51 +815,6 @@ const getToolResultContentItems = (result: any): any[] => {
   return [];
 };
 
-const formatAttachmentUrl = (
-  session: SessionConversation,
-  attachment: SessionMessageAttachment
-): string | undefined => {
-  if (attachment.localUri) {
-    return attachment.localUri;
-  }
-  const relative =
-    typeof attachment.relativePath === 'string' && attachment.relativePath.trim().length > 0
-      ? attachment.relativePath
-          .trim()
-          .replace(/^\.\/+/, '')
-          .replace(/^\/+/, '')
-      : undefined;
-  const sessionScopedUri =
-    relative && relative.length > 0
-      ? `${SESSION_ASSET_SCHEME}agents/${session.agentId}/sessions/${session.id}/${relative}`
-      : undefined;
-  const candidates = [
-    attachment.sessionAssetUri,
-    sessionScopedUri,
-    relative && relative.startsWith('/') ? relative : undefined,
-  ];
-  return resolveSessionAssetSrc(candidates);
-};
-
-const formatAttachmentSize = (bytes?: number): string | null => {
-  if (typeof bytes !== 'number' || !Number.isFinite(bytes)) {
-    return null;
-  }
-  if (bytes <= 0) {
-    return '0 B';
-  }
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value = bytes;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  const formatted =
-    value >= 10 || unitIndex === 0 ? Math.round(value).toString() : value.toFixed(1);
-  return `${formatted} ${units[unitIndex]}`;
-};
-
 const resolveResourceLinkUri = (contentItem: any): string | undefined => {
   if (!contentItem || typeof contentItem !== 'object') {
     return undefined;
@@ -1140,17 +924,6 @@ const getToolExpandedPlainText = (
     .join('\n\n')
     .trim();
 };
-
-const resolveToolId = (execution: ToolExecutionRecord): string => {
-  const resolvedId =
-    (typeof execution.metadata?.resolvedToolId === 'string'
-      ? execution.metadata.resolvedToolId
-      : '') || (typeof execution.toolName === 'string' ? execution.toolName : '');
-  return resolvedId.toLowerCase();
-};
-
-const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean =>
-  resolveToolId(execution).includes('p1_browser_');
 
 const resolveFormattedToolReason = (
   execution: ToolExecutionRecord,
@@ -1420,17 +1193,12 @@ const renderToolContentBlocks = (
 
 // Memoized carousel item to prevent re-renders during scroll
 
-
-
 export const TextChatTimeline = memo(function TextChatTimeline({
   // Primary identifiers
   sessionId,
   agentId,
   sessionProp,
   formatTimestamp,
-
-  // Timeline building config
-  hideToolEvents = false,
 
   // Action callbacks
   onApproveTool,
@@ -1456,9 +1224,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
   // Store reads - session data
   // ============================================================================
-  const storeConversation = useSessionConversationStore(state =>
-    state.getConversation(sessionId)
-  );
+  const storeConversation = useSessionConversationStore(state => state.getConversation(sessionId));
 
   // Use sessionProp if provided (for backward compatibility), otherwise use store
   const session = useMemo((): SessionConversation => {
@@ -1488,10 +1254,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Store reads - agent data
   // ============================================================================
   const agents = useAgentStore(state => state.agents);
-  const agent = useMemo(
-    () => agents.find(a => a.id === agentId) ?? null,
-    [agents, agentId]
-  );
+  const agent = useMemo(() => agents.find(a => a.id === agentId) ?? null, [agents, agentId]);
 
   const agentName = useMemo(() => {
     if (agent?.name) return agent.name;
@@ -1528,10 +1291,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
 
   // Build timeline items internally from session
-  const items = useMemo(
-    () => buildTimelineItems(session, hideToolEvents, dedupeToolExecutions),
-    [session, hideToolEvents]
-  );
+  const items = useMemo(() => buildTimelineItems(session), [session]);
 
   // Derive latest assistant message from timeline items
   const latestAssistantMessage = useMemo(() => {
@@ -1556,13 +1316,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     isAgentModeEnabled,
     isStreaming,
     pendingToolApproval,
-    approvingToolId: _approvingToolId,
     collapsedMessages,
     expandedTools,
-    expandedArgs,
     onToggleMessageCollapsed,
     onToggleToolExpanded,
-    onToggleArgsExpanded,
   } = controller;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
@@ -1574,7 +1331,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const [assistantDialogPayload, setAssistantDialogPayload] =
     useState<AssistantChainDialogPayload | null>(null);
   const [assistantDialogTargetKey, setAssistantDialogTargetKey] = useState<string | null>(null);
-  const [showRawResponse, setShowRawResponse] = useState(false);
   const assistantDialogOpenRef = useRef(false);
   const assistantDialogScrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -2091,431 +1847,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return () => cancelAnimationFrame(raf);
   }, [userMessageSentCounter, scrollToTimelineEnd]);
 
-  const renderSingleTool = (
-    execution: ToolExecutionRecord,
-    toolKey: string,
-    forceExpanded: boolean = false,
-    inDialog: boolean = false
-  ): React.JSX.Element | null => {
-    const isToolExpanded = forceExpanded || expandedTools.has(Number(toolKey));
-    const rawToolName = execution.displayName || execution.toolName || 'Unnamed tool';
-    const displayToolName = rawToolName.length > 28 ? `${rawToolName.slice(0, 28)}…` : rawToolName;
-    const rawArgs = execution.arguments as unknown;
-    const hasDetailedArgs = (() => {
-      if (rawArgs === null || rawArgs === undefined) {
-        return false;
-      }
-      if (
-        typeof rawArgs === 'string' ||
-        typeof rawArgs === 'number' ||
-        typeof rawArgs === 'boolean'
-      ) {
-        return String(rawArgs).length > 0;
-      }
-      if (Array.isArray(rawArgs)) {
-        return rawArgs.length > 0;
-      }
-      if (typeof rawArgs === 'object') {
-        return Object.keys(rawArgs as Record<string, unknown>).length > 0;
-      }
-      return false;
-    })();
-    const flattenedArgsLines = hasDetailedArgs ? flattenStructuredData(rawArgs, 'arguments') : [];
-    const fullArgsText = flattenedArgsLines.join('\n');
-    const fullToolData = (execution as any).fullToolData;
-    const rawResultData =
-      (fullToolData && typeof fullToolData === 'object'
-        ? (fullToolData as any).response
-        : undefined) ?? execution.result;
-    const previewText = getToolResultText(rawResultData);
-    const toolContentItems = getToolResultContentItems(rawResultData);
-    const previewContentItems =
-      !isToolExpanded && toolContentItems.length > 0
-        ? (() => {
-            for (let i = toolContentItems.length - 1; i >= 0; i -= 1) {
-              const candidate = toolContentItems[i];
-              if (
-                candidate &&
-                typeof candidate === 'object' &&
-                candidate.type &&
-                candidate.type !== 'text'
-              ) {
-                return [candidate];
-              }
-            }
-            return [toolContentItems[toolContentItems.length - 1]];
-          })()
-        : toolContentItems;
-    const resultPreview = previewText;
-    const expandedPlainText = getToolExpandedPlainText(
-      toolContentItems,
-      resultPreview,
-      rawResultData
-    );
-    const rawExpandedPayload =
-      (fullToolData && typeof fullToolData === 'object' ? fullToolData : undefined) ??
-      rawResultData ??
-      execution.result;
-    const rawExpandedText = (() => {
-      if (rawExpandedPayload === null || rawExpandedPayload === undefined) {
-        return null;
-      }
-      if (typeof rawExpandedPayload === 'string') {
-        return rawExpandedPayload;
-      }
-      try {
-        return JSON.stringify(rawExpandedPayload, null, 2);
-      } catch {
-        return String(rawExpandedPayload);
-      }
-    })();
-
-    const formattedToolReason = resolveFormattedToolReason(execution, pendingToolApproval);
-    const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
-    const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
-    const toolId = resolveToolId(execution);
-    const toolArgs = execution.arguments as Record<string, unknown> | undefined;
-    const terminalAction =
-      (typeof toolArgs?.action === 'string' && (toolArgs.action as string)) ||
-      (typeof executionMetadata?.action === 'string' && (executionMetadata.action as string)) ||
-      undefined;
-    const isOpenTerminalTool = toolId === 'p1_terminal' && terminalAction === 'open';
-    const hasInteractiveTerminalSession =
-      isTerminalTool &&
-      typeof executionMetadata?.terminalSessionId === 'string' &&
-      (executionMetadata.terminalSessionId as string).trim().length > 0;
-
-    // Don't hide interactive terminal sessions when viewing in dialog mode
-    if (hasInteractiveTerminalSession && !inDialog) {
-      return null;
-    }
-
-    const terminalData = (() => {
-      if (!isTerminalTool) return { command: null, output: null };
-
-      const meta = executionMetadata?.terminal as Record<string, unknown> | undefined;
-      const rawInput = meta?.rawInputDisplay || meta?.rawInput;
-      const rawOutput = meta?.rawOutput || meta?.output;
-
-      return {
-        command: typeof rawInput === 'string' ? rawInput.trim() : null,
-        output: typeof rawOutput === 'string' ? rawOutput.trim() : null,
-      };
-    })();
-    const isRejected = execution.approvalStatus === 'rejected';
-    const rejectionMessage = (() => {
-      const result = execution.result as Record<string, unknown> | undefined;
-      if (result && typeof result === 'object') {
-        const errorValue = 'error' in result ? result.error : undefined;
-        if (typeof errorValue === 'string' && errorValue.trim().length > 0) {
-          return errorValue;
-        }
-      }
-      const metadataMessage = (execution as any).metadata?.errorMessage;
-      if (typeof metadataMessage === 'string' && metadataMessage.trim().length > 0) {
-        return metadataMessage;
-      }
-      return undefined;
-    })();
-
-    const pendingMatches = doesExecutionMatchPendingApproval(execution, pendingToolApproval);
-
-    // Debug logging for approval controls
-    if (ENABLE_SESSION_DEBUG_LOGS) {
-      sessionDebugLog(() => [
-        '👤 [ChatTimeline] renderSingleTool - Approval check:',
-        {
-          executionId: execution.id,
-          toolName: execution.toolName,
-          requiresApproval: execution.requiresApproval,
-          approvalStatus: execution.approvalStatus,
-          pendingToolApprovalId: pendingToolApproval?.id,
-          pendingToolApprovalStatus: pendingToolApproval?.status,
-          pendingMatches,
-          hasOnApproveTool: Boolean(onApproveTool),
-          hasOnRejectTool: Boolean(onRejectTool),
-          inDialog: forceExpanded,
-        },
-      ]);
-    }
-
-    const hasResult = (() => {
-      if (isOpenTerminalTool) {
-        return false;
-      }
-      if (previewContentItems.length > 0) {
-        return true;
-      }
-      if (isRejected) {
-        return Boolean(resultPreview || rejectionMessage);
-      }
-      if (resultPreview) {
-        return true;
-      }
-      const resultValue = rawResultData ?? execution.result;
-      if (typeof resultValue === 'string') {
-        const trimmed = resultValue.trim();
-        if (toolContentItems.length > 0) {
-          return true;
-        }
-        return trimmed.length > 0 && trimmed.toUpperCase() !== 'PENDING_APPROVAL';
-      }
-      if (Array.isArray(resultValue)) {
-        return resultValue.length > 0;
-      }
-      if (resultValue && typeof resultValue === 'object') {
-        if (Array.isArray((resultValue as any).content)) {
-          return (resultValue as any).content.length > 0;
-        }
-        return Object.keys(resultValue as Record<string, unknown>).length > 0;
-      }
-      return false;
-    })();
-
-    const rawExecuting = (execution as any).metadata?.isExecuting;
-    const isExecutingFlag = rawExecuting === true;
-    const isExecuting = Boolean(isExecutingFlag && !isRejected);
-    const awaitingApproval = Boolean(
-      pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
-    );
-    const showPendingState = awaitingApproval && !isExecuting;
-
-    const resultContainerClass = execution.isError
-      ? 'border-red-500/40 bg-red-500/15'
-      : 'border-slate-700/40 bg-slate-900/40';
-
-    const containerClass = inDialog
-      ? 'px-4 py-4'
-      : 'rounded-2xl border border-slate-700/60 bg-slate-800/60 px-4 py-4 shadow-[0_12px_28px_rgba(15,23,42,0.25)]';
-
-    const renderResultContent = (): React.JSX.Element => {
-      if (inDialog && showRawResponse) {
-        return rawExpandedText ? (
-          <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-            {rawExpandedText}
-          </pre>
-        ) : (
-          <span className="text-xs text-slate-500 italic">No raw result data available.</span>
-        );
-      }
-
-      if (isTerminalTool && (terminalData.command || terminalData.output)) {
-        return (
-          <div className="space-y-2">
-            {terminalData.command && (
-              <div>
-                <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">Input</div>
-                <pre className="whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-300 border-l-2 border-sky-500/50">
-                  <span className="text-sky-400">~ </span>
-                  {terminalData.command}
-                </pre>
-              </div>
-            )}
-            {terminalData.output && (
-              <div>
-                <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                  Output
-                </div>
-                <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
-                  {terminalData.output.length > 8000
-                    ? `${terminalData.output.slice(0, 8000)}\n\n... (truncated, ${((terminalData.output.length - 8000) / 1024).toFixed(1)}KB more)`
-                    : terminalData.output}
-                </pre>
-              </div>
-            )}
-          </div>
-        );
-      }
-
-      if (isRejected) {
-        return (
-          <span className="text-xs text-rose-300">
-            {rejectionMessage ?? 'Tool execution was rejected by the user.'}
-          </span>
-        );
-      }
-
-      if (rawExpandedText) {
-        return (
-          <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-            {rawExpandedText}
-          </pre>
-        );
-      }
-
-      if (expandedPlainText) {
-        return (
-          <pre className="max-h-48 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-            {expandedPlainText}
-          </pre>
-        );
-      }
-
-      return (
-        <span className="text-xs text-slate-500 italic">
-          No additional result content recorded.
-        </span>
-      );
-    };
-
-    return (
-      <div className={containerClass}>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-          <Wrench size={12} className="text-slate-200" />
-          <span className="font-semibold text-slate-200" title={rawToolName}>
-            {displayToolName}
-          </span>
-          <span className="text-xs text-slate-500">{formatTimestamp(execution.timestamp)}</span>
-          {execution.duration != null && (
-            <>
-              <span className="opacity-60">•</span>
-              <span>{Math.round(execution.duration)}ms</span>
-            </>
-          )}
-          {isRejected ? (
-            <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-rose-200">
-              Rejected
-            </span>
-          ) : execution.isError ? (
-            <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-red-200">
-              Error
-            </span>
-          ) : showPendingState ? (
-            <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200">
-              Pending
-            </span>
-          ) : isExecuting ? (
-            <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">
-              <svg
-                className="animate-spin h-3 w-3"
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 24 24"
-              >
-                <circle
-                  className="opacity-25"
-                  cx="12"
-                  cy="12"
-                  r="10"
-                  stroke="currentColor"
-                  strokeWidth="4"
-                />
-                <path
-                  className="opacity-75"
-                  fill="currentColor"
-                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                ></path>
-              </svg>
-              Executing
-            </span>
-          ) : hasResult || execution.approvalStatus === 'approved' ? (
-            <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
-              Done
-            </span>
-          ) : (
-            <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-slate-500/40 bg-slate-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-200">
-              Pending
-            </span>
-          )}
-        </div>
-
-        {!inDialog && formattedToolReason && (
-          <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-200">
-              Reason (required)
-            </div>
-            <p className="mt-1 whitespace-pre-wrap text-xs text-amber-700 dark:text-amber-100">
-              {formattedToolReason}
-            </p>
-          </div>
-        )}
-
-        <div className="mt-3 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
-          <div className="text-[11px] uppercase tracking-wide text-slate-400 mb-2">Arguments</div>
-          {hasDetailedArgs ? (
-            <pre className="whitespace-pre-wrap bg-slate-950/40 p-3 text-[11px] font-mono text-slate-200/80 max-h-60 overflow-auto">
-              {fullArgsText}
-            </pre>
-          ) : (
-            <span className="block text-[11px] text-slate-500">
-              No structured arguments captured.
-            </span>
-          )}
-        </div>
-
-        {isExecuting ? (
-          <div className="mt-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
-            <div className="flex items-center gap-2 text-sm text-blue-200">
-              <svg
-                className="animate-spin h-4 w-4"
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 24 24"
-              >
-                <circle
-                  className="opacity-25"
-                  cx="12"
-                  cy="12"
-                  r="10"
-                  stroke="currentColor"
-                  strokeWidth="4"
-                ></circle>
-                <path
-                  className="opacity-75"
-                  fill="currentColor"
-                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                ></path>
-              </svg>
-              <span>Executing tool in background...</span>
-            </div>
-          </div>
-        ) : (
-          hasResult &&
-          !showPendingState && (
-            <div className={`mt-3 rounded-lg border ${resultContainerClass}`}>
-              <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-700/40">
-                <span
-                  className={
-                    execution.isError
-                      ? 'text-[11px] uppercase tracking-wide text-rose-200'
-                      : 'text-[11px] uppercase tracking-wide text-slate-400'
-                  }
-                >
-                  Result
-                </span>
-                {inDialog && (
-                  <button
-                    type="button"
-                    className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                    onClick={() => setShowRawResponse(!showRawResponse)}
-                  >
-                    {showRawResponse ? 'Show Markdown' : 'Show Raw'}
-                  </button>
-                )}
-              </div>
-              <div className={`px-4 py-3 ${inDialog ? 'max-h-[30vh] overflow-y-auto' : ''}`}>
-                <div className="text-sm text-slate-200">{renderResultContent()}</div>
-              </div>
-            </div>
-          )
-        )}
-      </div>
-    );
-  };
-
   const renderTimelineItem = (
     item: TextChatTimelineItem,
     index: number
   ): React.JSX.Element | null => {
     if (item.type === 'message') {
-      // Check if this message should be truncated to one line
       const messageData = item.data as AssistantMessageWithChain;
       const isAssistant = messageData?.role === 'assistant';
       const isLastTimelineEntry = index === displayItems.length - 1;
-
-      // Truncate if:
-      // 1. Session is active AND it's the latest assistant message (streaming/running)
-      // 2. But NEVER truncate finalized messages or when session is finished
       const isLatest = Boolean(
         isAssistant &&
         latestAssistantMessage &&
@@ -2524,12 +1863,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           latestAssistantMessage as AssistantChainMessage
         )
       );
-      // messageType === 'message' means this is the final answer from p1_system_finalize_message
       const isFinalAnswer = (messageData as any)?.messageType === 'message';
-      // Truncate all assistant "thought" messages to one line in chat history
-      // EXCEPT: the final answer (messageType === 'message') shows full text
-      // EXCEPT: during active session, the latest streaming message expands
-      // EXCEPT: when showHiddenMessages is enabled (debug mode)
       const isActivelyStreaming = isLatest && isSessionActive && isLastTimelineEntry;
       const shouldTruncate =
         isAssistant && !isFinalAnswer && !isActivelyStreaming && !showHiddenMessages;
@@ -2544,14 +1878,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           onToggleMessageCollapsed={onToggleMessageCollapsed}
           formatTimestamp={formatTimestamp}
           onToolBadgeClick={setSelectedTool}
-          pendingToolApproval={pendingToolApproval}
-          onOpenApprovalDialog={onOpenApprovalDialog}
           onAssistantCardClick={handleAssistantCardClick}
           isSessionActive={isSessionActive}
           wasSessionManuallyStopped={wasSessionManuallyStopped}
           truncateToOneLine={shouldTruncate}
-          liveStreams={liveStreams}
-          resolveStreamById={resolveStreamById}
           agentName={agentName}
         />
       );
@@ -2602,7 +1932,26 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
                     {expandedToolIndex === toolIdx && (
                       <div className="ml-4 mt-2 mb-3">
-                        {renderSingleTool(tool, `${groupKey}-${toolIdx}`, true)}
+                        <ToolItem
+                          execution={tool}
+                          toolKey={toolKey}
+                          isExpanded
+                          forceExpanded
+                          pendingToolApproval={pendingToolApproval}
+                          onApproveTool={onApproveTool}
+                          onRejectTool={onRejectTool}
+                          onSetSelectedTool={setSelectedTool}
+                          formatTimestamp={formatTimestamp}
+                          resolveStreamById={resolveStreamById}
+                          getToolResultText={getToolResultText}
+                          getToolResultContentItems={getToolResultContentItems}
+                          renderToolContentBlocks={(content, fallback) =>
+                            renderToolContentBlocks(content, fallback)
+                          }
+                          getToolExpandedPlainText={getToolExpandedPlainText}
+                          getToolResultImages={getToolResultImagesDefault}
+                          getToolResultAnnotation={getToolResultAnnotationDefault}
+                        />
                       </div>
                     )}
                   </li>
@@ -2616,14 +1965,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     if (item.type === 'user_actions') {
       const actions: ToolExecutionRecord[] = Array.isArray(item.data) ? item.data : [item.data];
-
       const normalizeTimestamp = (value: unknown): number => {
-        if (value instanceof Date) {
-          return value.getTime();
-        }
-        if (typeof value === 'number') {
-          return value;
-        }
+        if (value instanceof Date) return value.getTime();
+        if (typeof value === 'number') return value;
         if (typeof value === 'string') {
           const parsed = Date.parse(value);
           return Number.isNaN(parsed) ? 0 : parsed;
@@ -2631,12 +1975,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         return 0;
       };
 
-      const actionsWithIndex = actions.map((action, index) => ({ action, index }));
-      const orderedActions = actionsWithIndex
-        .map(entry => ({
-          action: entry.action,
-          index: entry.index,
-          timestamp: normalizeTimestamp(entry.action.timestamp ?? item.timestamp ?? null) || 0,
+      const orderedActions = actions
+        .map((action, idx) => ({
+          action,
+          index: idx,
+          timestamp: normalizeTimestamp(action.timestamp ?? item.timestamp ?? null) || 0,
         }))
         .sort((a, b) => {
           if (a.timestamp === b.timestamp) {
@@ -2645,176 +1988,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           return a.timestamp - b.timestamp;
         })
         .map(entry => entry.action);
-
-      const pickString = (...values: unknown[]): string | undefined => {
-        for (const value of values) {
-          if (typeof value === 'string') {
-            const trimmed = value.trim();
-            if (trimmed.length > 0) {
-              return trimmed;
-            }
-          }
-        }
-        return undefined;
-      };
-
-      const resolveActionStream = (execution: ToolExecutionRecord): LiveStream | null => {
-        const args = (execution.arguments as Record<string, unknown>) ?? {};
-        const metadata = (execution.metadata as Record<string, unknown>) ?? {};
-        // _meta from tool result has stream matching hints (appId, windowId)
-        const resultMeta =
-          ((execution as Record<string, unknown>)._meta as Record<string, unknown>) ?? {};
-        const candidateIds = [
-          args.streamId,
-          args.streamID,
-          resultMeta.streamId,
-          resultMeta.streamID,
-          metadata.streamId,
-          metadata.streamID,
-          (metadata.stream as Record<string, unknown> | undefined)?.streamId,
-        ];
-        for (const rawId of candidateIds) {
-          const streamId = toIdentifierString(rawId);
-          if (!streamId) {
-            continue;
-          }
-          const match =
-            resolveStreamById?.(streamId) ??
-            liveStreams.find(stream => stream.streamId === streamId);
-          if (match) {
-            return match;
-          }
-        }
-
-        const bundleCandidates = [
-          args.appId,
-          resultMeta.appId,
-          metadata.appId,
-          metadata.appIdentifier,
-        ];
-        const windowCandidates = [
-          args.windowId,
-          resultMeta.windowId,
-          metadata.windowId,
-          metadata.windowIdentifier,
-        ];
-
-        const normalizedBundle =
-          bundleCandidates
-            .map(value => {
-              const candidate = toIdentifierString(value);
-              return candidate ? candidate.toLowerCase() : undefined;
-            })
-            .find(Boolean) ?? undefined;
-        const normalizedWindow =
-          windowCandidates.map(value => toIdentifierString(value)).find(Boolean) ?? undefined;
-
-        if (normalizedBundle || normalizedWindow) {
-          const match =
-            liveStreams.find(stream => {
-              if (normalizedBundle && stream.appId?.toLowerCase() !== normalizedBundle) {
-                return false;
-              }
-              if (normalizedWindow && stream.windowId !== normalizedWindow) {
-                return false;
-              }
-              return true;
-            }) ?? null;
-          if (match) {
-            return match;
-          }
-        }
-
-        return null;
-      };
-
-      const describeActionTarget = (execution: ToolExecutionRecord): string => {
-        const stream = resolveActionStream(execution);
-        if (stream) {
-          const title = deriveStreamTitle(stream.appName, stream.windowName);
-          return title && title !== 'Stream'
-            ? title
-            : stream.windowName || stream.appName || 'Desktop';
-        }
-
-        const args = (execution.arguments as Record<string, unknown>) ?? {};
-        const metadata = (execution.metadata as Record<string, unknown>) ?? {};
-        const fallbackAppName = pickString(
-          metadata.appName,
-          args.appName,
-          metadata.appId,
-          args.appId,
-          metadata.appId,
-          args.appId
-        );
-        const fallbackWindowName = pickString(
-          metadata.windowTitle,
-          metadata.windowName,
-          args.windowTitle,
-          args.windowName
-        );
-        const derived = deriveStreamTitle(fallbackAppName ?? null, fallbackWindowName ?? null);
-        if (derived && derived !== 'Stream') {
-          return derived;
-        }
-        if (fallbackAppName || fallbackWindowName) {
-          return fallbackAppName ?? fallbackWindowName ?? 'Desktop';
-        }
-        return 'Desktop';
-      };
-
-      const summaryForAction = (execution: ToolExecutionRecord): string | null => {
-        const toolName = execution.toolName || '';
-        const canonicalToolName = canonicalizeToolIdentifier(toolName);
-        const args = execution.arguments as Record<string, unknown> | undefined;
-
-        if (canonicalToolName === 'p1_desktop') {
-          const action = typeof args?.action === 'string' ? (args.action as string) : '';
-          if (action === 'click') {
-            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
-            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
-            const targetLabel = describeActionTarget(execution);
-            if (x !== null && y !== null) {
-              return `Clicked ${targetLabel} at (${x}, ${y})`;
-            }
-            return `Clicked ${targetLabel}`;
-          }
-
-          if (action === 'type') {
-            const text = typeof args?.text === 'string' ? (args.text as string) : '';
-            const target = describeActionTarget(execution);
-            if (!text) {
-              return `Typed into ${target}`;
-            }
-            const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
-            return `Typed “${preview}” into ${target}`;
-          }
-
-          if (action === 'scroll') {
-            const direction =
-              typeof args?.direction === 'string' ? (args.direction as string) : 'scroll';
-            const amount =
-              typeof args?.amount === 'number' ? Math.round(args.amount as number) : undefined;
-            const targetLabel = describeActionTarget(execution);
-            if (amount) {
-              return `Scrolled ${targetLabel} ${direction} ${amount}px`;
-            }
-            return `Scrolled ${targetLabel} ${direction}`;
-          }
-
-          if (action === 'move_cursor') {
-            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
-            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
-            const targetLabel = describeActionTarget(execution);
-            if (x !== null && y !== null) {
-              return `Moved cursor in ${targetLabel} to (${x}, ${y})`;
-            }
-            return `Moved cursor in ${targetLabel}`;
-          }
-        }
-
-        return null;
-      };
 
       return (
         <div className="flex justify-end px-1 sm:px-3">
@@ -2826,7 +1999,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             </div>
             <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
               {orderedActions.map((action, actionIndex) => {
-                const summary = summaryForAction(action);
+                const summary = summarizeUserAction(action, liveStreams, resolveStreamById);
                 const isExecuting = (action.metadata as any)?.isExecuting === true;
                 const isError = action.isError === true;
                 const pillClass = [
@@ -2868,507 +2041,31 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
 
     const execution: ToolExecutionRecord = item.data;
+    const toolKey = resolveToolExecutionKey(execution, `tool-${index}`);
     const isToolExpanded = expandedTools.has(index);
-    const isBrowserExecution = isBrowserToolExecution(execution);
-    const rawToolName = execution.displayName || execution.toolName || 'Unnamed tool';
-    const displayToolName = rawToolName.length > 28 ? `${rawToolName.slice(0, 28)}…` : rawToolName;
-    const rawArgs = execution.arguments as unknown;
-    const hasDetailedArgs = (() => {
-      if (rawArgs === null || rawArgs === undefined) {
-        return false;
-      }
-      if (
-        typeof rawArgs === 'string' ||
-        typeof rawArgs === 'number' ||
-        typeof rawArgs === 'boolean'
-      ) {
-        return String(rawArgs).length > 0;
-      }
-      if (Array.isArray(rawArgs)) {
-        return rawArgs.length > 0;
-      }
-      if (typeof rawArgs === 'object') {
-        return Object.keys(rawArgs as Record<string, unknown>).length > 0;
-      }
-      return false;
-    })();
-    const flattenedArgsLines = hasDetailedArgs ? flattenStructuredData(rawArgs, 'arguments') : [];
-    const fullArgsText = flattenedArgsLines.join('\n');
-    const isArgsExpanded = expandedArgs.has(index);
-    const argsPreview = hasDetailedArgs
-      ? (() => {
-          let previewLines = flattenedArgsLines;
-          if (previewLines.length > 5) {
-            previewLines = [...previewLines.slice(0, 5), '…'];
-          }
-          let preview = previewLines.join('\n');
-          const MAX_PREVIEW_CHARS = 360;
-          if (preview.length > MAX_PREVIEW_CHARS) {
-            preview = `${preview.slice(0, MAX_PREVIEW_CHARS).trimEnd()}…`;
-          }
-          return preview;
-        })()
-      : '';
-    const fullToolData = (execution as any).fullToolData;
-    const rawResultData =
-      (fullToolData && typeof fullToolData === 'object'
-        ? (fullToolData as any).response
-        : undefined) ?? execution.result;
-    const previewText = getToolResultText(rawResultData);
-    const toolContentItems = getToolResultContentItems(rawResultData);
-    const previewContentItems =
-      !isToolExpanded && toolContentItems.length > 0
-        ? (() => {
-            for (let i = toolContentItems.length - 1; i >= 0; i -= 1) {
-              const candidate = toolContentItems[i];
-              if (
-                candidate &&
-                typeof candidate === 'object' &&
-                candidate.type &&
-                candidate.type !== 'text'
-              ) {
-                return [candidate];
-              }
-            }
-            return [toolContentItems[toolContentItems.length - 1]];
-          })()
-        : toolContentItems;
-    const resultPreview = previewText;
-    const previewBrowserItems = isToolExpanded
-      ? []
-      : previewContentItems.filter(
-          (contentItem: any) =>
-            contentItem && typeof contentItem === 'object' && contentItem.type !== 'text'
-        );
-    const browserContentBlock =
-      !isToolExpanded && isBrowserExecution && previewBrowserItems.length > 0
-        ? renderToolContentBlocks(previewBrowserItems, null)
-        : null;
-    const expandedPlainText = getToolExpandedPlainText(
-      toolContentItems,
-      resultPreview,
-      rawResultData
-    );
-    const rawExpandedPayload =
-      (fullToolData && typeof fullToolData === 'object' ? fullToolData : undefined) ??
-      rawResultData ??
-      execution.result;
-    const rawExpandedText = (() => {
-      if (rawExpandedPayload === null || rawExpandedPayload === undefined) {
-        return null;
-      }
-      if (typeof rawExpandedPayload === 'string') {
-        return rawExpandedPayload;
-      }
-      try {
-        return JSON.stringify(rawExpandedPayload, null, 2);
-      } catch {
-        return String(rawExpandedPayload);
-      }
-    })();
-    const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
-    const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
-    const toolId = resolveToolId(execution);
-    const toolArgs = execution.arguments as Record<string, unknown> | undefined;
-    const terminalAction =
-      (typeof toolArgs?.action === 'string' && (toolArgs.action as string)) ||
-      (typeof executionMetadata?.action === 'string' && (executionMetadata.action as string)) ||
-      undefined;
-    const isOpenTerminalTool = toolId === 'p1_terminal' && terminalAction === 'open';
-    const hasInteractiveTerminalSession =
-      isTerminalTool &&
-      typeof executionMetadata?.terminalSessionId === 'string' &&
-      (executionMetadata.terminalSessionId as string).trim().length > 0;
-
-    // Don't hide interactive terminal sessions when viewing in dialog mode
-    // Note: renderTimelineItem is used in main timeline (not dialog), so inDialog = false
-    const inDialog = false;
-    if (hasInteractiveTerminalSession && !inDialog) {
-      return null;
-    }
-
-    // Extract command and output for terminal tools
-    const terminalData = (() => {
-      if (!isTerminalTool) return { command: null, output: null };
-
-      const meta = executionMetadata?.terminal as Record<string, unknown> | undefined;
-      const rawInput = meta?.rawInputDisplay || meta?.rawInput;
-      const rawOutput = meta?.rawOutput || meta?.output;
-
-      return {
-        command: typeof rawInput === 'string' ? rawInput.trim() : null,
-        output: typeof rawOutput === 'string' ? rawOutput.trim() : null,
-      };
-    })();
-    const isRejected = execution.approvalStatus === 'rejected';
-    const rejectionMessage = (() => {
-      const result = execution.result as Record<string, unknown> | undefined;
-      if (result && typeof result === 'object') {
-        const errorValue = 'error' in result ? result.error : undefined;
-        if (typeof errorValue === 'string' && errorValue.trim().length > 0) {
-          return errorValue;
-        }
-      }
-      const metadataMessage = (execution as any).metadata?.errorMessage;
-      if (typeof metadataMessage === 'string' && metadataMessage.trim().length > 0) {
-        return metadataMessage;
-      }
-      return undefined;
-    })();
-
-    const pendingMatches = doesExecutionMatchPendingApproval(execution, pendingToolApproval);
-
-    if (ENABLE_SESSION_DEBUG_LOGS) {
-      sessionDebugLog(() => [
-        '👤 [ChatTimeline] renderTimelineItem - Approval check:',
-        {
-          executionId: execution.id,
-          toolName: execution.toolName,
-          requiresApproval: execution.requiresApproval,
-          approvalStatus: execution.approvalStatus,
-          pendingToolApprovalId: pendingToolApproval?.id,
-          pendingToolApprovalStatus: pendingToolApproval?.status,
-          pendingMatches,
-          hasOnApproveTool: Boolean(onApproveTool),
-          hasOnRejectTool: Boolean(onRejectTool),
-        },
-      ]);
-    }
-
-    // Don't show result for terminal_session open - the live stream shows the empty terminal
-    const hasResult = (() => {
-      if (isOpenTerminalTool) {
-        return false;
-      }
-      if (previewContentItems.length > 0) {
-        return true;
-      }
-      if (isRejected) {
-        return Boolean(resultPreview || rejectionMessage);
-      }
-      if (resultPreview) {
-        return true;
-      }
-      const resultValue = rawResultData ?? execution.result;
-      if (typeof resultValue === 'string') {
-        const trimmed = resultValue.trim();
-        if (toolContentItems.length > 0) {
-          return true;
-        }
-        return trimmed.length > 0 && trimmed.toUpperCase() !== 'PENDING_APPROVAL';
-      }
-      if (Array.isArray(resultValue)) {
-        return resultValue.length > 0;
-      }
-      if (resultValue && typeof resultValue === 'object') {
-        if (Array.isArray((resultValue as any).content)) {
-          return (resultValue as any).content.length > 0;
-        }
-        return Object.keys(resultValue as Record<string, unknown>).length > 0;
-      }
-      return false;
-    })();
-
-    const rawExecuting = (execution as any).metadata?.isExecuting;
-    const isExecutingFlag = rawExecuting === true;
-    const isExecuting = Boolean(isExecutingFlag && !isRejected);
-    const awaitingApproval = Boolean(
-      pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
-    );
-    const showPendingState = awaitingApproval && !isExecuting;
-    const showApprovalControls = Boolean(awaitingApproval && onApproveTool && onRejectTool);
-
-    if (ENABLE_SESSION_DEBUG_LOGS) {
-      sessionDebugLog(() => [
-        '🎯 [ChatTimeline] renderTimelineItem - Approval UI state:',
-        {
-          executionId: execution.id,
-          awaitingApproval,
-          showPendingState,
-          showApprovalControls,
-          isExecuting,
-          hasResult,
-        },
-      ]);
-    }
-
-    const resultContainerClass = execution.isError
-      ? 'border-red-500/40 bg-red-500/15'
-      : 'border-slate-700/40 bg-slate-900/40';
     return (
       <div className="flex justify-start px-1 sm:px-3">
-        <div className="w-full max-w-[640px] rounded-3xl border border-slate-700/60 bg-slate-800/60 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.35)]">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-            <Wrench size={12} className="text-slate-200" />
-            <span className="font-semibold text-slate-200" title={rawToolName}>
-              {displayToolName}
-            </span>
-            <span className="text-xs text-slate-500">{formatTimestamp(execution.timestamp)}</span>
-            {execution.duration != null && (
-              <>
-                <span className="opacity-60">•</span>
-                <span>{Math.round(execution.duration)}ms</span>
-              </>
-            )}
-            {isRejected ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-rose-200">
-                Rejected
-              </span>
-            ) : execution.isError ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-red-200">
-                Error
-              </span>
-            ) : showPendingState ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200">
-                Pending
-                <svg
-                  className="h-3 w-3 animate-spin text-amber-200"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-20"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  />
-                  <path
-                    className="opacity-80"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
-                  />
-                </svg>
-              </span>
-            ) : isExecuting ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">
-                <svg
-                  className="animate-spin h-3 w-3"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  />
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  ></path>
-                </svg>
-                Executing
-              </span>
-            ) : hasResult || execution.approvalStatus === 'approved' ? (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
-                Done
-              </span>
-            ) : (
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-slate-500/40 bg-slate-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-200">
-                Pending
-              </span>
-            )}
-          </div>
-
-          <div className="mt-3 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
-            <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wide text-slate-400">
-              <span>Arguments</span>
-              {hasDetailedArgs ? (
-                <button
-                  type="button"
-                  className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                  onClick={() => onToggleArgsExpanded(index)}
-                >
-                  {isArgsExpanded ? 'Collapse' : 'Expand'}
-                </button>
-              ) : null}
-            </div>
-            {hasDetailedArgs ? (
-              isArgsExpanded ? (
-                <pre className="mt-2 max-h-60 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/40 p-3 text-[11px] font-mono text-slate-200/80">
-                  {fullArgsText}
-                </pre>
-              ) : (
-                <pre className="mt-2 whitespace-pre-wrap bg-slate-950/30 p-3 text-[11px] font-mono text-slate-200/80 overflow-x-auto">
-                  {argsPreview}
-                </pre>
-              )
-            ) : (
-              <span className="mt-2 block text-[11px] text-slate-500">
-                No structured arguments captured.
-              </span>
-            )}
-          </div>
-
-          {isExecuting ? (
-            <div className="mt-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
-              <div className="flex items-center gap-2 text-sm text-blue-200">
-                <svg
-                  className="animate-spin h-4 w-4"
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  ></circle>
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  ></path>
-                </svg>
-                <span>Executing tool in background...</span>
-              </div>
-            </div>
-          ) : (
-            hasResult &&
-            !showPendingState && (
-              <div className={`mt-3 rounded-lg border ${resultContainerClass}`}>
-                <div className="flex items-center justify-between gap-2 border-b border-slate-700/40 px-3 py-2">
-                  <span
-                    className={
-                      execution.isError
-                        ? 'text-[11px] uppercase tracking-wide text-rose-200'
-                        : 'text-[11px] uppercase tracking-wide text-slate-400'
-                    }
-                  >
-                    Result
-                  </span>
-                  <button
-                    type="button"
-                    className="text-[11px] uppercase tracking-wide text-slate-400 hover:text-slate-200"
-                    onClick={() => onToggleToolExpanded(index)}
-                  >
-                    {isToolExpanded ? 'Collapse' : 'Expand'}
-                  </button>
-                </div>
-                <div className="px-4 py-3 text-sm text-slate-200">
-                  {isToolExpanded ? (
-                    isTerminalTool && (terminalData.command || terminalData.output) ? (
-                      <div className="space-y-2">
-                        {terminalData.command && (
-                          <div>
-                            <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                              Input
-                            </div>
-                            <pre className="whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-300 border-l-2 border-sky-500/50">
-                              <span className="text-sky-400">~ </span>
-                              {terminalData.command}
-                            </pre>
-                          </div>
-                        )}
-                        {terminalData.output && (
-                          <div>
-                            <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                              Output
-                            </div>
-                            <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
-                              {terminalData.output.length > 8000
-                                ? `${terminalData.output.slice(0, 8000)}\n\n... (truncated, ${((terminalData.output.length - 8000) / 1024).toFixed(1)}KB more)`
-                                : terminalData.output}
-                            </pre>
-                          </div>
-                        )}
-                      </div>
-                    ) : isRejected ? (
-                      <span className="text-xs text-rose-300">
-                        {rejectionMessage ?? 'Tool execution was rejected by the user.'}
-                      </span>
-                    ) : rawExpandedText ? (
-                      <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-                        {rawExpandedText}
-                      </pre>
-                    ) : expandedPlainText ? (
-                      <pre className="max-h-48 overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
-                        {expandedPlainText}
-                      </pre>
-                    ) : (
-                      <span className="text-xs text-slate-500 italic">
-                        No additional result content recorded.
-                      </span>
-                    )
-                  ) : (
-                    <>
-                      {browserContentBlock ? (
-                        browserContentBlock
-                      ) : isTerminalTool && (terminalData.command || terminalData.output) ? (
-                        <div className="space-y-2">
-                          {terminalData.command && (
-                            <div>
-                              <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                                Input
-                              </div>
-                              <pre className="whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-300 border-l-2 border-sky-500/50">
-                                <span className="text-sky-400">~ </span>
-                                {terminalData.command.length > 200
-                                  ? `${terminalData.command.slice(0, 200)}...`
-                                  : terminalData.command}
-                              </pre>
-                            </div>
-                          )}
-                          {terminalData.output && (
-                            <div>
-                              <div className="text-[10px] uppercase tracking-wide text-slate-500 mb-1">
-                                Output
-                              </div>
-                              <pre className="max-h-[200px] overflow-y-auto whitespace-pre-wrap bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
-                                {terminalData.output.length > 400
-                                  ? `${terminalData.output.slice(0, 400)}...`
-                                  : terminalData.output}
-                              </pre>
-                            </div>
-                          )}
-                        </div>
-                      ) : resultPreview ? (
-                        hasMarkdown(resultPreview) ? (
-                          <MarkdownRenderer
-                            content={
-                              resultPreview.length > 360
-                                ? `${resultPreview.slice(0, 360)}…`
-                                : resultPreview
-                            }
-                            className={`prose prose-invert prose-sm max-w-none ${
-                              execution.isError ? 'text-rose-200' : ''
-                            }`}
-                            enableBreaks
-                          />
-                        ) : (
-                          <pre className="max-h-96 whitespace-pre-wrap overflow-y-auto overflow-x-auto bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
-                            {resultPreview.length > 360
-                              ? `${resultPreview.slice(0, 360)}…`
-                              : resultPreview}
-                          </pre>
-                        )
-                      ) : isRejected ? (
-                        <span className="text-rose-300 font-semibold">
-                          {rejectionMessage
-                            ? rejectionMessage.length > 360
-                              ? `${rejectionMessage.slice(0, 360)}…`
-                              : rejectionMessage
-                            : 'Rejected'}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 italic">No text result returned.</span>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-            )
-          )}
+        <div className="w-full max-w-[640px]">
+          <ToolItem
+            execution={execution}
+            toolKey={toolKey}
+            isExpanded={isToolExpanded}
+            pendingToolApproval={pendingToolApproval}
+            onApproveTool={onApproveTool}
+            onRejectTool={onRejectTool}
+            onSetSelectedTool={setSelectedTool}
+            formatTimestamp={formatTimestamp}
+            resolveStreamById={resolveStreamById}
+            getToolResultText={getToolResultText}
+            getToolResultContentItems={getToolResultContentItems}
+            renderToolContentBlocks={(content, fallback) =>
+              renderToolContentBlocks(content, fallback)
+            }
+            getToolExpandedPlainText={getToolExpandedPlainText}
+            getToolResultImages={getToolResultImagesDefault}
+            getToolResultAnnotation={getToolResultAnnotationDefault}
+            onToggleExpand={() => onToggleToolExpanded(index)}
+          />
         </div>
       </div>
     );
@@ -3748,7 +2445,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           execution={selectedTool}
           onClose={() => {
             setSelectedTool(null);
-            setShowRawResponse(false);
           }}
           toolReason={resolveFormattedToolReason(selectedTool, pendingToolApproval)}
           streamPreview={

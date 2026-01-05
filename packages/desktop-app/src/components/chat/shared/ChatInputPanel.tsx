@@ -25,20 +25,13 @@ import {
 } from 'react';
 
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
-import {
-  ListChecks,
-  Loader2,
-  Monitor,
-  Paperclip,
-  Plus,
-  Send,
-  Upload,
-  X,
-} from 'lucide-react';
+import { ListChecks, Loader2, Monitor, Paperclip, Plus, Send, Upload, X } from 'lucide-react';
 
+import { useToast } from '../../../hooks/useToast';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
-import { useVoiceSession } from '../../../stores/voiceSessionStore';
+import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
+import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { PastedContentInput } from '../PastedContentInput';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { TodoListDialog, type TodoListDialogProps } from './TodoListDialog';
@@ -48,19 +41,118 @@ interface ProviderOption {
   label: string;
 }
 
-export type RecordingState = 'idle' | 'starting' | 'connecting' | 'recording' | 'processing' | 'error';
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB
 
-// ============================================================================
-// Grouped Prop Interfaces
-// ============================================================================
+const formatFileSize = (bytes: number): string => {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B';
+  }
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const formatted =
+    value >= 10 || unitIndex === 0 ? Math.round(value).toString() : value.toFixed(1);
+  return `${formatted} ${units[unitIndex]}`;
+};
 
-/** Voice/microphone related props - only callbacks, state is read from store */
-export interface VoiceProps {
-  /** Callback when microphone button is clicked */
-  onMicrophoneClick: () => void;
-  /** Whether voice mode is active - keeps voice button red even when mic is muted */
-  isVoiceMode?: boolean;
-}
+const buildAttachmentFromFile = (file: File) => {
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    return {
+      error: `Attachments must be smaller than ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`,
+    } as const;
+  }
+  const previewUrl = URL.createObjectURL(file);
+  const trimmedName =
+    typeof file.name === 'string' && file.name.trim().length > 0 ? file.name.trim() : null;
+  return {
+    attachment: {
+      file,
+      previewUrl,
+      name: trimmedName ?? 'attachment',
+      mimeType: file.type || 'application/octet-stream',
+      size: file.size,
+    },
+  } as const;
+};
+
+const buildAttachmentFromScreenshot = (screenshot: CapturedScreenshot) => {
+  const byteCharacters = atob(screenshot.data);
+  const byteNumbers = new Array(byteCharacters.length);
+  for (let i = 0; i < byteCharacters.length; i++) {
+    byteNumbers[i] = byteCharacters.charCodeAt(i);
+  }
+  const byteArray = new Uint8Array(byteNumbers);
+  const blob = new Blob([byteArray], { type: screenshot.mimeType });
+
+  const timestamp = Date.now();
+  const baseAppName =
+    typeof screenshot.appName === 'string' && screenshot.appName.trim()
+      ? screenshot.appName.trim()
+      : 'App';
+  const sanitizedAppName = baseAppName.replace(/[^a-zA-Z0-9]/g, '-');
+  const filename = `${sanitizedAppName}-screenshot-${timestamp}.png`;
+  const file = new File([blob], filename, { type: screenshot.mimeType });
+
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    return {
+      error: `Screenshot is too large (${formatFileSize(file.size)}). Maximum size is ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`,
+    } as const;
+  }
+
+  const previewUrl = URL.createObjectURL(file);
+  const normalizedAppId =
+    typeof screenshot.appId === 'string' && screenshot.appId.trim().length > 0
+      ? screenshot.appId.trim()
+      : undefined;
+  const normalizedAppName =
+    typeof screenshot.appName === 'string' && screenshot.appName.trim().length > 0
+      ? screenshot.appName.trim()
+      : undefined;
+  const normalizedWindowId =
+    typeof screenshot.windowId === 'string' && screenshot.windowId.trim().length > 0
+      ? screenshot.windowId.trim()
+      : undefined;
+  const normalizedWindowName = (() => {
+    if (typeof screenshot.windowName === 'string' && screenshot.windowName.trim().length > 0) {
+      return screenshot.windowName.trim();
+    }
+    if (typeof screenshot.windowTitle === 'string' && screenshot.windowTitle.trim().length > 0) {
+      return screenshot.windowTitle.trim();
+    }
+    return undefined;
+  })();
+  const normalizedAppIcon =
+    typeof screenshot.appIcon === 'string' && screenshot.appIcon.trim().length > 0
+      ? screenshot.appIcon
+      : undefined;
+
+  const attachment = {
+    file,
+    previewUrl,
+    name: filename,
+    mimeType: screenshot.mimeType,
+    size: file.size,
+    ...(normalizedAppId ? { appId: normalizedAppId } : {}),
+    ...(normalizedAppName ? { appName: normalizedAppName } : {}),
+    ...(normalizedWindowId ? { windowId: normalizedWindowId } : {}),
+    ...(normalizedWindowName ? { windowName: normalizedWindowName } : {}),
+    ...(normalizedAppIcon ? { appIcon: normalizedAppIcon } : {}),
+  };
+
+  return { attachment } as const;
+};
+
+export type RecordingState =
+  | 'idle'
+  | 'starting'
+  | 'connecting'
+  | 'recording'
+  | 'processing'
+  | 'error';
 
 /** Attachment related props - only callbacks, summary is read from store */
 export interface AttachmentProps {
@@ -149,12 +241,9 @@ export interface ChatInputPanelProps {
    * reading from sessionStreamingStore. Useful for local loading states (hydration).
    */
   isLoadingOverride?: boolean;
-
   // Grouped props
-  /** Voice/microphone props */
-  voice: VoiceProps;
-  /** Attachment props */
-  attachment: AttachmentProps;
+  /** Attachment props (optional, defaults to built-in attachment controller) */
+  attachment?: AttachmentProps;
   /** Todo/queue props (optional) */
   todo?: TodoProps;
   /** Suggestion props (optional) */
@@ -175,13 +264,15 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   followUpHelperText,
   layout,
   isLoadingOverride,
-  voice,
   attachment,
   todo,
   suggestions,
   provider,
 }: ChatInputPanelProps) {
   const { t } = useTypedTranslation();
+  const { error: showError } = useToast();
+  const requestVoiceStart = useVoiceSessionStore(state => state.requestVoiceStart);
+  const requestVoiceStop = useVoiceSessionStore(state => state.requestVoiceStop);
 
   // ============================================================================
   // Store-based state reads
@@ -197,9 +288,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     return 'idle';
   }, [voiceState.recordingState]);
   const audioLevel = voiceState.micAudioLevel;
+  const isVoiceMode = voiceState.isVoiceMode;
 
   // Attachment summary from attachmentStore (keyed by sessionId)
   const getAttachmentSummary = useAttachmentStore(state => state.getAttachmentSummary);
+  const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
+  const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const attachedInput = useMemo(
     () => getAttachmentSummary(sessionId),
     [getAttachmentSummary, sessionId]
@@ -207,9 +301,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
 
   // Session active/streaming state from sessionStreamingStore
   const isActiveFromStore = useSessionStreamingStore(state => state.isActive);
-  const activeSessionEntry = useSessionStreamingStore(
-    state => state.activeSessions[sessionId]
-  );
+  const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
 
   // Derive streaming and session active states
   const isSessionActive = useMemo(() => {
@@ -231,13 +323,25 @@ export const ChatInputPanel = memo(function ChatInputPanel({
 
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const [appPickerOpen, setAppPickerOpen] = useState(false);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const externalQueueSignalRef = useRef<number | null>(null);
+  const handleMicrophoneClick = useCallback(() => {
+    if (recordingState === 'idle') {
+      requestVoiceStart(sessionId);
+      return;
+    }
+    if (recordingState === 'recording') {
+      requestVoiceStop(sessionId);
+    }
+  }, [recordingState, requestVoiceStart, requestVoiceStop, sessionId]);
 
   const hasAttachment = Boolean(attachedInput);
   const trimmedMessage = followUpMessage.trim();
   const hasSuggestedFollowUps = Boolean(suggestions?.suggestedFollowUps?.length);
-  const canQueueCurrentMessage = !todo?.queueing && todo?.queueDisabled !== true && trimmedMessage.length > 0;
+  const canQueueCurrentMessage =
+    !todo?.queueing && todo?.queueDisabled !== true && trimmedMessage.length > 0;
 
   // Close attachment menu when clicking outside
   useEffect(() => {
@@ -268,23 +372,82 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     }
   }, [todo?.queueDialogSignal]);
 
+  const handleFileSelectInternal = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const files = event.target.files;
+      if (!files || files.length === 0) {
+        return;
+      }
+      const file = files[0];
+      const result = buildAttachmentFromFile(file);
+      if ('error' in result) {
+        showError(result.error ?? 'Attachment error');
+        event.target.value = '';
+        clearPendingAttachment(sessionId);
+        return;
+      }
+      setPendingAttachment(sessionId, result.attachment);
+      event.target.value = '';
+    },
+    [clearPendingAttachment, sessionId, setPendingAttachment, showError]
+  );
+
+  const handleAttachmentCapturedInternal = useCallback(
+    (screenshot: CapturedScreenshot) => {
+      const result = buildAttachmentFromScreenshot(screenshot);
+      if ('error' in result) {
+        showError(result.error ?? 'Attachment error');
+        return;
+      }
+      setPendingAttachment(sessionId, result.attachment);
+      setAppPickerOpen(false);
+    },
+    [sessionId, setPendingAttachment, showError]
+  );
+
+  const defaultAttachment: AttachmentProps = useMemo(
+    () => ({
+      fileInputRef,
+      onFileSelect: handleFileSelectInternal,
+      onAttachmentClick: () => fileInputRef.current?.click(),
+      onSelectAppClick: () => setAppPickerOpen(true),
+      onAttachmentRemove: () => clearPendingAttachment(sessionId),
+    }),
+    [clearPendingAttachment, handleFileSelectInternal, sessionId]
+  );
+
+  const resolvedAttachment = attachment ?? defaultAttachment;
+
   const handleAttachmentButtonClick = useCallback(() => {
-    if (attachment.onSelectAppClick) {
+    const hasAppCapture = Boolean(resolvedAttachment?.onSelectAppClick ?? true);
+    if (hasAppCapture) {
       setAttachmentMenuOpen(prev => !prev);
-    } else {
-      attachment.onAttachmentClick();
+      return;
     }
-  }, [attachment]);
+    if (resolvedAttachment?.onAttachmentClick) {
+      resolvedAttachment.onAttachmentClick();
+      return;
+    }
+    fileInputRef.current?.click();
+  }, [resolvedAttachment?.onAttachmentClick, resolvedAttachment?.onSelectAppClick]);
 
   const handleUploadFileClick = useCallback(() => {
     setAttachmentMenuOpen(false);
-    attachment.onAttachmentClick();
-  }, [attachment]);
+    if (resolvedAttachment?.onAttachmentClick) {
+      resolvedAttachment.onAttachmentClick();
+    } else {
+      fileInputRef.current?.click();
+    }
+  }, [resolvedAttachment?.onAttachmentClick]);
 
   const handleSelectAppClick = useCallback(() => {
     setAttachmentMenuOpen(false);
-    attachment.onSelectAppClick?.();
-  }, [attachment]);
+    if (resolvedAttachment?.onSelectAppClick) {
+      resolvedAttachment.onSelectAppClick();
+    } else {
+      setAppPickerOpen(true);
+    }
+  }, [resolvedAttachment?.onSelectAppClick]);
 
   const handleQueueButton = useCallback(() => {
     if (canQueueCurrentMessage && isSessionActive && todo?.onEnqueueClick) {
@@ -294,16 +457,19 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     }
   }, [canQueueCurrentMessage, isSessionActive, todo]);
 
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      if (isSessionActive && todo?.onEnqueueClick && trimmedMessage.length > 0) {
-        todo.onEnqueueClick();
-      } else if (!followUpDisabled) {
-        onSendClick();
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        if (isSessionActive && todo?.onEnqueueClick && trimmedMessage.length > 0) {
+          todo.onEnqueueClick();
+        } else if (!followUpDisabled) {
+          onSendClick();
+        }
       }
-    }
-  }, [isSessionActive, todo, trimmedMessage.length, followUpDisabled, onSendClick]);
+    },
+    [isSessionActive, todo, trimmedMessage.length, followUpDisabled, onSendClick]
+  );
 
   const handleCloseQueueDialog = useCallback(() => {
     setQueueDialogOpen(false);
@@ -411,7 +577,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               </button>
 
               {/* Attachment dropdown menu */}
-              {attachmentMenuOpen && attachment.onSelectAppClick && (
+              {attachmentMenuOpen && resolvedAttachment.onSelectAppClick && (
                 <div className="absolute bottom-full left-0 mb-2 w-48 rounded-lg border border-slate-600/60 bg-slate-800/95 shadow-[0_0_20px_rgba(0,0,0,0.4)] backdrop-blur-sm overflow-hidden z-50">
                   <button
                     type="button"
@@ -434,12 +600,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             </div>
 
             <VoiceWaveButton
-              onClick={voice.onMicrophoneClick}
+              onClick={handleMicrophoneClick}
               disabled={(isSending || isStreaming) && recordingState === 'idle'}
               recordingState={recordingState}
               audioLevel={audioLevel}
               size={32}
-              isVoiceMode={voice.isVoiceMode}
+              isVoiceMode={isVoiceMode}
             />
           </div>
 
@@ -452,9 +618,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             className={`${textareaBaseClasses} ${textareaSizeClasses}`}
           />
           <input
-            ref={attachment.fileInputRef}
+            ref={resolvedAttachment.fileInputRef}
             type="file"
-            onChange={attachment.onFileSelect}
+            onChange={resolvedAttachment.onFileSelect}
             className="hidden"
             accept="*/*"
           />
@@ -568,9 +734,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             {attachedInput.sizeLabel ? (
               <span className="text-[11px] text-sky-200/80">{attachedInput.sizeLabel}</span>
             ) : null}
-            {attachment.onAttachmentRemove ? (
+            {resolvedAttachment.onAttachmentRemove ? (
               <button
-                onClick={attachment.onAttachmentRemove}
+                onClick={resolvedAttachment.onAttachmentRemove}
                 type="button"
                 className="rounded-full p-1 text-sky-200/80 transition-colors hover:bg-sky-500/20 hover:text-white"
                 aria-label={t('chat.removeAttachment')}
@@ -594,6 +760,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           {...todo.dialogProps}
         />
       )}
+
+      <AppPickerDialog
+        isOpen={appPickerOpen}
+        onClose={() => setAppPickerOpen(false)}
+        onScreenshotCaptured={handleAttachmentCapturedInternal}
+      />
     </div>
   );
 });

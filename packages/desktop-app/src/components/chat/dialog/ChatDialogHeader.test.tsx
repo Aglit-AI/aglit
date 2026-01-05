@@ -1,9 +1,11 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
-import { createRoot } from 'react-dom/client';
-
-import { ChatDialogHeader } from './ChatDialogHeader';
 import type { ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+
+import { describe, expect, it, jest } from '@jest/globals';
+
+import type { ApiAgent } from '../../../types/api';
+import { ChatDialogHeader } from './ChatDialogHeader';
 
 const renderHeader = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -28,10 +30,13 @@ const renderHeader = async (element: ReactElement) => {
 describe('ChatDialogHeader', () => {
   it('renders agent info and action buttons in default mode', async () => {
     // Default headers should include publish + docs actions.
-    const onPublish = jest.fn();
-    const onDocsClick = jest.fn();
     const onAgentClick = jest.fn();
-    const onOpenSettings = jest.fn();
+    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() =>
+      Promise.resolve({
+        id: 'agent-1',
+        name: 'Atlas',
+      })
+    );
     const { host, cleanup } = await renderHeader(
       <ChatDialogHeader
         agent={{
@@ -43,11 +48,10 @@ describe('ChatDialogHeader', () => {
         }}
         agentId="agent-1"
         allowSessionActions={true}
-        publishLoading={false}
-        onPublish={onPublish}
-        onDocsClick={onDocsClick}
         onAgentClick={onAgentClick}
-        onOpenSettings={onOpenSettings}
+        loadPublishAgent={loadPublishAgent}
+        docsBaseUrl="https://example.com/docs"
+        sessionId="session-1"
       />
     );
 
@@ -67,7 +71,7 @@ describe('ChatDialogHeader', () => {
         publishButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       });
     }
-    expect(onPublish).toHaveBeenCalled();
+    expect(loadPublishAgent).toHaveBeenCalled();
 
     await cleanup();
   });
@@ -75,15 +79,15 @@ describe('ChatDialogHeader', () => {
   it('uses public chat layout and shows a back button', async () => {
     // Public chat headers hide publish/docs and show back navigation.
     const onBack = jest.fn();
+    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
     const { host, cleanup } = await renderHeader(
       <ChatDialogHeader
         agent={null}
         agentId="public-agent"
         allowSessionActions={false}
-        publishLoading={false}
-        onPublish={jest.fn()}
         variant="publicChat"
         onBack={onBack}
+        loadPublishAgent={loadPublishAgent}
       />
     );
 

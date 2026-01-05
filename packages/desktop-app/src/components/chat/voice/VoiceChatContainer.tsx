@@ -5,20 +5,29 @@ import { useAgentStore } from '@/stores/agentStore';
 import { useLiveStreamStore } from '@/stores/liveStreamStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionConversationStore } from '@/stores/sessionConversationStore';
-import { useApprovalHandlers, useVoiceSession } from '@/stores/voiceSessionStore';
+import {
+  type TTSPhoneme,
+  useApprovalHandlers,
+  useTTSPlayer,
+  useVoiceSession,
+  useVoiceSessionStore,
+} from '@/stores/voiceSessionStore';
 import { getAssetPath } from '@/utils/assets';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import {
   AVATAR_MODELS,
   DEFAULT_NEW_AGENT_AVATAR_ID,
   ROOT_AGENT_AVATAR_ID,
+  type ToolExecutionRecord,
   getAvatarModel,
 } from '@aglit-ai/types';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
+import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { stripPhonemeSyntax } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
 // import { ThoughtBubble } from './ThoughtBubble'; // Temporarily disabled
@@ -96,6 +105,118 @@ function hasMultipleSpeakers(segments: SpeakerSegment[]): boolean {
   return uniqueSpeakers.size > 1;
 }
 
+/** Phoneme timing for lip sync */
+type SpeakAudioInfo = {
+  audioPath: string;
+  playedLocally: boolean;
+  streamed?: boolean;
+  phonemes?: TTSPhoneme[];
+};
+
+function extractSpeakAudioInfo(
+  value: unknown,
+  visited: Set<unknown> = new Set()
+): SpeakAudioInfo | null {
+  if (!value) return null;
+
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const nested = extractSpeakAudioInfo(entry, visited);
+      if (nested) return nested;
+    }
+    return null;
+  }
+
+  if (typeof value !== 'object') {
+    return null;
+  }
+
+  if (visited.has(value)) {
+    return null;
+  }
+  visited.add(value);
+
+  const record = value as Record<string, unknown>;
+  if (typeof record.audioPath === 'string') {
+    let phonemes: TTSPhoneme[] | undefined;
+    if (Array.isArray(record.phonemes)) {
+      phonemes = record.phonemes.filter(
+        (p): p is TTSPhoneme =>
+          typeof p === 'object' &&
+          p !== null &&
+          typeof (p as any).phoneme === 'string' &&
+          typeof (p as any).start === 'number' &&
+          typeof (p as any).end === 'number'
+      );
+    }
+    return {
+      audioPath: record.audioPath,
+      playedLocally: record.playedLocally === true,
+      streamed: record.streamed === true,
+      phonemes,
+    };
+  }
+
+  const nestedSources: unknown[] = [
+    record._meta,
+    record.result,
+    record.response,
+    record.data,
+    record.payload,
+  ];
+
+  if (Array.isArray(record.content)) {
+    nestedSources.push(record.content);
+  }
+
+  for (const source of nestedSources) {
+    if (!source) continue;
+    const nested = extractSpeakAudioInfo(source, visited);
+    if (nested) return nested;
+  }
+
+  return null;
+}
+
+function resolveSpeakAudioFromExecution(execution: ToolExecutionRecord): SpeakAudioInfo | null {
+  const rawResolvedId =
+    typeof execution.metadata?.resolvedToolId === 'string'
+      ? execution.metadata.resolvedToolId
+      : execution.toolName;
+  let normalizedId = normalizeToolIdentifier(rawResolvedId);
+  if (!normalizedId) {
+    normalizedId = normalizeToolIdentifier(execution.toolName);
+  }
+
+  const isSpeakTool =
+    normalizedId === 'p1_system_speak' ||
+    (normalizedId === 'p1_system' && execution.arguments?.action === 'speak') ||
+    (normalizedId === 'p1_avatar' && execution.arguments?.action === 'speak');
+  if (!isSpeakTool) {
+    return null;
+  }
+
+  const candidateSources: unknown[] = [
+    execution.result,
+    execution.metadata,
+    (execution as any)._meta,
+    (execution as any).fullToolData,
+    (execution as any).fullToolData?.response,
+    (execution as any).fullToolData?.response?._meta,
+    (execution as any).fullToolData?.response?._meta?.result,
+    (execution as any).fullToolData?.response?.content,
+  ];
+
+  for (const source of candidateSources) {
+    const resolved = extractSpeakAudioInfo(source);
+    if (resolved) {
+      return resolved;
+    }
+  }
+
+  return null;
+}
+
 /** Speech priority scores - higher = speak first */
 type SpeechPriority = 'intro' | 'ack' | 'tool' | 'thought';
 
@@ -138,42 +259,12 @@ interface VoiceChatContainerProps {
   voiceSessionId?: string;
   /** Agent ID for tool execution - also used to read agent data from store */
   agentId?: string;
-  /** Callback when a stream preview is clicked */
-  onStreamClick?: (streamId: string) => void;
-  /** Suggested follow-up actions */
-  suggestedFollowUps?: string[];
-  /** Callback when a suggestion is clicked */
-  onSuggestionSelect?: (value: string) => void;
-  /** Open assistant reasoning dialog */
-  onOpenReasoningDialog?: () => void;
-  /** Called when avatar finishes entering and is ready for intro */
-  onIntroReady?: () => void;
-  /** Introduction phrases for the agent (includes session-specific prepended phrase) */
-  introductionPhrases?: string[];
-  /** Callback to play TTS audio */
-  onPlayTTS?: (audioPath: string) => Promise<void>;
-  /** Disable speech queue (when voice server loop handles TTS via websocket) */
-  disableSpeechQueue?: boolean;
-  /** Compact mode for windowed overlay - removes min-height constraint */
-  compact?: boolean;
-  /** Trigger greeting animation (e.g., on window focus) - incremented to trigger */
-  triggerGreeting?: number;
 }
 
 export const VoiceChatContainer = memo(function VoiceChatContainer({
   sessionId,
   voiceSessionId,
   agentId,
-  onStreamClick,
-  suggestedFollowUps = [],
-  onSuggestionSelect,
-  onOpenReasoningDialog,
-  onIntroReady,
-  introductionPhrases = [],
-  onPlayTTS,
-  disableSpeechQueue = false,
-  compact = false,
-  triggerGreeting,
 }: VoiceChatContainerProps) {
   // ============================================================================
   // READ STATE FROM STORES
@@ -186,11 +277,20 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // ============================================================================
   const storeState = useVoiceSession(voiceSessionId ?? '');
 
+  // Store actions for triggering callbacks (replaces callback props)
+  const triggerStreamClick = useVoiceSessionStore(s => s.triggerStreamClick);
+  const triggerSuggestion = useVoiceSessionStore(s => s.triggerSuggestion);
+  const setShowReasoningDialog = useVoiceSessionStore(s => s.setShowReasoningDialog);
+  const setPhonemeSchedule = useVoiceSessionStore(s => s.setPhonemeSchedule);
+
+  // TTS player from store (registered by ChatDialog)
+  const onPlayTTS = useTTSPlayer(voiceSessionId);
+
   // Read streamingText and agentName from voiceSessionStore
   const streamingText = storeState.streamingOutput ?? undefined;
   const agentName = storeState.agentName ?? 'Assistant';
 
-  // Read agent data from agentStore (for avatar settings)
+  // Read agent data from agentStore (for avatar settings, intro phrases, follow-ups)
   const agents = useAgentStore(state => state.agents);
   const agent = useMemo(
     () => (agentId ? agents.find(a => a.id === agentId) : undefined),
@@ -198,6 +298,16 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   );
   const avatarModelOverride = agent?.providerSettings?.avatarModel ?? null;
   const avatarSceneOverride = agent?.providerSettings?.avatarScene ?? null;
+  const introductionPhrases = useMemo(
+    () => agent?.introductionPhrases ?? [],
+    [agent?.introductionPhrases]
+  );
+  const suggestedFollowUps = useMemo(() => {
+    if (!agent?.examplePhrases) return [];
+    return agent.examplePhrases
+      .map(phrase => (typeof phrase === 'string' ? phrase : ((phrase as any)?.text ?? '')))
+      .filter((value): value is string => typeof value === 'string' && value.length > 0);
+  }, [agent?.examplePhrases]);
 
   // Read session data from sessionConversationStore
   const getConversation = useSessionConversationStore(state => state.getConversation);
@@ -219,6 +329,37 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     [sessionId, getSessionStreams]
   );
 
+  const playedSpeakAudioRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    playedSpeakAudioRef.current.clear();
+  }, [voiceSessionId]);
+
+  // Play speak tool audio (non-UI) and push phoneme schedule to the store
+  useEffect(() => {
+    if (!voiceSessionId || !onPlayTTS) return;
+    const executions = conversation?.toolExecutions ?? [];
+    if (executions.length === 0) return;
+
+    for (const execution of executions) {
+      if (!execution?.id || playedSpeakAudioRef.current.has(execution.id)) continue;
+      const source = (execution.metadata as Record<string, unknown> | undefined)?.source;
+      if (source === 'user' || source === 'ui') continue;
+      const reason = execution.arguments?.x_aglit_tool_reason;
+      if (typeof reason === 'string' && reason.trim().startsWith('UI:')) continue;
+
+      const audioInfo = resolveSpeakAudioFromExecution(execution);
+      if (!audioInfo || !audioInfo.audioPath || audioInfo.playedLocally || audioInfo.streamed) {
+        continue;
+      }
+
+      playedSpeakAudioRef.current.add(execution.id);
+      if (audioInfo.phonemes?.length) {
+        setPhonemeSchedule(voiceSessionId, audioInfo.phonemes, Date.now());
+      }
+      void onPlayTTS(audioInfo.audioPath);
+    }
+  }, [conversation?.toolExecutions, onPlayTTS, setPhonemeSchedule, voiceSessionId]);
+
   // Read agentModeEnabled from providerSettingsStore
   // Currently unused but available for future agent mode features
   void useProviderSettingsStore(state => state.agentModeEnabled);
@@ -235,7 +376,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const effectiveTTSAudioLevel = storeState.ttsAudioLevel;
 
   // Computed audio level (uses TTS when playing, otherwise mic)
-  const effectiveAudioLevel = effectiveIsTTSPlaying ? effectiveTTSAudioLevel : effectiveMicAudioLevel;
+  const effectiveAudioLevel = effectiveIsTTSPlaying
+    ? effectiveTTSAudioLevel
+    : effectiveMicAudioLevel;
 
   // Transcription state from store
   const effectiveVoiceTranscription = storeState.voiceTranscription ?? null;
@@ -262,6 +405,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Wake word state from store
   const effectiveIsWakeWordListening = storeState.isWakeWordListening;
+
+  // UI configuration from store (set by ChatDialog)
+  const disableSpeechQueue = storeState.voiceServerLoopEnabled;
+  const compact = storeState.isCompact;
+  const triggerGreeting = storeState.greetingTrigger;
+
   // Translation hook - unused now but keeping import for future i18n
   void useTypedTranslation;
   // Unique mount ID for this component instance - used to track intro across lazy session upgrades
@@ -407,8 +556,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       setIsPlayingIntro(true);
     }
 
-    // Update dialog to show what's being spoken (and persist)
-    updateDialogText(current.text);
+    // Only show text immediately if it doesn't contain template syntax
+    // Text with ${...} patterns will be shown after backend substitutes variables
+    if (!current.text.includes('${')) {
+      updateDialogText(current.text);
+    }
 
     void (async () => {
       try {
@@ -561,7 +713,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   );
   const isManualApproval =
     effectivePendingApproval?.type === 'manual' && effectivePendingApproval.status === 'pending';
-  const manualActions = isManualApproval ? (effectivePendingApproval?.manualActions ?? []) : [];
+  const manualActions: Array<{ label?: string }> = isManualApproval
+    ? ((effectivePendingApproval?.manualActions as Array<{ label?: string }> | undefined) ?? [])
+    : [];
   const approvalPrimaryLabel = isManualApproval ? (manualActions[0]?.label ?? 'Done') : 'Approve';
   const approvalSecondaryLabel = isManualApproval
     ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
@@ -600,7 +754,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     const reason = effectivePendingApproval.tool?.arguments?.x_aglit_tool_reason;
     if (reason && typeof reason === 'string') return reason;
     if (effectivePendingApproval.message) return effectivePendingApproval.message;
-    const toolName = effectivePendingApproval.tool?.displayName || effectivePendingApproval.tool?.name;
+    const toolName =
+      effectivePendingApproval.tool?.displayName || effectivePendingApproval.tool?.name;
     if (toolName) return `Requesting to use: ${toolName}`;
     return 'Tool approval pending.';
   }, [showApprovalActions, effectivePendingApproval]);
@@ -633,7 +788,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }
   // Clear the ref when a new user message arrives (new conversation turn)
   // This allows the dialog to show a clean state while waiting for the new response
-  const hasNewUserMessage = effectiveIsProcessing || effectiveIsLoading || userMessageQueue.length > 0;
+  const hasNewUserMessage =
+    effectiveIsProcessing || effectiveIsLoading || userMessageQueue.length > 0;
   const prevHasNewUserMessageRef = useRef(false);
   if (hasNewUserMessage && !prevHasNewUserMessageRef.current) {
     // New user message just arrived - clear the last displayed text
@@ -798,12 +954,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       // The intro phrase will trigger greeting animation, then return to idle
       const timer = setTimeout(() => {
         setPhase('idle');
-        onIntroReady?.();
       }, 4000);
 
       return () => clearTimeout(timer);
     }
-  }, [isLoaded, phase, onIntroReady]);
+  }, [isLoaded, phase]);
 
   // Default intro phrase used when agent has no configured intro phrases
   // Uses ${action:X} for animations, ${varName || 'fallback'} for variable substitution
@@ -946,7 +1101,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     // Only trigger on transition from not-loading to loading
     if (effectiveIsLoading && !wasLoadingRef.current && !isPlayingIntro && !effectiveIsTTSPlaying) {
       // User just sent a message - mark as waiting for response
-      voiceDebugLog('Filler trigger (normal mode):', { effectiveIsLoading, isPlayingIntro, effectiveIsTTSPlaying });
+      voiceDebugLog('Filler trigger (normal mode):', {
+        effectiveIsLoading,
+        isPlayingIntro,
+        effectiveIsTTSPlaying,
+      });
       setIsWaitingForResponse(true);
       // Prefer short fillers for immediate feedback (70% chance)
       const useShort = Math.random() < 0.7;
@@ -967,7 +1126,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     // Only trigger in server loop mode when user message count increases
     if (!disableSpeechQueue) return; // Only for server loop mode
     const currentCount = userMessageQueue.length;
-    if (currentCount > prevUserMessageCountRef.current && !isPlayingIntro && !effectiveIsTTSPlaying) {
+    if (
+      currentCount > prevUserMessageCountRef.current &&
+      !isPlayingIntro &&
+      !effectiveIsTTSPlaying
+    ) {
       // New user message - set waiting for response to show thinking animation
       // Filler text and TTS are handled server-side (voice-websocket-service.ts)
       voiceDebugLog('Server loop mode: setting isWaitingForResponse:', {
@@ -1204,7 +1367,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                 key={stream.streamId}
                 sessionId={sessionId}
                 streamId={stream.streamId}
-                onExpand={() => onStreamClick?.(stream.streamId)}
+                onExpand={() =>
+                  voiceSessionId && triggerStreamClick(voiceSessionId, stream.streamId)
+                }
               />
             ))}
           </div>
@@ -1321,7 +1486,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                           <button
                             key={`${phrase}-${index}`}
                             type="button"
-                            onClick={() => onSuggestionSelect?.(phrase)}
+                            onClick={() =>
+                              voiceSessionId && triggerSuggestion(voiceSessionId, phrase)
+                            }
                             className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
                             style={{ background: 'linear-gradient(135deg, #06b6d4, #0891b2)' }}
                             title={phrase}
@@ -1430,7 +1597,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   style={{
                     background: 'linear-gradient(135deg, #3b82f6, #1e40af, #3b82f6)',
                   }}
-                  onClick={dialogIsInteractive ? () => onOpenReasoningDialog?.() : undefined}
+                  onClick={
+                    dialogIsInteractive
+                      ? () => voiceSessionId && setShowReasoningDialog(voiceSessionId, true)
+                      : undefined
+                  }
                   role={dialogIsInteractive ? 'button' : undefined}
                   tabIndex={dialogIsInteractive ? 0 : undefined}
                   onKeyDown={
@@ -1438,7 +1609,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                       ? e => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            onOpenReasoningDialog?.();
+                            if (voiceSessionId) setShowReasoningDialog(voiceSessionId, true);
                           }
                         }
                       : undefined
@@ -1481,22 +1652,24 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                       </div>
                     ) : null}
                     {/* Thinking indicator when processing and queue is empty */}
-                    {effectiveIsProcessing && speechQueue.length === 0 && !effectiveIsTTSPlaying && (
-                      <div className="flex items-center gap-1 mt-2">
-                        <div
-                          className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
-                          style={{ animationDelay: '0ms' }}
-                        />
-                        <div
-                          className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
-                          style={{ animationDelay: '150ms' }}
-                        />
-                        <div
-                          className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
-                          style={{ animationDelay: '300ms' }}
-                        />
-                      </div>
-                    )}
+                    {effectiveIsProcessing &&
+                      speechQueue.length === 0 &&
+                      !effectiveIsTTSPlaying && (
+                        <div className="flex items-center gap-1 mt-2">
+                          <div
+                            className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
+                            style={{ animationDelay: '0ms' }}
+                          />
+                          <div
+                            className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
+                            style={{ animationDelay: '150ms' }}
+                          />
+                          <div
+                            className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
+                            style={{ animationDelay: '300ms' }}
+                          />
+                        </div>
+                      )}
                     {/* Corner decorations */}
                     <div className="absolute top-1 left-1 w-2 h-2 border-l-2 border-t-2 border-blue-500/50 rounded-tl" />
                     <div className="absolute top-1 right-1 w-2 h-2 border-r-2 border-t-2 border-blue-500/50 rounded-tr" />

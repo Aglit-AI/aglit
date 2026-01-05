@@ -1,9 +1,12 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
-import { createRoot } from 'react-dom/client';
 import type { ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
 
 import type { Provider } from '@aglit-ai/types';
+import { describe, expect, it, jest } from '@jest/globals';
+
+import { ChatFollowUpPanel } from './ChatFollowUpPanel';
+import type { AttachmentProps } from './shared/ChatInputPanel';
 
 jest.mock('../../stores/liveStreamStore', () => ({
   useLiveStreamStore: (selector: any) => selector({ streams: {} }),
@@ -19,7 +22,14 @@ jest.mock('../../stores/voiceSessionStore', () => ({
   useVoiceSession: () => ({
     recordingState: 'idle',
     micAudioLevel: 0,
+    isVoiceMode: false,
+    voiceCommand: null,
   }),
+  useVoiceSessionStore: (selector: any) =>
+    selector({
+      requestVoiceStart: jest.fn(),
+      requestVoiceStop: jest.fn(),
+    }),
 }));
 
 // Mock attachmentStore
@@ -45,9 +55,6 @@ jest.mock('../../stores/sessionStreamingStore', () => ({
   },
 }));
 
-import { ChatFollowUpPanel } from './ChatFollowUpPanel';
-import type { VoiceProps, AttachmentProps } from './shared/ChatInputPanel';
-
 const renderPanel = async (element: ReactElement) => {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -68,10 +75,6 @@ const renderPanel = async (element: ReactElement) => {
   };
 };
 
-const baseVoiceProps = (): VoiceProps => ({
-  onMicrophoneClick: jest.fn<() => void>(),
-});
-
 const baseAttachmentProps = (): AttachmentProps => ({
   fileInputRef: { current: document.createElement('input') },
   onFileSelect: jest.fn<(e: React.ChangeEvent<HTMLInputElement>) => void>(),
@@ -86,7 +89,6 @@ const baseProps = () => ({
   onMessageChange: jest.fn<(value: string) => void>(),
   onSendClick: jest.fn<() => void | Promise<void>>(),
   followUpDisabled: false,
-  voice: baseVoiceProps(),
   attachment: baseAttachmentProps(),
 });
 
@@ -167,9 +169,7 @@ describe('ChatFollowUpPanel', () => {
       />
     );
 
-    const badge = Array.from(host.querySelectorAll('span')).find(
-      span => span.textContent === '2'
-    );
+    const badge = Array.from(host.querySelectorAll('span')).find(span => span.textContent === '2');
     expect(badge).not.toBeNull();
 
     await cleanup();

@@ -72,7 +72,8 @@ export const LOW_LATENCY_CONFIG = {
   /** Whether low-latency mode is enabled */
   enabled: process.env.AGLIT_VOICE_LOW_LATENCY !== '0',
   /** Max audio duration before forcing a flush */
-  maxAudioDurationSeconds: Number(process.env.AGLIT_VAD_MAX_DURATION_S) ||
+  maxAudioDurationSeconds:
+    Number(process.env.AGLIT_VAD_MAX_DURATION_S) ||
     (process.env.AGLIT_VOICE_LOW_LATENCY !== '0' ? 3 : 5),
   /** Utterance timeout between segments */
   utteranceTimeoutMs: Number(process.env.AGLIT_UTTERANCE_TIMEOUT_MS) || 2500,
@@ -84,14 +85,15 @@ export const LOW_LATENCY_CONFIG = {
 export const MAX_AUDIO_BUFFER_BYTES =
   LOW_LATENCY_CONFIG.maxAudioDurationSeconds * VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample;
 
-/** Whisper model selection */
+/** Whisper model selection - uses AGLIT_STT_MODEL to match Python server preload */
 export const WHISPER_MODEL = (() => {
   const allowed = ['tiny', 'base', 'small', 'medium', 'large', 'turbo'] as const;
-  const raw = process.env.AGLIT_VOICE_WHISPER_MODEL;
+  // Check both env vars for backwards compatibility
+  const raw = process.env.AGLIT_STT_MODEL || process.env.AGLIT_VOICE_WHISPER_MODEL;
   if (raw && allowed.includes(raw as (typeof allowed)[number])) {
     return raw as (typeof allowed)[number];
   }
-  return 'base';
+  return 'small'; // Match Python server default
 })();
 
 export type WhisperModel = 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo';
@@ -315,14 +317,14 @@ export function trimSilence(
     minDurationMs?: number;
   } = {}
 ): Buffer {
-  const {
-    silenceThreshold = 0.01,
-    chunkSizeMs = 250,
-    minDurationMs = 500,
-  } = options;
+  const { silenceThreshold = 0.01, chunkSizeMs = 250, minDurationMs = 500 } = options;
 
-  const chunkSize = Math.floor((VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample * chunkSizeMs) / 1000);
-  const minBytes = Math.floor((VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample * minDurationMs) / 1000);
+  const chunkSize = Math.floor(
+    (VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample * chunkSizeMs) / 1000
+  );
+  const minBytes = Math.floor(
+    (VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample * minDurationMs) / 1000
+  );
 
   // Find first chunk with speech
   let trimStart = 0;
@@ -355,8 +357,11 @@ export function trimSilence(
 
   if (trimStart > 0 || trimEnd < audioBuffer.length) {
     const leadingMs = (trimStart / (VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample)) * 1000;
-    const trailingMs = ((audioBuffer.length - trimEnd) / (VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample)) * 1000;
-    sttLog(`🔊 [STT] Trimmed ${leadingMs.toFixed(0)}ms leading + ${trailingMs.toFixed(0)}ms trailing silence`);
+    const trailingMs =
+      ((audioBuffer.length - trimEnd) / (VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample)) * 1000;
+    sttLog(
+      `🔊 [STT] Trimmed ${leadingMs.toFixed(0)}ms leading + ${trailingMs.toFixed(0)}ms trailing silence`
+    );
   }
 
   return trimmed;
@@ -365,7 +370,11 @@ export function trimSilence(
 /**
  * Write PCM audio to WAV file.
  */
-export function writeWavFile(filePath: string, pcmData: Buffer, sampleRate: number = VAD_CONFIG.sampleRate): void {
+export function writeWavFile(
+  filePath: string,
+  pcmData: Buffer,
+  sampleRate: number = VAD_CONFIG.sampleRate
+): void {
   const normalizedData = normalizeAudio(pcmData);
   const numChannels = 1;
   const bitsPerSample = 16;
@@ -412,13 +421,13 @@ class VoiceSTTService {
 
       return {
         provider: ps?.sttProvider || 'whisper',
-        model: ps?.sttModel || 'base',
+        model: ps?.sttModel || WHISPER_MODEL,
         endpointId: ps?.sttEndpointId,
         customEndpoints: ps?.customEndpoints,
       };
     } catch (error) {
       sttLog(`⚠️ [STT] Failed to get settings, using defaults: ${error}`);
-      return { provider: 'whisper', model: 'base' };
+      return { provider: 'whisper', model: WHISPER_MODEL };
     }
   }
 
@@ -426,7 +435,10 @@ class VoiceSTTService {
    * Transcribe audio buffer to text.
    * Automatically routes to custom endpoint or local Whisper based on settings.
    */
-  async transcribe(audioBuffer: Buffer, options: TranscribeAudioOptions = {}): Promise<TranscriptionResult> {
+  async transcribe(
+    audioBuffer: Buffer,
+    options: TranscribeAudioOptions = {}
+  ): Promise<TranscriptionResult> {
     // Check audio quality first
     const audioEnergy = calculateEnergy(audioBuffer);
     const MIN_AUDIO_ENERGY = 0.002;
@@ -449,12 +461,14 @@ class VoiceSTTService {
         sttLog(`🎤 [STT] Using custom endpoint: ${endpoint.name}`);
         return this.transcribeWithCustom(trimmedAudio, endpoint, options);
       } else {
-        sttLog(`⚠️ [STT] Custom endpoint not found or doesn't support STT, falling back to Whisper`);
+        sttLog(
+          `⚠️ [STT] Custom endpoint not found or doesn't support STT, falling back to Whisper`
+        );
       }
     }
 
     // Use local Whisper
-    const model = (options.model || settings.model || 'base') as WhisperModel;
+    const model = (options.model || settings.model || WHISPER_MODEL) as WhisperModel;
     return this.transcribeWithWhisper(trimmedAudio, { ...options, model });
   }
 

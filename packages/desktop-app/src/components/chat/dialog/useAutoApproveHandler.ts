@@ -1,0 +1,91 @@
+import { useCallback } from 'react';
+
+import type { SessionPausedAction } from '@aglit-ai/types';
+
+import { executeTool } from '../../../hooks/useToolsAPI';
+
+interface AutoApproveHandlerOptions {
+  agentId?: string | null;
+  sessionId?: string | null;
+  fallbackSessionId?: string | null;
+  autoApproveTools: boolean;
+  setAutoApproveTools: (value: boolean) => void;
+  autoApproveOverrideRef: React.MutableRefObject<{ value: boolean; timestamp: number } | null>;
+  pendingToolApproval?: SessionPausedAction | null;
+  onApprovePendingTool: (toolId: string) => Promise<void> | void;
+}
+
+export const useAutoApproveHandler = ({
+  agentId,
+  sessionId,
+  fallbackSessionId,
+  autoApproveTools,
+  setAutoApproveTools,
+  autoApproveOverrideRef,
+  pendingToolApproval,
+  onApprovePendingTool,
+}: AutoApproveHandlerOptions) => {
+  const handleAutoApproveChange = useCallback(
+    async (enabled: boolean) => {
+      const targetSessionId = sessionId ?? fallbackSessionId ?? null;
+      const previous = autoApproveTools;
+      const normalizedAgentId = agentId ?? null;
+      setAutoApproveTools(enabled);
+      autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
+
+      if (!targetSessionId) {
+        // No session yet, just update local state (will be synced when session starts)
+        return;
+      }
+      if (!normalizedAgentId) {
+        return;
+      }
+
+      try {
+        const result = await executeTool({
+          toolName: 'p1_chat',
+          args: {
+            action: 'set_agent_mode',
+            sessionId: targetSessionId,
+            agentId: normalizedAgentId,
+            autoApproveTools: enabled,
+          },
+          agentId: normalizedAgentId,
+          x_aglit_tool_reason: 'UI: Update agent mode',
+        });
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to update agent mode');
+        }
+
+        autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
+
+        if (enabled && pendingToolApproval) {
+          void onApprovePendingTool(pendingToolApproval.id);
+        }
+      } catch (error) {
+        console.error('❌ Failed to update agent mode:', error);
+        setAutoApproveTools(previous);
+        autoApproveOverrideRef.current = { value: previous, timestamp: Date.now() };
+      }
+    },
+    [
+      agentId,
+      autoApproveOverrideRef,
+      autoApproveTools,
+      fallbackSessionId,
+      onApprovePendingTool,
+      pendingToolApproval,
+      sessionId,
+      setAutoApproveTools,
+    ]
+  );
+
+  const handleApproveAllTools = useCallback(() => {
+    void handleAutoApproveChange(true);
+  }, [handleAutoApproveChange]);
+
+  return {
+    handleAutoApproveChange,
+    handleApproveAllTools,
+  };
+};

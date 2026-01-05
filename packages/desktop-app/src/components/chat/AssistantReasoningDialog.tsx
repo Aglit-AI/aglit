@@ -1,7 +1,7 @@
 import { type Ref, useMemo } from 'react';
 
 import type { LiveStream, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
-import { ClipboardList, Clock, Sparkles } from 'lucide-react';
+import { ClipboardList, Sparkles } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import AssistantReasoningTimeline from './AssistantReasoningTimeline';
@@ -48,13 +48,6 @@ export function AssistantReasoningDialog({
     [messages]
   );
   const stepCount = useMemo(() => messages.length + toolCount, [messages.length, toolCount]);
-  const lastUpdated = useMemo(() => {
-    if (!messages.length) return null;
-    const last = messages[messages.length - 1];
-    if (last.timestamp instanceof Date) return last.timestamp;
-    const parsed = new Date(last.timestamp ?? Date.now());
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-  }, [messages]);
 
   const resolvedTimelineClassName =
     timelineClassName ??
@@ -92,12 +85,6 @@ export function AssistantReasoningDialog({
                   <ClipboardList className="h-3 w-3 text-emerald-300" />
                   {toolCount} {toolCount === 1 ? 'tool' : 'tools'}
                 </span>
-                {lastUpdated ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-700/70 bg-slate-900/80 px-2 py-1 text-[11px] font-semibold text-slate-200">
-                    <Clock className="h-3 w-3 text-amber-300" />
-                    {formatTimestamp(lastUpdated)}
-                  </span>
-                ) : null}
               </div>
             </div>
           </div>

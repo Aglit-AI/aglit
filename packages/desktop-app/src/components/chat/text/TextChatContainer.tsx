@@ -9,7 +9,6 @@
  *
  * TextChatTimeline now fetches data from stores using sessionId and agentId.
  */
-
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { TextChatTimeline } from './TextChatTimeline';
@@ -23,8 +22,6 @@ interface TextChatContainerProps {
   sessionProp?: SessionConversation | null;
   /** Format timestamp for display */
   formatTimestamp: (date: Date) => string;
-  /** Whether to hide tool events in timeline */
-  hideToolEvents?: boolean;
   /** Approve tool callback */
   onApproveTool?: (executionId: string, payload?: unknown) => Promise<void>;
   /** Reject tool callback */
@@ -62,7 +59,6 @@ export function TextChatContainer({
   agentId,
   sessionProp,
   formatTimestamp,
-  hideToolEvents,
   onApproveTool,
   onRejectTool,
   onLiveStreamPreviewOpen,
@@ -88,8 +84,6 @@ export function TextChatContainer({
       sessionProp={sessionProp}
       // Formatting utility
       formatTimestamp={formatTimestamp}
-      // Timeline building config
-      hideToolEvents={hideToolEvents}
       // Action callbacks
       onApproveTool={onApproveTool}
       onRejectTool={onRejectTool}

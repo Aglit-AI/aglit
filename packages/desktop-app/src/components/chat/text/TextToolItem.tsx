@@ -1,37 +1,29 @@
-import React, { Fragment, useMemo, useRef, useState } from 'react';
+import React, { Fragment, useMemo, useState } from 'react';
 
-import type {
-  LiveStream,
-  SessionPausedAction,
-  ToolExecutionRecord,
-} from '@aglit-ai/types';
-import { deriveStreamTitle, TOOL_ICON_BROWSER, TOOL_ICON_SYSTEM, TOOL_ICON_TERMINAL } from '@aglit-ai/types';
-import { AlertCircle, AlertTriangle, Globe, Loader2, Terminal, User, Wrench } from 'lucide-react';
+import type { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import { deriveStreamTitle } from '@aglit-ai/types';
+import { AlertTriangle, Loader2, Wrench } from 'lucide-react';
 
-import { computeNormalizedAnnotationBox, extractAnnotationMetadata } from '../../../utils/annotationMetadata';
+import {
+  computeNormalizedAnnotationBox,
+  extractAnnotationMetadata,
+} from '../../../utils/annotationMetadata';
+import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
+import { canonicalizeToolIdentifier, normalizeToolIdentifier } from '../toolIdentifiers';
+import { flattenStructuredData } from '../utils/flattenStructuredData';
+import { doesExecutionMatchPendingApproval } from '../utils/toolDisplay';
+import { resolveToolPreviewFrame } from '../utils/toolPreview';
 import {
   formatToolReasonText,
   resolvePendingToolReason,
   resolveToolReason,
 } from '../utils/toolReason';
-import {
-  doesExecutionMatchPendingApproval,
-  resolveToolAppIcon,
-  resolveToolDisplayName,
-  resolveToolOperationLabel,
-} from '../utils/toolDisplay';
-import { computeClickOverlay, resolveToolPreviewFrame } from '../utils/toolPreview';
-import { flattenStructuredData } from '../utils/flattenStructuredData';
-import { canonicalizeToolIdentifier, normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
-import MarkdownRenderer from '../../MarkdownRenderer';
-
-import { resolveFormattedToolReason, resolveToolId } from './textTimelineUtils';
 
 type RenderToolContentBlocks = (content: any[], fallbackText: string | null) => React.ReactNode;
-type GetToolResultText = (raw: any) => string;
+type GetToolResultText = (raw: any) => string | null;
 type GetToolResultContentItems = (raw: any) => any[];
-type GetToolExpandedPlainText = (items: any[], preview: string, raw: any) => string | null;
+type GetToolExpandedPlainText = (items: any[], preview: string | null, raw: any) => string | null;
 type GetToolResultImages = (
   contentItems: any[],
   basePath: string | null,
@@ -46,23 +38,18 @@ interface ToolItemProps {
   pendingToolApproval?: SessionPausedAction | null;
   onApproveTool?: (executionId: string, payload?: unknown) => Promise<void>;
   onRejectTool?: (executionId: string) => Promise<void>;
-  onLiveStreamPreviewOpen?: (streamId: string, frameTimestamp?: number | null) => void;
   onSetSelectedTool?: (tool: ToolExecutionRecord | null) => void;
+  onToggleExpand?: () => void;
   formatTimestamp: (date: Date) => string;
-  liveStreams: LiveStream[];
   resolveStreamById?: (streamId: string) => LiveStream | null;
   inDialog?: boolean;
   forceExpanded?: boolean;
-  expandedTools?: Set<number>;
-  setExpandedTools?: React.Dispatch<React.SetStateAction<Set<number>>>;
   getToolResultText: GetToolResultText;
   getToolResultContentItems: GetToolResultContentItems;
   renderToolContentBlocks: RenderToolContentBlocks;
   getToolExpandedPlainText: GetToolExpandedPlainText;
   getToolResultImages: GetToolResultImages;
   getToolResultAnnotation: GetToolResultAnnotation;
-  latestAssistantMessageId: string | null;
-  sessionId: string;
 }
 
 export const ToolItem: React.FC<ToolItemProps> = ({
@@ -72,50 +59,62 @@ export const ToolItem: React.FC<ToolItemProps> = ({
   pendingToolApproval,
   onApproveTool,
   onRejectTool,
-  onLiveStreamPreviewOpen,
   onSetSelectedTool,
+  onToggleExpand,
   formatTimestamp,
-  liveStreams,
   resolveStreamById,
   inDialog = false,
   forceExpanded = false,
-  expandedTools,
-  setExpandedTools,
   getToolResultText,
   getToolResultContentItems,
   renderToolContentBlocks,
   getToolExpandedPlainText,
   getToolResultImages,
   getToolResultAnnotation,
-  latestAssistantMessageId,
-  sessionId,
 }) => {
-  const isToolExpanded = forceExpanded || expandedTools?.has(Number(toolKey));
-  const rawToolName = execution.displayName || execution.toolName || 'Unnamed tool';
+  const isToolExpanded = forceExpanded || isExpanded;
+  const rawArgs = execution.arguments as Record<string, unknown> | undefined;
+  const normalizedId = canonicalizeToolIdentifier(execution.toolName || '');
+  const action = (rawArgs?.action as string | undefined) || (execution.metadata as any)?.action;
+  const speakText =
+    normalizedId === 'p1_avatar' && action === 'speak' && typeof rawArgs?.text === 'string'
+      ? rawArgs.text
+      : null;
+  const isAvatarSpeak = Boolean(speakText && speakText.trim().length > 0);
+  const rawToolName =
+    isAvatarSpeak && speakText
+      ? `“${speakText.trim()}”`
+      : execution.displayName || execution.toolName || 'Unnamed tool';
   const displayToolName = rawToolName.length > 28 ? `${rawToolName.slice(0, 28)}…` : rawToolName;
-  const rawArgs = execution.arguments as unknown;
   const hasDetailedArgs = useMemo(() => {
+    if (isAvatarSpeak) return false;
     if (rawArgs === null || rawArgs === undefined) return false;
     if (['string', 'number', 'boolean'].includes(typeof rawArgs)) return String(rawArgs).length > 0;
     if (Array.isArray(rawArgs)) return rawArgs.length > 0;
-    if (typeof rawArgs === 'object') return Object.keys(rawArgs as Record<string, unknown>).length > 0;
+    if (typeof rawArgs === 'object') return Object.keys(rawArgs).length > 0;
     return false;
-  }, [rawArgs]);
+  }, [rawArgs, isAvatarSpeak]);
   const flattenedArgsLines = hasDetailedArgs ? flattenStructuredData(rawArgs, 'arguments') : [];
   const fullArgsText = flattenedArgsLines.join('\n');
   const fullToolData = (execution as any).fullToolData;
-  const rawResultData =
-    (fullToolData && typeof fullToolData === 'object'
-      ? (fullToolData as any).response
-      : undefined) ?? execution.result;
-  const previewText = getToolResultText(rawResultData);
-  const toolContentItems = getToolResultContentItems(rawResultData);
+  const rawResultData = isAvatarSpeak
+    ? null
+    : ((fullToolData && typeof fullToolData === 'object'
+        ? (fullToolData as any).response
+        : undefined) ?? execution.result);
+  const previewText = isAvatarSpeak ? speakText : getToolResultText(rawResultData);
+  const toolContentItems = isAvatarSpeak ? [] : getToolResultContentItems(rawResultData);
   const previewContentItems =
     !isToolExpanded && toolContentItems.length > 0
       ? (() => {
           for (let i = toolContentItems.length - 1; i >= 0; i -= 1) {
             const candidate = toolContentItems[i];
-            if (candidate && typeof candidate === 'object' && (candidate as any).type && (candidate as any).type !== 'text') {
+            if (
+              candidate &&
+              typeof candidate === 'object' &&
+              (candidate as any).type &&
+              (candidate as any).type !== 'text'
+            ) {
               return [candidate];
             }
           }
@@ -123,7 +122,11 @@ export const ToolItem: React.FC<ToolItemProps> = ({
         })()
       : toolContentItems;
   const resultPreview = previewText;
-  const expandedPlainText = getToolExpandedPlainText(toolContentItems, resultPreview, rawResultData);
+  const expandedPlainText = getToolExpandedPlainText(
+    toolContentItems,
+    resultPreview,
+    rawResultData
+  );
   const rawExpandedPayload =
     (fullToolData && typeof fullToolData === 'object' ? fullToolData : undefined) ??
     rawResultData ??
@@ -298,27 +301,20 @@ export const ToolItem: React.FC<ToolItemProps> = ({
   const previewBrowserItems = isToolExpanded
     ? []
     : previewContentItems.filter(
-        contentItem => contentItem && typeof contentItem === 'object' && (contentItem as any).type !== 'text'
+        contentItem =>
+          contentItem && typeof contentItem === 'object' && (contentItem as any).type !== 'text'
       );
   const browserContentBlock =
     !isToolExpanded && isBrowserToolExecution(execution) && previewBrowserItems.length > 0
       ? renderToolContentBlocks(previewBrowserItems, null)
       : null;
 
-  const rawExecuting = (execution as any).metadata?.isExecuting;
-  const isExecutingFlag = rawExecuting === true;
-  const isExecutingRunning = Boolean(isExecutingFlag && !isRejected);
-  const awaitingApproval = Boolean(
-    pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
-  );
-  const showPendingState = awaitingApproval && !isExecutingRunning;
-
   const toolContentBlocks = renderToolContentBlocks(toolContentItems, resultPreview);
 
   const toolResultImages = getToolResultImages(toolContentItems, null, resolveStreamById);
   const hasImages = toolResultImages.some(Boolean);
   const toolAnnotation = getToolResultAnnotation(toolContentItems);
-  const annotationBox = computeNormalizedAnnotationBox(toolAnnotation?.box ?? null);
+  const annotationBox = computeNormalizedAnnotationBox(toolAnnotation?.box ?? null) as any;
   const annotationMetadata = extractAnnotationMetadata(toolAnnotation?.metadata);
 
   const isApprovalPending = pendingMatches || execution.approvalStatus === 'pending';
@@ -357,7 +353,7 @@ export const ToolItem: React.FC<ToolItemProps> = ({
           <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200">
             Pending
           </span>
-        ) : isExecutingRunning ? (
+        ) : isExecuting ? (
           <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">
             <Loader2 className="h-3 w-3 animate-spin" />
             Executing
@@ -391,11 +387,13 @@ export const ToolItem: React.FC<ToolItemProps> = ({
             {fullArgsText}
           </pre>
         ) : (
-          <span className="block text-[11px] text-slate-500">No structured arguments captured.</span>
+          <span className="block text-[11px] text-slate-500">
+            No structured arguments captured.
+          </span>
         )}
       </div>
 
-      {isExecutingRunning ? (
+      {isExecuting ? (
         <div className="mt-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
           <div className="flex items-center gap-2 text-sm text-blue-200">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -512,7 +510,10 @@ export const ToolItem: React.FC<ToolItemProps> = ({
           {toolResultImages.map((img, idx) => {
             if (!img) return null;
             return (
-              <div key={`${toolKey}-img-${idx}`} className="relative overflow-hidden rounded-xl border border-slate-700/60 bg-slate-900/50">
+              <div
+                key={`${toolKey}-img-${idx}`}
+                className="relative overflow-hidden rounded-xl border border-slate-700/60 bg-slate-900/50"
+              >
                 <SecureImage
                   src={img.src}
                   alt={img.alt}
@@ -536,36 +537,28 @@ export const ToolItem: React.FC<ToolItemProps> = ({
         </div>
       )}
 
-      {inDialog ? null : (
+      {!inDialog && (onToggleExpand || onSetSelectedTool) ? (
         <div className="mt-3 flex items-center gap-2">
-          <button
-            type="button"
-            className="text-xs text-slate-400 underline underline-offset-4 hover:text-slate-200"
-            onClick={() => {
-              if (setExpandedTools) {
-                setExpandedTools(prev => {
-                  const next = new Set(prev);
-                  if (isToolExpanded) {
-                    next.delete(Number(toolKey));
-                  } else {
-                    next.add(Number(toolKey));
-                  }
-                  return next;
-                });
-              }
-            }}
-          >
-            {isToolExpanded ? 'Collapse' : 'Expand'}
-          </button>
-          <button
-            type="button"
-            className="text-xs text-sky-400 underline underline-offset-4 hover:text-sky-300"
-            onClick={() => onSetSelectedTool?.(execution)}
-          >
-            View details
-          </button>
+          {onToggleExpand ? (
+            <button
+              type="button"
+              className="text-xs text-slate-400 underline underline-offset-4 hover:text-slate-200"
+              onClick={onToggleExpand}
+            >
+              {isToolExpanded ? 'Collapse' : 'Expand'}
+            </button>
+          ) : null}
+          {onSetSelectedTool ? (
+            <button
+              type="button"
+              className="text-xs text-sky-400 underline underline-offset-4 hover:text-sky-300"
+              onClick={() => onSetSelectedTool(execution)}
+            >
+              View details
+            </button>
+          ) : null}
         </div>
-      )}
+      ) : null}
     </div>
   );
 };
@@ -576,23 +569,24 @@ const resolveFormattedToolReason = (
   execution: ToolExecutionRecord,
   pendingToolApproval: SessionPausedAction | null | undefined
 ): string | null => {
-  const formatted = formatToolReasonText(execution);
-  if (formatted) {
-    return formatted;
+  const directReason = resolveToolReason(execution);
+  if (directReason) {
+    return formatToolReasonText(directReason);
   }
-  const pendingReason = resolvePendingToolReason(execution, pendingToolApproval ?? null);
+  const pendingReason = resolvePendingToolReason(pendingToolApproval ?? null);
   if (pendingReason) {
-    return pendingReason;
+    return formatToolReasonText(pendingReason);
   }
-  return resolveToolReason(execution);
+  return null;
 };
 
 const resolveToolId = (execution: ToolExecutionRecord): string => {
-  const resolvedFromMetadata = (execution.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
+  const resolvedFromMetadata = (execution.metadata as Record<string, unknown> | undefined)
+    ?.resolvedToolId;
   if (typeof resolvedFromMetadata === 'string' && resolvedFromMetadata.trim().length > 0) {
     return resolvedFromMetadata;
   }
-  return execution.toolId || execution.toolName || 'unknown_tool';
+  return String(execution.toolId || execution.toolName || 'unknown_tool');
 };
 
 export const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean => {
@@ -600,7 +594,11 @@ export const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean 
   return normalizedToolId.startsWith('p1_browser') || normalizedToolId.startsWith('p1_app_browser');
 };
 
-export const getToolResultImagesDefault: GetToolResultImages = (contentItems, basePath, resolveStreamById) => {
+export const getToolResultImagesDefault: GetToolResultImages = (
+  contentItems,
+  basePath,
+  resolveStreamById
+) => {
   if (!Array.isArray(contentItems) || contentItems.length === 0) {
     return [];
   }
@@ -621,7 +619,10 @@ export const getToolResultImagesDefault: GetToolResultImages = (contentItems, ba
           const stream = resolveStreamById?.(streamId);
           const framePath = (item as any).path as string | undefined;
           if (stream && framePath) {
-            return { src: framePath, alt: stream.windowName || stream.appName || 'Live stream frame' };
+            return {
+              src: framePath,
+              alt: stream.windowName || stream.appName || 'Live stream frame',
+            };
           }
         }
       }
@@ -679,7 +680,7 @@ export const renderToolContentBlocksDefault: RenderToolContentBlocks = (
     }
     if (type === 'live_stream_frame' && typeof (contentItem as any).path === 'string') {
       const annotation = (contentItem as any).annotation as any;
-      const annotationBox = computeNormalizedAnnotationBox(annotation?.box ?? null);
+      const annotationBox = computeNormalizedAnnotationBox(annotation?.box ?? null) as any;
       const annotationMetadata = extractAnnotationMetadata(annotation?.metadata);
       const label = (contentItem as any).label || (contentItem as any).displayName;
       pushBlock(
@@ -688,7 +689,9 @@ export const renderToolContentBlocksDefault: RenderToolContentBlocks = (
           <SecureImage src={(contentItem as any).path as string} alt={label || 'Frame'} />
           {annotationBox && annotationMetadata ? (
             <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
-              <div className="text-[11px] uppercase tracking-wide text-slate-500 mb-2">Annotations</div>
+              <div className="text-[11px] uppercase tracking-wide text-slate-500 mb-2">
+                Annotations
+              </div>
               <div className="space-y-2">
                 <div className="text-[11px] text-slate-300">
                   x: {annotationBox.x.toFixed(2)}, y: {annotationBox.y.toFixed(2)}, w:{' '}
@@ -784,52 +787,6 @@ export const getToolExpandedPlainTextDefault: GetToolExpandedPlainText = (items,
   return textParts.length ? textParts.join('\n') : null;
 };
 
-export const resolveToolIdForComparison = (execution: ToolExecutionRecord): string => {
-  return execution.toolId || execution.toolName || resolveToolExecutionKey(execution, '');
-};
-
-export const deriveStreamLabel = (stream: LiveStream | null, preview: { metadataLabel?: string } | null, resolvedStreamId: string | null): string | null => {
-  return (
-    stream?.windowName ||
-    stream?.appName ||
-    preview?.metadataLabel ||
-    resolvedStreamId ||
-    null
-  );
-};
-
-export const deriveStreamIcon = (stream: LiveStream | null, preview: { streamIcon?: string } | null): string | null => {
-  return preview?.streamIcon || stream?.appIcon || null;
-};
-
-export const resolveToolId = (tool: ToolExecutionRecord): string =>
-  tool.toolId || tool.toolName || resolveToolExecutionKey(tool, '');
-
-export const resolveSpecialIcon = (toolName: string): React.ReactNode | null => {
-  const normalized = toolName.toLowerCase();
-  if (!normalized.startsWith('p1_system_')) {
-    return null;
-  }
-  const iconClass = 'h-3.5 w-3.5 text-sky-300';
-  if (
-    normalized.includes('create_or_update_tool') ||
-    normalized.includes('publish_local_agent_tool') ||
-    normalized.includes('unpublish_local_agent_tool')
-  ) {
-    return <Wrench className={iconClass} />;
-  }
-  if (normalized.includes('browser_profile')) {
-    return <Globe className={iconClass} />;
-  }
-  if (normalized.includes('terminal_profile') || normalized.includes('container_profile')) {
-    return <Terminal className={iconClass} />;
-  }
-  if (normalized.includes('agent')) {
-    return <User className={iconClass} />;
-  }
-  return <AlertCircle className={iconClass} />;
-};
-
 export const resolveToolPreview = (
   tool: ToolExecutionRecord,
   liveStreams: LiveStream[],
@@ -856,7 +813,11 @@ export const resolveStreamForExecution = (
   liveStreams: LiveStream[],
   resolveStreamById?: (streamId: string) => LiveStream | null
 ): { stream: LiveStream | null; streamId: string | null; frameTimestamp: number | null } => {
-  const { preview, previewMeta, args } = resolveToolPreview(execution, liveStreams, resolveStreamById);
+  const { preview, previewMeta, args } = resolveToolPreview(
+    execution,
+    liveStreams,
+    resolveStreamById
+  );
   const candidateStream =
     preview.stream ??
     (preview.streamId ? resolveStreamById?.(preview.streamId) : null) ??
@@ -887,12 +848,20 @@ export const resolveStreamForExecution = (
   const derivedFrameTimestamp =
     preview.frame && typeof preview.frame.timestamp === 'number'
       ? preview.frame.timestamp
-      : candidateStream?.frames?.[candidateStream.frames.length - 1]?.timestamp ?? null;
+      : (candidateStream?.frames?.[candidateStream.frames.length - 1]?.timestamp ?? null);
 
-  return { stream: candidateStream ?? null, streamId: resolvedStreamId, frameTimestamp: derivedFrameTimestamp };
+  return {
+    stream: candidateStream ?? null,
+    streamId: resolvedStreamId,
+    frameTimestamp: derivedFrameTimestamp,
+  };
 };
 
-export const summarizeUserAction = (execution: ToolExecutionRecord, liveStreams: LiveStream[], resolveStreamById?: (id: string) => LiveStream | null) => {
+export const summarizeUserAction = (
+  execution: ToolExecutionRecord,
+  liveStreams: LiveStream[],
+  resolveStreamById?: (id: string) => LiveStream | null
+) => {
   const toolName = execution.toolName || '';
   const canonicalToolName = canonicalizeToolIdentifier(toolName);
   const args = execution.arguments as Record<string, unknown> | undefined;
@@ -917,7 +886,12 @@ export const summarizeUserAction = (execution: ToolExecutionRecord, liveStreams:
     }
 
     const metadata = (exe.metadata as Record<string, unknown>) ?? {};
-    const fallbackAppName = pickString(metadata.appName, args?.appName, metadata.appId, args?.appId);
+    const fallbackAppName = pickString(
+      metadata.appName,
+      args?.appName,
+      metadata.appId,
+      args?.appId
+    );
     const fallbackWindowName = pickString(
       metadata.windowTitle,
       metadata.windowName,
@@ -958,7 +932,8 @@ export const summarizeUserAction = (execution: ToolExecutionRecord, liveStreams:
 
     if (action === 'scroll') {
       const direction = typeof args?.direction === 'string' ? (args.direction as string) : 'scroll';
-      const amount = typeof args?.amount === 'number' ? Math.round(args.amount as number) : undefined;
+      const amount =
+        typeof args?.amount === 'number' ? Math.round(args.amount as number) : undefined;
       const targetLabel = describeActionTarget(execution);
       if (amount) {
         return `Scrolled ${targetLabel} ${direction} ${amount}px`;
@@ -979,4 +954,3 @@ export const summarizeUserAction = (execution: ToolExecutionRecord, liveStreams:
 
   return null;
 };
-

@@ -1,12 +1,17 @@
-import { memo } from 'react';
+import { memo, useCallback, useState } from 'react';
 
 import { Bot, Maximize2, Mic, MicOff, MoreVertical } from 'lucide-react';
 
+import type { ApiAgent } from '../../../types/api';
 import { DocsButton } from '../../DocsButton';
 import { GradientButton } from '../../GradientButton';
+import { ChatPublishDialog } from '../ChatPublishDialog';
+import { ChatDocsDialog } from './ChatDocsDialog';
+import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
+import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatAgentSummary } from './types';
 
-type ChatDialogHeaderProps = {
+type ChatDialogHeaderBarProps = {
   agent: ChatAgentSummary | null;
   agentId: string;
   allowSessionActions: boolean;
@@ -26,7 +31,7 @@ type ChatDialogHeaderProps = {
   onMicClick?: () => void;
 };
 
-export const ChatDialogHeader = memo(function ChatDialogHeader({
+const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
   agent,
   agentId,
   allowSessionActions,
@@ -43,7 +48,7 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
   isVoiceMode = false,
   isMicMuted = false,
   onMicClick,
-}: ChatDialogHeaderProps) {
+}: ChatDialogHeaderBarProps) {
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
   const subtitleText = agent?.shortDescription || agent?.description || 'Interactive session';
@@ -119,17 +124,6 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
                     {agentDisplayName}
                   </span>
                 )}
-                {onExpand ? (
-                  <button
-                    type="button"
-                    onClick={onExpand}
-                    className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-                    title="Pop out to overlay"
-                    aria-label="Pop out to overlay"
-                  >
-                    <Maximize2 className="h-3.5 w-3.5" />
-                  </button>
-                ) : null}
                 {showSettingsButton ? (
                   <button
                     type="button"
@@ -139,6 +133,17 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
                     aria-label={settingsLabel}
                   >
                     <MoreVertical className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+                {onExpand ? (
+                  <button
+                    type="button"
+                    onClick={onExpand}
+                    className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                    title="Pop out to overlay"
+                    aria-label="Pop out to overlay"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
                   </button>
                 ) : null}
                 {/* Mic button for public chat voice mode - green when listening, red when muted */}
@@ -191,3 +196,116 @@ export const ChatDialogHeader = memo(function ChatDialogHeader({
     </header>
   );
 });
+
+type SettingsHandlerProps = {
+  onCloseResources?: () => void;
+  onSaveChatTitle?: (title: string) => Promise<void>;
+  onDeleteChat?: () => void;
+  onToolClick?: (toolId: string) => void;
+  onAutoApproveChange?: (value: boolean) => void;
+  onAgentViewUserActionsChange?: (value: boolean) => void;
+  onShowHiddenMessagesChange?: (value: boolean) => void;
+};
+
+type ChatDialogHeaderProps = Omit<
+  ChatDialogHeaderBarProps,
+  'publishLoading' | 'onPublish' | 'onDocsClick' | 'onOpenSettings'
+> & {
+  loadPublishAgent: () => Promise<ApiAgent | null>;
+  docsBaseUrl?: string | null;
+  sessionId?: string | null;
+  settingsHandlers?: SettingsHandlerProps;
+};
+
+export function ChatDialogHeader({
+  agent,
+  agentId,
+  allowSessionActions,
+  metadataTooltip,
+  variant = 'default',
+  onBack,
+  chatTitle,
+  onExpand,
+  isVoiceMode = false,
+  isMicMuted = false,
+  onMicClick,
+  onAgentClick,
+  loadPublishAgent,
+  docsBaseUrl,
+  sessionId,
+  settingsHandlers,
+}: ChatDialogHeaderProps) {
+  const [publishDialogOpen, setPublishDialogOpen] = useState(false);
+  const [publishApiAgent, setPublishApiAgent] = useState<ApiAgent | null>(null);
+  const [publishLoading, setPublishLoading] = useState(false);
+  const [docsDialogOpen, setDocsDialogOpen] = useState(false);
+
+  const openSettings = useChatSettingsStore(state => state.openSettings);
+
+  const handlePublish = useCallback(async () => {
+    if (!allowSessionActions) return;
+    setPublishLoading(true);
+    try {
+      const agentData = await loadPublishAgent();
+      if (agentData) {
+        setPublishApiAgent(agentData);
+        setPublishDialogOpen(true);
+      }
+    } finally {
+      setPublishLoading(false);
+    }
+  }, [allowSessionActions, loadPublishAgent]);
+
+  const handleOpenSettings = useCallback(() => {
+    if (!sessionId || !allowSessionActions) return;
+    openSettings(sessionId);
+  }, [allowSessionActions, openSettings, sessionId]);
+
+  return (
+    <>
+      <ChatDialogHeaderBar
+        agent={agent}
+        agentId={agentId}
+        allowSessionActions={allowSessionActions}
+        publishLoading={publishLoading}
+        onPublish={handlePublish}
+        onDocsClick={docsBaseUrl ? () => setDocsDialogOpen(true) : undefined}
+        onAgentClick={onAgentClick}
+        metadataTooltip={metadataTooltip}
+        variant={variant}
+        onBack={onBack ?? undefined}
+        chatTitle={chatTitle}
+        onOpenSettings={allowSessionActions && sessionId ? handleOpenSettings : undefined}
+        onExpand={onExpand}
+        isVoiceMode={isVoiceMode}
+        isMicMuted={isMicMuted}
+        onMicClick={onMicClick}
+      />
+
+      <ChatPublishDialog
+        isOpen={publishDialogOpen}
+        agent={publishApiAgent}
+        onClose={() => setPublishDialogOpen(false)}
+      />
+
+      {docsBaseUrl ? (
+        <ChatDocsDialog
+          isOpen={docsDialogOpen}
+          onClose={() => setDocsDialogOpen(false)}
+          baseUrl={docsBaseUrl}
+        />
+      ) : null}
+
+      <ChatSettingsDialogPortal
+        sessionId={sessionId}
+        onCloseResources={settingsHandlers?.onCloseResources}
+        onSaveChatTitle={settingsHandlers?.onSaveChatTitle}
+        onDeleteChat={settingsHandlers?.onDeleteChat}
+        onToolClick={settingsHandlers?.onToolClick}
+        onAutoApproveChange={settingsHandlers?.onAutoApproveChange}
+        onAgentViewUserActionsChange={settingsHandlers?.onAgentViewUserActionsChange}
+        onShowHiddenMessagesChange={settingsHandlers?.onShowHiddenMessagesChange}
+      />
+    </>
+  );
+}

@@ -7,6 +7,19 @@ import { AppWindow, Camera, ChevronDown, Loader2, Monitor, RefreshCw } from 'luc
 import { typedApi } from '../../api/desktop-api';
 import { Dialog } from '../Dialog';
 
+export interface CapturedScreenshot {
+  data: string; // base64
+  mimeType: string;
+  width: number;
+  height: number;
+  windowTitle: string;
+  appName: string;
+  appId: string;
+  windowId: string;
+  windowName?: string | null;
+  appIcon?: string | null;
+}
+
 interface WindowInfo {
   id: string;
   title: string;
@@ -26,19 +39,6 @@ interface ApplicationInfo {
   frontmost: boolean;
   windows: WindowInfo[];
   icon?: string | null; // base64 data URL
-}
-
-export interface CapturedScreenshot {
-  data: string; // base64
-  mimeType: string;
-  width: number;
-  height: number;
-  windowTitle: string;
-  appName: string;
-  appId: string;
-  windowId: string;
-  windowName?: string | null;
-  appIcon?: string | null;
 }
 
 interface AppPickerDialogProps {

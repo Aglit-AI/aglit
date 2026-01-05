@@ -11,6 +11,8 @@ import { create } from 'zustand';
 
 import type { SessionMessageAttachment } from '@aglit-ai/types';
 
+import { crossWindowSync } from './crossWindowSync';
+
 /** Pending attachment with file and preview URL */
 export type PendingAttachmentState = SessionMessageAttachment & {
   file: File;
@@ -61,85 +63,90 @@ const formatFileSize = (bytes: number): string => {
   return `${formatted} ${units[unitIndex]}`;
 };
 
-export const useAttachmentStore = create<AttachmentState>((set, get) => ({
-  attachments: {},
+export const useAttachmentStore = create<AttachmentState>()(
+  crossWindowSync<AttachmentState>('attachment-store', {
+    include: ['attachments'],
+    debounceMs: 50,
+  })((set, get) => ({
+    attachments: {},
 
-  setPendingAttachment: (sessionId, attachment) => {
-    const current = get().attachments[sessionId];
-    // Revoke old preview URL if replacing
-    if (current?.previewUrl) {
-      URL.revokeObjectURL(current.previewUrl);
-    }
+    setPendingAttachment: (sessionId, attachment) => {
+      const current = get().attachments[sessionId];
+      // Revoke old preview URL if replacing
+      if (current?.previewUrl) {
+        URL.revokeObjectURL(current.previewUrl);
+      }
 
-    if (attachment === null) {
-      // Remove from map
+      if (attachment === null) {
+        // Remove from map
+        set(state => {
+          const next = { ...state.attachments };
+          delete next[sessionId];
+          return { attachments: next };
+        });
+      } else {
+        set(state => ({
+          attachments: { ...state.attachments, [sessionId]: attachment },
+        }));
+      }
+    },
+
+    getPendingAttachment: sessionId => {
+      return get().attachments[sessionId] ?? null;
+    },
+
+    clearPendingAttachment: sessionId => {
+      const current = get().attachments[sessionId];
+      if (current?.previewUrl) {
+        URL.revokeObjectURL(current.previewUrl);
+      }
       set(state => {
         const next = { ...state.attachments };
         delete next[sessionId];
         return { attachments: next };
       });
-    } else {
-      set(state => ({
-        attachments: { ...state.attachments, [sessionId]: attachment },
-      }));
-    }
-  },
+    },
 
-  getPendingAttachment: sessionId => {
-    return get().attachments[sessionId] ?? null;
-  },
+    getAttachmentSummary: sessionId => {
+      const pendingAttachment = get().attachments[sessionId];
+      if (!pendingAttachment) {
+        return null;
+      }
 
-  clearPendingAttachment: sessionId => {
-    const current = get().attachments[sessionId];
-    if (current?.previewUrl) {
-      URL.revokeObjectURL(current.previewUrl);
-    }
-    set(state => {
-      const next = { ...state.attachments };
-      delete next[sessionId];
-      return { attachments: next };
-    });
-  },
+      const rawName =
+        typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
+          ? pendingAttachment.name.trim()
+          : null;
+      const name = rawName ?? pendingAttachment.file.name ?? 'attachment';
+      const sizeLabel =
+        Number.isFinite(pendingAttachment.size) && pendingAttachment.size
+          ? formatFileSize(pendingAttachment.size)
+          : null;
 
-  getAttachmentSummary: sessionId => {
-    const pendingAttachment = get().attachments[sessionId];
-    if (!pendingAttachment) {
-      return null;
-    }
-
-    const rawName =
-      typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
-        ? pendingAttachment.name.trim()
-        : null;
-    const name = rawName ?? pendingAttachment.file.name ?? 'attachment';
-    const sizeLabel =
-      Number.isFinite(pendingAttachment.size) && pendingAttachment.size
-        ? formatFileSize(pendingAttachment.size)
-        : null;
-
-    return {
-      name,
-      sizeLabel,
-      icon: pendingAttachment.appIcon ?? null,
-      subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
-    };
-  },
-
-  readAttachmentAsBase64: (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Failed to read attachment'));
-      reader.onload = () => {
-        const { result } = reader;
-        if (typeof result === 'string') {
-          const commaIndex = result.indexOf(',');
-          const base64 = commaIndex >= 0 ? result.slice(commaIndex + 1) : result;
-          resolve(base64);
-          return;
-        }
-        reject(new Error('Unsupported attachment encoding'));
+      return {
+        name,
+        sizeLabel,
+        icon: pendingAttachment.appIcon ?? null,
+        subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
       };
-      reader.readAsDataURL(file);
-    });
-  },
-}));
+    },
+
+    readAttachmentAsBase64: (file: File): Promise<string> => {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Failed to read attachment'));
+        reader.onload = () => {
+          const { result } = reader;
+          if (typeof result === 'string') {
+            const commaIndex = result.indexOf(',');
+            const base64 = commaIndex >= 0 ? result.slice(commaIndex + 1) : result;
+            resolve(base64);
+            return;
+          }
+          reject(new Error('Unsupported attachment encoding'));
+        };
+        reader.readAsDataURL(file);
+      });
+    },
+  }))
+);

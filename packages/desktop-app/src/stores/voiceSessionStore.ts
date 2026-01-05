@@ -25,6 +25,32 @@ export interface ApprovalHandlers {
 // Session-keyed map of approval handlers (not synced, functions can't be serialized)
 const approvalHandlersMap = new Map<string, ApprovalHandlers>();
 
+// TTS player callbacks (stored outside zustand for function references)
+export type TTSPlayerFn = (audioPath: string) => Promise<void>;
+const ttsPlayerMap = new Map<string, TTSPlayerFn>();
+
+/**
+ * Register TTS player for a voice session.
+ * Called by ChatDialog to provide the audio playback function.
+ */
+export function registerTTSPlayer(sessionId: string, player: TTSPlayerFn): void {
+  ttsPlayerMap.set(sessionId, player);
+}
+
+/**
+ * Unregister TTS player when session ends.
+ */
+export function unregisterTTSPlayer(sessionId: string): void {
+  ttsPlayerMap.delete(sessionId);
+}
+
+/**
+ * Get TTS player for a session.
+ */
+export function getTTSPlayer(sessionId: string): TTSPlayerFn | undefined {
+  return ttsPlayerMap.get(sessionId);
+}
+
 /**
  * Register approval handlers for a voice session.
  * Called by ChatDialog to provide the handlers that VoiceChatContainer will invoke.
@@ -68,6 +94,10 @@ export interface VoiceSessionState {
   // Recording state
   recordingState: RecordingState;
   micAudioLevel: number;
+  // Voice mode UI state
+  isVoiceMode: boolean;
+  // Voice command trigger (start/stop) set by UI components
+  voiceCommand: 'start' | 'stop' | null;
 
   // TTS playback
   isTTSPlaying: boolean;
@@ -95,17 +125,36 @@ export interface VoiceSessionState {
   agentId: string | null;
   isLoading: boolean;
   streamingOutput: string | null;
+
+  // UI configuration (set by parent, read by VoiceChatContainer)
+  voiceServerLoopEnabled: boolean;
+  isCompact: boolean;
+  greetingTrigger: number;
+
+  // Action triggers (set by VoiceChatContainer, consumed by ChatDialog)
+  // These replace callback props - ChatDialog listens and handles
+  pendingStreamClick: string | null;
+  pendingSuggestion: string | null;
+  showReasoningDialog: boolean;
 }
 
 interface VoiceSessionActions {
   // Recording
   setRecordingState: (sessionId: string, state: RecordingState) => void;
   setMicAudioLevel: (sessionId: string, level: number) => void;
+  setVoiceMode: (sessionId: string, enabled: boolean) => void;
+  requestVoiceStart: (sessionId: string) => void;
+  requestVoiceStop: (sessionId: string) => void;
+  clearVoiceCommand: (sessionId: string) => void;
 
   // TTS
   setTTSPlaying: (sessionId: string, playing: boolean) => void;
   setTTSAudioLevel: (sessionId: string, level: number) => void;
-  setPhonemeSchedule: (sessionId: string, schedule: TTSPhoneme[] | null, startTime: number | null) => void;
+  setPhonemeSchedule: (
+    sessionId: string,
+    schedule: TTSPhoneme[] | null,
+    startTime: number | null
+  ) => void;
 
   // Transcription
   setVoiceTranscription: (sessionId: string, text: string | null) => void;
@@ -126,6 +175,20 @@ interface VoiceSessionActions {
   setLoading: (sessionId: string, loading: boolean) => void;
   setStreamingOutput: (sessionId: string, output: string | null) => void;
 
+  // UI configuration
+  setUIConfig: (
+    sessionId: string,
+    config: { voiceServerLoopEnabled?: boolean; isCompact?: boolean }
+  ) => void;
+  triggerGreeting: (sessionId: string) => void;
+
+  // Action triggers (VoiceChatContainer calls these, ChatDialog listens)
+  triggerStreamClick: (sessionId: string, streamId: string) => void;
+  clearStreamClick: (sessionId: string) => void;
+  triggerSuggestion: (sessionId: string, text: string) => void;
+  clearSuggestion: (sessionId: string) => void;
+  setShowReasoningDialog: (sessionId: string, show: boolean) => void;
+
   // Cleanup
   clearSession: (sessionId: string) => void;
 
@@ -140,6 +203,8 @@ interface VoiceSessionStore extends VoiceSessionActions {
 const DEFAULT_SESSION_STATE: VoiceSessionState = {
   recordingState: 'idle',
   micAudioLevel: 0,
+  isVoiceMode: false,
+  voiceCommand: null,
   isTTSPlaying: false,
   ttsAudioLevel: 0,
   phonemeSchedule: null,
@@ -157,6 +222,12 @@ const DEFAULT_SESSION_STATE: VoiceSessionState = {
   agentId: null,
   isLoading: false,
   streamingOutput: null,
+  voiceServerLoopEnabled: false,
+  isCompact: false,
+  greetingTrigger: 0,
+  pendingStreamClick: null,
+  pendingSuggestion: null,
+  showReasoningDialog: false,
 };
 
 export const useVoiceSessionStore = create<VoiceSessionStore>()(
@@ -164,217 +235,350 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
     // Only sync sessions data, not functions
     include: ['sessions'],
     debounceMs: 16, // 60fps for audio levels
-  })(
-    (set, get) => ({
-      sessions: {},
+  })((set, get) => ({
+    sessions: {},
 
-      getSessionState: (sessionId: string) => {
-        return get().sessions[sessionId] ?? DEFAULT_SESSION_STATE;
-      },
+    getSessionState: (sessionId: string) => {
+      return get().sessions[sessionId] ?? DEFAULT_SESSION_STATE;
+    },
 
-      setRecordingState: (sessionId, state) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              recordingState: state,
-            },
+    setRecordingState: (sessionId, state) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            recordingState: state,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setMicAudioLevel: (sessionId, level) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              micAudioLevel: level,
-            },
+    setMicAudioLevel: (sessionId, level) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            micAudioLevel: level,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setTTSPlaying: (sessionId, playing) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              isTTSPlaying: playing,
-            },
+    setVoiceMode: (sessionId, enabled) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            isVoiceMode: enabled,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setTTSAudioLevel: (sessionId, level) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              ttsAudioLevel: level,
-            },
+    requestVoiceStart: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            voiceCommand: 'start',
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setPhonemeSchedule: (sessionId, schedule, startTime) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              phonemeSchedule: schedule,
-              audioStartTime: startTime,
-            },
+    requestVoiceStop: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            voiceCommand: 'stop',
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setVoiceTranscription: (sessionId, text) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              voiceTranscription: text,
-            },
+    clearVoiceCommand: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            voiceCommand: null,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setVoiceAssistantResponse: (sessionId, text) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              voiceAssistantResponse: text,
-            },
+    setTTSPlaying: (sessionId, playing) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            isTTSPlaying: playing,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setLastUserMessage: (sessionId, text) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              lastUserMessage: text,
-            },
+    setTTSAudioLevel: (sessionId, level) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            ttsAudioLevel: level,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setSpeakerSegments: (sessionId, segments) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              speakerSegments: segments,
-            },
+    setPhonemeSchedule: (sessionId, schedule, startTime) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            phonemeSchedule: schedule,
+            audioStartTime: startTime,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setVoiceError: (sessionId, error) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              voiceError: error,
-            },
+    setVoiceTranscription: (sessionId, text) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            voiceTranscription: text,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setWakeWordListening: (sessionId, listening) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              isWakeWordListening: listening,
-            },
+    setVoiceAssistantResponse: (sessionId, text) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            voiceAssistantResponse: text,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setPendingApproval: (sessionId, approval) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              pendingApproval: approval,
-            },
+    setLastUserMessage: (sessionId, text) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            lastUserMessage: text,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setApprovalLoading: (sessionId, isApproving, isRejecting) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              isApproving,
-              isRejecting,
-            },
+    setSpeakerSegments: (sessionId, segments) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            speakerSegments: segments,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setSessionMetadata: (sessionId, agentId, agentName) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              agentId,
-              agentName,
-            },
+    setVoiceError: (sessionId, error) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            voiceError: error,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setLoading: (sessionId, loading) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              isLoading: loading,
-            },
+    setWakeWordListening: (sessionId, listening) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            isWakeWordListening: listening,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      setStreamingOutput: (sessionId, output) => {
-        set(store => ({
-          sessions: {
-            ...store.sessions,
-            [sessionId]: {
-              ...store.sessions[sessionId] ?? DEFAULT_SESSION_STATE,
-              streamingOutput: output,
-            },
+    setPendingApproval: (sessionId, approval) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            pendingApproval: approval,
           },
-        }));
-      },
+        },
+      }));
+    },
 
-      clearSession: (sessionId) => {
-        set(store => {
-          const { [sessionId]: _, ...remaining } = store.sessions;
-          return { sessions: remaining };
-        });
-      },
-    })
-  )
+    setApprovalLoading: (sessionId, isApproving, isRejecting) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            isApproving,
+            isRejecting,
+          },
+        },
+      }));
+    },
+
+    setSessionMetadata: (sessionId, agentId, agentName) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            agentId,
+            agentName,
+          },
+        },
+      }));
+    },
+
+    setLoading: (sessionId, loading) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            isLoading: loading,
+          },
+        },
+      }));
+    },
+
+    setStreamingOutput: (sessionId, output) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            streamingOutput: output,
+          },
+        },
+      }));
+    },
+
+    setUIConfig: (sessionId, config) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            ...(config.voiceServerLoopEnabled !== undefined && {
+              voiceServerLoopEnabled: config.voiceServerLoopEnabled,
+            }),
+            ...(config.isCompact !== undefined && { isCompact: config.isCompact }),
+          },
+        },
+      }));
+    },
+
+    triggerGreeting: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            greetingTrigger: (store.sessions[sessionId]?.greetingTrigger ?? 0) + 1,
+          },
+        },
+      }));
+    },
+
+    triggerStreamClick: (sessionId, streamId) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            pendingStreamClick: streamId,
+          },
+        },
+      }));
+    },
+
+    clearStreamClick: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            pendingStreamClick: null,
+          },
+        },
+      }));
+    },
+
+    triggerSuggestion: (sessionId, text) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            pendingSuggestion: text,
+          },
+        },
+      }));
+    },
+
+    clearSuggestion: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            pendingSuggestion: null,
+          },
+        },
+      }));
+    },
+
+    setShowReasoningDialog: (sessionId, show) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            showReasoningDialog: show,
+          },
+        },
+      }));
+    },
+
+    clearSession: sessionId => {
+      set(store => {
+        const { [sessionId]: _, ...remaining } = store.sessions;
+        return { sessions: remaining };
+      });
+    },
+  }))
 );
 
 // Convenience hook to get state for a specific session
@@ -430,4 +634,25 @@ export function useApprovalHandlers(sessionId: string | undefined): ApprovalHand
     onApproveAllTools,
     onViewApprovalDetails,
   };
+}
+
+/**
+ * Hook to get TTS player for a voice session.
+ * Returns stable callback that looks up the current player from the map.
+ */
+export function useTTSPlayer(sessionId: string | undefined): TTSPlayerFn | undefined {
+  const playTTS = useCallback(
+    async (audioPath: string) => {
+      if (!sessionId) return;
+      const player = getTTSPlayer(sessionId);
+      await player?.(audioPath);
+    },
+    [sessionId]
+  );
+
+  if (!sessionId) {
+    return undefined;
+  }
+
+  return playTTS;
 }
