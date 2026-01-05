@@ -74,7 +74,7 @@ export function stripParentheticals(text: string): string {
   return text
     .replace(/\([^)]*\)/g, '') // Remove (parentheses)
     .replace(/\[[^\]]*\]/g, '') // Remove [brackets]
-    .replace(/\s{2,}/g, ' ')    // Collapse multiple spaces
+    .replace(/\s{2,}/g, ' ') // Collapse multiple spaces
     .trim();
 }
 
@@ -85,14 +85,20 @@ export function stripParentheticals(text: string): string {
 export function splitIntoSentenceChunks(text: string): string[] {
   if (!text || !text.trim()) return [];
 
-  const lines = text.split(/\n+/).map(line => line.trim()).filter(Boolean);
+  const lines = text
+    .split(/\n+/)
+    .map(line => line.trim())
+    .filter(Boolean);
   const chunks: string[] = [];
 
   for (const line of lines) {
     const isBullet = /^[\*\-•]\s+/.test(line) || /^\d+\.\s+/.test(line);
 
     if (isBullet) {
-      const cleaned = line.replace(/^[\*\-•]\s+/, '').replace(/^\d+\.\s+/, '').trim();
+      const cleaned = line
+        .replace(/^[\*\-•]\s+/, '')
+        .replace(/^\d+\.\s+/, '')
+        .trim();
       if (cleaned) chunks.push(cleaned);
     } else {
       const sentences = line.split(/(?<=[.!?。！？])\s+/).filter(Boolean);
@@ -263,9 +269,10 @@ class VoiceTTSService {
     const callbacks = state.callbacks;
 
     // Resolve voice settings
-    const defaultVoice = getVoiceForLanguage(config.language || 'en');
+    // Always use getVoiceForLanguage to normalize lang codes (e.g., 'en' -> 'en-us')
+    const defaultVoice = getVoiceForLanguage(config.language || config.lang || 'en');
     const voice = config.ttsVoice || config.voice || defaultVoice.voice;
-    const lang = config.lang || defaultVoice.lang;
+    const lang = defaultVoice.lang; // Always use normalized lang from getVoiceForLanguage
     const speed = config.ttsSpeed || config.speed || 1.3;
 
     // Priority order: filler first, then tool_reason, then speech
@@ -294,9 +301,8 @@ class VoiceTTSService {
         }
 
         // Split speech items into sentences for lower UPL
-        const chunks = item.priority === 'speech'
-          ? splitIntoSentenceChunks(cleanedText)
-          : [cleanedText];
+        const chunks =
+          item.priority === 'speech' ? splitIntoSentenceChunks(cleanedText) : [cleanedText];
 
         if (chunks.length === 0) {
           item.resolve();
@@ -323,7 +329,10 @@ class VoiceTTSService {
             const chunkSize = 4096;
             for (let offset = 0; offset < wavData.length; offset += chunkSize) {
               if (callbacks.isDisabled()) break;
-              const audioChunk = wavData.subarray(offset, Math.min(offset + chunkSize, wavData.length));
+              const audioChunk = wavData.subarray(
+                offset,
+                Math.min(offset + chunkSize, wavData.length)
+              );
               callbacks.sendChunk(audioChunk);
             }
             callbacks.endStream('wav');
@@ -345,7 +354,11 @@ class VoiceTTSService {
             // Cache filler audio for future use
             if (item.priority === 'filler' && !streamResult.error) {
               try {
-                void synthesizeToFile(chunk, cachePath, { voice, speed, lang: lang as KokoroLangCode });
+                void synthesizeToFile(chunk, cachePath, {
+                  voice,
+                  speed,
+                  lang: lang as KokoroLangCode,
+                });
               } catch {
                 // Ignore cache errors
               }

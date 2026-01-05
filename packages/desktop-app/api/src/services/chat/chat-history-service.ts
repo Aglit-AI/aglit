@@ -575,6 +575,16 @@ export class ChatHistoryService {
       return null;
     }
 
+    // Filter out sessions that only have UI-initiated tool calls (e.g., p1_todo view on chat open)
+    // These are blank sessions created by the UI, not actual user conversations
+    if (
+      allMessages.length === 0 &&
+      allToolExecutions.length > 0 &&
+      allToolExecutions.every(exec => exec.arguments?.__userInitiated === true)
+    ) {
+      return null;
+    }
+
     const toolExecutions = options.includeToolExecutions ? allToolExecutions : [];
 
     // Always check allToolExecutions for paused action, even when not including full tool data

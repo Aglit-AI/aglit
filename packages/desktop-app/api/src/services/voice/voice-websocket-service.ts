@@ -60,7 +60,7 @@ import { voiceTTSService, SpeechPriority, SpeechQueueItem, TTSConfig } from './v
 import {
   voiceSTTService,
   VAD_CONFIG,
-  LOW_LATENCY_CONFIG,
+  VAD_TIMING_CONFIG,
   MAX_AUDIO_BUFFER_BYTES,
   WHISPER_MODEL,
   STREAMING_STT_ENABLED,
@@ -121,9 +121,8 @@ const VAD_SILENCE_AFTER_WAKE_WORD_MS = VAD_CONFIG.silenceAfterWakeWordMs;
 const VAD_MIN_SPEECH_DURATION_MS = VAD_CONFIG.minSpeechDurationMs;
 const SAMPLE_RATE = VAD_CONFIG.sampleRate;
 const BYTES_PER_SAMPLE = VAD_CONFIG.bytesPerSample;
-const LOW_LATENCY_STT = LOW_LATENCY_CONFIG.enabled;
-const UTTERANCE_TIMEOUT_MS = LOW_LATENCY_CONFIG.utteranceTimeoutMs;
-const UTTERANCE_MAX_DURATION_MS = LOW_LATENCY_CONFIG.utteranceMaxDurationMs;
+const UTTERANCE_TIMEOUT_MS = VAD_TIMING_CONFIG.utteranceTimeoutMs;
+const UTTERANCE_MAX_DURATION_MS = VAD_TIMING_CONFIG.utteranceMaxDurationMs;
 const VOICE_WHISPER_MODEL = WHISPER_MODEL;
 
 // E2E encryption constants (must match client)
@@ -259,6 +258,8 @@ interface VoiceSession {
   awaitingWakeWord: boolean;
   /** Conversation grace period - timestamp until which wake word is not required after TTS ends */
   conversationGraceUntil: number;
+  /** Flag set when audio comes from wake word path - signals processAccumulatedAudio to check for wake word */
+  wakeWordPendingCheck?: boolean;
   /** Global session event subscriber (for paused_action_created, etc.) */
   globalSessionSubscriber?: GlobalSessionEventSubscriber;
   // ─── Barge-in detection during TTS ───────────────────────────────────────
@@ -1593,7 +1594,7 @@ class VoiceWebSocketService {
       this.sendJson(session.ws, { type: 'processing', stage: 'stt' });
 
       const transcribeOptions: TranscribeOptions = {
-        model: LOW_LATENCY_STT ? 'tiny' : VOICE_WHISPER_MODEL,
+        model: VOICE_WHISPER_MODEL,
         language: session.config.language,
       };
 
@@ -1606,7 +1607,7 @@ class VoiceWebSocketService {
 
       // For diarization or streaming STT, we need file I/O
       // For basic transcription, use direct buffer (faster, no file I/O)
-      const streamingEnabled = STREAMING_STT_ENABLED && !LOW_LATENCY_STT;
+      const streamingEnabled = STREAMING_STT_ENABLED;
       const needsFileIO = session.config.diarize || streamingEnabled;
       let audioPath: string | null = null;
 
@@ -1738,7 +1739,64 @@ class VoiceWebSocketService {
       if (gibberishResult.isGibberish && gibberishResult.confidence === 'high') {
         voiceLog(`🎤 [VoiceWS] Gibberish filtered (${gibberishResult.reason}): "${transcription}"`);
         session.isProcessing = false;
+        session.wakeWordPendingCheck = false;
         return;
+      }
+
+      // ============================================================
+      // WAKE WORD CHECK: If audio came from wake word path, check transcription
+      // CONSOLIDATED: Single STT path - wake word service does string matching only
+      // ============================================================
+      if (session.wakeWordPendingCheck) {
+        session.wakeWordPendingCheck = false;
+        const text = transcription.trim();
+
+        // Update rolling buffer
+        this.updateRollingTextBuffer(session, text);
+
+        // Check for pending approvals first - route to intent classifier
+        const chatSessionId = session.config.sessionId;
+        if (chatSessionId) {
+          const { PausedToolService: PTS } = require('../agent/paused-tool-service');
+          const pausedToolService = container.resolve(PTS) as any;
+          const pendingApprovals =
+            pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
+
+          if (pendingApprovals.length > 0) {
+            console.log(
+              `👂 [WakeWord] Session has ${pendingApprovals.length} pending approval(s) - routing to intent classifier`
+            );
+            void this.handlePendingApprovalUtterance(session, text, chatSessionId);
+            session.isProcessing = false;
+            return;
+          }
+        }
+
+        // Check for wake word via wake word service (string matching only, no STT)
+        const wakeWordResult = voiceWakeWordService.processTranscriptionForWakeWord(
+          text,
+          session.wakeWords,
+          session.awaitingWakeWord
+        );
+
+        if (wakeWordResult.action === 'wake_word' && wakeWordResult.matchedWord) {
+          // Wake word detected - trigger the handler
+          this.triggerWakeWordDetection(
+            session,
+            wakeWordResult.matchedWord,
+            text,
+            wakeWordResult.matchIndex || 0
+          );
+          session.isProcessing = false;
+          return;
+        }
+
+        // No wake word detected while awaiting - ignore
+        if (session.awaitingWakeWord) {
+          console.log(`👂 [WakeWord] No wake word found in: "${text.slice(0, 50)}..."`);
+          session.isProcessing = false;
+          return;
+        }
       }
 
       // ============================================================
@@ -2153,13 +2211,11 @@ class VoiceWebSocketService {
           this.sendJson(ws, { type: 'llm_chunk', text: speakText, timestamp: Date.now() });
         }
 
-        // Only disable TTS on tool_start, not tool_complete/tool_error
-        // tool_complete events can arrive AFTER message events, and clearing
-        // the TTS queue then would discard text that was already queued
+        // Clear pending text buffer on tool_start (the tool will generate its own output)
+        // NOTE: Do NOT set ttsDisabled here - let queued audio (filler phrases) play to completion
+        // Only barge-in (user interrupt) should stop currently playing audio
         if (type === 'tool_start') {
-          session.ttsDisabled = true;
           session.ttsBuffer = '';
-          session.ttsQueue = [];
         }
         return;
       }
@@ -2233,10 +2289,9 @@ class VoiceWebSocketService {
           reason: reason || 'pending_approval',
           timestamp: Date.now(),
         });
-        // Clear TTS state since we're waiting for user approval
-        session.ttsDisabled = true;
+        // NOTE: Do NOT disable TTS here - approval prompt should still play
+        // Only clear the text buffer, let queued audio complete
         session.ttsBuffer = '';
-        session.ttsQueue = [];
       }
     };
 
@@ -2569,8 +2624,9 @@ class VoiceWebSocketService {
   }
 
   /**
-   * Transcribe a complete VAD-detected utterance for wake word detection.
-   * Called when silence is detected after speech ends.
+   * Route wake word utterance to the main transcription path.
+   * CONSOLIDATED: No longer does its own STT - routes through processAccumulatedAudio()
+   * which handles wake word detection after transcription.
    */
   private async transcribeWakeWordUtterance(session: VoiceSession): Promise<void> {
     // Skip if no audio accumulated or session closed
@@ -2593,66 +2649,19 @@ class VoiceWebSocketService {
     const energy = calculateEnergy(audioBuffer);
 
     console.log(
-      `👂 [WakeWord] Processing utterance: ${audioDurationMs.toFixed(0)}ms, energy: ${energy.toFixed(4)}`
+      `👂 [WakeWord] Routing to main STT: ${audioDurationMs.toFixed(0)}ms, energy: ${energy.toFixed(4)}`
     );
 
-    try {
-      // Use AGLIT_STT_MODEL env var (default: small) for wake word detection
-      // Force English to reduce hallucinations from multilingual model
-      // Skip confidence filter - we tolerate lower confidence for wake word detection
-      // because short phrases like "Hey Lucas" often have higher no_speech_prob
-      const sttModel =
-        (process.env.AGLIT_STT_MODEL as 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo') ||
-        'small';
-      const result = await transcribeAudioBuffer(audioBuffer, {
-        model: sttModel,
-        language: 'en',
-        skipConfidenceFilter: true,
-      });
+    // CONSOLIDATED: Route to main transcription path instead of duplicate STT call
+    // Transfer audio to the main buffer and let processAccumulatedAudio handle it
+    session.audioBuffer = [audioBuffer];
+    session.totalAudioBytes = audioBuffer.length;
 
-      if (result.error) {
-        console.warn(`⚠️ [WakeWord] Transcription error: ${result.error}`);
-        return;
-      }
+    // Mark that this came from wake word path so processAccumulatedAudio knows to check for wake word
+    session.wakeWordPendingCheck = true;
 
-      if (result.data?.text) {
-        const text = result.data.text.trim();
-        if (text.length > 0) {
-          console.log(
-            `👂 [WakeWord] Heard: "${text}" (looking for: ${session.wakeWords.join(', ')})`
-          );
-
-          // Update rolling buffer with new text
-          this.updateRollingTextBuffer(session, text);
-
-          // Check for pending approvals - if there are any, route to intent classifier
-          // instead of requiring wake word for approval commands
-          const chatSessionId = session.config.sessionId;
-          if (chatSessionId) {
-            const { PausedToolService: PTS } = require('../agent/paused-tool-service');
-            const pausedToolService = container.resolve(PTS) as any;
-            const pendingApprovals =
-              pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
-
-            if (pendingApprovals.length > 0) {
-              console.log(
-                `👂 [WakeWord] Session has ${pendingApprovals.length} pending approval(s) - checking for approval command`
-              );
-              // Route to intent classifier for approval commands
-              void this.handlePendingApprovalUtterance(session, text, chatSessionId);
-              return;
-            }
-          }
-
-          // Check for wake word in the transcription
-          if (!session.wakeWordDetected) {
-            this.checkForWakeWord(session, text);
-          }
-        }
-      }
-    } catch (err) {
-      console.error(`❌ [WakeWord] Utterance transcription error:`, err);
-    }
+    // Process through the single STT path
+    void this.processAccumulatedAudio(session);
   }
 
   /**

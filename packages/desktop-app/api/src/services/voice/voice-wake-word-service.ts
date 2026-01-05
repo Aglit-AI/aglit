@@ -349,6 +349,47 @@ class VoiceWakeWordService {
     }
     return 'small';
   }
+
+  /**
+   * Process a transcription for wake word detection.
+   * CONSOLIDATED: Called by the main STT path after transcription.
+   * Does NOT call STT - only processes the transcription text.
+   *
+   * @returns Action to take: 'wake_word' if detected, 'approval' if pending, 'ignore' otherwise
+   */
+  processTranscriptionForWakeWord(
+    text: string,
+    wakeWords: string[],
+    awaitingWakeWord: boolean
+  ): {
+    action: 'wake_word' | 'approval_check' | 'ignore';
+    matchedWord?: string;
+    matchIndex?: number;
+  } {
+    if (!text || text.trim().length === 0) {
+      return { action: 'ignore' };
+    }
+
+    const cleanText = text.trim();
+    wakeWordLog(
+      `👂 [WakeWord] Processing transcription: "${cleanText}" (awaiting=${awaitingWakeWord}, wakeWords=${wakeWords.join(', ')})`
+    );
+
+    // Check for wake word if awaiting
+    if (awaitingWakeWord && wakeWords.length > 0) {
+      const result = this.checkForWakeWord(wakeWords, cleanText);
+      if (result.detected) {
+        wakeWordLog(`👂 [WakeWord] Detected "${result.matchedWord}" in transcription`);
+        return {
+          action: 'wake_word',
+          matchedWord: result.matchedWord,
+          matchIndex: result.matchIndex,
+        };
+      }
+    }
+
+    return { action: 'ignore' };
+  }
 }
 
 // Singleton instance

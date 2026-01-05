@@ -1020,6 +1020,16 @@ async function findPythonCommand(): Promise<PythonCommand | null> {
     candidates.push({ executable: process.env.PYTHON3, prefixArgs: [] });
   }
 
+  // Prefer Python 3.11/3.12 for kokoro-onnx compatibility (3.13+ has issues with espeakng-loader)
+  if (process.platform === 'darwin') {
+    // macOS homebrew paths - arm64 first, then intel
+    candidates.push({ executable: '/opt/homebrew/bin/python3.11', prefixArgs: [] });
+    candidates.push({ executable: '/opt/homebrew/bin/python3.12', prefixArgs: [] });
+    candidates.push({ executable: '/usr/local/bin/python3.11', prefixArgs: [] });
+    candidates.push({ executable: '/usr/local/bin/python3.12', prefixArgs: [] });
+  }
+  candidates.push({ executable: 'python3.11', prefixArgs: [] });
+  candidates.push({ executable: 'python3.12', prefixArgs: [] });
   candidates.push({ executable: 'python3', prefixArgs: [] });
   candidates.push({ executable: 'python', prefixArgs: [] });
 
@@ -1444,10 +1454,12 @@ sys.path.insert(0, '${getVenvDir()}/lib/python3.12/site-packages')
 sys.path.insert(0, '${getVenvDir()}/lib/python3.13/site-packages')
 
 # Set up espeakng-loader environment BEFORE importing kokoro (for multilingual support)
+# ESPEAK_DATA_PATH overrides the hardcoded path in the dylib at runtime
 try:
     import espeakng_loader
     os.environ['PHONEMIZER_ESPEAK_LIBRARY'] = espeakng_loader.get_library_path()
     os.environ['PHONEMIZER_ESPEAK_DATA_PATH'] = espeakng_loader.get_data_path()
+    os.environ['ESPEAK_DATA_PATH'] = espeakng_loader.get_data_path()  # Runtime override for hardcoded paths
 except ImportError:
     pass  # espeakng-loader not available, will use system espeak-ng if present
 
@@ -1635,6 +1647,7 @@ try:
     import espeakng_loader
     os.environ['PHONEMIZER_ESPEAK_LIBRARY'] = espeakng_loader.get_library_path()
     os.environ['PHONEMIZER_ESPEAK_DATA_PATH'] = espeakng_loader.get_data_path()
+    os.environ['ESPEAK_DATA_PATH'] = espeakng_loader.get_data_path()  # Runtime override
 except ImportError:
     pass
 

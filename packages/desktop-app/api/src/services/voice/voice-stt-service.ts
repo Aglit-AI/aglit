@@ -67,23 +67,19 @@ export const VAD_CONFIG = {
   bytesPerSample: 2,
 } as const;
 
-/** Low-latency mode configuration */
-export const LOW_LATENCY_CONFIG = {
-  /** Whether low-latency mode is enabled */
-  enabled: process.env.AGLIT_VOICE_LOW_LATENCY !== '0',
-  /** Max audio duration before forcing a flush */
-  maxAudioDurationSeconds:
-    Number(process.env.AGLIT_VAD_MAX_DURATION_S) ||
-    (process.env.AGLIT_VOICE_LOW_LATENCY !== '0' ? 3 : 5),
-  /** Utterance timeout between segments */
+/** VAD timing configuration */
+export const VAD_TIMING_CONFIG = {
+  /** Max audio duration before forcing a flush (seconds) */
+  maxAudioDurationSeconds: Number(process.env.AGLIT_VAD_MAX_DURATION_S) || 5,
+  /** Utterance timeout between segments (ms) */
   utteranceTimeoutMs: Number(process.env.AGLIT_UTTERANCE_TIMEOUT_MS) || 2500,
-  /** Force flush after this total duration */
+  /** Force flush after this total duration (ms) */
   utteranceMaxDurationMs: Number(process.env.AGLIT_UTTERANCE_MAX_MS) || 15000,
 } as const;
 
 /** Max audio buffer size in bytes */
 export const MAX_AUDIO_BUFFER_BYTES =
-  LOW_LATENCY_CONFIG.maxAudioDurationSeconds * VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample;
+  VAD_TIMING_CONFIG.maxAudioDurationSeconds * VAD_CONFIG.sampleRate * VAD_CONFIG.bytesPerSample;
 
 /** Whisper model selection - uses AGLIT_STT_MODEL to match Python server preload */
 export const WHISPER_MODEL = (() => {
@@ -100,16 +96,6 @@ export type WhisperModel = 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'tur
 
 /** Whether streaming STT (Moonshine) is enabled */
 export const STREAMING_STT_ENABLED = process.env.AGLIT_VOICE_STREAMING_STT === '1';
-
-// Set default beam/best_of for low-latency mode
-if (LOW_LATENCY_CONFIG.enabled) {
-  if (!process.env.AGLIT_STT_BEAM_SIZE) {
-    process.env.AGLIT_STT_BEAM_SIZE = '2';
-  }
-  if (!process.env.AGLIT_STT_BEST_OF) {
-    process.env.AGLIT_STT_BEST_OF = '2';
-  }
-}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -541,8 +527,8 @@ class VoiceSTTService {
     const {
       language,
       diarize = false,
-      model = LOW_LATENCY_CONFIG.enabled ? 'tiny' : WHISPER_MODEL,
-      streaming = STREAMING_STT_ENABLED && !LOW_LATENCY_CONFIG.enabled,
+      model = WHISPER_MODEL,
+      streaming = STREAMING_STT_ENABLED,
       onPartial,
       skipConfidenceFilter = false,
       sampleRate = VAD_CONFIG.sampleRate,
