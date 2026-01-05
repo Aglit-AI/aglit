@@ -15,21 +15,12 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
-import { AlertCircle, Bot, ChevronLeft, ChevronRight, Loader2, User, Wrench } from 'lucide-react';
+import { Bot, ChevronLeft, ChevronRight } from 'lucide-react';
 
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
-import {
-  computeNormalizedAnnotationBox,
-  extractAnnotationMetadata,
-} from '../../../utils/annotationMetadata';
-import {
-  buildSessionAssetUrl as convertSessionAssetUri,
-  resolveSessionAssetSrc,
-} from '../../../utils/sessionAssetUtils';
-import MarkdownRenderer from '../../MarkdownRenderer';
-import { SecureImage } from '../../shared/SecureMedia';
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
@@ -41,12 +32,6 @@ import {
   resolveToolReason,
 } from '../utils/toolReason';
 import { MessageItem } from './TextMessageItem';
-import {
-  ToolItem,
-  getToolResultAnnotationDefault,
-  getToolResultImagesDefault,
-  summarizeUserAction,
-} from './TextToolItem';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
 
 type ToolPreviewData = {
@@ -65,108 +50,6 @@ const isClickToolIdentifier = (normalizedToolId: string): boolean => {
     normalizedToolId.endsWith('click') ||
     normalizedToolId.includes('pointer')
   );
-};
-
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used recursively and in callbacks
-const hasRenderableContent = (content: unknown): boolean => {
-  if (typeof content === 'string') {
-    return content.trim().length > 0;
-  }
-  if (Array.isArray(content)) {
-    return content.some(entry => hasRenderableContent(entry));
-  }
-  if (content && typeof content === 'object') {
-    const record = content as Record<string, unknown>;
-    if (typeof record.text === 'string' && record.text.trim().length > 0) {
-      return true;
-    }
-    if (typeof record.content === 'string' && record.content.trim().length > 0) {
-      return true;
-    }
-    if (Array.isArray(record.content)) {
-      return hasRenderableContent(record.content);
-    }
-    if (Array.isArray(record.delta)) {
-      return hasRenderableContent(record.delta);
-    }
-    if (record.message) {
-      return hasRenderableContent(record.message);
-    }
-    return false;
-  }
-  return false;
-};
-
-/**
- * Checks if a message is a user action message (like terminal input, desktop click, etc.)
- * User action messages have metadata with action or toolName fields indicating the action type.
- */
-const isUserActionMessage = (message: any): boolean => {
-  if (!message || message.role !== 'user') {
-    return false;
-  }
-  const metadata = message.metadata as Record<string, unknown> | undefined;
-  if (!metadata) {
-    return false;
-  }
-  // Check for action-type metadata that indicates this is a user-initiated tool action
-  const hasAction = typeof metadata.action === 'string' && metadata.action.length > 0;
-  const hasToolName = typeof metadata.toolName === 'string' && metadata.toolName.length > 0;
-  const isUserSource = metadata.source === 'user';
-  return isUserSource && (hasAction || hasToolName);
-};
-
-/**
- * Extracts a tool-like record from a user action message for rendering as a pill
- */
-const userActionMessageToTool = (message: any): ToolExecutionRecord | null => {
-  if (!isUserActionMessage(message)) {
-    return null;
-  }
-  const metadata = message.metadata as Record<string, unknown>;
-  const toolName = (metadata.toolName as string) || (metadata.action as string) || 'user_action';
-
-  // Derive a user-friendly display name
-  const displayName = (() => {
-    const action = metadata.action as string | undefined;
-    if (action === 'type') {
-      return 'Terminal Input';
-    }
-    if (action === 'desktop_click') {
-      return 'Click';
-    }
-    if (action === 'desktop_type') {
-      return 'Type';
-    }
-    if (action === 'desktop_scroll') {
-      return 'Scroll';
-    }
-    // Fallback: prettify the tool name
-    return toolName
-      .replace(/^p1_/, '')
-      .replace(/_/g, ' ')
-      .replace(/\b\w/g, c => c.toUpperCase());
-  })();
-
-  return {
-    id: `user-action-${message.timestamp instanceof Date ? message.timestamp.getTime() : Date.now()}`,
-    toolName,
-    displayName,
-    timestamp: message.timestamp,
-    arguments: {
-      text: metadata.rawInput ?? (typeof message.content === 'string' ? message.content : ''),
-      windowId: metadata.terminalSessionId ?? metadata.windowId,
-      streamId: metadata.streamId,
-    },
-    result: null,
-    status: 'completed',
-    isError: false,
-    metadata: {
-      ...metadata,
-      source: 'user',
-      isUserAction: true,
-    },
-  } as unknown as ToolExecutionRecord;
 };
 
 // ==================== Message Sanitization Helpers ====================
@@ -202,10 +85,6 @@ const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boo
   return { text, stripped: false };
 };
 
-/**
- * Checks if a tool execution was initiated by the user (via UI action)
- * User-initiated tools are displayed as user messages, not tool cards
- */
 // ==================== Timeline Building ====================
 
 /**
@@ -263,9 +142,9 @@ export interface TextChatTimelineItem {
  * - liveStreams, resolveStreamById (from useLiveStreamStore)
  * - isAgentModeEnabled (from useProviderSettingsStore)
  * - isStreaming (from useSessionStreamingStore)
- * - collapsedMessages, expandedTools, expandedArgs (local UI state in hook)
+ * - collapsedMessages, expandedArgs (local UI state in hook)
  * - pendingToolApproval, approvingToolId (from useVoiceSessionStore)
- * - onToggleMessageCollapsed, onToggleToolExpanded, onToggleArgsExpanded (handlers in hook)
+ * - onToggleMessageCollapsed, onToggleArgsExpanded (handlers in hook)
  */
 interface TextChatTimelineProps {
   // Primary identifiers - component fetches data from stores
@@ -310,22 +189,6 @@ type AssistantChainDialogPayload = {
 
 type AssistantMessageWithChain = AssistantChainMessage & {
   __assistantChain?: AssistantChainMessage[];
-};
-
-const normalizeToolTimestamp = (tool: ToolExecutionRecord | undefined): number => {
-  if (!tool) {
-    return 0;
-  }
-  const { timestamp } = tool;
-  if (timestamp instanceof Date) {
-    return timestamp.getTime();
-  }
-  if (typeof timestamp === 'string' || typeof timestamp === 'number') {
-    const parsed = new Date(timestamp);
-    const value = parsed.getTime();
-    return Number.isFinite(value) ? value : 0;
-  }
-  return 0;
 };
 
 const cloneAssistantMessageForChain = (message: AssistantChainMessage): AssistantChainMessage => {
@@ -465,131 +328,6 @@ const isSameAssistantMessage = (
   return false;
 };
 
-const sanitizeAssistantToolAssignments = (timelineItems: TextChatTimelineItem[]): void => {
-  type AssistantEntry = {
-    message: AssistantChainMessage;
-    timestamp: number;
-    timelineIndex: number;
-    assistantIndex: number;
-    rawTools: ToolExecutionRecord[];
-  };
-
-  // Collect all standalone tool items from the timeline (tools not yet assigned to messages)
-  const standaloneTools: ToolExecutionRecord[] = [];
-  timelineItems.forEach(item => {
-    if (item.type === 'tool' && item.data) {
-      standaloneTools.push(item.data as ToolExecutionRecord);
-    }
-  });
-
-  const assistantEntries: AssistantEntry[] = [];
-  timelineItems.forEach((item, timelineIndex) => {
-    if (item.type !== 'message' || item.data?.role !== 'assistant') {
-      return;
-    }
-    const timestamp = toTimestampValue(item.timestamp) ?? Number.NEGATIVE_INFINITY;
-    const rawTools = Array.isArray(item.data?.tools)
-      ? (item.data!.tools as ToolExecutionRecord[]).filter((tool): tool is ToolExecutionRecord =>
-          Boolean(tool)
-        )
-      : [];
-    assistantEntries.push({
-      message: item.data as AssistantChainMessage,
-      timestamp,
-      timelineIndex,
-      assistantIndex: -1,
-      rawTools: rawTools.map(tool => tool),
-    });
-  });
-
-  if (assistantEntries.length === 0) {
-    return;
-  }
-
-  assistantEntries.forEach((entry, index) => {
-    entry.assistantIndex = index;
-  });
-
-  const groups: AssistantEntry[][] = [];
-  let currentGroup: AssistantEntry[] = [];
-  assistantEntries.forEach((entry, index) => {
-    const previous = assistantEntries[index - 1];
-    const continuesChain =
-      previous && entry.timelineIndex === previous.timelineIndex + 1 ? true : false;
-    if (!continuesChain && currentGroup.length > 0) {
-      groups.push(currentGroup);
-      currentGroup = [];
-    }
-    currentGroup.push(entry);
-  });
-  if (currentGroup.length > 0) {
-    groups.push(currentGroup);
-  }
-
-  const filterToolsForWindow = (
-    tools: ToolExecutionRecord[],
-    startTime: number,
-    endTime: number
-  ): ToolExecutionRecord[] => {
-    const filtered = tools.filter(tool => {
-      const hasExplicitTimestamp =
-        tool?.timestamp instanceof Date ||
-        typeof tool?.timestamp === 'string' ||
-        typeof tool?.timestamp === 'number';
-      if (!hasExplicitTimestamp) {
-        return true;
-      }
-      const toolTime = normalizeToolTimestamp(tool);
-      if (Number.isFinite(startTime) && Number.isFinite(toolTime) && toolTime < startTime) {
-        return false;
-      }
-      if (Number.isFinite(endTime) && Number.isFinite(toolTime) && toolTime >= endTime) {
-        return false;
-      }
-      return true;
-    });
-    return filtered.sort((a, b) => normalizeToolTimestamp(a) - normalizeToolTimestamp(b));
-  };
-
-  groups.forEach(groupEntries => {
-    const seenKeys = new Set<string>();
-    const aggregatedTools: ToolExecutionRecord[] = [];
-    groupEntries.forEach(entry => {
-      entry.rawTools.forEach((tool, toolIndex) => {
-        const key = resolveToolExecutionKey(
-          tool,
-          `assistant-chain-${entry.timelineIndex}-${toolIndex}`
-        );
-        if (seenKeys.has(key)) {
-          return;
-        }
-        seenKeys.add(key);
-        aggregatedTools.push(tool);
-      });
-    });
-
-    // If no tools were found on messages, use standalone tools from the timeline
-    // This handles the case when the session is reloaded from disk and tools are separate items
-    const effectiveAggregatedTools = aggregatedTools.length > 0 ? aggregatedTools : standaloneTools;
-
-    groupEntries.forEach((entry, entryIndex) => {
-      const nextEntry = assistantEntries[entry.assistantIndex + 1];
-      // For the first entry in a group, use -Infinity as startTime to include tools that precede it
-      const isFirstInGroup = entryIndex === 0;
-      const startTime = isFirstInGroup ? Number.NEGATIVE_INFINITY : entry.timestamp;
-      const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
-      const sourceTools = entry.rawTools.length > 0 ? entry.rawTools : effectiveAggregatedTools;
-
-      if (!sourceTools.length) {
-        entry.message.tools = [];
-        return;
-      }
-
-      entry.message.tools = filterToolsForWindow(sourceTools, startTime, endTime);
-    });
-  });
-};
-
 export const collapseAssistantTimelineItems = (
   timelineItems: TextChatTimelineItem[]
 ): TextChatTimelineItem[] => {
@@ -597,332 +335,61 @@ export const collapseAssistantTimelineItems = (
     return timelineItems;
   }
 
-  sanitizeAssistantToolAssignments(timelineItems);
-
   const collapsed: TextChatTimelineItem[] = [];
   let activeAssistant: {
     startIndex: number;
-    chainEntries: TextChatTimelineItem[];
-    rawMessages: AssistantChainMessage[];
+    chainEntries: AssistantChainMessage[];
+    lastItem: TextChatTimelineItem;
   } | null = null;
 
-  const updateActiveEntry = () => {
+  const flushAssistantChain = () => {
     if (!activeAssistant) {
       return;
     }
-    const chainMessages = activeAssistant.rawMessages;
-    if (chainMessages.length === 0) {
-      return;
-    }
-    const latestEntry = activeAssistant.chainEntries[activeAssistant.chainEntries.length - 1];
-    if (!latestEntry) {
-      return;
-    }
-
-    // Sync ALL messages in rawMessages with their corresponding chainEntries
-    // to ensure each message has its own tools
-    // Important: We preserve each message's individual tools from when they were first added
-    activeAssistant.chainEntries.forEach((entry, idx) => {
-      if (idx < activeAssistant!.rawMessages.length) {
-        const entryData = entry.data as AssistantChainMessage;
-        const existingRaw = activeAssistant!.rawMessages[idx];
-        const timestampValue =
-          entryData.timestamp instanceof Date
-            ? entryData.timestamp.getTime()
-            : typeof entryData.timestamp === 'number'
-              ? entryData.timestamp
-              : Date.now();
-        const normalizedTools = Array.isArray(entryData.tools)
-          ? (entryData.tools as ToolExecutionRecord[]).filter((tool): tool is ToolExecutionRecord =>
-              Boolean(tool)
-            )
-          : [];
-        const orderedTools = normalizedTools.slice();
-        const seen = new Set<string>();
-        const dedupedTools = orderedTools.filter((tool, toolIndex) => {
-          const key = resolveToolExecutionKey(
-            tool,
-            `assistant-chain-${idx}-${timestampValue}-${toolIndex}`
-          );
-          if (seen.has(key)) {
-            return false;
-          }
-          seen.add(key);
-          return true;
-        });
-
-        activeAssistant!.rawMessages[idx] = {
-          ...existingRaw,
-          content: entryData.content,
-          attachments: entryData.attachments,
-          timestamp: entryData.timestamp,
-          tools: dedupedTools,
-        };
-      }
-    });
-
-    const chainSnapshots = activeAssistant.rawMessages.map(message => ({
-      ...message,
-      tools: Array.isArray(message.tools) ? [...(message.tools as ToolExecutionRecord[])] : [],
-    }));
+    const chainSnapshots = cloneAssistantChainMessages(activeAssistant.chainEntries);
     const latestSnapshot = chainSnapshots[chainSnapshots.length - 1];
-    if (!latestSnapshot) {
-      return;
+    if (latestSnapshot) {
+      const decoratedMessage: AssistantMessageWithChain = {
+        ...latestSnapshot,
+        __assistantChain: chainSnapshots,
+      };
+      collapsed[activeAssistant.startIndex] = {
+        ...activeAssistant.lastItem,
+        data: decoratedMessage,
+      };
     }
-    const decoratedMessage: AssistantMessageWithChain = {
-      ...latestSnapshot,
-      __assistantChain: chainSnapshots,
-    };
-    const aggregatedItem: TextChatTimelineItem = {
-      ...latestEntry,
-      data: decoratedMessage,
-    };
-    collapsed[activeAssistant.startIndex] = aggregatedItem;
-  };
-
-  // Track consecutive user action messages for collapsing into a single user message with tools
-  let activeUserAction: {
-    startIndex: number;
-    tools: ToolExecutionRecord[];
-    firstItem: TextChatTimelineItem;
-  } | null = null;
-
-  const flushUserActions = () => {
-    if (!activeUserAction || activeUserAction.tools.length === 0) {
-      return;
-    }
-    // Update the first user action item to include all aggregated tools
-    const firstItem = activeUserAction.firstItem;
-    const aggregatedMessage = {
-      ...firstItem.data,
-      tools: activeUserAction.tools,
-      // Clear the content for user action messages - we'll show tools instead
-      __isUserActionAggregate: true,
-    };
-    collapsed[activeUserAction.startIndex] = {
-      ...firstItem,
-      data: aggregatedMessage,
-    };
-    activeUserAction = null;
+    activeAssistant = null;
   };
 
   timelineItems.forEach(item => {
-    // Handle user action messages - aggregate consecutive ones into a single message with tools
-    if (item.type === 'message' && isUserActionMessage(item.data)) {
-      const tool = userActionMessageToTool(item.data);
-      if (tool) {
-        if (!activeUserAction) {
-          activeUserAction = {
-            startIndex: collapsed.length,
-            tools: [],
-            firstItem: item,
-          };
-          // Push the first item (will be updated when flushed)
-          collapsed.push(item);
-        }
-        activeUserAction.tools.push(tool);
-        // Don't push subsequent items - they're aggregated into the first
-        return;
-      }
-    }
-
-    // Handle assistant messages
-    if (item.type === 'message' && item.data?.role === 'assistant') {
-      // Flush any pending user actions before assistant message
-      flushUserActions();
-
-      if (!activeAssistant) {
-        activeAssistant = {
-          startIndex: collapsed.length,
-          chainEntries: [],
-          rawMessages: [],
-        };
-        collapsed.push(item);
-      }
-      activeAssistant.chainEntries.push(item);
-      activeAssistant.rawMessages.push(
-        cloneAssistantMessageForChain(item.data as AssistantChainMessage)
-      );
-      updateActiveEntry();
-      return;
-    }
-
-    // Handle non-assistant, non-user-action messages (regular user messages)
-    if (item.type === 'message' && item.data?.role !== 'assistant') {
-      // Flush any pending user actions
-      flushUserActions();
-      activeAssistant = null;
+    if (item.type !== 'message') {
+      flushAssistantChain();
       collapsed.push(item);
       return;
     }
 
-    // For other items (tools, etc.), flush user actions
-    flushUserActions();
-    collapsed.push(item);
-  });
-
-  // Flush any remaining user actions at the end
-  flushUserActions();
-
-  return collapsed;
-};
-
-const getToolResultText = (result: any): string | null => {
-  if (!result) return null;
-  if (typeof result === 'string') {
-    const trimmed = result.trim();
-    if (trimmed.toUpperCase() === 'PENDING_APPROVAL') {
-      return null;
-    }
-    return result;
-  }
-
-  if (result.content && Array.isArray(result.content)) {
-    const firstTextItem = result.content.find((item: any) => item.type === 'text' && item.text);
-    return firstTextItem?.text || null;
-  }
-
-  if (Array.isArray(result)) {
-    const firstTextItem = result.find((item: any) => item.type === 'text' && item.text);
-    return firstTextItem?.text || null;
-  }
-
-  if (typeof result === 'object' && result._meta && typeof result._meta.responseText === 'string') {
-    return result._meta.responseText;
-  }
-
-  return null;
-};
-
-const getToolResultContentItems = (result: any): any[] => {
-  if (!result) {
-    return [];
-  }
-
-  if (Array.isArray(result)) {
-    return result;
-  }
-
-  if (typeof result === 'object') {
-    if (Array.isArray(result.content)) {
-      return result.content;
-    }
-    if (Array.isArray(result.result?.content)) {
-      return result.result.content;
-    }
-  }
-
-  return [];
-};
-
-const resolveResourceLinkUri = (contentItem: any): string | undefined => {
-  if (!contentItem || typeof contentItem !== 'object') {
-    return undefined;
-  }
-
-  const meta = contentItem._meta ?? {};
-  const candidateUris = [meta.sessionAssetUri, meta.fileUri, contentItem.uri].filter(
-    (value): value is string => typeof value === 'string' && value.length > 0
-  );
-
-  for (const candidate of candidateUris) {
-    const sessionAssetUrl = resolveSessionAssetSrc([candidate]);
-    if (sessionAssetUrl) {
-      return sessionAssetUrl;
-    }
-
-    if (candidate.startsWith('file://') || candidate.startsWith('data:')) {
-      return encodeURI(candidate);
-    }
-
-    if (candidate.startsWith('http://') || candidate.startsWith('https://')) {
-      return candidate;
-    }
-  }
-
-  const fallbackUri = contentItem.uri;
-  if (typeof fallbackUri === 'string' && fallbackUri.length > 0) {
-    const assetFallback = resolveSessionAssetSrc([fallbackUri]);
-    if (assetFallback) {
-      return assetFallback;
-    }
-    if (fallbackUri.startsWith('file://') || fallbackUri.startsWith('data:')) {
-      return encodeURI(fallbackUri);
-    }
-    return fallbackUri;
-  }
-
-  return undefined;
-};
-
-const formatSessionAssetDisplay = (
-  ...candidates: Array<string | null | undefined>
-): string | undefined => {
-  for (const candidate of candidates) {
-    if (typeof candidate !== 'string' || candidate.length === 0) {
-      continue;
-    }
-    const resolved = convertSessionAssetUri(candidate);
-    if (resolved) {
-      return resolved;
-    }
-    if (candidate.startsWith('/')) {
-      return candidate;
-    }
-    if (candidate.startsWith('~')) {
-      continue;
-    }
-    return candidate;
-  }
-  return undefined;
-};
-
-const getToolExpandedPlainText = (
-  contentItems: any[],
-  fallbackText: string | null,
-  rawResult: any
-): string | null => {
-  const segments: string[] = [];
-
-  contentItems.forEach(item => {
-    if (!item || typeof item !== 'object') {
+    const message = item.data as AssistantChainMessage;
+    if (message?.role === 'assistant') {
+      if (!activeAssistant) {
+        activeAssistant = {
+          startIndex: collapsed.length,
+          chainEntries: [],
+          lastItem: item,
+        };
+        collapsed.push(item);
+      }
+      activeAssistant.chainEntries.push(cloneAssistantMessageForChain(message));
+      activeAssistant.lastItem = item;
       return;
     }
 
-    if (item.type === 'text' && typeof item.text === 'string') {
-      segments.push(item.text);
-    } else if (item.type === 'json') {
-      const value = item.value ?? item.data ?? item.json ?? null;
-      try {
-        segments.push(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
-      } catch {
-        segments.push(String(value));
-      }
-    }
+    flushAssistantChain();
+    collapsed.push(item);
   });
 
-  if (fallbackText && fallbackText.trim().length > 0) {
-    segments.push(fallbackText);
-  } else if (typeof rawResult === 'string' && rawResult.trim().length > 0) {
-    segments.push(rawResult);
-  }
+  flushAssistantChain();
 
-  if (segments.length === 0 && rawResult && typeof rawResult === 'object') {
-    try {
-      return JSON.stringify(rawResult, null, 2);
-    } catch {
-      return String(rawResult);
-    }
-  }
-
-  if (segments.length === 0) {
-    return null;
-  }
-
-  return segments
-    .map(segment => segment.replace(/\r\n?/g, '\n'))
-    .join('\n\n')
-    .trim();
+  return collapsed;
 };
 
 const resolveFormattedToolReason = (
@@ -944,253 +411,6 @@ const resolveFormattedToolReason = (
   return null;
 };
 
-const hasMarkdown = (content: string): boolean => {
-  if (typeof content !== 'string') return false;
-
-  // Check for common markdown patterns
-  const markdownPatterns = [
-    /^#{1,6}\s/m, // Headers
-    /\*\*[^*]+\*\*/, // Bold
-    /\*[^*]+\*/, // Italic (but not just asterisks)
-    /`[^`]+`/, // Inline code
-    /```[\s\S]*?```/, // Code blocks
-    /^\s*[-*+]\s/m, // Unordered lists
-    /^\s*\d+\.\s/m, // Ordered lists
-    /\[([^\]]+)\]\(([^)]+)\)/, // Links
-    /!\[([^\]]*)\]\(([^)]+)\)/, // Images
-    /^>\s/m, // Blockquotes
-    /aglit-ai(?:-dev)?:\/\/session\//, // Session asset URIs (both prod and dev schemes)
-  ];
-
-  return markdownPatterns.some(pattern => pattern.test(content));
-};
-
-const renderToolContentBlocks = (
-  contentItems: any[],
-  fallbackText: string | null,
-  options: { markdown?: boolean } = {}
-): React.JSX.Element | null => {
-  const useMarkdown = options.markdown !== false;
-
-  if (!contentItems || contentItems.length === 0) {
-    if (!fallbackText) {
-      return null;
-    }
-    const shouldRenderMarkdown = useMarkdown && hasMarkdown(fallbackText);
-    return shouldRenderMarkdown ? (
-      <MarkdownRenderer
-        content={fallbackText}
-        className="prose prose-invert prose-sm max-w-none break-words"
-        enableBreaks
-      />
-    ) : (
-      <pre className="max-h-96 whitespace-pre-wrap overflow-y-auto overflow-x-auto bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
-        {fallbackText}
-      </pre>
-    );
-  }
-
-  const blocks: React.JSX.Element[] = [];
-
-  contentItems.forEach((item: any, index: number) => {
-    if (!item || typeof item !== 'object') {
-      return;
-    }
-
-    if (item.type === 'text' && typeof item.text === 'string') {
-      const shouldRenderMarkdown = useMarkdown && hasMarkdown(item.text);
-      blocks.push(
-        shouldRenderMarkdown ? (
-          <MarkdownRenderer
-            key={`tool-content-text-${index}`}
-            content={item.text}
-            className="prose prose-invert prose-sm max-w-none"
-            enableBreaks
-          />
-        ) : (
-          <pre
-            key={`tool-content-text-${index}`}
-            className="max-h-96 whitespace-pre-wrap overflow-y-auto overflow-x-auto bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200"
-          >
-            {item.text}
-          </pre>
-        )
-      );
-      return;
-    }
-
-    if (item.type === 'resource_link' && typeof item.uri === 'string') {
-      const meta = (item as any)._meta ?? {};
-      const subtype = typeof meta?.['x-type-subtype'] === 'string' ? meta['x-type-subtype'] : null;
-      const displayLabel =
-        typeof item.description === 'string' && item.description.trim().length > 0
-          ? item.description
-          : (formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ??
-            'Screenshot');
-      const resolvedUri = resolveResourceLinkUri({
-        ...item,
-        _meta: meta,
-      });
-      const signedUri = typeof resolvedUri === 'string' ? resolvedUri : undefined;
-
-      if (subtype === 'image') {
-        if (!signedUri) {
-          return;
-        }
-        const annotationMetadata = extractAnnotationMetadata(meta);
-        const annotationBox = computeNormalizedAnnotationBox(annotationMetadata);
-        const annotationLabel = (() => {
-          if (annotationMetadata && typeof annotationMetadata.label === 'string') {
-            const trimmed = annotationMetadata.label.trim();
-            if (trimmed.length > 0) {
-              return trimmed;
-            }
-          }
-          return displayLabel;
-        })();
-
-        blocks.push(
-          <div
-            key={`tool-content-resource-link-${index}`}
-            className="flex flex-col gap-2 rounded-lg border border-slate-700/60 bg-slate-950/40 p-3"
-          >
-            <div className="relative">
-              <SecureImage
-                src={signedUri}
-                alt={displayLabel}
-                referrerPolicy="no-referrer"
-                className="max-h-[28rem] w-full rounded border border-slate-800 bg-slate-900 object-contain"
-                loading="lazy"
-              />
-              {annotationBox ? (
-                <div
-                  className="pointer-events-none absolute border-[3px] border-amber-400/90 bg-amber-400/10 animate-pulse"
-                  style={{
-                    left: `${annotationBox.minX * 100}%`,
-                    top: `${annotationBox.minY * 100}%`,
-                    width: `${annotationBox.width * 100}%`,
-                    height: `${annotationBox.height * 100}%`,
-                  }}
-                >
-                  <span className="absolute -top-7 left-0 rounded bg-amber-400 px-2 py-0.5 text-[11px] font-semibold text-slate-900 shadow-lg">
-                    {annotationLabel}
-                  </span>
-                </div>
-              ) : null}
-            </div>
-            <a
-              href={signedUri}
-              className="text-[11px] text-slate-300 underline underline-offset-2 break-all"
-              target="_blank"
-              rel="noreferrer"
-            >
-              {formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ||
-                signedUri}
-            </a>
-          </div>
-        );
-        return;
-      }
-
-      blocks.push(
-        <div
-          key={`tool-content-resource-link-${index}`}
-          className="flex flex-col gap-1 rounded-lg border border-slate-700/40 bg-slate-950/30 p-3 text-xs text-slate-300"
-        >
-          <span className="font-semibold">{displayLabel}</span>
-          {resolvedUri ? (
-            <a
-              href={signedUri ?? resolvedUri}
-              className="text-blue-300 underline underline-offset-2 break-all"
-            >
-              {formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ||
-                (signedUri ?? resolvedUri)}
-            </a>
-          ) : (
-            <span className="text-slate-400 break-all">
-              {formatSessionAssetDisplay(meta.sessionAssetUri, meta.screenshotPath, item.uri) ||
-                item.uri}
-            </span>
-          )}
-        </div>
-      );
-      return;
-    }
-
-    if (item.type === 'json') {
-      const value = item.value ?? item.data ?? item.json ?? null;
-      let jsonString: string;
-      try {
-        jsonString = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-      } catch {
-        jsonString = String(value);
-      }
-
-      blocks.push(
-        <div
-          key={`tool-content-json-${index}`}
-          className="rounded-md border border-slate-700/60 bg-slate-950/40 p-3 font-mono text-xs text-slate-200"
-        >
-          <pre className="whitespace-pre-wrap break-words">{jsonString}</pre>
-        </div>
-      );
-      return;
-    }
-
-    if (item.type === 'resource' && item.resource && typeof item.resource === 'object') {
-      const resource = item.resource as { mimeType?: string; blob?: string; uri?: string };
-      if (
-        typeof resource.mimeType === 'string' &&
-        resource.mimeType.startsWith('video/') &&
-        typeof resource.blob === 'string'
-      ) {
-        const videoSrc = `data:${resource.mimeType};base64,${resource.blob}`;
-        const resourceUri = convertSessionAssetUri(resource.uri) ?? resource.uri ?? undefined;
-        blocks.push(
-          <div key={`tool-content-video-${index}`} className="flex flex-col gap-2">
-            <span className="text-xs uppercase tracking-wide text-slate-400">Recording</span>
-            <video
-              controls
-              className="w-full rounded-lg border border-slate-700/60 bg-slate-950/40"
-            >
-              <source src={videoSrc} type={resource.mimeType} />
-              Your browser does not support the video element.
-            </video>
-            {resourceUri ? (
-              <a
-                href={resourceUri}
-                className="text-[11px] text-slate-400 underline underline-offset-2 break-all"
-              >
-                {resourceUri}
-              </a>
-            ) : null}
-          </div>
-        );
-      }
-    }
-  });
-
-  if (blocks.length === 0) {
-    if (!fallbackText) {
-      return null;
-    }
-    const shouldRenderMarkdown = useMarkdown && hasMarkdown(fallbackText);
-    return shouldRenderMarkdown ? (
-      <MarkdownRenderer
-        content={fallbackText}
-        className="prose prose-invert prose-sm max-w-none"
-        enableBreaks
-      />
-    ) : (
-      <pre className="max-h-96 whitespace-pre-wrap overflow-y-auto overflow-x-auto bg-slate-950/60 p-3 text-[11px] font-mono text-slate-200">
-        {fallbackText}
-      </pre>
-    );
-  }
-
-  return <div className="flex flex-col gap-4">{blocks}</div>;
-};
-
 // Memoized carousel item to prevent re-renders during scroll
 
 export const TextChatTimeline = memo(function TextChatTimeline({
@@ -1201,8 +421,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   formatTimestamp,
 
   // Action callbacks
-  onApproveTool,
-  onRejectTool,
+  onApproveTool: _onApproveTool,
+  onRejectTool: _onRejectTool,
   onLiveStreamPreviewOpen,
   onToggleAgentMode,
 
@@ -1317,16 +537,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     isStreaming,
     pendingToolApproval,
     collapsedMessages,
-    expandedTools,
     onToggleMessageCollapsed,
-    onToggleToolExpanded,
   } = controller;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
   const displayItems = useMemo(() => collapseAssistantTimelineItems(items), [items]);
   const previousItemCountRef = useRef(displayItems.length);
   const [isAtBottom, setIsAtBottom] = useState(true);
-  const [expandedGroupTools, setExpandedGroupTools] = useState<Record<string, number | null>>({});
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [assistantDialogPayload, setAssistantDialogPayload] =
     useState<AssistantChainDialogPayload | null>(null);
@@ -1851,223 +1068,38 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     item: TextChatTimelineItem,
     index: number
   ): React.JSX.Element | null => {
-    if (item.type === 'message') {
-      const messageData = item.data as AssistantMessageWithChain;
-      const isAssistant = messageData?.role === 'assistant';
-      const isLastTimelineEntry = index === displayItems.length - 1;
-      const isLatest = Boolean(
-        isAssistant &&
-        latestAssistantMessage &&
-        isSameAssistantMessage(
-          messageData as AssistantChainMessage,
-          latestAssistantMessage as AssistantChainMessage
-        )
-      );
-      const isFinalAnswer = (messageData as any)?.messageType === 'message';
-      const isActivelyStreaming = isLatest && isSessionActive && isLastTimelineEntry;
-      const shouldTruncate =
-        isAssistant && !isFinalAnswer && !isActivelyStreaming && !showHiddenMessages;
+    const messageData = item.data as AssistantMessageWithChain;
+    const isAssistant = messageData?.role === 'assistant';
+    const isLastTimelineEntry = index === displayItems.length - 1;
+    const isLatest = Boolean(
+      isAssistant &&
+      latestAssistantMessage &&
+      isSameAssistantMessage(
+        messageData as AssistantChainMessage,
+        latestAssistantMessage as AssistantChainMessage
+      )
+    );
+    const isFinalAnswer = (messageData as any)?.messageType === 'message';
+    const isActivelyStreaming = isLatest && isSessionActive && isLastTimelineEntry;
+    const shouldTruncate =
+      isAssistant && !isFinalAnswer && !isActivelyStreaming && !showHiddenMessages;
 
-      return (
-        <MessageItem
-          item={item}
-          index={index}
-          session={session}
-          latestAssistantMessage={latestAssistantMessage}
-          collapsedMessages={collapsedMessages}
-          onToggleMessageCollapsed={onToggleMessageCollapsed}
-          formatTimestamp={formatTimestamp}
-          onToolBadgeClick={setSelectedTool}
-          onAssistantCardClick={handleAssistantCardClick}
-          isSessionActive={isSessionActive}
-          wasSessionManuallyStopped={wasSessionManuallyStopped}
-          truncateToOneLine={shouldTruncate}
-          agentName={agentName}
-        />
-      );
-    }
-
-    if (item.type === 'tool-group') {
-      const groupKey = `group-${index}`;
-      const tools = item.data.tools as ToolExecutionRecord[];
-      const expandedToolIndex = expandedGroupTools[groupKey];
-      const startTime = new Date(tools[0].timestamp);
-      const endTime = new Date(tools[tools.length - 1].timestamp);
-
-      return (
-        <div className="flex justify-start px-1 sm:px-3">
-          <div className="w-full max-w-[640px] rounded-3xl border border-slate-700/60 bg-slate-800/60 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.35)]">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 mb-3">
-              <Wrench size={12} className="text-slate-200" />
-              <span className="font-semibold text-slate-200">
-                {tools.length} {tools.length === 1 ? 'Tool' : 'Tools'} Executed
-              </span>
-              <span className="text-xs text-slate-500">
-                {formatTimestamp(startTime)}
-                {tools.length > 1 && ` - ${formatTimestamp(endTime)}`}
-              </span>
-            </div>
-
-            <ul className="space-y-1">
-              {tools.map((tool, toolIdx) => {
-                const toolKey = resolveToolExecutionKey(tool, `${groupKey}-${toolIdx}`);
-                return (
-                  <li key={toolKey}>
-                    <button
-                      onClick={() => {
-                        setExpandedGroupTools(prev => ({
-                          ...prev,
-                          [groupKey]: prev[groupKey] === toolIdx ? null : toolIdx,
-                        }));
-                      }}
-                      className="w-full text-left flex items-start gap-2 px-2 py-1.5 rounded hover:bg-slate-700/40 transition-colors group"
-                    >
-                      <span className="text-slate-400 group-hover:text-sky-400 transition-colors mt-0.5">
-                        {expandedToolIndex === toolIdx ? '▼' : '▶'}
-                      </span>
-                      <span className="text-slate-200 group-hover:text-sky-300 transition-colors text-sm">
-                        {tool.displayName || tool.toolName || 'Unnamed tool'}
-                      </span>
-                    </button>
-
-                    {expandedToolIndex === toolIdx && (
-                      <div className="ml-4 mt-2 mb-3">
-                        <ToolItem
-                          execution={tool}
-                          toolKey={toolKey}
-                          isExpanded
-                          forceExpanded
-                          pendingToolApproval={pendingToolApproval}
-                          onApproveTool={onApproveTool}
-                          onRejectTool={onRejectTool}
-                          onSetSelectedTool={setSelectedTool}
-                          formatTimestamp={formatTimestamp}
-                          resolveStreamById={resolveStreamById}
-                          getToolResultText={getToolResultText}
-                          getToolResultContentItems={getToolResultContentItems}
-                          renderToolContentBlocks={(content, fallback) =>
-                            renderToolContentBlocks(content, fallback)
-                          }
-                          getToolExpandedPlainText={getToolExpandedPlainText}
-                          getToolResultImages={getToolResultImagesDefault}
-                          getToolResultAnnotation={getToolResultAnnotationDefault}
-                        />
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </div>
-      );
-    }
-
-    if (item.type === 'user_actions') {
-      const actions: ToolExecutionRecord[] = Array.isArray(item.data) ? item.data : [item.data];
-      const normalizeTimestamp = (value: unknown): number => {
-        if (value instanceof Date) return value.getTime();
-        if (typeof value === 'number') return value;
-        if (typeof value === 'string') {
-          const parsed = Date.parse(value);
-          return Number.isNaN(parsed) ? 0 : parsed;
-        }
-        return 0;
-      };
-
-      const orderedActions = actions
-        .map((action, idx) => ({
-          action,
-          index: idx,
-          timestamp: normalizeTimestamp(action.timestamp ?? item.timestamp ?? null) || 0,
-        }))
-        .sort((a, b) => {
-          if (a.timestamp === b.timestamp) {
-            return a.index - b.index;
-          }
-          return a.timestamp - b.timestamp;
-        })
-        .map(entry => entry.action);
-
-      return (
-        <div className="flex justify-end px-1 sm:px-3">
-          <div className="w-full max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4">
-            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
-              <User size={16} className="text-sky-200" />
-              <span className="text-sky-100 font-semibold">You</span>
-              <span className="text-[11px] text-slate-500">{formatTimestamp(item.timestamp)}</span>
-            </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
-              {orderedActions.map((action, actionIndex) => {
-                const summary = summarizeUserAction(action, liveStreams, resolveStreamById);
-                const isExecuting = (action.metadata as any)?.isExecuting === true;
-                const isError = action.isError === true;
-                const pillClass = [
-                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
-                  isError
-                    ? 'border-red-500/60 bg-red-500/10 text-red-200'
-                    : isExecuting
-                      ? 'border-sky-500/60 bg-sky-500/10 text-sky-100'
-                      : 'border-slate-600/60 bg-slate-800/60 text-slate-200',
-                ].join(' ');
-                return (
-                  <button
-                    key={actionIndex}
-                    onClick={() => setSelectedTool(action)}
-                    className={pillClass}
-                    title={summary || action.toolName || 'Tool'}
-                  >
-                    <Wrench size={11} className="text-slate-400" />
-                    <span className="font-medium">
-                      {(action.displayName || action.toolName || 'Tool').slice(0, 20)}
-                    </span>
-                    {isExecuting && (
-                      <span className="ml-1 flex items-center">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-200" />
-                      </span>
-                    )}
-                    {isError && (
-                      <span className="ml-1 flex items-center">
-                        <AlertCircle className="h-3.5 w-3.5 text-red-300" />
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    const execution: ToolExecutionRecord = item.data;
-    const toolKey = resolveToolExecutionKey(execution, `tool-${index}`);
-    const isToolExpanded = expandedTools.has(index);
     return (
-      <div className="flex justify-start px-1 sm:px-3">
-        <div className="w-full max-w-[640px]">
-          <ToolItem
-            execution={execution}
-            toolKey={toolKey}
-            isExpanded={isToolExpanded}
-            pendingToolApproval={pendingToolApproval}
-            onApproveTool={onApproveTool}
-            onRejectTool={onRejectTool}
-            onSetSelectedTool={setSelectedTool}
-            formatTimestamp={formatTimestamp}
-            resolveStreamById={resolveStreamById}
-            getToolResultText={getToolResultText}
-            getToolResultContentItems={getToolResultContentItems}
-            renderToolContentBlocks={(content, fallback) =>
-              renderToolContentBlocks(content, fallback)
-            }
-            getToolExpandedPlainText={getToolExpandedPlainText}
-            getToolResultImages={getToolResultImagesDefault}
-            getToolResultAnnotation={getToolResultAnnotationDefault}
-            onToggleExpand={() => onToggleToolExpanded(index)}
-          />
-        </div>
-      </div>
+      <MessageItem
+        item={item}
+        index={index}
+        session={session}
+        latestAssistantMessage={latestAssistantMessage}
+        collapsedMessages={collapsedMessages}
+        onToggleMessageCollapsed={onToggleMessageCollapsed}
+        formatTimestamp={formatTimestamp}
+        onToolBadgeClick={setSelectedTool}
+        onAssistantCardClick={handleAssistantCardClick}
+        isSessionActive={isSessionActive}
+        wasSessionManuallyStopped={wasSessionManuallyStopped}
+        truncateToOneLine={shouldTruncate}
+        agentName={agentName}
+      />
     );
   };
 
