@@ -490,6 +490,8 @@ paths:
                         type: boolean
                       agentModeEnabled:
                         type: boolean
+                      proactiveAgentModeEnabled:
+                        type: boolean
 
     put:
       operationId: updateSystemSettings
@@ -503,6 +505,8 @@ paths:
               type: object
               properties:
                 agentModeEnabled:
+                  type: boolean
+                proactiveAgentModeEnabled:
                   type: boolean
                 providerSettings:
                   type: object
@@ -521,6 +525,8 @@ paths:
                     type: object
                     properties:
                       agentModeEnabled:
+                        type: boolean
+                      proactiveAgentModeEnabled:
                         type: boolean
                       providerSettings:
                         type: object
@@ -638,6 +644,8 @@ paths:
                         type: boolean
                       agentModeEnabled:
                         type: boolean
+                      proactiveAgentModeEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -672,6 +680,10 @@ paths:
                       providerSettings:
                         type: object
                       enableAnywhereAccess:
+                        type: boolean
+                      agentModeEnabled:
+                        type: boolean
+                      proactiveAgentModeEnabled:
                         type: boolean
                       updatedAt:
                         type: string
@@ -5224,6 +5236,10 @@ components:
         llmProvider:
           type: string
         anywhereAccessEnabled:
+          type: boolean
+        agentModeEnabled:
+          type: boolean
+        proactiveAgentModeEnabled:
           type: boolean
         notifications:
           type: object

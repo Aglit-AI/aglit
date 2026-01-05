@@ -138,11 +138,8 @@ export function WindowedChatApp() {
 
   // Render ChatDialog in windowed mode
   // ChatDialog handles everything - voice, session, tools, avatar vs chat, etc.
-  // Apply CSS zoom for chat mode only (smaller text) - avatar mode stays at 100%
-  const zoomStyle = mode === 'text' ? { zoom: 0.9 } : undefined;
-
   return (
-    <div className="w-full h-full" style={zoomStyle}>
+    <div className="w-full h-full">
       <ChatDialog
         isOpen={true}
         onClose={handleMinimize}

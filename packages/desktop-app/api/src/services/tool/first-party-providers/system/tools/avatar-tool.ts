@@ -204,6 +204,7 @@ import {
   isLanguageSupported,
   warmupKokoroEnvironment,
   resolveVoiceAndLanguage,
+  parseActionMarkers,
   TTSAnimation,
   TTSEmotion,
   TTSPhoneme,
@@ -892,33 +893,29 @@ export class AvatarTool extends BaseTool {
               speed: ttsSpeed,
               outputPath,
             });
-            if (canStreamTTS && voiceSessionId) {
-              const started = voiceWebSocketService.startTTSStream(voiceSessionId, 'wav');
-              if (started) {
-                const streamResult = await speakStreaming(
-                  {
-                    text: processedText,
-                    voice: ttsVoice,
-                    lang: ttsLang,
-                    speed: ttsSpeed,
-                  },
-                  {
-                    onChunk: chunk => {
-                      voiceWebSocketService.sendTTSChunk(voiceSessionId, chunk);
-                    },
-                  }
-                );
-                voiceWebSocketService.endTTSStream(voiceSessionId, 'wav');
-                if (!streamResult.error) {
-                  streamed = true;
-                  ttsResult = { path: 'streamed', durationMs: undefined };
-                } else {
-                  console.error('[AvatarTool] ❌ Kokoro streaming error:', streamResult.error);
-                }
-              }
-            }
 
-            if (!ttsResult) {
+            // For voice sessions, use the speech queue for proper ordering
+            // This ensures tool reasons are spoken BEFORE the actual speech content
+            // Queue processing handles sentence-level chunking for low latency
+            if (canStreamTTS && voiceSessionId && context?.sessionId) {
+              console.log('[AvatarTool] 🔊 Queueing speech via voice session queue');
+              // Parse animations from text BEFORE queueing (independent of TTS generation)
+              // ${action:wave}, ${action:nod:loop}, etc.
+              const animations = parseActionMarkers(processedText);
+
+              // Queue the speech - will be processed with sentence chunking
+              // Don't await - we return immediately and let queue process async
+              void voiceWebSocketService.queueSpeech(context.sessionId, processedText, 'speech');
+
+              // Mark as streamed (handled by queue processor)
+              streamed = true;
+              ttsResult = {
+                path: 'streamed',
+                durationMs: undefined,
+                animations: animations.length > 0 ? animations : undefined,
+              };
+            } else if (!ttsResult) {
+              // Non-voice session: generate audio file directly
               const kokoroResult = await speak({
                 text: processedText,
                 voice: ttsVoice,

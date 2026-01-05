@@ -924,6 +924,7 @@ export function createSystemRouter(
         const systemSettings = await systemSettingsService.getSettings();
         const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
         const agentModeEnabled = await systemSettingsService.isAgentModeEnabled();
+        const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
         const providerSettings = systemSettings.providerSettings ?? {};
 
         // Get user and return their LLM provider setting and remote access setting
@@ -958,6 +959,7 @@ export function createSystemRouter(
               enableAnywhereAccess,
               requireTwoFactor: twoFactorRequired,
               agentModeEnabled,
+              proactiveAgentModeEnabled,
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
@@ -969,6 +971,7 @@ export function createSystemRouter(
             settings: {
               requireTwoFactor: twoFactorRequired,
               agentModeEnabled,
+              proactiveAgentModeEnabled,
             },
           });
         }
@@ -985,7 +988,12 @@ export function createSystemRouter(
   const updateUserSettingsHandler = createTypedHandler<'/system/user-settings', 'put'>(
     async (req, res) => {
       try {
-        const { enableAnywhereAccess, providerSettings } = req.body as UpdateUserSettingsRequest;
+        const {
+          enableAnywhereAccess,
+          agentModeEnabled,
+          proactiveAgentModeEnabled,
+          providerSettings,
+        } = req.body as UpdateUserSettingsRequest;
 
         if (enableAnywhereAccess !== undefined && typeof enableAnywhereAccess !== 'boolean') {
           return res.status(400).json({
@@ -1045,10 +1053,18 @@ export function createSystemRouter(
           console.log(`✅ [System] Created default local user: ${userId}`);
         }
 
+        const settingsUpdate: Partial<SystemSettings> = {};
         if (normalizedProviderSettings) {
-          await systemSettingsService.updateSettings({
-            providerSettings: normalizedProviderSettings,
-          });
+          settingsUpdate.providerSettings = normalizedProviderSettings;
+        }
+        if (typeof agentModeEnabled === 'boolean') {
+          settingsUpdate.agentModeEnabled = agentModeEnabled;
+        }
+        if (typeof proactiveAgentModeEnabled === 'boolean') {
+          settingsUpdate.proactiveAgentModeEnabled = proactiveAgentModeEnabled;
+        }
+        if (Object.keys(settingsUpdate).length > 0) {
+          await systemSettingsService.updateSettings(settingsUpdate);
         }
 
         // Update enableAnywhereAccess via RemoteAccessService if provided
@@ -1076,6 +1092,8 @@ export function createSystemRouter(
           settings: {
             userId,
             providerSettings: systemSettings.providerSettings ?? {},
+            agentModeEnabled: systemSettings.agentModeEnabled ?? false,
+            proactiveAgentModeEnabled: systemSettings.proactiveAgentModeEnabled ?? false,
             enableAnywhereAccess: finalRemoteAccessSetting,
             updatedAt: user.updatedAt,
             publicUrl,
@@ -1161,6 +1179,7 @@ export function createSystemRouter(
 
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
       const agentModeEnabled = await systemSettingsService.isAgentModeEnabled();
+      const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
 
       res.json({
         success: true,
@@ -1169,6 +1188,7 @@ export function createSystemRouter(
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
           requireTwoFactor: twoFactorRequired,
           agentModeEnabled,
+          proactiveAgentModeEnabled,
         },
       });
     } catch (error: any) {
@@ -1539,8 +1559,9 @@ export function createSystemRouter(
   // General settings update handler (for agentModeEnabled, providerSettings, etc.)
   const updateSettingsHandler = createTypedHandler<'/system/settings', 'put'>(async (req, res) => {
     try {
-      const { agentModeEnabled, providerSettings } = req.body as {
+      const { agentModeEnabled, proactiveAgentModeEnabled, providerSettings } = req.body as {
         agentModeEnabled?: boolean;
+        proactiveAgentModeEnabled?: boolean;
         providerSettings?: ProviderModelSettings;
       };
       const systemSettingsService = container.resolve(SystemSettingsService);
@@ -1548,6 +1569,9 @@ export function createSystemRouter(
       const updates: Partial<SystemSettings> = {};
       if (typeof agentModeEnabled === 'boolean') {
         updates.agentModeEnabled = agentModeEnabled;
+      }
+      if (typeof proactiveAgentModeEnabled === 'boolean') {
+        updates.proactiveAgentModeEnabled = proactiveAgentModeEnabled;
       }
       if (providerSettings && typeof providerSettings === 'object') {
         updates.providerSettings = providerSettings;
@@ -1568,6 +1592,7 @@ export function createSystemRouter(
         success: true,
         settings: {
           agentModeEnabled: settings.agentModeEnabled ?? false,
+          proactiveAgentModeEnabled: settings.proactiveAgentModeEnabled ?? false,
           providerSettings: settings.providerSettings ?? {},
         },
       });

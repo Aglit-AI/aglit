@@ -38,6 +38,9 @@ interface ProviderSettingsState {
   // Global agent mode setting (auto-approve tools for all agents)
   agentModeEnabled: boolean;
 
+  // Proactive agent mode (periodic analysis without wakeword)
+  proactiveAgentModeEnabled: boolean;
+
   // Avatar overlay mode (floating desktop-wide avatar window)
   avatarOverlayEnabled: boolean;
 
@@ -62,6 +65,9 @@ interface ProviderSettingsState {
   /** Update agent mode setting */
   setAgentModeEnabled: (enabled: boolean) => Promise<void>;
 
+  /** Update proactive agent mode setting */
+  setProactiveAgentModeEnabled: (enabled: boolean) => Promise<void>;
+
   /** Update avatar overlay mode setting */
   setAvatarOverlayEnabled: (enabled: boolean) => Promise<void>;
 
@@ -77,6 +83,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'getEndpoint',
       'getEndpointsForCapability',
       'setAgentModeEnabled',
+      'setProactiveAgentModeEnabled',
       'setAvatarOverlayEnabled',
       'setPreferredUIMode',
       'isLoading',
@@ -114,6 +121,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 
     // Global agent mode setting - default off
     agentModeEnabled: false,
+
+    // Proactive agent mode - default off
+    proactiveAgentModeEnabled: false,
 
     // Avatar overlay mode - default off
     avatarOverlayEnabled: false,
@@ -158,6 +168,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           customEndpoints: (settings as any).customEndpoints ?? [],
           // Agent mode setting
           agentModeEnabled: (settings as any).agentModeEnabled ?? false,
+          // Proactive agent mode setting
+          proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? false,
           // Avatar overlay mode setting
           avatarOverlayEnabled: (settings as any).avatarOverlayEnabled ?? false,
           // Preferred UI mode setting (migrate old values)
@@ -206,6 +218,29 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         console.error('[ProviderSettingsStore] Failed to update agent mode setting:', err);
         // Revert on failure
         set({ agentModeEnabled: !enabled });
+      }
+    },
+
+    setProactiveAgentModeEnabled: async (enabled: boolean) => {
+      try {
+        // Update local state immediately for responsiveness
+        set({ proactiveAgentModeEnabled: enabled });
+
+        // Persist to backend
+        const response = await typedApi.put('/system/user-settings', {
+          proactiveAgentModeEnabled: enabled,
+        });
+
+        if (!response.success) {
+          throw new Error('Failed to save proactive agent mode setting');
+        }
+      } catch (err) {
+        console.error(
+          '[ProviderSettingsStore] Failed to update proactive agent mode setting:',
+          err
+        );
+        // Revert on failure
+        set({ proactiveAgentModeEnabled: !enabled });
       }
     },
 

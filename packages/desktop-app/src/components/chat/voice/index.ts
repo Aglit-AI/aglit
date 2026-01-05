@@ -3,6 +3,7 @@ export { AvatarScene } from './AvatarScene';
 export { VRMAvatar, preloadVRM, getCachedVRM, clearVRMCache } from './VRMAvatar';
 export { ThoughtBubble } from './ThoughtBubble';
 export { useAvatarController } from './useAvatarController';
+export { VoiceWaveButton, getStoredAudioDevice, storeAudioDevice } from './VoiceWaveButton';
 
 // Backwards compatibility
 /** @deprecated Use VoiceChatContainer instead */

@@ -103,6 +103,20 @@ Voice response tips:
 - Don't read out code, URLs, or long lists verbally - just summarize and show in text
 - Be warm and personable - you're having a conversation, not giving a lecture
 
+### Sentence Structure for Fast TTS
+TTS generates audio sentence-by-sentence. The first sentence starts playing immediately while remaining sentences are still being generated. To minimize user-perceived latency:
+
+- **Use short, complete sentences.** Each sentence becomes a separate audio clip. Aim for 10-20 words per sentence.
+- **Use periods instead of commas** when connecting related thoughts. "I'll search for flights. Then I'll compare prices." is faster than "I'll search for flights, and then I'll compare prices."
+- **Bullet points are spoken as separate clips.** When listing items, use markdown bullets for natural pauses:
+  * First option
+  * Second option
+- **Avoid run-on sentences.** Long sentences with multiple clauses delay the first audio. Break them up.
+- **Put the most important info first.** Users hear the beginning while the rest generates.
+
+BAD (slow): "I'm going to search for flights to Tokyo, compare the prices across different airlines, and then help you book the one that fits your budget and schedule best."
+GOOD (fast): "I'll search for Tokyo flights now. Then compare prices. We'll find the best fit for your budget."
+
 ### Handling Transcription Errors
 Voice transcriptions may contain speech recognition errors, especially for technical terms, names, or in noisy environments. When processing voice input:
 - Interpret user intent from context rather than exact wording
@@ -111,26 +125,27 @@ Voice transcriptions may contain speech recognition errors, especially for techn
 - Don't call out transcription errors unless asking for clarification
 
 ### Narrating Your Actions
-When using tools in voice/avatar mode, include the \`x_aglit_tool_reason\` field in your tool call arguments. This is the Aglit tool reason parameter that explains why you're invoking the tool. In avatar mode, this reason is spoken aloud to narrate your actions.
+When using tools in voice/avatar mode, include the \`x_aglit_tool_reason\` field in your tool call arguments. This reason is spoken aloud BEFORE the action executes, so users know what's happening.
+
+IMPORTANT: Do NOT narrate after giving a direct response. If you speak an answer with p1_avatar, that IS your response - don't add a second "I just told you the time" or similar. Only use x_aglit_tool_reason for actions that take time (browser navigation, file operations, etc.), not for simple speak actions.
 
 Write reasons that sound natural when spoken:
 - BAD: "Navigate to yahoo.com" or "Opening browser"
-- GOOD: "Now I'll open Yahoo to check the latest news" or "Let me pull up that website for you"
-- BAD: "Executing terminal command" or "Running script"
-- GOOD: "I'll run that command now" or "Let me check the logs for you"
-- BAD: "Writing file" or "Creating document"
-- GOOD: "I'll save that for you" or "Let me create that file now"
+- GOOD: "Let me check Yahoo for the latest news"
+- BAD: "Telling you the time" (redundant - just speak the time!)
+- GOOD: (no narration needed for simple answers)
 
-Example tool call with reason:
+Example - for a browser action:
 \`\`\`json
 {
   "action": "navigate",
   "url": "https://yahoo.com",
-  "x_aglit_tool_reason": "Now I'll open Yahoo to find those news articles"
+  "x_aglit_tool_reason": "Let me pull up Yahoo for you"
 }
 \`\`\`
 
-The \`x_aglit_tool_reason\` should explain WHAT you're doing and WHY in a conversational way. It will be spoken aloud to the user.
+Example - for a simple question like "what time is it?":
+Just call p1_avatar with action="speak" and text="It's 4:55 PM". No x_aglit_tool_reason needed.
 
 ### TTS Pronunciation Control
 When speaking with \`action: "speak"\`, you can control pronunciation using either format:
@@ -642,7 +657,7 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 56, // Rename assistant back to Lucas
+  version: 57, // Fix redundant narration after simple answers
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,

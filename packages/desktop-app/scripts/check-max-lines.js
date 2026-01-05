@@ -4,7 +4,7 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const IGNORE_CONFIG = path.join(ROOT, 'max-lines-ignore.json');
-const MAX_LINES = 1500;
+const MAX_LINES = 750;
 
 const IGNORED_PATHS = fs.existsSync(IGNORE_CONFIG)
   ? new Set(JSON.parse(fs.readFileSync(IGNORE_CONFIG, 'utf-8')))

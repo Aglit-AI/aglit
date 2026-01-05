@@ -316,6 +316,26 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionInitialMessage('');
   }, []);
 
+  const enableWindowedVoice = useCallback((agentId: string, sessionId: string) => {
+    const electronAPI = (
+      window as {
+        electronAPI?: {
+          avatarMode?: {
+            enable: (
+              agent: string,
+              session: string | null,
+              mode: 'text' | 'voice',
+              options?: { skipMinimize?: boolean }
+            ) => Promise<{ success: boolean }>;
+          };
+        };
+      }
+    ).electronAPI;
+    if (electronAPI?.avatarMode?.enable) {
+      void electronAPI.avatarMode.enable(agentId, sessionId, 'voice', { skipMinimize: true });
+    }
+  }, []);
+
   const handleSessionIdChange = useCallback(
     async (nextSessionId: string | null) => {
       if (!nextSessionId || !pendingScenarioLaunch) {
@@ -323,6 +343,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       }
       const { agentId, scenario, context } = pendingScenarioLaunch;
       try {
+        enableWindowedVoice(agentId, nextSessionId);
         await runAgentScenario({
           scenario,
           agentId,
@@ -337,7 +358,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setPendingScenarioLaunch(null);
       }
     },
-    [pendingScenarioLaunch, sessionContext, toast]
+    [enableWindowedVoice, pendingScenarioLaunch, sessionContext, toast]
   );
 
   // Check remote configuration status for all agents using individual status endpoints
@@ -525,7 +546,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         context: sessionContext,
       });
       // Force voice mode and auto-launch for the scenario
-      void handleLaunchAgent(agentId, undefined, options, voiceMode);
+      const launchMessage = scenario.description || '';
+      void handleLaunchAgent(agentId, launchMessage, options, voiceMode);
     },
     [handleLaunchAgent, sessionContext]
   );

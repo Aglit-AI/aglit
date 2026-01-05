@@ -10,5 +10,7 @@ export type NullableProviderModelSettings = Nullable<ProviderModelSettings>;
 // Request shape for /system/user-settings updates.
 export interface UpdateUserSettingsRequest {
   enableAnywhereAccess?: boolean;
+  agentModeEnabled?: boolean;
+  proactiveAgentModeEnabled?: boolean;
   providerSettings?: NullableProviderModelSettings;
 }

@@ -1,0 +1,355 @@
+/**
+ * Voice Wake Word Service
+ *
+ * Handles wake word detection, pattern matching, and barge-in keyword detection.
+ * This service provides the core detection logic while the WebSocket service
+ * handles audio capture and session orchestration.
+ */
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { calculateEnergy, transcribeAudioBuffer } from './voice-stt-service';
+
+// ─── Logging ──────────────────────────────────────────────────────────────────
+
+const VOICE_DEBUG_ENABLED = process.env.AGLIT_VOICE_DEBUG !== '0';
+const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-wake-word.log');
+
+function wakeWordLog(...args: unknown[]): void {
+  if (!VOICE_DEBUG_ENABLED) return;
+  const timestamp = new Date().toISOString();
+  const message = `[${timestamp}] ${args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ')}\n`;
+  fs.appendFile(VOICE_LOG_PATH, message, () => {});
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+/** Sample rate for audio */
+const SAMPLE_RATE = 16000;
+/** Bytes per sample (16-bit PCM) */
+const BYTES_PER_SAMPLE = 2;
+
+/** Common Whisper mistranscriptions of "Lucas" */
+export const LUCAS_FUZZY_PATTERNS = [
+  'lucas',
+  'lukas',
+  'luke',
+  'luca',
+  'hey lucas',
+  'hey lukas',
+  'hey luke',
+  'look us',
+  'look as',
+  'lucas,',
+  'dukka',
+  'duka',
+  'nuka',
+  'ducas',
+  'lookas',
+] as const;
+
+/** Stop keywords for barge-in detection */
+export const STOP_KEYWORDS = [
+  'stop',
+  'shut up',
+  'be quiet',
+  'quiet',
+  'enough',
+  'okay stop',
+  'cancel',
+] as const;
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+/** Wake word detection result */
+export interface WakeWordDetectionResult {
+  detected: boolean;
+  matchedWord?: string;
+  fullText: string;
+  matchIndex?: number;
+  isFuzzyMatch?: boolean;
+}
+
+/** Barge-in detection result */
+export interface BargeInDetectionResult {
+  shouldBargeIn: boolean;
+  reason?: 'stop_keyword' | 'wake_word';
+  matchedKeyword?: string;
+  fullText: string;
+}
+
+/** Wake word session state */
+export interface WakeWordState {
+  /** Wake words to listen for */
+  wakeWords: string[];
+  /** Rolling text buffer for context */
+  rollingTextBuffer: string;
+  /** Whether wake word has been detected */
+  wakeWordDetected: boolean;
+  /** Context after wake word */
+  wakeWordContext: string | null;
+  /** Audio buffer for wake word detection */
+  wakeWordAudioBuffer: Buffer[];
+  /** Last time speech was detected */
+  lastSpeechTime: number;
+  /** Whether currently speaking (VAD) */
+  wakeWordIsSpeaking: boolean;
+  /** Time speech started */
+  wakeWordSpeechStartTime: number | null;
+  /** Pre-speech audio buffer */
+  wakeWordPreSpeechBuffer: Buffer[];
+  /** Transcription interval */
+  wakeWordTranscribeInterval: NodeJS.Timeout | null;
+}
+
+/** Options for transcribing wake word audio */
+export interface TranscribeWakeWordOptions {
+  /** STT model to use */
+  model?: 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo';
+  /** Language code */
+  language?: string;
+}
+
+// ─── VoiceWakeWordService ─────────────────────────────────────────────────────
+
+class VoiceWakeWordService {
+  /**
+   * Build default wake words from agent name.
+   * Uses the first word of the name as fallback when no wakeWords configured.
+   */
+  buildDefaultWakeWords(agentName?: string): string[] {
+    if (!agentName) {
+      return [];
+    }
+    // Use first word of agent name (e.g., "Aglit" from "Aglit Assistant")
+    const firstName = agentName.split(/\s+/)[0];
+    return [firstName];
+  }
+
+  /**
+   * Initialize wake word state for a session.
+   */
+  initializeState(wakeWords: string[]): WakeWordState {
+    return {
+      wakeWords,
+      rollingTextBuffer: '',
+      wakeWordDetected: false,
+      wakeWordContext: null,
+      wakeWordAudioBuffer: [],
+      lastSpeechTime: Date.now(),
+      wakeWordIsSpeaking: false,
+      wakeWordSpeechStartTime: null,
+      wakeWordPreSpeechBuffer: [],
+      wakeWordTranscribeInterval: null,
+    };
+  }
+
+  /**
+   * Reset wake word state (e.g., when starting to listen again).
+   */
+  resetState(state: WakeWordState): void {
+    state.rollingTextBuffer = '';
+    state.wakeWordDetected = false;
+    state.wakeWordContext = null;
+    state.wakeWordAudioBuffer = [];
+    state.lastSpeechTime = Date.now();
+    state.wakeWordIsSpeaking = false;
+    state.wakeWordSpeechStartTime = null;
+    state.wakeWordPreSpeechBuffer = [];
+
+    if (state.wakeWordTranscribeInterval) {
+      clearInterval(state.wakeWordTranscribeInterval);
+      state.wakeWordTranscribeInterval = null;
+    }
+
+    wakeWordLog(`👂 [WakeWord] State reset for: ${state.wakeWords.join(', ')}`);
+  }
+
+  /**
+   * Clear wake word state and stop listening.
+   */
+  clearState(state: WakeWordState): void {
+    if (state.wakeWordTranscribeInterval) {
+      clearInterval(state.wakeWordTranscribeInterval);
+      state.wakeWordTranscribeInterval = null;
+    }
+    state.wakeWordAudioBuffer = [];
+    state.wakeWordDetected = false;
+    state.wakeWordContext = null;
+    state.wakeWordIsSpeaking = false;
+    state.wakeWordSpeechStartTime = null;
+    state.wakeWordPreSpeechBuffer = [];
+    wakeWordLog(`👂 [WakeWord] State cleared`);
+  }
+
+  /**
+   * Update rolling text buffer, keeping last ~500 characters.
+   */
+  updateRollingTextBuffer(state: WakeWordState, newText: string): void {
+    state.rollingTextBuffer += ' ' + newText;
+    // Keep last 500 characters
+    if (state.rollingTextBuffer.length > 500) {
+      state.rollingTextBuffer = state.rollingTextBuffer.slice(-500);
+    }
+  }
+
+  /**
+   * Check if any wake word appears in transcribed text.
+   * Uses case-insensitive match with fuzzy phonetic matching for common mistranscriptions.
+   */
+  checkForWakeWord(wakeWords: string[], text: string): WakeWordDetectionResult {
+    if (!wakeWords || wakeWords.length === 0) {
+      return { detected: false, fullText: text };
+    }
+
+    const searchText = text.toLowerCase();
+
+    // Check each wake word variation (exact match first)
+    for (const wakeWord of wakeWords) {
+      const wakeWordLower = wakeWord.toLowerCase();
+      const wakeWordIndex = searchText.indexOf(wakeWordLower);
+
+      if (wakeWordIndex !== -1) {
+        wakeWordLog(`👂 [WakeWord] Exact match: "${wakeWord}" in "${text}"`);
+        return {
+          detected: true,
+          matchedWord: wakeWord,
+          fullText: text,
+          matchIndex: wakeWordIndex,
+          isFuzzyMatch: false,
+        };
+      }
+    }
+
+    // Fuzzy match for Lucas variations if any wake word contains "lucas"
+    const hasLucasWakeWord = wakeWords.some(w => w.toLowerCase().includes('lucas'));
+    if (hasLucasWakeWord) {
+      for (const pattern of LUCAS_FUZZY_PATTERNS) {
+        const patternIndex = searchText.indexOf(pattern);
+        if (patternIndex !== -1) {
+          wakeWordLog(`👂 [WakeWord] Fuzzy match: "${pattern}" in "${text}"`);
+          return {
+            detected: true,
+            matchedWord: pattern,
+            fullText: text,
+            matchIndex: patternIndex,
+            isFuzzyMatch: true,
+          };
+        }
+      }
+    }
+
+    return { detected: false, fullText: text };
+  }
+
+  /**
+   * Check for barge-in keywords (stop commands or wake words).
+   */
+  checkForBargeIn(wakeWords: string[], text: string): BargeInDetectionResult {
+    const textLower = text.toLowerCase();
+
+    // Check stop keywords first
+    for (const keyword of STOP_KEYWORDS) {
+      if (textLower.includes(keyword)) {
+        wakeWordLog(`🛑 [BargeIn] Stop keyword detected: "${keyword}"`);
+        return {
+          shouldBargeIn: true,
+          reason: 'stop_keyword',
+          matchedKeyword: keyword,
+          fullText: text,
+        };
+      }
+    }
+
+    // Check wake words
+    const wakeWordResult = this.checkForWakeWord(wakeWords, text);
+    if (wakeWordResult.detected) {
+      wakeWordLog(`🛑 [BargeIn] Wake word detected: "${wakeWordResult.matchedWord}"`);
+      return {
+        shouldBargeIn: true,
+        reason: 'wake_word',
+        matchedKeyword: wakeWordResult.matchedWord,
+        fullText: text,
+      };
+    }
+
+    return { shouldBargeIn: false, fullText: text };
+  }
+
+  /**
+   * Transcribe audio buffer for wake word detection.
+   * Uses quick transcription settings optimized for short utterances.
+   */
+  async transcribeForWakeWord(
+    audioBuffer: Buffer,
+    options: TranscribeWakeWordOptions = {}
+  ): Promise<{ text: string; error?: string }> {
+    const { model = 'small', language = 'en' } = options;
+
+    // Skip if audio is too short (less than 200ms)
+    const minBytes = 0.2 * SAMPLE_RATE * BYTES_PER_SAMPLE;
+    if (audioBuffer.length < minBytes) {
+      wakeWordLog(`👂 [WakeWord] Audio too short (${audioBuffer.length} bytes), skipping`);
+      return { text: '', error: 'audio_too_short' };
+    }
+
+    // Calculate audio duration for logging
+    const audioDurationMs = (audioBuffer.length / BYTES_PER_SAMPLE / SAMPLE_RATE) * 1000;
+    const energy = calculateEnergy(audioBuffer);
+
+    wakeWordLog(
+      `👂 [WakeWord] Transcribing: ${audioDurationMs.toFixed(0)}ms, energy: ${energy.toFixed(4)}`
+    );
+
+    try {
+      const result = await transcribeAudioBuffer(audioBuffer, {
+        model,
+        language,
+        skipConfidenceFilter: true, // Short phrases often have higher no_speech_prob
+      });
+
+      if (result.error) {
+        wakeWordLog(`⚠️ [WakeWord] Transcription error: ${result.error}`);
+        return { text: '', error: result.error };
+      }
+
+      const text = result.data?.text?.trim() || '';
+      if (text) {
+        wakeWordLog(`👂 [WakeWord] Transcribed: "${text}"`);
+      }
+
+      return { text };
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      wakeWordLog(`❌ [WakeWord] Transcription exception: ${errorMsg}`);
+      return { text: '', error: errorMsg };
+    }
+  }
+
+  /**
+   * Check if audio buffer has enough energy for valid speech.
+   */
+  isAudioValidForTranscription(audioBuffer: Buffer, minEnergy: number = 0.002): boolean {
+    if (audioBuffer.length < 0.2 * SAMPLE_RATE * BYTES_PER_SAMPLE) {
+      return false;
+    }
+    const energy = calculateEnergy(audioBuffer);
+    return energy >= minEnergy;
+  }
+
+  /**
+   * Get the STT model to use for wake word detection.
+   */
+  getSTTModel(): 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo' {
+    const allowed = ['tiny', 'base', 'small', 'medium', 'large', 'turbo'] as const;
+    const model = process.env.AGLIT_STT_MODEL;
+    if (model && allowed.includes(model as any)) {
+      return model as (typeof allowed)[number];
+    }
+    return 'small';
+  }
+}
+
+// Singleton instance
+export const voiceWakeWordService = new VoiceWakeWordService();

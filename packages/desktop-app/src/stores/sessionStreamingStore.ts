@@ -6,11 +6,17 @@
  *
  * NOTE: Live stream state has been moved to liveStreamStore.ts.
  * This store only handles session lifecycle (active/ended) state.
+ *
+ * Cross-window sync: This store uses crossWindowSync to share session state
+ * across multiple Electron windows (main window + session overlays). The main
+ * window runs the SSE subscription and updates the store; overlay windows
+ * receive updates via BroadcastChannel.
  */
 
 import { create } from 'zustand';
 
 import { sseSubscriptionManager, ActiveSession } from '../hooks/internal/sseSubscriptionManager';
+import { crossWindowSync } from './crossWindowSync';
 
 // ============================================================================
 // Types
@@ -60,10 +66,7 @@ interface SessionStreamingState {
   activeSessions: Record<string, ActiveSessionEntry>;
   endedSessions: Record<string, boolean>;
 
-  // Deprecated mutation methods (no-ops for backward compatibility)
-  markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
-  markComplete: (sessionId: string, status?: 'stopped' | 'ended') => void;
-  replaceSessionId: (currentId: string, nextId: string) => void;
+  // Session status check
   isActive: (sessionId: string) => boolean;
 
   // Session lifecycle
@@ -72,7 +75,6 @@ interface SessionStreamingState {
 
   // Utility methods
   clearAll: () => void;
-  cleanupOldSessions: (maxAgeMs?: number) => void;
 }
 
 // ============================================================================
@@ -111,31 +113,28 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
 /**
  * Zustand store that proxies to SSESubscriptionManager.
  * This is a compatibility layer - new code should use hooks directly.
+ *
+ * Uses crossWindowSync to share session state across multiple windows.
+ * The main window runs the SSE subscription; overlay windows receive
+ * state updates via BroadcastChannel.
  */
-export const useSessionStreamingStore = create<SessionStreamingState>((set, get) => {
-  return {
+export const useSessionStreamingStore = create<SessionStreamingState>()(
+  crossWindowSync<SessionStreamingState>('session-streaming-store', {
+    // Only sync data state, exclude functions
+    include: ['activeSessions', 'endedSessions'],
+    debounceMs: 50, // Fast sync for responsive UI
+  })((set, get) => ({
     // Session state - updated by SSE subscription
     activeSessions: {},
     endedSessions: {},
 
-    // DEPRECATED: markActive is now a no-op
-    // Backend manages session state via SSE
-    markActive: (_sessionId: string, _metadata?: ActiveSessionMetadata) => {
-      // No-op: Backend is source of truth
-    },
-
-    // DEPRECATED: markComplete is now a no-op
-    // Backend manages session state via SSE
-    markComplete: (_sessionId: string, _status?: 'stopped' | 'ended') => {
-      // No-op: Backend is source of truth
-    },
-
-    replaceSessionId: (_currentId: string, _nextId: string) => {
-      // No-op: Not needed with new architecture
-      console.log('[Zustand Proxy] replaceSessionId is deprecated');
-    },
-
     isActive: (sessionId: string) => {
+      // First check local store state (synced from main window)
+      const localSession = get().activeSessions[sessionId];
+      if (localSession) {
+        return localSession.status === 'active';
+      }
+      // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
       return session?.status === 'active';
     },
@@ -162,13 +161,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     clearAll: () => {
       set({ endedSessions: {} });
     },
-
-    cleanupOldSessions: (_maxAgeMs?: number) => {
-      // No-op: Backend manages session lifecycle
-      console.log('[Zustand Proxy] cleanupOldSessions is deprecated');
-    },
-  };
-});
+  }))
+);
 
 // ============================================================================
 // SSE Subscription Management

@@ -53,6 +53,7 @@ import {
   type SessionStreamMap,
 } from '../../../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 
@@ -1286,6 +1287,7 @@ type ChatDialogController = {
   setMessage: Dispatch<SetStateAction<string>>;
   loading: boolean;
   sessionId: string | null;
+  setSessionId: Dispatch<SetStateAction<string | null>>;
   currentSession: SessionConversation | null;
   agent: ChatAgentSummary | null;
   examplePhrases: string[];
@@ -1989,6 +1991,9 @@ export function useChatDialogController({
         });
         // Don't restore pending approvals from saved state - they should only come from SSE events
         // Restoring them causes duplicate notifications when the conversation is rebuilt (e.g., after sending a follow-up message)
+
+        // Sync to cross-window store for overlay windows
+        useSessionConversationStore.getState().updateConversation(targetSessionId, conversation);
       }
       const end =
         typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -2158,7 +2163,14 @@ export function useChatDialogController({
       if (options?.fromServer) {
         appendPendingMessages(normalized.id);
       }
-      rebuildConversationFromEvents(normalized.id);
+
+      // For server-loaded conversations, use the normalized data directly
+      // instead of rebuilding from events (avoids redundant conversion)
+      if (sessionIdRef.current === normalized.id) {
+        setCurrentSession(normalized);
+        // Sync to cross-window store for overlay windows
+        useSessionConversationStore.getState().updateConversation(normalized.id, normalized);
+      }
 
       // Restore pending tool approval from server-loaded conversation
       // Only restore if this is the current session being viewed and the paused action is still pending
@@ -4839,6 +4851,54 @@ export function useChatDialogController({
     };
   }, [sessionId, initialSession?.id, storeSessionKey, processStreamEvent]);
 
+  // Cross-window sync: Subscribe to shared conversation store
+  // When local sessionEventsManager is empty (overlay window), use data from main window
+  const sharedConversations = useSessionConversationStore(state => state.conversations);
+  useEffect(() => {
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+
+    // Check if shared store has data for this session
+    const sharedConversation = sharedConversations[targetSessionId];
+    if (!sharedConversation) {
+      return;
+    }
+
+    // Check if shared store has more messages than our local session
+    const localMessageCount = currentSession?.messages?.length ?? 0;
+    const sharedMessageCount = sharedConversation.messages?.length ?? 0;
+
+    // Only sync if shared has more data, or we have no local session
+    if (sharedMessageCount <= localMessageCount && currentSession?.id === targetSessionId) {
+      return;
+    }
+
+    // Initialize context and events from shared conversation so future SSE events work
+    sessionContextRef.current[targetSessionId] = {
+      sessionId: targetSessionId,
+      agentId: sharedConversation.agentId,
+      agentName: sharedConversation.agentName,
+      sessionPath: sharedConversation.sessionPath ?? '',
+      startTime: sharedConversation.startTime,
+      sessionContext: sharedConversation.sessionContext,
+      title: sharedConversation.title,
+      liveStreamSnapshots: sharedConversation.liveStreamSnapshots,
+    };
+    sessionEventsRef.current[targetSessionId] = conversationToEvents(sharedConversation);
+
+    setCurrentSession(sharedConversation);
+  }, [
+    sessionId,
+    initialSession?.id,
+    storeSessionKey,
+    sharedConversations,
+    currentSession,
+    setCurrentSession,
+  ]);
+
   const handleExamplePhraseClick = useCallback(
     (phrase: string) => {
       const trimmed = phrase.trim();
@@ -5023,6 +5083,7 @@ export function useChatDialogController({
     setMessage,
     loading: effectiveLoading,
     sessionId,
+    setSessionId, // Exposed for voice mode to set session ID and trigger SSE subscription
     currentSession,
     agent: resolvedAgent,
     examplePhrases,

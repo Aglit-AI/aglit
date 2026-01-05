@@ -40,7 +40,6 @@ import {
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
   ConversationSearchResult,
-  ConversationSummary,
   type CreateUserWithOAuthRequest,
   HOME_PAGE_COPY,
   type Provider,
@@ -49,6 +48,7 @@ import {
   buildRootAgentSession,
   providerDisplayLabel,
 } from '@aglit-ai/types';
+import type { components } from '@aglit-ai/types';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import Constants from 'expo-constants';
@@ -362,7 +362,7 @@ const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
 const DEFAULT_AGENTS_PER_PAGE = 1;
 
-const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen'];
+const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen', 'ollama'];
 
 const PROVIDER_ICONS: Record<Provider, ReturnType<typeof require>> = {
   claude: require('./assets/anthropic.png'),
@@ -371,6 +371,7 @@ const PROVIDER_ICONS: Record<Provider, ReturnType<typeof require>> = {
   qwen: require('./assets/qwen.png'),
   mock: require('./assets/icon.png'),
   custom: require('./assets/icon.png'),
+  ollama: require('./assets/ollama.png'),
 };
 
 type PushRegistration = {
@@ -603,13 +604,17 @@ type AuthPayload = {
   userEmail?: string | null;
 };
 
-type AgentSummary = {
-  id: string;
-  name: string;
-  shortDescription?: string;
-  description?: string;
-  picture?: string;
+type AgentSummary = components['schemas']['RemoteAgentSummary'] & {
   scenarios?: AgentScenario[] | null;
+};
+
+type ConversationSummary = components['schemas']['RemoteConversationSummary'] & {
+  preview?: string | null;
+  agentName: string;
+  lastActivity: string;
+  toolExecutionCount?: number;
+  hasErrors?: boolean;
+  status?: 'active' | 'paused' | 'completed';
 };
 
 type BuildShortcut = {
@@ -4590,19 +4595,42 @@ true;
 
         const rawData = await response.json();
         const data = decryptResponseData<{
-          conversations?: ConversationSummary[];
-          summaries?: ConversationSummary[];
+          conversations?: components['schemas']['RemoteConversationSummary'][];
+          summaries?: components['schemas']['RemoteConversationSummary'][];
           totalCount?: number;
         }>(rawData);
 
-        const list = Array.isArray(data?.conversations)
+        const listRaw = Array.isArray(data?.conversations)
           ? data.conversations
           : Array.isArray(data?.summaries)
             ? data.summaries
             : [];
 
-        // Sort by lastActivity descending (most recent first) to match desktop behavior
-        list.sort((a, b) => {
+        const normalized: ConversationSummary[] = listRaw.map(conv => {
+          const rawStatus = (conv as { status?: string }).status;
+          const status =
+            rawStatus === 'active' || rawStatus === 'paused' || rawStatus === 'completed'
+              ? rawStatus
+              : undefined;
+          return {
+            id: conv.id,
+            agentId: conv.agentId,
+            agentName: conv.agentName ?? '',
+            title: conv.title ?? '',
+            lastActivity: conv.lastActivity ?? new Date().toISOString(),
+            messageCount: typeof conv.messageCount === 'number' ? conv.messageCount : 0,
+            toolExecutionCount:
+              typeof (conv as any).toolExecutionCount === 'number'
+                ? (conv as any).toolExecutionCount
+                : 0,
+            hasPendingApproval: conv.hasPendingApproval,
+            preview: (conv as any).preview ?? null,
+            hasErrors: (conv as any).hasErrors ?? false,
+            status,
+          };
+        });
+
+        normalized.sort((a, b) => {
           const aTime = new Date(a.lastActivity).getTime();
           const bTime = new Date(b.lastActivity).getTime();
           return bTime - aTime;
@@ -4613,9 +4641,9 @@ true;
             ? data.totalCount
             : Array.isArray(data?.conversations)
               ? data.conversations.length
-              : 0;
+              : normalized.length;
         setTotalChatCount(totalCount);
-        setChats(list);
+        setChats(normalized);
       } catch (error) {
         console.error('Failed to load chats', error);
         const requiresSetup = isRemoteSessionSetupRequiredError(error);
@@ -6000,12 +6028,7 @@ true;
                       ) : null}
                       <View style={styles.menuItemMetaRow}>
                         <Text style={styles.menuItemMeta}>
-                          {conversation.agentName} •{' '}
-                          {formatRelativeTime(
-                            conversation.lastActivity instanceof Date
-                              ? conversation.lastActivity.toISOString()
-                              : conversation.lastActivity
-                          )}
+                          {conversation.agentName} • {formatRelativeTime(conversation.lastActivity)}
                         </Text>
                         {isPaused && <Text style={styles.pendingLabel}>Pending</Text>}
                         {isActive && !isPaused && <Text style={styles.runningLabel}>Running</Text>}
@@ -6068,48 +6091,50 @@ true;
                         {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} for "
                         {searchQuery}"
                       </Text>
-                      {searchResults.map(result => (
-                        <TouchableOpacity
-                          key={`search-${result.sessionId}`}
-                          style={styles.menuItem}
-                          onPress={() => {
-                            const summary: ConversationSummary = {
-                              id: result.sessionId,
-                              agentId: result.agentId,
-                              agentName: result.agentId,
-                              title: result.title,
-                              lastActivity: result.lastActivity,
-                              messageCount: 0,
-                              preview: stripPastedTags(result.snippet.replace(/<\/?mark>/g, '')),
-                              toolExecutionCount: 0,
-                              hasErrors: false,
-                            };
-                            openConversationChat(summary);
-                            clearSearch();
-                          }}
-                        >
-                          <View style={styles.menuItemIcon}>
-                            <Search size={18} color="#38bdf8" strokeWidth={2.2} />
-                          </View>
-                          <View style={styles.menuItemContent}>
-                            <Text style={styles.menuItemTitle}>{result.title}</Text>
-                            <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                              {stripPastedTags(result.snippet.replace(/<\/?mark>/g, ''))}
-                            </Text>
-                            <View style={styles.menuItemMetaRow}>
-                              <Text style={styles.menuItemMeta}>
-                                {result.agentId} •{' '}
-                                {formatRelativeTime(
-                                  result.lastActivity instanceof Date
-                                    ? result.lastActivity.toISOString()
-                                    : result.lastActivity
-                                )}
-                              </Text>
+                      {searchResults.map(result => {
+                        const lastActivityValue =
+                          typeof result.lastActivity === 'string'
+                            ? result.lastActivity
+                            : new Date(result.lastActivity as any).toISOString();
+
+                        return (
+                          <TouchableOpacity
+                            key={`search-${result.sessionId}`}
+                            style={styles.menuItem}
+                            onPress={() => {
+                              const summary: ConversationSummary = {
+                                id: result.sessionId,
+                                agentId: result.agentId,
+                                agentName: result.agentId,
+                                title: result.title,
+                                lastActivity: lastActivityValue,
+                                messageCount: 0,
+                                preview: stripPastedTags(result.snippet.replace(/<\/?mark>/g, '')),
+                                toolExecutionCount: 0,
+                                hasErrors: false,
+                              };
+                              openConversationChat(summary);
+                              clearSearch();
+                            }}
+                          >
+                            <View style={styles.menuItemIcon}>
+                              <Search size={18} color="#38bdf8" strokeWidth={2.2} />
                             </View>
-                          </View>
-                          <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
-                        </TouchableOpacity>
-                      ))}
+                            <View style={styles.menuItemContent}>
+                              <Text style={styles.menuItemTitle}>{result.title}</Text>
+                              <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                                {stripPastedTags(result.snippet.replace(/<\/?mark>/g, ''))}
+                              </Text>
+                              <View style={styles.menuItemMetaRow}>
+                                <Text style={styles.menuItemMeta}>
+                                  {result.agentId} • {formatRelativeTime(lastActivityValue)}
+                                </Text>
+                              </View>
+                            </View>
+                            <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
+                          </TouchableOpacity>
+                        );
+                      })}
                     </View>
                   ) : !isSearching ? (
                     <View style={styles.menuEmpty}>

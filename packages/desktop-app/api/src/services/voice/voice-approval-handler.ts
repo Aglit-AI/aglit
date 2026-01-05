@@ -321,9 +321,9 @@ IMPORTANT:
       if (count === 0) {
         spokenResponse = 'No pending tool approvals.';
       } else if (count === 1) {
-        spokenResponse = `One pending approval: ${pendingApprovals[0].displayName || pendingApprovals[0].toolName}. Say yes to approve or no to reject.`;
+        spokenResponse = `One pending approval: ${pendingApprovals[0].displayName || pendingApprovals[0].toolName}. Say approve or reject.`;
       } else {
-        spokenResponse = `${count} pending approvals. ${pendingApprovals.map(p => p.displayName || p.toolName).join(', ')}. Say yes to approve, no to reject, or approve all.`;
+        spokenResponse = `${count} pending approvals. ${pendingApprovals.map(p => p.displayName || p.toolName).join(', ')}. Say approve, reject, or approve all.`;
       }
     } else {
       // Couldn't determine the action

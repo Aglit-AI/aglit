@@ -253,9 +253,13 @@ def transcribe_from_bytes(audio_bytes: bytes, model_size: str = "tiny", language
         audio_array = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
         duration = len(audio_array) / sample_rate
 
-        # Apply audio preprocessing if available
-        if PREPROCESSING_AVAILABLE:
-            audio_array = preprocess_audio(audio_array, sr=sample_rate, verbose=False)
+        # Debug: log audio stats before preprocessing
+        rms_before = np.sqrt(np.mean(audio_array ** 2))
+        max_before = np.max(np.abs(audio_array))
+        log(f"Audio stats BEFORE preprocessing: rms={rms_before:.4f}, max={max_before:.4f}, duration={duration:.1f}s")
+
+        # NOTE: Preprocessing and normalization disabled - they were causing issues
+        # with close-mic speech recognition. Keep audio as-is for Moonshine.
 
         # Process
         inputs = processor(audio_array, sampling_rate=16000, return_tensors="pt")

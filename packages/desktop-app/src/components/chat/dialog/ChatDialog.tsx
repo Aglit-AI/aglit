@@ -1,4 +1,4 @@
-import { useTypedTranslation } from '@/i18n';
+// Note: useTypedTranslation was used for voice language, now handled server-side
 
 import {
   memo,
@@ -21,18 +21,15 @@ import type {
   SessionPausedAction,
   SessionTodoProof,
   TerminalFrame,
-  ToolAnnotation,
   ToolExecutionRecord,
   VisualFrame,
 } from '@aglit-ai/types';
 import {
   ALWAYS_ENABLED_TOOL_IDS,
   AVATAR_MODELS,
-  DEFAULT_NEW_AGENT_VOICE_ID,
   deriveStreamTitle,
   getAvatarModel,
   getToolSchema,
-  normalizeLanguageCode,
   normalizeProviderInput,
   providerDisplayLabel,
   resolveToolIcon,
@@ -49,6 +46,7 @@ import {
 } from 'lucide-react';
 
 import { systemTools } from '../../../generated/tool-client';
+import { computeClickOverlay, deriveOverlayFromAnnotations } from '../utils/toolPreview';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
@@ -65,6 +63,11 @@ import { usePageStore } from '../../../stores/pageStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import {
+  registerApprovalHandlers,
+  unregisterApprovalHandlers,
+  useVoiceSessionStore,
+} from '../../../stores/voiceSessionStore';
 import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
 import { getAssetPath } from '../../../utils/assets';
@@ -81,14 +84,13 @@ import {
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { Dialog } from '../../Dialog';
-import { DocsExamples } from '../../docs/DocsExamples';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolDetailDialog } from '../ToolDetailDialog';
-import { getStoredAudioDevice, storeAudioDevice } from '../VoiceWaveButton';
+import { getStoredAudioDevice, storeAudioDevice } from '../voice/VoiceWaveButton';
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
@@ -99,13 +101,13 @@ import {
   areAssistantChainsEqual,
   buildAssistantDialogChain,
   buildAssistantMessageKey,
+  buildTimelineItems,
   collapseAssistantTimelineItems,
 } from '../text/TextChatTimeline';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { VoiceChatContainer, preloadVRM } from '../voice';
 import { ChatDialogHeader } from './ChatDialogHeader';
 import {
-  type ChatConfigSection,
   ChatSessionSettingsDialog,
   type ChatSessionSettingsTab,
   type ProfileSecurityData,
@@ -113,6 +115,14 @@ import {
 import type { ChatDialogProps } from './types';
 import type { AttachmentPayload } from './useChatDialogController';
 import { dedupeToolExecutions, useChatDialogController } from './useChatDialogController';
+import { ChatDeleteDialog } from './ChatDeleteDialog';
+import { ChatDocsDialog } from './ChatDocsDialog';
+import { ChatRenameDialog } from './ChatRenameDialog';
+import { useAvatarOverlay } from './useAvatarOverlay';
+import { useChatTitleRename } from './useChatTitleRename';
+import { useDialogState } from './useDialogState';
+import { useLiveStreamUI } from './useLiveStreamUI';
+import { useRejectReasonDialog } from './useRejectReasonDialog';
 
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
 
@@ -124,6 +134,15 @@ const chatDialogStreamLog = (...args: unknown[]): void => {
 
 const clampNumber = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value));
+
+// Inline helpers for approval preview
+const toIdentifierString = (value: unknown): string | undefined => {
+  if (typeof value === 'string' && value.trim().length > 0) return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
+};
+const isClickToolIdentifier = (id: string): boolean =>
+  id?.includes('_click') || id?.endsWith('click') || id?.includes('pointer');
 
 type PendingAttachmentState = SessionMessageAttachment & {
   file: File;
@@ -142,62 +161,10 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
   }
 };
 
-const isUserInitiatedTool = (execution: ToolExecutionRecord | undefined | null): boolean => {
-  if (!execution) {
-    return false;
-  }
-  // Check metadata.source
-  const directSource = (execution.metadata as Record<string, unknown> | undefined)?.source;
-  if (typeof directSource === 'string' && directSource.toLowerCase() === 'user') {
-    return true;
-  }
-  // Check result._meta.source
-  const resultMeta = (execution.result as any)?._meta;
-  const resultSource =
-    resultMeta && typeof resultMeta.source === 'string' ? resultMeta.source : undefined;
-  if (resultSource && resultSource.toLowerCase() === 'user') {
-    return true;
-  }
-  // Check fullToolData.response._meta.source
-  const fullToolData = (execution as any).fullToolData;
-  const responseMeta =
-    fullToolData && typeof fullToolData === 'object'
-      ? (fullToolData.response?._meta as Record<string, unknown> | undefined)
-      : undefined;
-  const nestedSource =
-    responseMeta && typeof responseMeta.source === 'string' ? responseMeta.source : undefined;
-  if (typeof nestedSource === 'string' && nestedSource.toLowerCase() === 'user') {
-    return true;
-  }
-  // Check arguments.__userInitiated (set by frontend when user types in terminal)
-  const args = execution.arguments as Record<string, unknown> | undefined;
-  if (args?.__userInitiated === true) {
-    return true;
-  }
-  // Check for "User typed in terminal" reason
-  if (args?.x_aglit_tool_reason === 'User typed in terminal') {
-    return true;
-  }
-  return false;
-};
-
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const FINALIZE_TOOL_ID = 'p1_system_finalize_message';
 
-const TRUNCATION_MARKER = '... [Output truncated';
-
 const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
-
-const stripTruncationNotice = (value: string): string => {
-  if (typeof value !== 'string') {
-    return '';
-  }
-  const markerIndex = value.indexOf(TRUNCATION_MARKER);
-  if (markerIndex === -1) {
-    return value;
-  }
-  return value.slice(0, markerIndex).trimEnd();
-};
 
 const toTimestamp = (value: unknown): number | null => {
   if (value instanceof Date) {
@@ -254,19 +221,6 @@ type StoredStreamLayoutState = {
   expanded?: string | null;
 };
 
-const TOOL_PREVIEW_BLACKLIST = new Set<string>([
-  'p1_desktop_list_terminals',
-  'p1_desktop',
-  'p1_browser',
-]);
-
-const shouldSuppressToolPreview = (normalizedToolId?: string | null): boolean => {
-  if (typeof normalizedToolId !== 'string' || normalizedToolId.length === 0) {
-    return false;
-  }
-  return TOOL_PREVIEW_BLACKLIST.has(normalizedToolId);
-};
-
 const formatToolReasonText = (value?: string | null): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -276,29 +230,6 @@ const formatToolReasonText = (value?: string | null): string | null => {
     return null;
   }
   return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}`;
-};
-
-const clamp = (value: number, min = 0, max = 1): number => Math.min(Math.max(value, min), max);
-
-const toFiniteNumber = (value: unknown): number | null => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'string') {
-    const parsed = Number(value.trim());
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
-};
-
-const toIdentifierString = (value: unknown): string | undefined => {
-  if (typeof value === 'string' && value.trim().length > 0) {
-    return value.trim();
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(value);
-  }
-  return undefined;
 };
 
 const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | null => {
@@ -325,243 +256,6 @@ const getLatestTerminalFrameEntry = (stream?: LiveStream | null): TerminalFrame 
     }
   }
   return null;
-};
-
-const isClickToolIdentifier = (normalizedToolId: string): boolean => {
-  if (!normalizedToolId) {
-    return false;
-  }
-  return (
-    normalizedToolId.includes('_click') ||
-    normalizedToolId.endsWith('click') ||
-    normalizedToolId.includes('pointer')
-  );
-};
-
-type AnnotationCoordinates = {
-  x?: number;
-  y?: number;
-  windowCoordinates?: { x?: number; y?: number };
-  windowBounds?: { x?: number; y?: number; width?: number; height?: number };
-};
-
-type BoundsWithSize = { x?: number; y?: number; width: number; height: number };
-
-type BoundsLike =
-  | {
-      x?: number | null;
-      y?: number | null;
-      width?: number | null;
-      height?: number | null;
-    }
-  | undefined
-  | null;
-
-const readBounds = (value: BoundsLike): BoundsWithSize | null => {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const candidate = value as { x?: number; y?: number; width?: number; height?: number };
-  const { x, y, width, height } = candidate;
-  if (
-    typeof width !== 'number' ||
-    !Number.isFinite(width) ||
-    width <= 0 ||
-    typeof height !== 'number' ||
-    !Number.isFinite(height) ||
-    height <= 0
-  ) {
-    return null;
-  }
-  return { x, y, width, height };
-};
-
-const extractBoundsFromArgs = (args: Record<string, any>): BoundsWithSize | null => {
-  const directBounds = readBounds(
-    (args.windowBounds as BoundsLike) ??
-      (args.window as BoundsLike) ??
-      (args.bounds as BoundsLike) ??
-      (args.captureBounds as BoundsLike)
-  );
-  if (directBounds) {
-    return directBounds;
-  }
-
-  const widthCandidate =
-    toFiniteNumber(args.windowWidth) ??
-    toFiniteNumber(args.captureWidth) ??
-    toFiniteNumber(args.viewportWidth);
-  const heightCandidate =
-    toFiniteNumber(args.windowHeight) ??
-    toFiniteNumber(args.captureHeight) ??
-    toFiniteNumber(args.viewportHeight);
-  if (typeof widthCandidate === 'number' && typeof heightCandidate === 'number') {
-    const xCandidate = toFiniteNumber(args.windowX) ?? toFiniteNumber(args.captureX);
-    const yCandidate = toFiniteNumber(args.windowY) ?? toFiniteNumber(args.captureY);
-    return {
-      x: xCandidate ?? undefined,
-      y: yCandidate ?? undefined,
-      width: widthCandidate,
-      height: heightCandidate,
-    };
-  }
-
-  const viewportBounds = readBounds(args.pageOverview?.page?.viewport);
-  if (viewportBounds) {
-    return viewportBounds;
-  }
-
-  return null;
-};
-
-const computeOverlayFromCoordinates = (
-  coords: AnnotationCoordinates,
-  frame: VisualFrame
-): { xPercent: number; yPercent: number } | null => {
-  const baseWidth =
-    coords.windowBounds?.width ??
-    frame.viewportWidth ??
-    frame.captureWidth ??
-    frame.displayBounds?.width ??
-    undefined;
-  const baseHeight =
-    coords.windowBounds?.height ??
-    frame.viewportHeight ??
-    frame.captureHeight ??
-    frame.displayBounds?.height ??
-    undefined;
-
-  if (!baseWidth || !baseHeight) {
-    return null;
-  }
-
-  const source = coords.windowCoordinates ?? coords;
-  let adjustedX =
-    typeof source.x === 'number' ? source.x : typeof coords.x === 'number' ? coords.x : undefined;
-  let adjustedY =
-    typeof source.y === 'number' ? source.y : typeof coords.y === 'number' ? coords.y : undefined;
-
-  if (typeof adjustedX !== 'number' || typeof adjustedY !== 'number') {
-    return null;
-  }
-
-  if (!coords.windowCoordinates && coords.windowBounds) {
-    if (typeof coords.windowBounds.x === 'number') {
-      adjustedX -= coords.windowBounds.x;
-    }
-    if (typeof coords.windowBounds.y === 'number') {
-      adjustedY -= coords.windowBounds.y;
-    }
-  }
-
-  return {
-    xPercent: clamp(adjustedX / baseWidth),
-    yPercent: clamp(adjustedY / baseHeight),
-  };
-};
-
-const deriveOverlayFromAnnotations = (
-  stream: LiveStream | null,
-  frame: VisualFrame
-): { xPercent: number; yPercent: number } | null => {
-  if (!stream?.annotations || stream.annotations.length === 0) {
-    return null;
-  }
-  for (let i = stream.annotations.length - 1; i >= 0; i--) {
-    const annotation = stream.annotations[i] as ToolAnnotation | undefined;
-    const coordinatesValue = (annotation as { coordinates?: AnnotationCoordinates } | undefined)
-      ?.coordinates;
-    if (!coordinatesValue || typeof coordinatesValue !== 'object') {
-      continue;
-    }
-    const overlay = computeOverlayFromCoordinates(coordinatesValue, frame);
-    if (overlay) {
-      return overlay;
-    }
-  }
-  return null;
-};
-
-const computeClickOverlay = (
-  args: Record<string, any>,
-  frame: VisualFrame
-): { xPercent: number; yPercent: number } | null => {
-  const argBounds = extractBoundsFromArgs(args);
-  const baseWidth =
-    argBounds?.width ??
-    frame.viewportWidth ??
-    frame.captureWidth ??
-    frame.displayBounds?.width ??
-    undefined;
-  const baseHeight =
-    argBounds?.height ??
-    frame.viewportHeight ??
-    frame.captureHeight ??
-    frame.displayBounds?.height ??
-    undefined;
-  if (!baseWidth || !baseHeight) {
-    return null;
-  }
-
-  const rawX =
-    toFiniteNumber(args.x) ??
-    toFiniteNumber(args.screenX) ??
-    toFiniteNumber(args.clientX) ??
-    toFiniteNumber(args.point?.x);
-  const rawY =
-    toFiniteNumber(args.y) ??
-    toFiniteNumber(args.screenY) ??
-    toFiniteNumber(args.clientY) ??
-    toFiniteNumber(args.point?.y);
-
-  if (rawX == null || rawY == null) {
-    return null;
-  }
-
-  let adjustedX = rawX;
-  let adjustedY = rawY;
-
-  const coordinateSystem =
-    typeof args.coordinateSystem === 'string' ? args.coordinateSystem.toLowerCase() : 'screen';
-
-  if (coordinateSystem === 'screen') {
-    const screenBounds = argBounds ?? frame.displayBounds ?? null;
-    if (screenBounds) {
-      if (typeof screenBounds.x === 'number') {
-        adjustedX -= screenBounds.x;
-      }
-      if (typeof screenBounds.y === 'number') {
-        adjustedY -= screenBounds.y;
-      }
-    } else if (frame.displayBounds) {
-      if (frame.displayBounds.x !== undefined) {
-        adjustedX -= frame.displayBounds.x;
-      }
-      if (frame.displayBounds.y !== undefined) {
-        adjustedY -= frame.displayBounds.y;
-      }
-    }
-  }
-
-  if (
-    coordinateSystem === 'viewport' &&
-    (frame.scrollX !== undefined || frame.scrollY !== undefined)
-  ) {
-    adjustedX += frame.scrollX ?? 0;
-    adjustedY += frame.scrollY ?? 0;
-  }
-
-  if (
-    coordinateSystem === 'window' &&
-    (frame.offsetX !== undefined || frame.offsetY !== undefined)
-  ) {
-    adjustedX += frame.offsetX ?? 0;
-    adjustedY += frame.offsetY ?? 0;
-  }
-
-  const xPercent = clamp(adjustedX / baseWidth);
-  const yPercent = clamp(adjustedY / baseHeight);
-  return { xPercent, yPercent };
 };
 
 const sanitizeSuggestionList = (input: unknown): string[] => {
@@ -834,46 +528,7 @@ const resolveSpeakAudioFromExecution = (
   return null;
 };
 
-function stripPrependedSystemPrompt(content: string | undefined | null): {
-  text: string;
-  stripped: boolean;
-} {
-  const stripLeadingRoleLabel = (value: string): string => {
-    const trimmed = value.trimStart();
-    if (/^(user|assistant):/i.test(trimmed)) {
-      return trimmed.slice(trimmed.indexOf(':') + 1).trimStart();
-    }
-    return trimmed;
-  };
-
-  if (typeof content !== 'string') {
-    return { text: '', stripped: false };
-  }
-
-  const trimmed = content.trimStart();
-  const hasSystemPrefix = trimmed.toLowerCase().startsWith('system:');
-  if (!hasSystemPrefix) {
-    const cleaned = stripLeadingRoleLabel(trimmed);
-    const stripped = cleaned !== content;
-    return { text: cleaned, stripped };
-  }
-
-  const normalized = trimmed.replace(/\r\n/g, '\n');
-  const delimiterIndex = normalized.indexOf('\n\n');
-  if (delimiterIndex === -1) {
-    return {
-      text: stripLeadingRoleLabel(normalized.slice(normalized.indexOf(':') + 1)),
-      stripped: true,
-    };
-  }
-
-  const remainder = normalized.slice(delimiterIndex + 2);
-  if (!remainder.trim()) {
-    return { text: '', stripped: true };
-  }
-
-  return { text: stripLeadingRoleLabel(remainder), stripped: true };
-}
+// stripPrependedSystemPrompt is now imported from '../text/timelineUtils'
 
 const formatFileSize = (bytes: number): string => {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -892,8 +547,7 @@ const formatFileSize = (bytes: number): string => {
 };
 
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB guardrail
-const FILLER_TRIGGER_DELAY_MS = 200;
-const FILLER_COOLDOWN_MS = 4000;
+// Note: Filler phrases are now handled server-side in voice-websocket-service.ts
 const EARLY_ENDPOINT_DEBOUNCE_MS = 150;
 const EARLY_ENDPOINT_MIN_CHARS = 3;
 const EARLY_ENDPOINT_SHORT_WORDS = 1;
@@ -918,481 +572,6 @@ const shouldEndpointPartial = (value: string): boolean => {
   }
   return false;
 };
-
-function buildTimelineItems(
-  session: SessionConversation | null,
-  hideToolEvents: boolean
-): TextChatTimelineItem[] {
-  if (!session) return [];
-
-  const items: TextChatTimelineItem[] = [];
-
-  if (session.messages) {
-    session.messages.forEach(message => {
-      if (message.role === 'system') {
-        return;
-      }
-      let displayMessage = message;
-      if (typeof message.content === 'string') {
-        const { text, stripped } = stripPrependedSystemPrompt(message.content);
-        const sanitized = stripTruncationNotice(text);
-        if (stripped || sanitized !== message.content) {
-          displayMessage = {
-            ...message,
-            content: sanitized,
-          };
-        }
-      }
-      items.push({
-        type: 'message',
-        timestamp: new Date(message.timestamp),
-        data: displayMessage,
-      });
-    });
-  }
-
-  if (!hideToolEvents && session.toolExecutions) {
-    const dedupedExecutions = dedupeToolExecutions(
-      session.toolExecutions,
-      session.sessionContext?.providerSettings?.chatProvider ?? 'unknown'
-    );
-    dedupedExecutions.forEach(execution => {
-      // Skip user-initiated tools - they're now logged as user messages
-      if (isUserInitiatedTool(execution)) {
-        return;
-      }
-      items.push({ type: 'tool', timestamp: new Date(execution.timestamp), data: execution });
-    });
-  }
-
-  items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-
-  // Helper to create synthetic assistant messages for tool display
-  const createSyntheticMessage = (
-    timestampMs: number,
-    tools: ToolExecutionRecord[] = []
-  ): TextChatTimelineItem => ({
-    type: 'message',
-    timestamp: new Date(timestampMs),
-    data: {
-      role: 'assistant',
-      content: '',
-      timestamp: new Date(timestampMs),
-      messageType: 'thought',
-      metadata: { syntheticThoughtFromToolReason: true },
-      tools,
-    } as any,
-  });
-
-  // If there are tool executions but no assistant messages, create synthetic messages
-  const hasAssistantMessages = items.some(
-    item => item.type === 'message' && item.data?.role === 'assistant'
-  );
-  const toolItems = items.filter(item => item.type === 'tool');
-
-  if (!hasAssistantMessages && toolItems.length > 0) {
-    // Group tools by 30-second windows
-    const toolGroups: TextChatTimelineItem[][] = [];
-    let currentGroup: TextChatTimelineItem[] = [];
-
-    toolItems.forEach(toolItem => {
-      if (currentGroup.length === 0) {
-        currentGroup.push(toolItem);
-      } else {
-        const lastToolTime = currentGroup[currentGroup.length - 1].timestamp.getTime();
-        const thisToolTime = toolItem.timestamp.getTime();
-        if (thisToolTime - lastToolTime < 30000) {
-          currentGroup.push(toolItem);
-        } else {
-          toolGroups.push(currentGroup);
-          currentGroup = [toolItem];
-        }
-      }
-    });
-    if (currentGroup.length > 0) {
-      toolGroups.push(currentGroup);
-    }
-
-    // Create synthetic message for each tool group
-    toolGroups.forEach(group => {
-      const tools = group.map(item => item.data as ToolExecutionRecord);
-      items.push(createSyntheticMessage(group[0].timestamp.getTime() - 1, tools));
-    });
-
-    items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-  }
-
-  // Handle thought messages that were logged AFTER the finalize message due to provider buffering.
-  // Some providers (like Gemini) buffer text and only persist it on process exit, which happens
-  // after finalize_message writes its finalMessage. These thoughts logically belong BEFORE the
-  // finalize message (they represent the reasoning that led to the tools being called).
-  //
-  // Strategy: Move any thought messages that come after the finalize message to appear right
-  // after the last user message (where they logically belong as the start of reasoning).
-  const finalizeMessageIndex = items.findIndex(
-    item =>
-      item.type === 'message' &&
-      item.data?.role === 'assistant' &&
-      (item.data as any)?.messageType === 'message'
-  );
-
-  let filteredItems = items;
-  if (finalizeMessageIndex !== -1) {
-    const finalizeTimestamp = items[finalizeMessageIndex].timestamp.getTime();
-
-    // Find thoughts that come after finalize
-    const thoughtsAfterFinalize: TextChatTimelineItem[] = [];
-    const otherItems: TextChatTimelineItem[] = [];
-
-    items.forEach(item => {
-      const isThoughtAfterFinalize =
-        item.type === 'message' &&
-        item.data?.role === 'assistant' &&
-        (item.data as any)?.messageType !== 'message' &&
-        (item.timestamp?.getTime() ?? 0) > finalizeTimestamp;
-
-      if (isThoughtAfterFinalize) {
-        thoughtsAfterFinalize.push(item);
-      } else {
-        otherItems.push(item);
-      }
-    });
-
-    // If there are thoughts after finalize, reorder them to appear after the last user message
-    if (thoughtsAfterFinalize.length > 0) {
-      // Find the last user message before finalize
-      let lastUserIndex = -1;
-      for (let i = 0; i < otherItems.length; i++) {
-        if (
-          otherItems[i].type === 'message' &&
-          otherItems[i].data?.role === 'user' &&
-          (otherItems[i].timestamp?.getTime() ?? 0) < finalizeTimestamp
-        ) {
-          lastUserIndex = i;
-        }
-      }
-
-      if (lastUserIndex !== -1) {
-        // Update timestamps of thoughts to be just after the user message
-        const userTimestamp = otherItems[lastUserIndex].timestamp.getTime();
-        thoughtsAfterFinalize.forEach((thought, idx) => {
-          // Give each thought a timestamp just after user message (1ms apart to maintain order)
-          const originalTimestampMs = thought.timestamp?.getTime?.();
-          if (typeof originalTimestampMs === 'number' && Number.isFinite(originalTimestampMs)) {
-            (thought as any).__originalTimestampMs = originalTimestampMs;
-          }
-          thought.timestamp = new Date(userTimestamp + 1 + idx);
-        });
-
-        // Insert thoughts right after the user message
-        otherItems.splice(lastUserIndex + 1, 0, ...thoughtsAfterFinalize);
-      }
-
-      filteredItems = otherItems;
-    }
-  }
-
-  // Associate tools with their preceding assistant message based on timestamp proximity
-  const timeline: TextChatTimelineItem[] = [];
-  const syntheticToolPlaceholders: TextChatTimelineItem[] = [];
-  const addedToolKeys = new Set<string>(); // Track which tools have been added to prevent duplicates
-  const pendingTools: Array<{
-    key: string;
-    execution: ToolExecutionRecord;
-    timestamp: number;
-  }> = [];
-
-  const getChronologicalTimestamp = (item: TextChatTimelineItem): number => {
-    const override = (item as any)?.__originalTimestampMs;
-    if (typeof override === 'number' && Number.isFinite(override)) {
-      return override;
-    }
-    const timestampMs = item.timestamp?.getTime?.();
-    return typeof timestampMs === 'number' && Number.isFinite(timestampMs) ? timestampMs : 0;
-  };
-
-  const insertSyntheticAssistantMessage = (timestampMs: number): number => {
-    const syntheticMessage = createSyntheticMessage(timestampMs);
-
-    const pushPlaceholder = () => {
-      timeline.push(syntheticMessage);
-      syntheticToolPlaceholders.push(syntheticMessage);
-      return timeline.length - 1;
-    };
-
-    if (timeline.length === 0 || timeline[timeline.length - 1].timestamp.getTime() <= timestampMs) {
-      return pushPlaceholder();
-    }
-
-    for (let i = 0; i < timeline.length; i += 1) {
-      if (timeline[i].timestamp.getTime() > timestampMs) {
-        timeline.splice(i, 0, syntheticMessage);
-        syntheticToolPlaceholders.push(syntheticMessage);
-        return i;
-      }
-    }
-
-    syntheticToolPlaceholders.push(syntheticMessage);
-    timeline.push(syntheticMessage);
-    return timeline.length - 1;
-  };
-
-  const transferSyntheticToolsToMessage = (messageItem: TextChatTimelineItem) => {
-    if (syntheticToolPlaceholders.length === 0) {
-      return;
-    }
-
-    // Don't transfer tools to the finalize message (messageType === 'message')
-    // Those tools belong to the reasoning chain, not the final answer
-    const isFinalizeMessage = (messageItem.data as any)?.messageType === 'message';
-    if (isFinalizeMessage) {
-      return;
-    }
-
-    const messageTimestamp = getChronologicalTimestamp(messageItem);
-
-    // Find the most recent user message before this assistant message
-    // Synthetic messages before that user message should NOT be transferred
-    let userMessageCutoff = 0;
-    for (let i = timeline.length - 1; i >= 0; i--) {
-      const timelineItem = timeline[i];
-      if (timelineItem.type === 'message' && timelineItem.data?.role === 'user') {
-        const userTs = getChronologicalTimestamp(timelineItem);
-        if (userTs < messageTimestamp) {
-          userMessageCutoff = userTs;
-          break;
-        }
-      }
-    }
-
-    for (let i = syntheticToolPlaceholders.length - 1; i >= 0; i -= 1) {
-      const placeholder = syntheticToolPlaceholders[i];
-      const placeholderTs = placeholder.timestamp.getTime();
-
-      // Skip if synthetic is after the assistant message
-      if (placeholderTs > messageTimestamp) {
-        continue;
-      }
-
-      // Skip if synthetic is before the most recent user message
-      // (it belongs to a previous turn, not this assistant message)
-      if (placeholderTs < userMessageCutoff) {
-        continue;
-      }
-
-      const placeholderTools = Array.isArray((placeholder.data as any)?.tools)
-        ? ([...(placeholder.data as any).tools] as ToolExecutionRecord[])
-        : [];
-      if (placeholderTools.length > 0) {
-        const currentTools = Array.isArray((messageItem.data as any)?.tools)
-          ? ([...(messageItem.data as any).tools] as ToolExecutionRecord[])
-          : [];
-        (messageItem.data as any).tools = [...placeholderTools, ...currentTools];
-      }
-
-      const placeholderIndex = timeline.indexOf(placeholder);
-      if (placeholderIndex !== -1) {
-        timeline.splice(placeholderIndex, 1);
-      }
-      syntheticToolPlaceholders.splice(i, 1);
-    }
-  };
-
-  for (const item of filteredItems) {
-    if (item.type === 'message') {
-      const existingTools =
-        item.data && Array.isArray((item.data as any).tools) ? [...(item.data as any).tools] : [];
-      if (existingTools.length > 0) {
-        existingTools.forEach(existingTool => {
-          if (!existingTool) return;
-          const idKey =
-            typeof existingTool.id === 'string' && existingTool.id.trim().length > 0
-              ? `id:${existingTool.id.trim()}`
-              : null;
-          const toolName =
-            typeof existingTool.toolName === 'string' ? existingTool.toolName : 'tool';
-          const timestampMs =
-            existingTool.timestamp instanceof Date
-              ? existingTool.timestamp.getTime()
-              : typeof existingTool.timestamp === 'string' ||
-                  typeof existingTool.timestamp === 'number'
-                ? new Date(existingTool.timestamp).getTime()
-                : item.timestamp.getTime();
-          const roundedTimestamp = Number.isFinite(timestampMs)
-            ? Math.floor(timestampMs / 1000)
-            : Math.floor(item.timestamp.getTime() / 1000);
-          const derivedKey = `${toolName}-${roundedTimestamp}`;
-          addedToolKeys.add(idKey ?? derivedKey);
-        });
-      }
-      const messageEntry: TextChatTimelineItem = {
-        ...item,
-        data: {
-          ...item.data,
-          tools: existingTools,
-        },
-      };
-      timeline.push(messageEntry);
-      if (
-        messageEntry.data.role === 'assistant' &&
-        !(
-          messageEntry.data?.metadata &&
-          messageEntry.data.metadata.syntheticThoughtFromToolReason === true
-        )
-      ) {
-        transferSyntheticToolsToMessage(messageEntry);
-      }
-
-      // Attach any pending tools waiting for the next assistant response
-      if (messageEntry.data.role === 'assistant' && pendingTools.length > 0) {
-        const messageTimestamp = getChronologicalTimestamp(messageEntry);
-        const attachable: typeof pendingTools = [];
-        const remaining: typeof pendingTools = [];
-
-        pendingTools.forEach(pending => {
-          // Allow small negative skew (tool slightly after message timestamp due to clock drift)
-          if (messageTimestamp + 15000 >= pending.timestamp) {
-            attachable.push(pending);
-          } else {
-            remaining.push(pending);
-          }
-        });
-
-        if (attachable.length > 0) {
-          messageEntry.data.tools = messageEntry.data.tools || [];
-          attachable.forEach(pending => {
-            messageEntry.data.tools.push(pending.execution);
-            addedToolKeys.add(pending.key);
-          });
-        }
-
-        pendingTools.length = 0;
-        pendingTools.push(...remaining);
-      }
-    } else if (item.type === 'tool') {
-      const execution = item.data as ToolExecutionRecord;
-
-      const timestampMs = new Date(execution.timestamp).getTime();
-      const roundedTimestamp = Math.floor(timestampMs / 1000);
-      const derivedKey = `${execution.toolName}-${roundedTimestamp}`;
-      const toolKey =
-        typeof execution.id === 'string' && execution.id.trim().length > 0
-          ? `id:${execution.id.trim()}`
-          : derivedKey;
-
-      // Skip if this tool has already been added to a message
-      if (addedToolKeys.has(toolKey)) {
-        continue;
-      }
-
-      // All tools are always shown as badges on messages, never as standalone cards
-      // Find the closest preceding assistant message by timestamp
-      let targetMessageIndex: number | null = null;
-      let targetMessageTimestamp = Number.NEGATIVE_INFINITY;
-      const toolTimestamp = item.timestamp.getTime();
-
-      for (let i = timeline.length - 1; i >= 0; i--) {
-        const timelineItem = timeline[i];
-        if (timelineItem.type === 'message') {
-          const messageTimestamp = getChronologicalTimestamp(timelineItem);
-
-          // If we hit a user message that comes BEFORE the tool timestamp,
-          // don't attach to any earlier assistant message - the tool belongs
-          // to a new assistant turn that should come after this user message
-          if (
-            timelineItem.data.role === 'user' &&
-            messageTimestamp <= toolTimestamp &&
-            messageTimestamp > 0
-          ) {
-            // User message found between tool and any potential assistant target
-            // This tool should start a new assistant turn, not attach to a previous one
-            break;
-          }
-
-          // Found an assistant message that precedes this tool
-          if (timelineItem.data.role === 'assistant' && messageTimestamp <= toolTimestamp) {
-            if (messageTimestamp > targetMessageTimestamp) {
-              targetMessageIndex = i;
-              targetMessageTimestamp = messageTimestamp;
-            }
-          }
-        }
-      }
-
-      if (targetMessageIndex !== null) {
-        // Attach tool to the target assistant message
-        const messageItem = timeline[targetMessageIndex];
-        if (!messageItem.data.tools) {
-          messageItem.data.tools = [];
-        }
-        messageItem.data.tools.push(execution);
-        addedToolKeys.add(toolKey); // Mark this tool as added
-      } else {
-        const syntheticIndex = insertSyntheticAssistantMessage(toolTimestamp);
-        const messageItem = timeline[syntheticIndex];
-        if (!messageItem.data.tools) {
-          messageItem.data.tools = [];
-        }
-        messageItem.data.tools.push(execution);
-        addedToolKeys.add(toolKey);
-      }
-    }
-  }
-
-  if (pendingTools.length > 0) {
-    pendingTools.forEach(pending => {
-      let candidateIndex = -1;
-      let candidateDiff = Number.POSITIVE_INFINITY;
-      for (let i = 0; i < timeline.length; i += 1) {
-        const timelineItem = timeline[i];
-        if (timelineItem.type !== 'message' || timelineItem.data.role !== 'assistant') {
-          continue;
-        }
-        const diff = Math.abs(getChronologicalTimestamp(timelineItem) - pending.timestamp);
-        if (diff < candidateDiff) {
-          candidateDiff = diff;
-          candidateIndex = i;
-        }
-      }
-
-      if (candidateIndex >= 0) {
-        const messageItem = timeline[candidateIndex];
-        const targetTools = messageItem.data.tools ?? [];
-        targetTools.push(pending.execution);
-        messageItem.data.tools = targetTools;
-        addedToolKeys.add(pending.key);
-      } else {
-        const syntheticIndex = insertSyntheticAssistantMessage(pending.timestamp);
-        const messageItem = timeline[syntheticIndex];
-        const targetTools = messageItem.data.tools ?? [];
-        targetTools.push(pending.execution);
-        messageItem.data.tools = targetTools;
-        addedToolKeys.add(pending.key);
-      }
-    });
-
-    pendingTools.length = 0;
-  }
-
-  // Sort tools within each message by timestamp (with millisecond precision)
-  for (const item of timeline) {
-    if (item.type === 'message' && Array.isArray(item.data.tools) && item.data.tools.length > 1) {
-      item.data.tools.sort((a: ToolExecutionRecord, b: ToolExecutionRecord) => {
-        const aTime =
-          a.timestamp instanceof Date
-            ? a.timestamp.getTime()
-            : new Date(a.timestamp ?? 0).getTime();
-        const bTime =
-          b.timestamp instanceof Date
-            ? b.timestamp.getTime()
-            : new Date(b.timestamp ?? 0).getTime();
-        return aTime - bTime;
-      });
-    }
-  }
-
-  return timeline;
-}
 
 const TOOL_REASON_KEYS_FOR_LATEST_MESSAGE = [
   'x_aglit_tool_reason',
@@ -1624,20 +803,36 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Access the liveStreamStore for expanded stream lookup
   const getStreamFromStore = useLiveStreamStore(state => state.getStream);
 
-  const [publishDialogOpen, setPublishDialogOpen] = useState(false);
-  const [publishApiAgent, setPublishApiAgent] = useState<ApiAgent | null>(null);
-  const [publishLoading, setPublishLoading] = useState(false);
-  const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
-  const [settingsDialogTab, setSettingsDialogTab] = useState<ChatSessionSettingsTab>('details');
-  const [configSection, setConfigSection] = useState<ChatConfigSection>('session');
-  const [docsDialogOpen, setDocsDialogOpen] = useState(false);
-  const [docsTab, setDocsTab] = useState<'overview' | 'api'>('overview');
-  const [closeResourcesLoading, setCloseResourcesLoading] = useState(false);
-  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
-  const [renameValue, setRenameValue] = useState('');
-  const [renameSubmitting, setRenameSubmitting] = useState(false);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  // Dialog state from consolidated hook
+  const dialogState = useDialogState();
+  const {
+    publishDialogOpen,
+    setPublishDialogOpen,
+    publishApiAgent,
+    setPublishApiAgent,
+    publishLoading,
+    setPublishLoading,
+    settingsDialogOpen,
+    setSettingsDialogOpen,
+    settingsDialogTab,
+    setSettingsDialogTab,
+    configSection,
+    setConfigSection,
+    docsDialogOpen,
+    setDocsDialogOpen,
+    closeResourcesLoading,
+    setCloseResourcesLoading,
+    renameDialogOpen,
+    setRenameDialogOpen,
+    renameValue,
+    setRenameValue,
+    renameSubmitting,
+    setRenameSubmitting,
+    deleteDialogOpen,
+    setDeleteDialogOpen,
+    deleteSubmitting,
+    setDeleteSubmitting,
+  } = dialogState;
   // Only enable voice mode when explicitly opened in voice mode
   // Don't auto-enable based on session's stored voiceMode - that's just for persistence
   const [isVoiceMode, setIsVoiceMode] = useState(() => mode === 'voice');
@@ -1649,14 +844,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const voiceModeOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [showHiddenMessages, setShowHiddenMessages] = useState(false);
-  const [showRejectReasonDialog, setShowRejectReasonDialog] = useState(false);
-  const [rejectReason, setRejectReason] = useState('');
-  const { t, i18n } = useTypedTranslation();
+  const { showRejectReasonDialog, setShowRejectReasonDialog, rejectReason, setRejectReason } = dialogState;
+  // Note: i18n was used for voice language, now handled server-side
   // System provider settings from SSOT store
   const systemChatProvider = useProviderSettingsStore(state => state.chatProvider);
   const systemVisionProvider = useProviderSettingsStore(state => state.visionProvider);
-  // Use agent-specific TTS voice (SSOT) with fallback to default
-  const ttsVoice = agent?.providerSettings?.ttsVoice ?? DEFAULT_NEW_AGENT_VOICE_ID;
+  // Note: TTS voice is now managed by voice-websocket-service.ts
   const avatarModel = useProviderSettingsStore(state => state.avatarModel);
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
@@ -1679,6 +872,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => currentSession?.title ?? initialSession?.title ?? 'Session',
     [currentSession?.title, initialSession?.title]
   );
+
+  // Chat title rename logic - extracted to dedicated hook
+  const effectiveSessionIdForRename = currentSession?.id ?? sessionId ?? null;
+  const canRename = Boolean(effectiveSessionIdForRename && allowSessionActions);
+  const { renameDialogProps, handleSaveChatTitle, renameSubmitting: renameInProgress } =
+    useChatTitleRename({
+      agentId,
+      sessionId: effectiveSessionIdForRename,
+      sessionTitle,
+      reconnectSession,
+      showError,
+      canRename,
+      renameDialogOpen,
+      setRenameDialogOpen,
+      renameValue,
+      setRenameValue,
+      renameSubmitting,
+      setRenameSubmitting,
+    });
 
   useEffect(() => {
     if (waveSignal === 0) {
@@ -1703,156 +915,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     void preloadVRM(modelPath);
   }, [avatarModel]);
 
-  // Check if we're in Electron with overlay support - hide dialog immediately if so
-  const hasElectronOverlay = useMemo(() => {
-    const electronAPI = (
-      window as unknown as {
-        electronAPI?: {
-          avatarMode?: {
-            enable: (agentId: string, sessionId: string) => Promise<{ success: boolean }>;
-          };
-        };
-      }
-    ).electronAPI;
-    return Boolean(electronAPI?.avatarMode?.enable);
-  }, []);
-
-  // Auto-enable avatar overlay mode when chat dialog opens
-  const avatarOverlayEnabledRef = useRef(false);
-  // Start as true if we have Electron overlay - hide dialog immediately
-  // But not when skipAutoOverlay is true (e.g., expand from overlay to main app)
-  const [avatarOverlayActive, setAvatarOverlayActive] = useState(
-    hasElectronOverlay && !skipAutoOverlay
-  );
-
-  // Enable overlay immediately when dialog opens - no sessionId required
-  // Session will be created lazily when first message is sent
-  // Skip when windowed=true (we're already in windowed mode)
-  useEffect(() => {
-    // Skip if windowed mode (we're already in the overlay), not open, already enabled, or explicitly skipped
-    if (windowed || !isOpen || avatarOverlayEnabledRef.current || skipAutoOverlay) {
-      return;
-    }
-
-    // Check if running in Electron with avatar overlay support
-    const electronAPI = (
-      window as unknown as {
-        electronAPI?: {
-          avatarMode?: {
-            enable: (
-              agentId: string,
-              sessionId?: string | null,
-              mode?: 'text' | 'voice',
-              initialData?: {
-                agentName?: string;
-                introductionPhrases?: string[];
-                examplePhrases?: string[];
-                examplePhraseTagFilter?: string | string[];
-                skipMinimize?: boolean;
-              }
-            ) => Promise<{ success: boolean; windowKey?: string }>;
-            disable: () => Promise<{ success: boolean }>;
-          };
-        };
-      }
-    ).electronAPI;
-
-    const avatarMode = electronAPI?.avatarMode;
-    if (avatarMode?.enable) {
-      avatarOverlayEnabledRef.current = true;
-      console.log(
-        '[ChatDialog] Enabling avatar overlay for agent:',
-        agentId,
-        'mode:',
-        mode,
-        'sessionId:',
-        sessionId ?? 'pending',
-        'skipMinimize:',
-        !!initialSession
-      );
-      avatarMode
-        .enable(agentId, sessionId ?? null, mode, {
-          agentName: agent?.name,
-          introductionPhrases: suggestedPhrases?.introductionPhrase
-            ? [suggestedPhrases.introductionPhrase, ...(agent?.introductionPhrases ?? [])]
-            : agent?.introductionPhrases,
-          examplePhrases: examplePhrases,
-          examplePhraseTagFilter: examplePhraseTagFilter ?? undefined,
-          // Skip minimize when opening existing sessions (has messages)
-          skipMinimize: initialSession?.messages && initialSession.messages.length > 0,
-        })
-        .then(result => {
-          if (result.success) {
-            console.log('[ChatDialog] Avatar overlay enabled, windowKey:', result.windowKey);
-            setAvatarOverlayActive(true);
-          } else {
-            // Overlay failed, show the dialog
-            console.warn('[ChatDialog] Avatar overlay failed, showing dialog');
-            setAvatarOverlayActive(false);
-          }
-        })
-        .catch(err => {
-          console.warn('[ChatDialog] Failed to enable avatar overlay:', err);
-          // Overlay failed, show the dialog
-          setAvatarOverlayActive(false);
-        });
-    } else {
-      // No Electron overlay support, show the dialog
-      setAvatarOverlayActive(false);
-    }
-  }, [windowed, isOpen, agentId, sessionId, initialSession, examplePhraseTagFilter]);
-
-  // When sessionId becomes available, update the overlay window
-  useEffect(() => {
-    if (!sessionId || !avatarOverlayActive) return;
-
-    const electronAPI = (
-      window as unknown as {
-        electronAPI?: {
-          avatarMode?: {
-            updateSession?: (agentId: string, sessionId: string) => Promise<{ success: boolean }>;
-          };
-        };
-      }
-    ).electronAPI;
-
-    if (electronAPI?.avatarMode?.updateSession) {
-      console.log('[ChatDialog] Updating overlay session:', { agentId, sessionId });
-      electronAPI.avatarMode.updateSession(agentId, sessionId).catch(err => {
-        console.warn('[ChatDialog] Failed to update overlay session:', err);
-      });
-    }
-  }, [sessionId, agentId, avatarOverlayActive]);
-
-  // Reset avatar overlay state when dialog closes/opens
-  useEffect(() => {
-    if (!isOpen) {
-      // Dialog is closing - disable the overlay window too
-      avatarOverlayEnabledRef.current = false;
-      setAvatarOverlayActive(false);
-
-      // Actually close the overlay window to prevent duplicates when reopening
-      const electronAPI = (
-        window as unknown as {
-          electronAPI?: {
-            avatarMode?: {
-              disable: (sessionIdOrKey?: string) => Promise<{ success: boolean }>;
-            };
-          };
-        }
-      ).electronAPI;
-      if (electronAPI?.avatarMode?.disable && sessionId) {
-        console.log('[ChatDialog] Dialog closing, disabling overlay for session:', sessionId);
-        electronAPI.avatarMode.disable(sessionId).catch(err => {
-          console.warn('[ChatDialog] Failed to disable overlay on close:', err);
-        });
-      }
-    } else if (hasElectronOverlay && !skipAutoOverlay) {
-      // When reopening in Electron, hide dialog immediately again
-      // But not when skipAutoOverlay is true (e.g., expand from overlay)
-      setAvatarOverlayActive(true);
-    }
-  }, [isOpen, hasElectronOverlay, skipAutoOverlay, sessionId]);
+  // Avatar overlay state management (Electron overlay window)
+  const {
+    hasElectronOverlay,
+    avatarOverlayActive,
+    setAvatarOverlayActive,
+    avatarOverlayEnabledRef,
+  } = useAvatarOverlay({
+    windowed,
+    isOpen,
+    skipAutoOverlay,
+    sessionId,
+    agentId,
+    mode,
+    agent,
+    suggestedPhrases,
+    examplePhrases,
+    examplePhraseTagFilter,
+    initialSession,
+  });
 
   // Listen for overlay closed events to restore dialog
   useEffect(() => {
@@ -2160,6 +1241,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const effectivePendingApproval = pendingToolApproval ?? stickyPendingApproval;
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
 
+  // Reject reason dialog hook - compute loading state and provide handlers
+  const rejectDialogLoadingState = useMemo(() => {
+    const pendingId = effectivePendingApprovalId;
+    if (!pendingId) {
+      return { isApproving: false, isRejecting: false };
+    }
+    return {
+      isApproving: approvingToolId === pendingId,
+      isRejecting: rejectingToolId === pendingId,
+    };
+  }, [approvingToolId, effectivePendingApprovalId, rejectingToolId]);
+
+  const { handleShowRejectDialog, rejectReasonDialog } = useRejectReasonDialog({
+    showRejectReasonDialog,
+    setShowRejectReasonDialog,
+    rejectReason,
+    setRejectReason,
+    effectivePendingApproval,
+    approvalLoadingState: rejectDialogLoadingState,
+    handleRejectTool,
+    onRejectionComplete: () => setStickyPendingApproval(null),
+  });
+
   useEffect(() => {
     if (!effectivePendingApprovalId) {
       if (dismissedApprovalId !== null) {
@@ -2412,11 +1516,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isPublicLayout,
   ]);
 
-  useEffect(() => {
-    if (renameDialogOpen) {
-      setRenameValue(stripPastedTags(sessionTitle));
-    }
-  }, [renameDialogOpen, sessionTitle]);
+  // Note: renameDialogOpen sync effect moved to useChatTitleRename hook
 
   useEffect(() => {
     if (!settingsDialogOpen) {
@@ -2487,7 +1587,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => `http://localhost:${docsServerPort}`,
     [docsServerPort]
   );
-  const chatDocOperationIds = useMemo(() => ['executeTool'], []);
 
   // Voice transcription state for displaying what user says
   const [voiceTranscription, setVoiceTranscription] = useState<string | null>(null);
@@ -2545,10 +1644,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   >([]);
 
   const playedSpeakAudioRef = useRef<Set<string>>(new Set());
-  const fillerTimerRef = useRef<number | null>(null);
-  const fillerCooldownRef = useRef<number>(0);
-  const fillerActiveRef = useRef<boolean>(false);
-  const lastFillerIndexRef = useRef<number>(-1);
   // Legacy auto-speak refs - still used for cleanup during interrupts
   // The actual auto-speak processing is now handled by VoiceChatContainer's sentence-chunking
   const autoSpeakQueueRef = useRef<string[]>([]);
@@ -2581,54 +1676,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [isTTSPlaying, queueTTSAudio]
   );
 
-  const voiceLanguage = useMemo(() => normalizeLanguageCode(i18n.language), [i18n.language]);
-
-  const fillerPhrases = useMemo(() => {
-    // First check if agent has custom filler phrases
-    if (Array.isArray(agent?.fillerPhrases) && agent.fillerPhrases.length > 0) {
-      return agent.fillerPhrases
-        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        .map(item => item.trim());
-    }
-    // Fall back to i18n translations
-    const raw = t('voice.fillers', { returnObjects: true }) as unknown;
-    if (Array.isArray(raw)) {
-      return raw
-        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        .map(item => item.trim());
-    }
-    if (typeof raw === 'string' && raw.trim().length > 0) {
-      return [raw.trim()];
-    }
-    return [];
-  }, [agent?.fillerPhrases, i18n.language, t]);
-
-  const pickFillerPhrase = useCallback((): string | null => {
-    if (fillerPhrases.length === 0) {
-      return null;
-    }
-    if (fillerPhrases.length === 1) {
-      return fillerPhrases[0];
-    }
-    const lastIndex = lastFillerIndexRef.current;
-    let nextIndex = lastIndex;
-    for (let i = 0; i < 3 && nextIndex === lastIndex; i += 1) {
-      nextIndex = Math.floor(Math.random() * fillerPhrases.length);
-    }
-    if (nextIndex === lastIndex) {
-      nextIndex = (lastIndex + 1) % fillerPhrases.length;
-    }
-    lastFillerIndexRef.current = nextIndex;
-    return fillerPhrases[nextIndex] ?? null;
-  }, [fillerPhrases]);
-
-  const fillerLanguage = useMemo(() => {
-    const supported = ['en', 'es', 'fr', 'de'] as const;
-    if (supported.includes(voiceLanguage as (typeof supported)[number])) {
-      return voiceLanguage as (typeof supported)[number];
-    }
-    return 'en';
-  }, [voiceLanguage]);
+  // Note: Filler phrases and voice language are now handled server-side in voice-websocket-service.ts
 
   // Generate a stable fallback session ID for voice mode if no session exists yet
   // This ensures voice approval and other features work even before a chat session is created
@@ -2872,6 +1920,118 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // This is critical for avatar animations, thinking state, and filler phrase timing
   const effectiveTTSPlaying = isTTSPlaying || isWebSocketTTSPlaying;
 
+  // ============================================================================
+  // SYNC STATE TO voiceSessionStore
+  // This enables VoiceChatContainer to read state directly from the store instead
+  // of receiving props, eliminating prop drilling. Uses voiceSessionId as the key.
+  // ============================================================================
+  const voiceStoreActions = useVoiceSessionStore.getState();
+
+  // Sync recording state (map from useAudioRecorder states to store states)
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    // Map connecting/error to simpler store states
+    const mappedState = recordingState === 'connecting'
+      ? 'recording'
+      : recordingState === 'error'
+        ? 'idle'
+        : recordingState as 'idle' | 'recording' | 'processing';
+    voiceStoreActions.setRecordingState(voiceSessionId, mappedState);
+  }, [voiceSessionId, recordingState, voiceStoreActions]);
+
+  // Sync mic audio level
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setMicAudioLevel(voiceSessionId, micAudioLevel);
+  }, [voiceSessionId, micAudioLevel, voiceStoreActions]);
+
+  // Sync TTS playback state
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setTTSPlaying(voiceSessionId, effectiveTTSPlaying);
+  }, [voiceSessionId, effectiveTTSPlaying, voiceStoreActions]);
+
+  // Sync TTS audio level
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setTTSAudioLevel(voiceSessionId, ttsAudioLevel);
+  }, [voiceSessionId, ttsAudioLevel, voiceStoreActions]);
+
+  // Sync phoneme schedule
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setPhonemeSchedule(voiceSessionId, currentPhonemeSchedule, ttsAudioStartTime);
+  }, [voiceSessionId, currentPhonemeSchedule, ttsAudioStartTime, voiceStoreActions]);
+
+  // Sync transcription
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setVoiceTranscription(voiceSessionId, voiceTranscription);
+  }, [voiceSessionId, voiceTranscription, voiceStoreActions]);
+
+  // Sync assistant response
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setVoiceAssistantResponse(voiceSessionId, voiceAssistantResponse);
+  }, [voiceSessionId, voiceAssistantResponse, voiceStoreActions]);
+
+  // Sync last user message
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setLastUserMessage(voiceSessionId, lastUserMessage);
+  }, [voiceSessionId, lastUserMessage, voiceStoreActions]);
+
+  // Sync speaker segments
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setSpeakerSegments(voiceSessionId, speakerSegments);
+  }, [voiceSessionId, speakerSegments, voiceStoreActions]);
+
+  // Sync voice error
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setVoiceError(voiceSessionId, voiceError);
+  }, [voiceSessionId, voiceError, voiceStoreActions]);
+
+  // Sync wake word listening state
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setWakeWordListening(voiceSessionId, isWakeWordListening);
+  }, [voiceSessionId, isWakeWordListening, voiceStoreActions]);
+
+  // Sync loading state
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setLoading(voiceSessionId, loading);
+  }, [voiceSessionId, loading, voiceStoreActions]);
+
+  // Sync streaming output
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setStreamingOutput(voiceSessionId, streamingOutput || null);
+  }, [voiceSessionId, streamingOutput, voiceStoreActions]);
+
+  // NOTE: Session metadata sync (agentId, agentName) is done later in the file
+  // after resolvedAgentName is declared (around line 2870)
+
+  // Sync pending approval
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setPendingApproval(voiceSessionId, pendingToolApproval ?? null);
+  }, [voiceSessionId, pendingToolApproval, voiceStoreActions]);
+
+  // NOTE: Approval loading state sync is done later in the component,
+  // after avatarApprovalLoadingState is declared (around line 3501)
+
+  // Cleanup session store on unmount
+  useEffect(() => {
+    return () => {
+      if (voiceSessionId) {
+        voiceStoreActions.clearSession(voiceSessionId);
+      }
+    };
+  }, [voiceSessionId, voiceStoreActions]);
+
   useEffect(() => {
     // Only play TTS from tool executions in avatar mode
     if (!isVoiceMode) {
@@ -2905,10 +2065,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (Date.now() < bargeInUntilRef.current) {
         continue;
       }
-      if (fillerActiveRef.current) {
-        stopTTSPlayback();
-        fillerActiveRef.current = false;
-      }
+      // Note: Filler phrases are now handled server-side in voice-websocket-service.ts
       if (audioInfo.streamed) {
         continue;
       }
@@ -3141,7 +2298,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const timelineItems = useMemo(
-    () => buildTimelineItems(currentSession, Boolean(props.hideToolEvents)),
+    () => buildTimelineItems(currentSession, Boolean(props.hideToolEvents), dedupeToolExecutions),
     [currentSession, props.hideToolEvents]
   );
 
@@ -3171,114 +2328,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return timelineItems.length === 0;
   }, [isVoiceMode, loading, streamingOutput, timelineItems.length]);
 
-  const hasActiveToolExecution = useMemo(
-    () =>
-      (currentSession?.toolExecutions ?? []).some(
-        execution =>
-          (execution?.metadata as Record<string, unknown> | undefined)?.isExecuting === true
-      ),
-    [currentSession?.toolExecutions]
-  );
+  // Note: hasActiveToolExecution was used for filler phrase timing, now handled server-side
 
-  // Removed: Filler phrase pre-caching was causing 10+ API calls at startup
-  // TTS is now generated on-demand (takes ~0.5s per phrase after warmup)
-
-  useEffect(() => {
-    if (!effectiveTTSPlaying) {
-      fillerActiveRef.current = false;
-    }
-  }, [effectiveTTSPlaying]);
-
-  useEffect(() => {
-    if (!isVoiceMode || fillerPhrases.length === 0) {
-      if (fillerTimerRef.current !== null) {
-        window.clearTimeout(fillerTimerRef.current);
-        fillerTimerRef.current = null;
-      }
-      return;
-    }
-
-    const isUserSpeaking = recordingState === 'recording' && micAudioLevel > 0.05;
-    const shouldConsiderFiller =
-      !effectiveTTSPlaying && !isUserSpeaking && (loading || hasActiveToolExecution);
-
-    if (!shouldConsiderFiller) {
-      if (fillerTimerRef.current !== null) {
-        window.clearTimeout(fillerTimerRef.current);
-        fillerTimerRef.current = null;
-      }
-      return;
-    }
-
-    const now = Date.now();
-    if (now - fillerCooldownRef.current < FILLER_COOLDOWN_MS) {
-      return;
-    }
-
-    if (fillerTimerRef.current !== null) {
-      return;
-    }
-
-    fillerTimerRef.current = window.setTimeout(() => {
-      fillerTimerRef.current = null;
-      if (!shouldConsiderFiller) {
-        return;
-      }
-      const elapsed = Date.now() - fillerCooldownRef.current;
-      if (elapsed < FILLER_COOLDOWN_MS) {
-        return;
-      }
-      const phrase = pickFillerPhrase();
-      if (!phrase || !agentId) {
-        return;
-      }
-      fillerCooldownRef.current = Date.now();
-      fillerActiveRef.current = true;
-      void executeTool({
-        toolName: 'p1_avatar',
-        args: {
-          action: 'speak',
-          text: phrase,
-          language: fillerLanguage,
-          voice: ttsVoice,
-          use_cached: true,
-        },
-        x_aglit_tool_reason: 'UI: Voice filler playback',
-        agentId,
-      }).then(result => {
-        if (!result.success || !result.data) {
-          fillerActiveRef.current = false;
-          return;
-        }
-        const data = result.data as { audioPath?: string; streamed?: boolean };
-        if (data.audioPath && data.streamed !== true) {
-          void playTTSAudioFromUrl(data.audioPath);
-        } else {
-          fillerActiveRef.current = false;
-        }
-      });
-    }, FILLER_TRIGGER_DELAY_MS);
-
-    return () => {
-      if (fillerTimerRef.current !== null) {
-        window.clearTimeout(fillerTimerRef.current);
-        fillerTimerRef.current = null;
-      }
-    };
-  }, [
-    agentId,
-    fillerPhrases,
-    hasActiveToolExecution,
-    isVoiceMode,
-    effectiveTTSPlaying,
-    loading,
-    micAudioLevel,
-    pickFillerPhrase,
-    recordingState,
-    ttsVoice,
-    fillerLanguage,
-    playTTSAudioFromUrl,
-  ]);
+  // Note: Filler phrases are now handled server-side in voice-websocket-service.ts
 
   // NOTE: Auto-speak for streaming text is now handled by VoiceChatContainer's
   // sentence-chunking logic, which provides lower latency by speaking sentences
@@ -3290,9 +2342,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isVoiceMode]);
 
-  const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
-  const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
-  const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
+  // Note: collapsedMessages, expandedTools, expandedArgs state moved to
+  // useTextChatTimelineController hook inside TextChatTimeline
 
   // Clear avatar approval dialog when exiting avatar mode
   useEffect(() => {
@@ -3301,37 +2352,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isVoiceMode, showAvatarApprovalDialog]);
 
-  const introSpokenRef = useRef(false);
   const autoSpeakStartRef = useRef(false);
-  const [activeStreamId, setActiveStreamId] = useState<string | null>(initialActiveStreamId);
-  const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(() => new Set());
 
-  // Set active stream ID from prop when opening from overlay stream click
-  useEffect(() => {
-    if (initialActiveStreamId && isOpen) {
-      setActiveStreamId(initialActiveStreamId);
-    }
-  }, [initialActiveStreamId, isOpen]);
-  // Start frame timestamp for expanded live stream (used when clicking proof to jump to specific frame)
-  const [expandedStreamStartFrame, setExpandedStreamStartFrame] = useState<number | null>(null);
-  const [layoutHydrated, setLayoutHydrated] = useState(false);
-  const pendingExpandedStreamRef = useRef<string | null>(null);
+  // Live stream UI state (active/minimized streams, handlers)
+  const {
+    activeStreamId,
+    minimizedStreamIds,
+    expandedStreamStartFrame,
+    layoutHydrated,
+    pendingExpandedStreamRef,
+    handleOpenLiveStream,
+    handleCloseLiveStream,
+    handleMinimizeStream,
+    handleCloseStream,
+    handleRestoreStream,
+    setActiveStreamId,
+    setMinimizedStreamIds,
+    setExpandedStreamStartFrame,
+  } = useLiveStreamUI({
+    initialActiveStreamId,
+    sessionId,
+    agentId: layoutAgentId,
+    isOpen,
+    liveStreams,
+  });
+
+  // Ref for tracking last persisted layout (used below for layout persistence effect)
   const lastPersistedLayoutRef = useRef<string>('');
 
-  useEffect(() => {
-    setLayoutHydrated(false);
-    lastPersistedLayoutRef.current = '';
-    if (!sessionId || !layoutAgentId) {
-      setMinimizedStreamIds(new Set());
-      pendingExpandedStreamRef.current = null;
-      return;
-    }
-
-    // Layout state persistence removed; start with defaults.
-    setMinimizedStreamIds(new Set());
-    pendingExpandedStreamRef.current = null;
-    setLayoutHydrated(true);
-  }, [sessionId, layoutAgentId]);
   const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
   const [todoDialogSignal, setTodoDialogSignal] = useState(0);
   const [todoSelectedExecution, setTodoSelectedExecution] = useState<ToolExecutionRecord | null>(
@@ -3396,46 +2444,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     });
   }, []);
 
-  useEffect(() => {
-    if (isPublicLayout) {
-      setCollapsedMessages({});
-      return;
-    }
-    if (!currentSession?.messages) {
-      setCollapsedMessages({});
-      return;
-    }
-    setCollapsedMessages(prev => {
-      const next: Record<string, boolean> = {};
-      currentSession.messages.forEach((message, idx) => {
-        if (message.role === 'system') {
-          return;
-        }
-        const timestamp =
-          message.timestamp instanceof Date
-            ? message.timestamp.toISOString()
-            : String(message.timestamp);
-        const key = `${timestamp}-${idx}`;
-        const isAssistant = message.role === 'assistant';
-        const { text: displayContent } =
-          typeof message.content === 'string'
-            ? stripPrependedSystemPrompt(message.content)
-            : { text: '' };
-        let shouldCollapse = isAssistant && displayContent.length > 400;
-        if (latestAssistantMessage && message === latestAssistantMessage) {
-          shouldCollapse = false;
-        }
-        if (!shouldCollapse) {
-          next[key] = false;
-        } else if (Object.prototype.hasOwnProperty.call(prev, key)) {
-          next[key] = prev[key];
-        } else {
-          next[key] = true;
-        }
-      });
-      return next;
-    });
-  }, [currentSession?.messages, latestAssistantMessage, isPublicLayout]);
+  // Note: Auto-collapse logic for long messages has been moved to useTextChatTimelineController.
+  // The controller hook manages collapsedMessages state internally within TextChatTimeline.
 
   const computeExampleVariant = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -3627,6 +2637,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : null;
     return fallback;
   }, [agent?.description, agent?.shortDescription]);
+
+  // Sync session metadata (agentId, agentName) to voiceSessionStore
+  // This enables VoiceChatContainer to read agent info from the store instead of props
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setSessionMetadata(voiceSessionId, agentId, resolvedAgentName ?? null);
+  }, [voiceSessionId, agentId, resolvedAgentName, voiceStoreActions]);
 
   // Send agent info to overlay when active
   useEffect(() => {
@@ -3827,8 +2844,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       });
       return;
     }
-    setShowRejectReasonDialog(true);
-  }, [effectivePendingApproval, handleApproveTool]);
+    handleShowRejectDialog();
+  }, [effectivePendingApproval, handleApproveTool, handleShowRejectDialog]);
 
   const handleAvatarViewApprovalDetails = useCallback(() => {
     if (!effectivePendingApproval) {
@@ -3855,63 +2872,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
   }, [approvingToolId, effectivePendingApproval?.id, rejectingToolId]);
 
-  // Callback for viewing a tool execution from todo proof
-  // Opens the corresponding live stream at the frame where the tool was executed
-  const handleViewProof = useCallback(
-    (proof: SessionTodoProof) => {
-      // Look up the execution to get timestamp for frame correlation
-      const execution = currentSession?.toolExecutions?.find(e => e.id === proof.id);
-      let executionTimestamp: number | null = null;
-      if (execution?.timestamp) {
-        executionTimestamp =
-          execution.timestamp instanceof Date
-            ? execution.timestamp.getTime()
-            : typeof execution.timestamp === 'number'
-              ? execution.timestamp
-              : null;
-      }
-
-      // First check if proof has streamId persisted (for session reload)
-      let targetStreamId: string | null = null;
-
-      if (proof.streamId) {
-        const stream = liveStreams.find(s => s.streamId === proof.streamId);
-        if (stream) {
-          targetStreamId = stream.streamId;
-        }
-      }
-
-      // Fall back to looking up via tool execution's _meta.windowId
-      if (!targetStreamId && execution) {
-        const meta = (execution as Record<string, unknown>)._meta as
-          | Record<string, unknown>
-          | undefined;
-        const windowId = meta?.windowId as string | undefined;
-        if (windowId) {
-          const stream = liveStreams.find(s => s.streamId === windowId);
-          if (stream) {
-            targetStreamId = stream.streamId;
-          }
-        }
-      }
-
-      if (targetStreamId) {
-        // Set start frame timestamp to jump to the proof execution's frame
-        setExpandedStreamStartFrame(executionTimestamp);
-        // Open the stream
-        setActiveStreamId(targetStreamId);
-        setMinimizedStreamIds(prev => {
-          if (!prev.has(targetStreamId!)) return prev;
-          const next = new Set(prev);
-          next.delete(targetStreamId!);
-          return next;
-        });
-      } else {
-        console.warn('[ChatDialog] No stream found for proof:', proof.id);
-      }
-    },
-    [currentSession?.toolExecutions, liveStreams]
-  );
+  // Sync approval loading state to voiceSessionStore
+  // (Placed here because it depends on avatarApprovalLoadingState declared above)
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    voiceStoreActions.setApprovalLoading(
+      voiceSessionId,
+      avatarApprovalLoadingState.isApproving,
+      avatarApprovalLoadingState.isRejecting
+    );
+  }, [voiceSessionId, avatarApprovalLoadingState.isApproving, avatarApprovalLoadingState.isRejecting, voiceStoreActions]);
 
   const handleReasoningStreamPreview = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {
@@ -4185,43 +3155,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     showError,
   ]);
 
-  const handleSaveChatTitle = useCallback(
-    async (newTitle: string) => {
-      const targetSessionId = currentSession?.id ?? sessionId ?? null;
-      const trimmedTitle = newTitle.trim();
-
-      if (!targetSessionId) {
-        showError('Session has not started yet.');
-        return;
-      }
-
-      if (!trimmedTitle) {
-        showError('Please enter a chat name.');
-        return;
-      }
-
-      try {
-        setRenameSubmitting(true);
-        const result = await executeTool({
-          toolName: 'p1_chat',
-          args: { action: 'rename', sessionId: targetSessionId, agentId, title: trimmedTitle },
-          agentId,
-          x_aglit_tool_reason: 'UI: Rename chat session',
-        });
-        if (!result.success) {
-          throw new Error(result.error || 'Failed to rename chat');
-        }
-        await reconnectSession();
-        await refreshSessionHistory(undefined, agentId).catch(() => {});
-      } catch (error) {
-        console.error('❌ Failed to rename chat:', error);
-        showError('Failed to rename chat.');
-      } finally {
-        setRenameSubmitting(false);
-      }
-    },
-    [agentId, currentSession?.id, refreshSessionHistory, reconnectSession, sessionId, showError]
-  );
+  // Note: handleSaveChatTitle is now provided by useChatTitleRename hook
 
   const handleAutoApproveChange = useCallback(
     async (enabled: boolean) => {
@@ -4280,6 +3214,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     void handleAutoApproveChange(true);
   }, [handleAutoApproveChange]);
 
+  // Register approval handlers for voice session
+  // These handlers are called from VoiceChatContainer via useApprovalHandlers hook
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    registerApprovalHandlers(voiceSessionId, {
+      onApproveTool: handleAvatarApproveTool,
+      onRejectTool: handleAvatarRejectTool,
+      onApproveAllTools: handleAvatarApproveAllTools,
+      onViewApprovalDetails: handleAvatarViewApprovalDetails,
+    });
+    return () => {
+      unregisterApprovalHandlers(voiceSessionId);
+    };
+  }, [voiceSessionId, handleAvatarApproveTool, handleAvatarRejectTool, handleAvatarApproveAllTools, handleAvatarViewApprovalDetails]);
+
   const handleDeleteChat = useCallback(async () => {
     const targetSessionId = currentSession?.id ?? sessionId ?? null;
     if (!targetSessionId) {
@@ -4325,78 +3274,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     showError,
   ]);
 
-  const exportPayload = useMemo(() => {
-    if (!currentSession) {
-      return null;
-    }
-
-    const sanitizedMessages =
-      currentSession.messages?.filter(message => message.role !== 'system') ?? [];
-
-    const exportSession: SessionConversation = {
-      ...currentSession,
-      messages: sanitizedMessages,
-    };
-
-    return {
-      exportedAt: new Date().toISOString(),
-      provider: providerLabel ?? 'unknown',
-      model: currentSession.sessionContext?.providerSettings?.chatModel ?? 'default',
-      session: exportSession,
-    };
-  }, [currentSession, providerLabel]);
-
-  const exportJson = useMemo(
-    () => (exportPayload ? JSON.stringify(exportPayload, null, 2) : null),
-    [exportPayload]
-  );
-
-  const handleDownloadExport = useCallback(() => {
-    if (!exportJson || !currentSession) {
-      return;
-    }
-    try {
-      const blob = new Blob([exportJson], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `session-${currentSession.id}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error('❌ Failed to download session export:', error);
-    }
-  }, [exportJson, currentSession]);
-
-  const handleToggleMessageCollapsed = useCallback((key: string) => {
-    setCollapsedMessages(prev => ({ ...prev, [key]: !prev[key] }));
-  }, []);
-
-  const handleToggleToolExpanded = useCallback((index: number) => {
-    setExpandedTools(prev => {
-      const next = new Set(prev);
-      if (next.has(index)) {
-        next.delete(index);
-      } else {
-        next.add(index);
-      }
-      return next;
-    });
-  }, []);
-
-  const handleToggleArgsExpanded = useCallback((index: number) => {
-    setExpandedArgs(prev => {
-      const next = new Set(prev);
-      if (next.has(index)) {
-        next.delete(index);
-      } else {
-        next.add(index);
-      }
-      return next;
-    });
-  }, []);
+  // Note: handleToggleMessageCollapsed, handleToggleToolExpanded, handleToggleArgsExpanded
+  // callbacks moved to useTextChatTimelineController hook inside TextChatTimeline
 
   const hasStreamingOutput = useMemo(() => {
     if (!streamingOutput) {
@@ -4790,19 +3669,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isMicMuted, recordingState, startRecording, stopRecording]);
 
-  // Handler to exit avatar mode
-  const handleExitAvatarMode = useCallback(() => {
-    setIsVoiceMode(false);
-    setIsMicMuted(false); // Reset mute state when exiting
-    if (recordingState === 'recording') {
-      stopRecording();
-      stopTTSPlayback();
-    }
-    setIdle();
-    setVoiceTranscription(null);
-    introSpokenRef.current = false;
-  }, [recordingState, stopRecording, stopTTSPlayback, setIdle]);
-
   // Handler to pop out to overlay window
   const handlePopOutToOverlay = useCallback(() => {
     const electronAPI = (
@@ -5066,99 +3932,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sendDisabled = !canSend;
 
-  const handleOpenLiveStream = useCallback((_sessionIdArg: string, streamId: string) => {
-    setActiveStreamId(streamId);
-    setMinimizedStreamIds(prev => {
-      if (!prev.has(streamId)) {
-        return prev;
-      }
-      const next = new Set(prev);
-      next.delete(streamId);
-      return next;
-    });
-  }, []);
-
-  const handleCloseLiveStream = useCallback(() => {
-    setActiveStreamId(null);
-    setExpandedStreamStartFrame(null);
-  }, []);
-
-  const handleMinimizeStream = useCallback((streamId: string) => {
-    setActiveStreamId(prev => (prev === streamId ? null : prev));
-    setMinimizedStreamIds(prev => {
-      if (!prev.has(streamId)) {
-        return prev;
-      }
-      const next = new Set(prev);
-      next.delete(streamId);
-      return next;
-    });
-  }, []);
-
-  const handleCloseStream = useCallback((streamId: string) => {
-    setActiveStreamId(prev => (prev === streamId ? null : prev));
-    setMinimizedStreamIds(prev => {
-      if (prev.has(streamId)) {
-        return prev;
-      }
-      const next = new Set(prev);
-      next.add(streamId);
-      return next;
-    });
-  }, []);
-
-  const handleRestoreStream = useCallback((streamId: string) => {
-    setMinimizedStreamIds(prev => {
-      const next = new Set(prev);
-      next.delete(streamId);
-      return next;
-    });
-  }, []);
-
-  // Clear activeStreamId if the stream is no longer available
-  useEffect(() => {
-    if (!activeStreamId) {
-      return;
-    }
-    const streamExists = liveStreams.some(stream => stream.streamId === activeStreamId);
-    if (!streamExists && liveStreams.length > 0) {
-      // Stream was removed, clear selection
-      setActiveStreamId(null);
-    }
-  }, [activeStreamId, liveStreams]);
-
-  // Listen for live stream expand/collapse events from tools
-  useEffect(() => {
-    if (!sessionId) {
-      return;
-    }
-
-    const handleEvent = (e: CustomEvent<{ type: string; streamId?: string | null }>) => {
-      if (e.detail?.type === 'live_stream_expand' && e.detail.streamId) {
-        setActiveStreamId(e.detail.streamId);
-        // Also remove from minimized if present
-        setMinimizedStreamIds(prev => {
-          if (!prev.has(e.detail.streamId!)) {
-            return prev;
-          }
-          const next = new Set(prev);
-          next.delete(e.detail.streamId!);
-          return next;
-        });
-      } else if (e.detail?.type === 'live_stream_collapse') {
-        setActiveStreamId(null);
-        setExpandedStreamStartFrame(null);
-      }
-    };
-
-    const eventName = `aglit-session-event-${sessionId}`;
-    window.addEventListener(eventName as any, handleEvent as any);
-
-    return () => {
-      window.removeEventListener(eventName as any, handleEvent as any);
-    };
-  }, [sessionId]);
-
   // Get the active stream entry from the liveStreamStore for expanded view
   const activeStreamEntry = useMemo(() => {
     if (!sessionId || !activeStreamId) {
@@ -5347,7 +4120,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onDocsClick={
             !isPublicLayout
               ? () => {
-                  setDocsTab('overview');
                   setDocsDialogOpen(true);
                 }
               : undefined
@@ -5397,32 +4169,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               <div className={`flex flex-1 w-full ${windowed ? '' : 'min-h-[400px]'}`}>
                 <VoiceChatContainer
                   sessionId={sessionIdForStreams ?? sessionId ?? ''}
-                  isRecording={recordingState === 'recording'}
-                  isProcessing={recordingState === 'processing'}
-                  isTTSPlaying={effectiveTTSPlaying}
-                  isLoading={loading}
-                  audioLevel={effectiveTTSPlaying ? ttsAudioLevel : micAudioLevel}
-                  micAudioLevel={micAudioLevel}
-                  phonemeSchedule={currentPhonemeSchedule}
-                  audioStartTime={ttsAudioStartTime}
-                  streamingText={streamingOutput ?? undefined}
-                  onExitAvatarMode={handleExitAvatarMode}
-                  voiceTranscription={voiceTranscription}
-                  lastUserMessage={lastUserMessage}
-                  speakerSegments={speakerSegments}
-                  voiceAssistantResponse={voiceAssistantResponse}
-                  voiceError={voiceError}
-                  agentName={resolvedAgentName}
+                  voiceSessionId={voiceSessionId}
+                  agentId={agentId}
+                  onStreamClick={streamId => handleOpenLiveStream(sessionIdForStreams ?? sessionId ?? '', streamId)}
                   suggestedFollowUps={followUpSuggestions}
                   onSuggestionSelect={handleFollowUpSuggestionClick}
-                  pendingToolApproval={effectivePendingApproval}
-                  isAgentModeEnabled={autoApproveTools}
-                  isApproving={avatarApprovalLoadingState.isApproving}
-                  isRejecting={avatarApprovalLoadingState.isRejecting}
-                  onApprovePendingTool={handleAvatarApproveTool}
-                  onRejectPendingTool={handleAvatarRejectTool}
-                  onApproveAllTools={handleAvatarApproveAllTools}
-                  onViewApprovalDetails={handleAvatarViewApprovalDetails}
                   onOpenReasoningDialog={handleOpenVoiceReasoningDialog}
                   onIntroReady={handleAvatarIntroReady}
                   introductionPhrases={
@@ -5431,30 +4182,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       ? [suggestedPhrases.introductionPhrase, ...(agent?.introductionPhrases ?? [])]
                       : agent?.introductionPhrases
                   }
-                  hasExistingMessages={timelineItems.some(item => item.data?.role === 'user')}
-                  agentId={agentId}
-                  voiceSessionId={voiceSessionId}
                   onPlayTTS={playTTSAudioFromUrl}
-                  onStopTTS={stopTTSPlayback}
                   disableSpeechQueue={voiceServerLoopEnabled}
-                  initialSceneState={(() => {
-                    const sceneState = currentSession?.sessionContext?.sceneState;
-                    if (sceneState) {
-                      console.log('[ChatDialog] Passing initialSceneState to VoiceChatContainer:', {
-                        sessionId: currentSession?.id,
-                        objectCount: (sceneState as any)?.spawnedObjects?.length ?? 0,
-                        hasBackground: !!(sceneState as any)?.background,
-                        hasLighting: !!(sceneState as any)?.lighting,
-                      });
-                    }
-                    return sceneState as any;
-                  })()}
-                  initialDialogContent={currentSession?.sessionContext?.lastDialogContent}
-                  avatarModelOverride={agent?.providerSettings?.avatarModel}
-                  avatarSceneOverride={agent?.providerSettings?.avatarScene}
                   compact={windowed}
-                  liveStreams={liveStreams}
-                  isWakeWordListening={isWakeWordListening}
                   triggerGreeting={greetingTrigger}
                 />
               </div>
@@ -5464,24 +4194,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 className="flex flex-1 min-h-0 w-full overflow-hidden"
               >
                 <TextChatTimeline
-                  items={timelineItems}
-                  session={sessionForTimeline}
-                  latestAssistantMessage={latestAssistantMessage}
-                  collapsedMessages={collapsedMessages}
-                  onToggleMessageCollapsed={handleToggleMessageCollapsed}
-                  expandedTools={expandedTools}
-                  expandedArgs={expandedArgs}
-                  onToggleToolExpanded={handleToggleToolExpanded}
-                  onToggleArgsExpanded={handleToggleArgsExpanded}
-                  pendingToolApproval={pendingToolApproval}
+                  // Primary identifiers - component fetches data from stores
+                  sessionId={sessionIdForStreams ?? sessionForTimeline.id}
+                  agentId={agentId}
+                  // Optional session override for managed session state
+                  sessionProp={sessionForTimeline}
+                  // Formatting utility
+                  formatTimestamp={formatTimestamp}
+                  // Timeline building config
+                  hideToolEvents={props.hideToolEvents}
+                  // Action callbacks (require parent context)
                   onApproveTool={toolId => handleApproveTool(toolId)}
                   onRejectTool={toolId => handleRejectTool(toolId).then(() => undefined)}
-                  approvingToolId={approvingToolId}
-                  formatTimestamp={formatTimestamp}
-                  isStreaming={loading}
-                  agentName={resolvedAgentName}
-                  agentShortDescription={resolvedAgentDescription}
-                  examplePhrases={examplePhrases}
+                  onLiveStreamPreviewOpen={handleReasoningStreamPreview}
+                  onToggleAgentMode={() => {
+                    void handleAutoApproveChange(!autoApproveTools);
+                  }}
+                  // Optional UI props
+                  streamingText={streamingOutput}
+                  showHiddenMessages={showHiddenMessages}
+                  userMessageSentCounter={userMessageSentCounter}
+                  // Optional callbacks and dialog state
                   onExamplePhraseSelect={onExamplePhraseSelect}
                   showExampleChipsInEmptyState={exampleChipsVisible}
                   onToolDialogToggle={setIsToolDialogOpen}
@@ -5492,22 +4225,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       ? () => setDismissedApprovalId(null)
                       : undefined
                   }
-                  isSessionActive={isSessionActiveFlag}
-                  wasSessionManuallyStopped={Boolean(wasManuallyStoppedSession)}
-                  liveStreams={liveStreams}
-                  resolveStreamById={timelineStreamResolver ?? undefined}
-                  onLiveStreamPreviewOpen={handleReasoningStreamPreview}
                   onAssistantDialogOpen={
                     sessionIdForStreams ? () => void reconnectSession() : undefined
                   }
-                  isAgentModeEnabled={autoApproveTools}
-                  onToggleAgentMode={() => {
-                    void handleAutoApproveChange(!autoApproveTools);
-                  }}
-                  userMessageSentCounter={userMessageSentCounter}
-                  showHiddenMessages={showHiddenMessages}
                   onOpenTodoDialog={handleOpenTodoDialog}
-                  streamingText={streamingOutput}
                 />
               </div>
             )}
@@ -5557,52 +4278,50 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           </div>
         ) : null}
         <ChatInputPanel
-          providerOptions={[]}
-          currentProvider={undefined}
-          onProviderChange={undefined}
-          isSending={loading || hydratingSession}
-          isStreaming={loading || hydratingSession}
+          sessionId={voiceSessionId}
           showUnsafeWarning={false}
           followUpMessage={message}
           placeholder={placeholder}
           onMessageChange={setMessage}
-          fileInputRef={fileInputRef}
-          onFileSelect={handleFileSelect}
-          onAttachmentClick={handleAttachmentClick}
-          onSelectAppClick={handleSelectAppClick}
-          attachedInput={pendingAttachmentSummary}
-          onAttachmentRemove={clearPendingAttachment}
           onAbort={stopAvailable ? abortStreaming : undefined}
-          onMicrophoneClick={handleMicrophoneClick}
-          recordingState={recordingState}
-          audioLevel={micAudioLevel}
-          isVoiceMode={isVoiceMode}
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
           layout={inlineMode ? 'inline' : 'default'}
-          suggestedFollowUps={followUpSuggestions}
-          onSuggestionClick={handleFollowUpSuggestionClick}
-          onQueueClick={handleQueue}
-          onEnqueueClick={handleQueue}
-          onQueuePendingMessage={handleQueuePendingMessage}
-          queueDisabled={queueDisabled}
-          queueing={queueing}
-          queuedMessages={queuedMessages}
-          queuedPendingCount={queuedPendingCount}
-          isSessionActive={
-            // Only queue if session is truly running - don't include `loading` which can stay
-            // true after session ends. isChatActive comes from the store and accurately reflects
-            // whether the session is actively processing.
-            isChatActive || Boolean(pendingToolApproval)
-          }
-          toolExecutions={currentSession?.toolExecutions}
-          liveStreams={liveStreams}
-          resolveStreamById={timelineStreamResolver ?? undefined}
-          sessionId={sessionIdForStreams}
-          queueDialogSignal={todoDialogSignal}
-          onViewProof={handleViewProof}
-          onViewToolExecution={handleViewToolExecution}
-          onCancelTodo={handleCancelTodo}
+          isLoadingOverride={loading || hydratingSession}
+          voice={{
+            onMicrophoneClick: handleMicrophoneClick,
+            isVoiceMode,
+          }}
+          attachment={{
+            fileInputRef,
+            onFileSelect: handleFileSelect,
+            onAttachmentClick: handleAttachmentClick,
+            onSelectAppClick: handleSelectAppClick,
+            onAttachmentRemove: clearPendingAttachment,
+          }}
+          suggestions={{
+            suggestedFollowUps: followUpSuggestions,
+            onSuggestionClick: handleFollowUpSuggestionClick,
+          }}
+          todo={{
+            onQueueClick: handleQueue,
+            onEnqueueClick: handleQueue,
+            onQueuePendingMessage: handleQueuePendingMessage,
+            queueDisabled,
+            queueing,
+            queuedMessages,
+            queuedPendingCount,
+            queueDialogSignal: todoDialogSignal,
+            dialogProps: {
+              toolExecutions: currentSession?.toolExecutions,
+              liveStreams,
+              resolveStreamById: timelineStreamResolver ?? undefined,
+              sessionId: sessionIdForStreams,
+              onViewStream: handleReasoningStreamPreview,
+              onViewToolExecution: handleViewToolExecution,
+              onCancelTodo: handleCancelTodo,
+            },
+          }}
         />
       </footer>
     </div>
@@ -5700,105 +4419,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const docsDialog = !isPublicLayout ? (
-    <Dialog
+    <ChatDocsDialog
       isOpen={docsDialogOpen}
       onClose={() => setDocsDialogOpen(false)}
-      title="Session APIs"
-      maxWidth="2xl"
-    >
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-nowrap gap-2 border-b border-slate-800/60 pb-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
-          {[
-            { id: 'overview', label: 'Overview' },
-            { id: 'api', label: 'APIs' },
-          ].map(tab => {
-            const isActive = docsTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setDocsTab(tab.id as 'overview' | 'api')}
-                className={`flex-shrink-0 rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold transition ${
-                  isActive
-                    ? 'border-sky-400 text-sky-100'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-        <div className="space-y-4 text-sm leading-relaxed text-blue-50/90">
-          {docsTab === 'overview' ? (
-            <>
-              <section className="space-y-2">
-                <p>
-                  Chats run entirely on your desktop. The root agent exposes the same HTTP surface
-                  used by the MCP bridge, so local automations can open or continue conversations
-                  without extra credentials.
-                </p>
-              </section>
-              <section>
-                <ul className="list-disc space-y-1 pl-5 text-blue-50/80">
-                  <li>
-                    Use `p1_chat` with action: &quot;send_message&quot; to start a fresh
-                    conversation with attachments.
-                  </li>
-                  <li>
-                    Add a `context` string when creating the chat to feed hidden instructions to the
-                    provider (not shown to the end user).
-                  </li>
-                  <li>
-                    To continue an existing session, pass the `sessionId` from the first response to
-                    a subsequent `send_message` action.
-                  </li>
-                  <li>
-                    Image attachments are auto-compressed to ≤50KB; larger images are automatically
-                    resized.
-                  </li>
-                  <li>
-                    Both endpoints live under `POST /agents/root-agent/tools/execute` on localhost.
-                  </li>
-                  <li>
-                    Publishing a chat exposes a secure domain. Toggle{' '}
-                    <code className="font-mono text-[11px]">Require API key</code> in the Publishing
-                    tab to generate keys for remote callers (they must send
-                    <code className="mx-1 font-mono text-[11px] text-sky-200">X-API-Key</code> with
-                    every request).
-                  </li>
-                </ul>
-              </section>
-            </>
-          ) : (
-            <>
-              <section className="space-y-2">
-                <h3 className="text-base font-semibold text-sky-200">Create chat</h3>
-                <p>
-                  Spawn a new session with an initial user instruction and optional attachments.
-                  Save the `Session:` identifier from the response for follow-ups.
-                </p>
-                <DocsExamples
-                  baseUrl={sessionDocsApiBaseUrl}
-                  operationIds={chatDocOperationIds}
-                  exampleIds={['executeTool:createChat', 'executeTool:followUpChat']}
-                  exampleGroup="tools"
-                />
-              </section>
-              <section className="space-y-2">
-                <p className="text-xs text-slate-400">
-                  If the agent is published with API keys enabled, include the header
-                  <code className="mx-1 font-mono text-[11px] text-sky-200">
-                    X-API-Key: &lt;key&gt;
-                  </code>{' '}
-                  when calling these endpoints.
-                </p>
-              </section>
-            </>
-          )}
-        </div>
-      </div>
-    </Dialog>
+      baseUrl={sessionDocsApiBaseUrl}
+    />
   ) : null;
 
   const handleCloseSettingsDialog = useCallback(() => {
@@ -5826,8 +4451,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       activeTab={settingsDialogTab}
       onTabChange={setSettingsDialogTab}
       sessionId={sessionId}
-      exportJson={exportJson}
-      onDownloadExport={handleDownloadExport}
       sessionConfigSummary={sessionConfigSummary}
       configSection={configSection}
       onConfigSectionChange={setConfigSection}
@@ -5842,8 +4465,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onCloseResources={canUseSessionActions ? handleCloseResources : undefined}
       closeResourcesLoading={closeResourcesLoading}
       chatTitle={sessionTitle}
-      onSaveChatTitle={canUseSessionActions ? handleSaveChatTitle : undefined}
-      renameSaving={renameSubmitting}
+      onSaveChatTitle={canRename ? handleSaveChatTitle : undefined}
+      renameSaving={renameInProgress}
       onDeleteChat={
         canUseSessionActions
           ? () => {
@@ -5860,101 +4483,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     />
   );
 
-  const renameDialog = (
-    <Dialog
-      isOpen={renameDialogOpen}
-      onClose={() => {
-        if (renameSubmitting) {
-          return;
-        }
-        setRenameDialogOpen(false);
-      }}
-      title="Rename Chat"
-      maxWidth="sm"
-    >
-      <div className="space-y-4">
-        <div className="space-y-2">
-          <label htmlFor="chat-rename-input" className="block text-sm font-semibold text-slate-100">
-            Chat name
-          </label>
-          <input
-            id="chat-rename-input"
-            type="text"
-            value={renameValue}
-            disabled={renameSubmitting}
-            onChange={event => setRenameValue(event.target.value)}
-            className="w-full rounded-lg border border-slate-700/70 bg-slate-900/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
-            placeholder="Name this chat"
-          />
-          <p className="text-xs text-slate-400">
-            This updates the session title shown in chat history.
-          </p>
-        </div>
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setRenameDialogOpen(false)}
-            disabled={renameSubmitting}
-            className="rounded-lg border border-slate-700/70 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void handleSaveChatTitle(renameValue).then(() => setRenameDialogOpen(false));
-            }}
-            disabled={renameSubmitting || renameValue.trim().length === 0}
-            className="rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
-          >
-            {renameSubmitting ? 'Saving…' : 'Save'}
-          </button>
-        </div>
-      </div>
-    </Dialog>
-  );
+  const renameDialog = <ChatRenameDialog {...renameDialogProps} />;
 
   const deleteDialog = (
-    <Dialog
+    <ChatDeleteDialog
       isOpen={deleteDialogOpen}
-      onClose={() => {
-        if (deleteSubmitting) {
-          return;
-        }
-        setDeleteDialogOpen(false);
-      }}
-      title="Delete Chat"
-      maxWidth="sm"
-    >
-      <div className="space-y-4 text-sm text-slate-200">
-        <p>
-          Delete <span className="font-semibold text-white">"{stripPastedTags(sessionTitle)}"</span>
-          ? This removes the transcript, attachments, recordings, and live-stream assets associated
-          with this session.
-        </p>
-        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-100">
-          This action cannot be undone.
-        </div>
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setDeleteDialogOpen(false)}
-            disabled={deleteSubmitting}
-            className="rounded-lg border border-slate-700/70 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDeleteChat()}
-            disabled={deleteSubmitting}
-            className="rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60"
-          >
-            {deleteSubmitting ? 'Deleting…' : 'Delete'}
-          </button>
-        </div>
-      </div>
-    </Dialog>
+      onClose={() => setDeleteDialogOpen(false)}
+      onDelete={() => void handleDeleteChat()}
+      submitting={deleteSubmitting}
+      sessionTitle={stripPastedTags(sessionTitle)}
+    />
   );
 
   const shouldShowApprovalDialog = Boolean(
@@ -5971,7 +4509,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     overlay: { xPercent: number; yPercent: number } | null;
     streamLabel: string | null;
     streamIcon: string | null;
-    suppressed: boolean;
     terminalText: string | null;
     terminalTextRaw: string | null;
     streamId: string | null;
@@ -6033,20 +4570,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const streamLabel =
       stream && frame ? getStreamTitle(stream) : frame ? fallbackStreamLabel : null;
     const streamIcon = stream?.appIcon ?? approvalSource.appIcon ?? null;
-    const suppressed = shouldSuppressToolPreview(normalizedToolId);
     const terminalFrame = stream ? getLatestTerminalFrameEntry(stream) : null;
-    // Terminal frames now use path-based content loading
-    // For preview purposes, we pass the path and let the display component fetch content
     const terminalText = terminalFrame?.path ? terminalFrame.path : null;
     const terminalTextRaw = terminalFrame?.path ?? null;
     const resolvedStreamId = stream?.streamId ?? explicitStreamId ?? null;
-    if (!stream || suppressed) {
+    if (!stream) {
       return {
         frameSrc: null,
         overlay: null,
         streamLabel,
         streamIcon,
-        suppressed,
         terminalText: null,
         terminalTextRaw: null,
         streamId: resolvedStreamId,
@@ -6058,7 +4591,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         overlay: null,
         streamLabel,
         streamIcon,
-        suppressed,
         terminalText,
         terminalTextRaw,
         streamId: resolvedStreamId,
@@ -6075,7 +4607,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       overlay,
       streamLabel,
       streamIcon,
-      suppressed,
       terminalText,
       terminalTextRaw,
       streamId: resolvedStreamId,
@@ -6156,7 +4687,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onClose={handleCloseApprovalDialog}
         toolReason={formattedApprovalReason}
         streamPreview={
-          approvalPreview && !approvalPreview.suppressed
+          approvalPreview
             ? {
                 frameSrc: approvalPreview.frameSrc,
                 overlay: approvalPreview.overlay,
@@ -6200,7 +4731,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               });
               return;
             }
-            setShowRejectReasonDialog(true);
+            handleShowRejectDialog();
           }
         }}
         isApproving={approvalLoadingState.isApproving}
@@ -6235,77 +4766,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         compact={windowed}
         scrollRef={assistantReasoningScrollRef}
       />
-    ) : null;
-
-  const rejectReasonDialog =
-    showRejectReasonDialog && effectivePendingApproval ? (
-      <Dialog
-        isOpen
-        onClose={() => {
-          setShowRejectReasonDialog(false);
-          setRejectReason('');
-        }}
-        title="Reject Tool"
-        maxWidth="md"
-        zIndex={100002}
-      >
-        <div className="space-y-4 text-sm text-blue-50/90">
-          <p className="text-slate-300">
-            Provide an optional reason for rejecting this tool. The reason will be shown to the
-            assistant so it can understand why and adjust its approach.
-          </p>
-          <textarea
-            className="w-full rounded-lg border border-slate-600/60 bg-slate-800/60 px-3 py-2 text-sm text-slate-100 placeholder-slate-400 focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
-            rows={3}
-            placeholder="e.g., I don't want to modify that file, try a different approach..."
-            value={rejectReason}
-            onChange={e => setRejectReason(e.target.value)}
-            autoFocus
-          />
-          <div className="flex justify-end gap-3 pt-2">
-            <button
-              type="button"
-              className="rounded-lg border border-slate-600/60 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800/60"
-              onClick={() => {
-                setShowRejectReasonDialog(false);
-                setRejectReason('');
-              }}
-              disabled={approvalLoadingState.isRejecting}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="rounded-lg border border-red-500/50 bg-red-500/20 px-4 py-2 text-sm font-semibold text-red-100 hover:bg-red-500/30"
-              onClick={async () => {
-                if (approvalLoadingState.isRejecting) {
-                  return;
-                }
-                // Pass effectivePendingApproval as third arg so rejection works even after app restart
-                // when pendingToolApproval in controller state might be null but stickyPendingApproval is set
-                const didReject = await handleRejectTool(
-                  effectivePendingApproval.id,
-                  rejectReason,
-                  effectivePendingApproval
-                );
-                if (didReject) {
-                  setShowRejectReasonDialog(false);
-                  setRejectReason('');
-                  // Also close the approval dialog by clearing sticky state
-                  setStickyPendingApproval(null);
-                }
-              }}
-              disabled={
-                approvalLoadingState.isApproving ||
-                approvalLoadingState.isRejecting ||
-                !effectivePendingApproval
-              }
-            >
-              {approvalLoadingState.isRejecting ? 'Rejecting…' : 'Reject Tool'}
-            </button>
-          </div>
-        </div>
-      </Dialog>
     ) : null;
 
   if (isPublicLayout) {

@@ -517,6 +517,11 @@ export const en = {
       agentMode: 'Agent Mode',
       agentModeDescription: 'Automatically approve tool executions for all agents.',
       agentModeToggle: 'Enable for all agents',
+      proactiveAgentMode: 'Proactive Agent Mode',
+      proactiveAgentModeDescription:
+        'Let the agent periodically analyze your activity (voice and screen) to offer help without a wakeword.',
+      proactiveAgentModeWarning:
+        'Warning: Proactive analysis will use additional screen captures and model tokens while active.',
       notifications: 'Notifications',
       privacy: 'Privacy',
       about: 'About',

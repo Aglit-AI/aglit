@@ -213,11 +213,13 @@ class KokoroServer {
   private maxRestarts = 3;
   private keepaliveInterval: NodeJS.Timeout | null = null;
   private lastSynthesisTime = 0;
+  /** Cached keepalive audio path - generated once, reused for all keepalives */
+  private static keepaliveAudioPath: string | null = null;
 
-  // Keepalive interval (30 seconds) - prevents JIT cache from being evicted
-  private static readonly KEEPALIVE_INTERVAL_MS = 30000;
-  // Only send keepalive if no synthesis in last 20 seconds
-  private static readonly KEEPALIVE_IDLE_THRESHOLD_MS = 20000;
+  // Keepalive interval (60 seconds) - JIT cache is stable, less frequent is fine
+  private static readonly KEEPALIVE_INTERVAL_MS = 60000;
+  // Only send keepalive if no synthesis in last 50 seconds
+  private static readonly KEEPALIVE_IDLE_THRESHOLD_MS = 50000;
 
   async start(): Promise<void> {
     if (this.startPromise) {
@@ -408,11 +410,12 @@ class KokoroServer {
       this.sendKeepalive();
     }, KokoroServer.KEEPALIVE_INTERVAL_MS);
 
-    console.log('🔊 [KokoroServer] Keepalive timer started (30s interval)');
+    console.log('🔊 [KokoroServer] Keepalive timer started (60s interval)');
   }
 
   /**
-   * Send a keepalive synthesis to keep the model warm
+   * Send a keepalive synthesis to keep the model warm.
+   * Uses a cached audio path - only generates once, then reuses.
    */
   private async sendKeepalive(): Promise<void> {
     // Skip if we've had recent synthesis activity
@@ -426,14 +429,16 @@ class KokoroServer {
     }
 
     try {
-      // Use a temp file for keepalive synthesis
-      const tempPath = path.join(os.tmpdir(), `kokoro_keepalive_${Date.now()}.wav`);
+      // Use a stable cached path for keepalive audio
+      if (!KokoroServer.keepaliveAudioPath) {
+        KokoroServer.keepaliveAudioPath = path.join(os.tmpdir(), 'kokoro_keepalive.wav');
+      }
 
       const id = randomUUID();
       const request: KokoroRequest = {
         id,
         text: 'Hi',
-        output_path: tempPath,
+        output_path: KokoroServer.keepaliveAudioPath,
         speed: 1.5,
       };
 
@@ -441,16 +446,7 @@ class KokoroServer {
       this.process.stdin!.write(JSON.stringify(request) + '\n');
       this.lastSynthesisTime = Date.now();
 
-      // Clean up temp file after a delay
-      setTimeout(() => {
-        try {
-          if (fs.existsSync(tempPath)) {
-            fs.unlinkSync(tempPath);
-          }
-        } catch {
-          // Ignore cleanup errors
-        }
-      }, 5000);
+      // No cleanup needed - we reuse the same file each time
     } catch {
       // Ignore keepalive errors - server may be busy
     }
@@ -1803,6 +1799,47 @@ export async function playAudioFile(filePath: string): Promise<{ error?: string 
   return {};
 }
 
+/**
+ * Synthesize text to a WAV file at the specified path.
+ * Use this for pre-caching audio or generating files for later playback.
+ */
+export async function synthesizeToFile(
+  text: string,
+  outputPath: string,
+  options?: {
+    voice?: string;
+    speed?: number;
+    lang?: KokoroLangCode;
+  }
+): Promise<{ success: boolean; error?: string }> {
+  const voice = options?.voice ?? 'af_nicole:0.8+am_adam:0.2';
+  const speed = options?.speed ?? 1.2;
+  const lang = options?.lang ?? 'en-us';
+
+  try {
+    if (USE_PERSISTENT_TTS_SERVER) {
+      const server = getKokoroServer();
+      await server.start();
+      const result = await server.synthesize(text, outputPath, voice, speed, lang);
+      if (result.error) {
+        return { success: false, error: result.error };
+      }
+      return { success: true };
+    } else {
+      // Legacy path - use speak() and copy the file
+      const result = await speak({ text, voice, speed, lang });
+      if (result.error || !result.outputPath) {
+        return { success: false, error: result.error ?? 'No audio generated' };
+      }
+      fs.copyFileSync(result.outputPath, outputPath);
+      return { success: true };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { success: false, error: message };
+  }
+}
+
 export function warmupKokoroEnvironment(): void {
   if (backgroundWarmupScheduled) {
     return;
@@ -1852,4 +1889,43 @@ export function warmupKokoroEnvironment(): void {
   setTimeout(() => {
     void kickOff();
   }, 0);
+}
+
+/**
+ * Prime the TTS engine with a specific voice configuration.
+ * This synthesizes a short phrase to warm up the voice-specific JIT cache.
+ * Call this when voice mode starts to reduce first-utterance latency.
+ */
+export async function primeAgentVoice(options: {
+  voice?: string;
+  speed?: number;
+  lang?: KokoroLangCode;
+}): Promise<void> {
+  const { voice = DEFAULT_VOICE, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
+
+  try {
+    console.log(`🔊 [KokoroBridge] Priming voice: ${voice.slice(0, 30)}...`);
+    const startTime = Date.now();
+
+    // Synthesize a short phrase to warm up the voice-specific pipeline
+    const tempPath = path.join(os.tmpdir(), `kokoro-prime-${Date.now()}.wav`);
+    const result = await synthesizeToFile('Ready', tempPath, { voice, speed, lang });
+
+    const elapsed = Date.now() - startTime;
+
+    if (result.success) {
+      console.log(`✅ [KokoroBridge] Voice primed in ${elapsed}ms`);
+      // Clean up temp file
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {
+        // Ignore cleanup errors
+      }
+    } else {
+      console.warn(`⚠️ [KokoroBridge] Voice priming failed: ${result.error}`);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`⚠️ [KokoroBridge] Voice priming error: ${message}`);
+  }
 }

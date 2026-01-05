@@ -20,6 +20,39 @@ import { ApprovalsTool } from '../tool/first-party-providers/system/tools/approv
 
 const INTENT_CLASSIFIER_AGENT_PREFIX = 'voice-intent-classifier';
 const INTENT_CLASSIFIER_TTL_MS = 30_000; // 30 seconds TTL
+const INTENT_CLASSIFICATION_TIMEOUT_MS = 5_000; // 5 second timeout for LLM classification
+
+/**
+ * Known Whisper hallucination patterns that should be ignored without LLM classification.
+ * These patterns occur when Whisper receives silence/noise and generates phantom text.
+ */
+const WHISPER_HALLUCINATION_PATTERNS = [
+  // Common English hallucinations on silence
+  /^thanks?\s*(for\s*)?(watching|listening|viewing)/i,
+  /^(please\s+)?(subscribe|like|comment)/i,
+  /^see\s+you\s+(in\s+the\s+)?next\s+(one|video|episode)/i,
+  /^(bye|goodbye)\.?$/i,
+  /^\[.*\]$/i, // Bracketed text like [Music], [Applause]
+  /^♪.*♪$/i, // Music notes
+  // Repeating patterns (same phrase 3+ times)
+  /(.{5,})\1{2,}/i,
+  // Japanese/Chinese repetitive patterns (common Whisper artifacts)
+  /([\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]{3,})\1{2,}/,
+  // Very short fragments that are likely noise
+  /^(um|uh|ah|oh|hmm|mm)\.?$/i,
+  // "Thank you" variants
+  /^thank\s+you\.?$/i,
+];
+
+/**
+ * Check if transcription is a known Whisper hallucination
+ */
+function isWhisperHallucination(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length < 2) return true;
+
+  return WHISPER_HALLUCINATION_PATTERNS.some(pattern => pattern.test(trimmed));
+}
 
 /**
  * Possible voice intents
@@ -30,7 +63,7 @@ export type VoiceIntent =
   | 'approve_all' // Approve all pending tools
   | 'stop' // Stop current session/task
   | 'ignore' // Noise/gibberish to discard (TTS echo, background noise, filler words)
-  | 'message'; // Normal message (not a command)
+  | 'message'; // Real user speech (triggers barge-in if TTS is playing)
 
 /**
  * Result of voice intent classification
@@ -103,17 +136,35 @@ export class VoiceIntentHandler {
       fromInterrupt?: boolean;
       /** Voice session ID for context */
       voiceSessionId?: string;
+      /** Whether TTS is currently playing (helps distinguish echo vs real speech) */
+      isTTSPlaying?: boolean;
     } = {}
   ): Promise<VoiceIntentResult> {
-    const { execute = true, fromInterrupt = false, voiceSessionId } = options;
+    const { execute = true, fromInterrupt = false, voiceSessionId, isTTSPlaying = false } = options;
+
+    // Fast path: Check for known Whisper hallucinations before calling LLM
+    if (isWhisperHallucination(transcription)) {
+      console.log(
+        `🎤 [VoiceIntentHandler] Detected Whisper hallucination, ignoring: "${transcription.substring(0, 50)}..."`
+      );
+      return {
+        intent: 'ignore',
+        confidence: 'high',
+        handled: true,
+        transcription,
+        spokenResponse: undefined,
+      };
+    }
+
     const hasPending = this.hasPendingApprovals(chatSessionId);
 
-    // Use LLM to classify intent
+    // Use LLM to classify intent with timeout
     return this.classifyWithLLM(transcription, chatSessionId, agentId, {
       hasPendingApprovals: hasPending,
       fromInterrupt,
       voiceSessionId,
       execute,
+      isTTSPlaying,
     });
   }
 
@@ -217,7 +268,7 @@ export class VoiceIntentHandler {
   }
 
   /**
-   * Use LLM for complex intent classification
+   * Use LLM for complex intent classification with timeout
    */
   private async classifyWithLLM(
     transcription: string,
@@ -228,13 +279,58 @@ export class VoiceIntentHandler {
       fromInterrupt: boolean;
       voiceSessionId?: string;
       execute: boolean;
+      isTTSPlaying?: boolean;
     }
   ): Promise<VoiceIntentResult> {
-    const { hasPendingApprovals, fromInterrupt, execute } = options;
+    const { hasPendingApprovals, fromInterrupt, execute, isTTSPlaying = false } = options;
 
     console.log(
-      `🎤 [VoiceIntentHandler] LLM classification for: "${transcription.substring(0, 50)}..."`
+      `🎤 [VoiceIntentHandler] LLM classification for: "${transcription.substring(0, 50)}..." (TTS playing: ${isTTSPlaying})`
     );
+
+    // Wrap the classification in a timeout
+    const timeoutPromise = new Promise<VoiceIntentResult>((_, reject) => {
+      setTimeout(() => {
+        reject(new Error(`Intent classification timed out after ${INTENT_CLASSIFICATION_TIMEOUT_MS}ms`));
+      }, INTENT_CLASSIFICATION_TIMEOUT_MS);
+    });
+
+    try {
+      return await Promise.race([
+        this.classifyWithLLMInternal(transcription, chatSessionId, agentId, options),
+        timeoutPromise,
+      ]);
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      console.error(`❌ [VoiceIntentHandler] Classification failed/timeout:`, errorMsg);
+
+      // Default to message on timeout - let the user's speech be processed
+      return {
+        intent: 'message',
+        confidence: 'low',
+        handled: false,
+        transcription,
+        error: errorMsg,
+      };
+    }
+  }
+
+  /**
+   * Internal LLM classification (wrapped by timeout in classifyWithLLM)
+   */
+  private async classifyWithLLMInternal(
+    transcription: string,
+    chatSessionId: string,
+    agentId: string,
+    options: {
+      hasPendingApprovals: boolean;
+      fromInterrupt: boolean;
+      voiceSessionId?: string;
+      execute: boolean;
+      isTTSPlaying?: boolean;
+    }
+  ): Promise<VoiceIntentResult> {
+    const { hasPendingApprovals, fromInterrupt, execute, isTTSPlaying = false } = options;
 
     const intentClassifierId = `${INTENT_CLASSIFIER_AGENT_PREFIX}-${chatSessionId}-${Date.now()}`;
 
@@ -250,6 +346,11 @@ export class VoiceIntentHandler {
     if (fromInterrupt) {
       contextInfo += '\nCONTEXT: User interrupted while the AI was processing.\n';
     }
+    if (isTTSPlaying) {
+      contextInfo += '\nCONTEXT: The assistant is currently speaking (TTS is playing). ';
+      contextInfo +=
+        'Distinguish between real user speech ("message") and TTS echo/noise ("ignore").\n';
+    }
 
     const intentClassifierConfig: AgentConfig = {
       id: intentClassifierId,
@@ -259,12 +360,12 @@ export class VoiceIntentHandler {
       systemPrompt: `You are a voice intent classifier. Analyze the user's voice input and determine their intent.
 ${contextInfo}
 POSSIBLE INTENTS:
-- "approve": User wants to approve a pending tool (e.g., "yes", "go ahead", "do it")
-- "reject": User wants to reject a pending tool (e.g., "no", "don't do that") - extract their reason
+- "approve": User wants to approve a pending tool (e.g., "approve", "go ahead", "do it", "yes")
+- "reject": User wants to reject a pending tool (e.g., "reject", "don't do that", "cancel", "no") - extract their reason
 - "approve_all": User wants to approve all pending tools (e.g., "approve all", "yes to all")
 - "stop": User wants to stop/cancel the current task (e.g., "stop", "cancel", "that's enough")
-- "ignore": Noise, gibberish, filler words, or speech recognition errors to discard (e.g., "um", "uh", Whisper hallucinations like "Thank you for watching")
-- "message": User is saying something meaningful that should be sent to the agent
+- "ignore": Noise, gibberish, TTS echo, filler words, or speech recognition errors to discard (e.g., "um", "uh", partial words, Whisper hallucinations like "Thank you for watching")
+- "message": Real user speech that should be sent to the agent (complete sentences, questions, or statements)
 
 ${
   hasPendingApprovals
@@ -282,7 +383,8 @@ Respond with ONLY a JSON object:
 
 IMPORTANT:
 - Speech recognition may have errors (e.g., "to prove" = "approve"). Infer intent from context.
-- When in doubt, classify as "message" with low confidence.
+- "ignore" = noise, echo, incomplete fragments. "message" = coherent user speech.
+- When in doubt between ignore/message, prefer "message" with low confidence.
 ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST call p1_approvals tool.' : ''}`,
       providerSettings: {
         chatProvider: 'gemini',
@@ -312,7 +414,23 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
         }
       );
 
-      return this.parseLLMResult(chatResult, transcription, execute);
+      const parsedResult = this.parseLLMResult(chatResult, transcription, execute);
+
+      // If execute is true and the intent is an approval action, execute it
+      // The LLM was supposed to call p1_approvals but may not have, so we do it here
+      if (
+        execute &&
+        (parsedResult.intent === 'approve' ||
+          parsedResult.intent === 'reject' ||
+          parsedResult.intent === 'approve_all')
+      ) {
+        console.log(
+          `🎤 [VoiceIntentHandler] Executing approval action: ${parsedResult.intent}`
+        );
+        return this.executeIntent(parsedResult, chatSessionId, agentId);
+      }
+
+      return parsedResult;
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       console.error(`❌ [VoiceIntentHandler] LLM classification failed:`, error);
@@ -348,13 +466,17 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         const parsed = JSON.parse(jsonMatch[0]);
+        const intent = parsed.intent || 'message';
+        // Don't set handled=true for approval intents - executeIntent will do that
+        // Only set handled=true for intents that don't require execution (ignore)
+        const handled = intent === 'ignore';
         return {
-          intent: parsed.intent || 'message',
+          intent,
           confidence: parsed.confidence || 'medium',
-          handled: chatResult.isError !== true && parsed.intent !== 'message',
+          handled,
           reason: parsed.reason,
           transcription,
-          spokenResponse: this.getSpokenResponse(parsed.intent, parsed.reason),
+          spokenResponse: this.getSpokenResponse(intent, parsed.reason),
         };
       }
 

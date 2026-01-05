@@ -32,6 +32,11 @@ export interface SystemSettings {
    */
   agentModeEnabled?: boolean;
   /**
+   * When enabled, the agent can proactively analyze user activity (voice/screen)
+   * and propose actions without an explicit wakeword. Expect higher token usage.
+   */
+  proactiveAgentModeEnabled?: boolean;
+  /**
    * When enabled, the avatar will float in a small desktop-wide overlay window
    * with a game-style chat box, staying on top of all other applications.
    * The main app window minimizes when this mode is active.
@@ -161,6 +166,15 @@ export class SystemSettingsService {
    */
   async isAgentModeEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('agentModeEnabled');
+    return setting === true;
+  }
+
+  /**
+   * Check if proactive agent mode is enabled (periodic analysis without wakeword).
+   * Default: false
+   */
+  async isProactiveAgentModeEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('proactiveAgentModeEnabled');
     return setting === true;
   }
 
@@ -310,6 +324,14 @@ export class SystemSettingsService {
         result.agentModeEnabled = result.agentModeEnabled === true;
       } else {
         result.agentModeEnabled = undefined;
+      }
+    }
+
+    if ('proactiveAgentModeEnabled' in result) {
+      if (typeof result.proactiveAgentModeEnabled === 'boolean') {
+        result.proactiveAgentModeEnabled = result.proactiveAgentModeEnabled === true;
+      } else {
+        result.proactiveAgentModeEnabled = undefined;
       }
     }
 

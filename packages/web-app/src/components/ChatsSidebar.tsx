@@ -3,6 +3,7 @@
  * with real-time status indicators for active and pending sessions.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { components } from '@aglit-ai/types';
 
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
@@ -27,18 +28,13 @@ import {
   X,
 } from './icons';
 
-interface ConversationSummary {
-  id: string;
-  agentId: string;
+type ConversationSummary = components['schemas']['RemoteConversationSummary'] & {
+  preview?: string | null;
   agentName: string;
-  title: string;
-  preview?: string;
-  messageCount: number;
-  toolExecutionCount: number;
-  lastActivity: Date;
+  lastActivity: string;
+  toolExecutionCount?: number;
   hasErrors?: boolean;
-  hasPendingApproval?: boolean;
-}
+};
 
 interface DisplayConversation extends ConversationSummary {
   isActive: boolean;
@@ -143,7 +139,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
       try {
         const data = await fetchRemoteSessionJson<{
           success?: boolean;
-          conversations?: ConversationSummary[];
+          conversations?: components['schemas']['RemoteConversationSummary'][];
           totalCount?: number;
         }>(`/remote-access/user/api/chats?limit=${effectiveLimit}`, { method: 'GET' });
 
@@ -155,14 +151,33 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
           return;
         }
 
-        const list = Array.isArray(data.conversations)
+        const listRaw: components['schemas']['RemoteConversationSummary'][] = Array.isArray(
+          data.conversations
+        )
           ? data.conversations
           : Array.isArray((data as any).summaries)
             ? (data as any).summaries
             : [];
-        setConversations(list);
+
+        const normalized: ConversationSummary[] = listRaw.map(conv => ({
+          id: conv.id,
+          agentId: conv.agentId,
+          agentName: conv.agentName ?? '',
+          title: conv.title ?? '',
+          lastActivity: conv.lastActivity ?? new Date().toISOString(),
+          messageCount: typeof conv.messageCount === 'number' ? conv.messageCount : 0,
+          toolExecutionCount:
+            typeof (conv as any).toolExecutionCount === 'number'
+              ? (conv as any).toolExecutionCount
+              : 0,
+          hasPendingApproval: conv.hasPendingApproval,
+          preview: (conv as any).preview ?? null,
+          hasErrors: (conv as any).hasErrors ?? false,
+        }));
+
+        setConversations(normalized);
         setRequestedLimit(prev => (prev === effectiveLimit ? prev : effectiveLimit));
-        setTotalCount(typeof data.totalCount === 'number' ? data.totalCount : list.length);
+        setTotalCount(typeof data.totalCount === 'number' ? data.totalCount : normalized.length);
       } catch (error) {
         console.error('Failed to load conversations:', error);
         const status = (error as any)?.status;

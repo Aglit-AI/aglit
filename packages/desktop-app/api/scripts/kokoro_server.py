@@ -461,6 +461,10 @@ def log(msg: str) -> None:
 # Global model instance
 kokoro: Optional[Kokoro] = None
 
+# Voice embedding cache - avoids recomputing embeddings on every request
+# Keys are voice names (e.g., "af_nicole"), values are numpy arrays
+_voice_embedding_cache: dict[str, any] = {}
+
 DEFAULT_VOICE = 'af_nicole:0.8+am_adam:0.2'
 DEFAULT_SPEED = 1.2
 
@@ -521,9 +525,27 @@ def initialize_model() -> bool:
     return True
 
 
+def get_single_voice_embedding(voice_name: str):
+    """Get embedding for a single voice, using cache."""
+    global kokoro, _voice_embedding_cache
+
+    voice_name = voice_name.strip()
+    if voice_name in _voice_embedding_cache:
+        return _voice_embedding_cache[voice_name]
+
+    emb = kokoro.get_voice_style(voice_name)
+    _voice_embedding_cache[voice_name] = emb
+    log(f"Cached voice embedding: {voice_name}")
+    return emb
+
+
 def get_voice_embedding(voice_spec: str):
-    """Get voice embedding, handling blended voices."""
-    global kokoro
+    """Get voice embedding, handling blended voices with caching."""
+    global kokoro, _voice_embedding_cache
+
+    # Check if the full spec is already cached (for blended voices)
+    if voice_spec in _voice_embedding_cache:
+        return _voice_embedding_cache[voice_spec]
 
     if '+' in voice_spec:
         # Parse blended voice: "voice1:weight1+voice2:weight2"
@@ -532,17 +554,21 @@ def get_voice_embedding(voice_spec: str):
         for part in parts:
             if ':' in part:
                 name, weight = part.split(':')
-                emb = kokoro.get_voice_style(name.strip())
+                emb = get_single_voice_embedding(name)
                 if blended is None:
                     blended = emb * float(weight)
                 else:
                     blended = blended + emb * float(weight)
             else:
-                # Single voice without weight
-                return part.strip()
+                # Single voice without weight - return cached embedding
+                return get_single_voice_embedding(part)
+
+        # Cache the blended result
+        _voice_embedding_cache[voice_spec] = blended
+        log(f"Cached blended voice embedding: {voice_spec}")
         return blended
     else:
-        return voice_spec
+        return get_single_voice_embedding(voice_spec)
 
 
 def preprocess_with_misaki(text: str, lang: str) -> tuple[str, bool]:
@@ -682,8 +708,8 @@ def main() -> int:
     log("Warming up model...")
     import tempfile
     warmup_path = os.path.join(tempfile.gettempdir(), "kokoro_warmup.wav")
-    # Run 3 warmup passes to fully warm JIT cache
-    for i in range(3):
+    # Run 2 warmup passes - JIT is stable after 2 iterations
+    for i in range(2):
         synthesize("Hi", warmup_path, speed=1.5)
     if os.path.exists(warmup_path):
         os.remove(warmup_path)

@@ -2159,6 +2159,10 @@ components:
           type: string
         anywhereAccessEnabled:
           type: boolean
+        agentModeEnabled:
+          type: boolean
+        proactiveAgentModeEnabled:
+          type: boolean
         notifications:
           type: object
           additionalProperties: true

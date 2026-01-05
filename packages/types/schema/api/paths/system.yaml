@@ -97,6 +97,8 @@
                         type: boolean
                       agentModeEnabled:
                         type: boolean
+                      proactiveAgentModeEnabled:
+                        type: boolean
 
     put:
       operationId: updateSystemSettings
@@ -110,6 +112,8 @@
               type: object
               properties:
                 agentModeEnabled:
+                  type: boolean
+                proactiveAgentModeEnabled:
                   type: boolean
                 providerSettings:
                   type: object
@@ -128,6 +132,8 @@
                     type: object
                     properties:
                       agentModeEnabled:
+                        type: boolean
+                      proactiveAgentModeEnabled:
                         type: boolean
                       providerSettings:
                         type: object
@@ -245,6 +251,8 @@
                         type: boolean
                       agentModeEnabled:
                         type: boolean
+                      proactiveAgentModeEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -279,6 +287,10 @@
                       providerSettings:
                         type: object
                       enableAnywhereAccess:
+                        type: boolean
+                      agentModeEnabled:
+                        type: boolean
+                      proactiveAgentModeEnabled:
                         type: boolean
                       updatedAt:
                         type: string

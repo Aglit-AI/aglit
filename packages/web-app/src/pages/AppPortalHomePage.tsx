@@ -14,6 +14,7 @@ import {
   formatDesktopUnreachableError,
   providerDisplayLabel,
 } from '@aglit-ai/types';
+import type { components } from '@aglit-ai/types';
 
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { AnywhereAccessHint } from '../components/AnywhereAccessHint';
@@ -74,7 +75,7 @@ import {
 
 const ROOT_AGENT_ID = 'root-agent';
 const DEVICE_SETUP_REQUIRED = 'device_setup_required';
-const ROOT_AGENT_FALLBACK: AgentSummary = {
+const ROOT_AGENT_FALLBACK: RemoteAgentSummary = {
   id: ROOT_AGENT_ID,
   name: 'Root Agent',
   shortDescription: 'Finish device verification and encryption setup.',
@@ -93,21 +94,15 @@ const detectMobileEmbed = (): boolean => {
   return params.get('embed') === 'mobile';
 };
 
-type AgentSummary = {
-  id: string;
-  name: string;
-  shortDescription?: string | null;
-  description?: string | null;
+type RemoteAgentSummary = components['schemas']['RemoteAgentSummary'] & {
   scenarios?: AgentScenario[];
 };
 
-type ConversationSummary = {
-  id: string;
-  agentId: string;
-  agentName: string;
-  title: string;
+type RemoteConversationSummary = components['schemas']['RemoteConversationSummary'] & {
   preview?: string | null;
+  agentName: string;
   lastActivity: string;
+  status?: 'active' | 'paused' | 'completed';
 };
 
 const builderAgentIds = new Set(BUILDER_AGENT_IDS);
@@ -123,7 +118,7 @@ const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 
-const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen'];
+const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen', 'ollama'];
 
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
 const stripPastedTags = (text: string): string => {
@@ -138,6 +133,7 @@ const PROVIDER_ICONS: Record<Provider, string> = {
   qwen: '/qwen.png',
   mock: '/logo.png',
   custom: '/logo.png',
+  ollama: '/logo.png',
 };
 
 type IconComponent = ComponentType<{ className?: string }>;
@@ -199,11 +195,11 @@ export function AppPortalHomePage() {
     []
   );
 
-  const [agents, setAgents] = useState<AgentSummary[]>([]);
+  const [agents, setAgents] = useState<RemoteAgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(true);
   const [agentsError, setAgentsError] = useState<string | null>(null);
 
-  const [chats, setChats] = useState<ConversationSummary[]>([]);
+  const [chats, setChats] = useState<RemoteConversationSummary[]>([]);
   const [chatsLoading, setChatsLoading] = useState(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
   const [totalChatCount, setTotalChatCount] = useState(0);
@@ -425,25 +421,39 @@ export function AppPortalHomePage() {
 
       try {
         const data = await fetchRemoteSessionJson<{
-          conversations?: ConversationSummary[];
+          conversations?: RemoteConversationSummary[];
           totalCount?: number;
         }>(`/remote-access/user/api/chats?limit=${effectiveLimit}`, { method: 'GET' });
 
-        const rawList = Array.isArray(data?.conversations)
+        const rawList: RemoteConversationSummary[] = Array.isArray(data?.conversations)
           ? data.conversations
           : Array.isArray((data as any)?.summaries)
             ? (data as any).summaries
             : [];
 
-        const summaries: ConversationSummary[] = rawList.map((conversation: any) => ({
-          id: conversation.id,
-          agentId: conversation.agentId,
-          agentName: conversation.agentName,
-          title:
-            stripPastedTags(conversation.title ?? '') || conversation.agentName || 'Untitled chat',
-          preview: conversation.preview ?? null,
-          lastActivity: conversation.lastActivity ?? new Date().toISOString(),
-        }));
+        const summaries: RemoteConversationSummary[] = rawList.map(conversation => {
+          const status =
+            conversation.status === 'active' ||
+            conversation.status === 'paused' ||
+            conversation.status === 'completed'
+              ? conversation.status
+              : undefined;
+          return {
+            id: conversation.id,
+            agentId: conversation.agentId,
+            agentName: conversation.agentName ?? '',
+            title:
+              stripPastedTags(conversation.title ?? '') ||
+              conversation.agentName ||
+              'Untitled chat',
+            preview: (conversation as any).preview ?? null,
+            lastActivity: conversation.lastActivity ?? new Date().toISOString(),
+            hasPendingApproval: conversation.hasPendingApproval,
+            messageCount: conversation.messageCount,
+            status,
+            sessionContext: conversation.sessionContext,
+          };
+        });
 
         // Sort by lastActivity descending (most recent first) to match desktop behavior
         summaries.sort((a, b) => {
@@ -525,7 +535,7 @@ export function AppPortalHomePage() {
   ]);
 
   const openAgentChat = useCallback(
-    (agent: AgentSummary, mode: 'text' | 'voice' = 'text', scenarioId?: string | null) => {
+    (agent: RemoteAgentSummary, mode: 'text' | 'voice' = 'text', scenarioId?: string | null) => {
       if (!agent.id) {
         return;
       }
@@ -556,7 +566,7 @@ export function AppPortalHomePage() {
     []
   );
 
-  const openConversationChat = useCallback((conversation: ConversationSummary) => {
+  const openConversationChat = useCallback((conversation: RemoteConversationSummary) => {
     const builderContext = getBuilderContextForAgentId(conversation.agentId);
     if (builderContext) {
       const contextPayload = resolveRootAgentContext(builderContext.contextId);
@@ -579,7 +589,7 @@ export function AppPortalHomePage() {
   }, []);
 
   const handleScenarioSelect = useCallback(
-    (agent: AgentSummary, mode: 'text' | 'voice', scenario: AgentScenario) => {
+    (agent: RemoteAgentSummary, mode: 'text' | 'voice', scenario: AgentScenario) => {
       setOpenScenarioMenu(null);
       openAgentChat(agent, mode, scenario.id);
     },
@@ -587,7 +597,7 @@ export function AppPortalHomePage() {
   );
 
   const renderScenarioSplitButton = (
-    agent: AgentSummary,
+    agent: RemoteAgentSummary,
     mode: 'text' | 'voice',
     label: string,
     icon: ReactNode,
@@ -672,9 +682,9 @@ export function AppPortalHomePage() {
       setAgentsLoading(true);
       setAgentsError(null);
       const data = await fetchRemoteSessionJson<{
-        agents?: AgentSummary[];
-        publishedAgents?: AgentSummary[];
-        availableAgents?: AgentSummary[];
+        agents?: RemoteAgentSummary[];
+        publishedAgents?: RemoteAgentSummary[];
+        availableAgents?: RemoteAgentSummary[];
       }>('/remote-access/user/api/agents', { method: 'GET' });
       if (data && (data as any).success === false) {
         setAgentsError(DEVICE_SETUP_REQUIRED);
@@ -690,7 +700,7 @@ export function AppPortalHomePage() {
         [];
 
       const filtered = listCandidates.filter(
-        (agent: AgentSummary) =>
+        (agent: RemoteAgentSummary) =>
           agent && typeof agent.id === 'string' && !builderAgentIds.has(agent.id)
       );
       const hasRoot = filtered.some(agent => agent.id === ROOT_AGENT_ID);

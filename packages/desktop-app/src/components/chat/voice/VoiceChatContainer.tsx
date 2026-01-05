@@ -1,12 +1,14 @@
 import type { SpeakerSegment } from '@/hooks/useAudioRecorder';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
+import { useAgentStore } from '@/stores/agentStore';
+import { useLiveStreamStore } from '@/stores/liveStreamStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
+import { useSessionConversationStore } from '@/stores/sessionConversationStore';
+import { useApprovalHandlers, useVoiceSession } from '@/stores/voiceSessionStore';
 import { getAssetPath } from '@/utils/assets';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-
-import type { LiveStream, SessionPausedAction } from '@aglit-ai/types';
 import {
   AVATAR_MODELS,
   DEFAULT_NEW_AGENT_AVATAR_ID,
@@ -16,6 +18,7 @@ import {
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 import MarkdownRenderer from '../../MarkdownRenderer';
+import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { stripPhonemeSyntax } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
 // import { ThoughtBubble } from './ThoughtBubble'; // Temporarily disabled
@@ -129,159 +132,136 @@ interface TTSAnimation {
 }
 
 interface VoiceChatContainerProps {
-  sessionId: string | null; // null when session not yet created (lazy session)
-  streamingText?: string;
-  onExitAvatarMode?: () => void;
-  /** Audio level for lip sync (switches between TTS and mic based on playback state) */
-  audioLevel?: number;
-  /** Microphone audio level specifically (for barge-in detection during TTS) */
-  micAudioLevel?: number;
-  isRecording?: boolean;
-  isProcessing?: boolean;
-  /** Whether TTS audio is currently playing (for lip sync) */
-  isTTSPlaying?: boolean;
-  /** Phoneme schedule for lip sync (from TTS) */
-  phonemeSchedule?: Array<{ phoneme: string; start: number; end: number }>;
-  /** Audio start time for phoneme sync (from useVoicePlayback) */
-  audioStartTime?: number | null;
-  /** Whether the LLM is processing a request (text submitted, waiting for response) */
-  isLoading?: boolean;
-  liveStreams?: LiveStream[];
+  /** Session ID for the chat (null when session not yet created - lazy session) */
+  sessionId: string | null;
+  /** Voice session ID for TTS streaming - used to match voice WebSocket session and voiceSessionStore */
+  voiceSessionId?: string;
+  /** Agent ID for tool execution - also used to read agent data from store */
+  agentId?: string;
+  /** Callback when a stream preview is clicked */
   onStreamClick?: (streamId: string) => void;
-  /** User's voice transcription (what they said) */
-  voiceTranscription?: string | null;
-  /** Last user message sent via chat (shown briefly like transcription) */
-  lastUserMessage?: string | null;
-  /** Speaker segments from diarization */
-  speakerSegments?: SpeakerSegment[];
-  /** Assistant's LLM response */
-  voiceAssistantResponse?: string | null;
-  /** Voice error message */
-  voiceError?: string | null;
-  /** Agent name to display in dialog frame */
-  agentName?: string;
   /** Suggested follow-up actions */
   suggestedFollowUps?: string[];
-  /** Agent-specific avatar model ID (overrides global setting) */
-  avatarModelOverride?: string | null;
-  /** Agent-specific avatar scene ID (overrides global setting) */
-  avatarSceneOverride?: string | null;
   /** Callback when a suggestion is clicked */
   onSuggestionSelect?: (value: string) => void;
-  /** Pending tool approval for avatar mode controls */
-  pendingToolApproval?: SessionPausedAction | null;
-  /** Whether agent mode (approve all) is enabled */
-  isAgentModeEnabled?: boolean;
-  /** Approval action loading state */
-  isApproving?: boolean;
-  isRejecting?: boolean;
-  /** Approval action callbacks */
-  onApprovePendingTool?: () => void;
-  onRejectPendingTool?: () => void;
-  onApproveAllTools?: () => void;
-  onViewApprovalDetails?: () => void;
   /** Open assistant reasoning dialog */
   onOpenReasoningDialog?: () => void;
   /** Called when avatar finishes entering and is ready for intro */
   onIntroReady?: () => void;
-  /** Introduction phrases for the agent */
+  /** Introduction phrases for the agent (includes session-specific prepended phrase) */
   introductionPhrases?: string[];
-  /** Whether the session has existing messages (skip intro if true) */
-  hasExistingMessages?: boolean;
-  /** Agent ID for tool execution */
-  agentId?: string;
-  /** Voice session ID for TTS streaming - used to match voice WebSocket session */
-  voiceSessionId?: string;
   /** Callback to play TTS audio */
   onPlayTTS?: (audioPath: string) => Promise<void>;
-  /** Callback to stop TTS playback (for barge-in support) */
-  onStopTTS?: () => void;
   /** Disable speech queue (when voice server loop handles TTS via websocket) */
   disableSpeechQueue?: boolean;
   /** Compact mode for windowed overlay - removes min-height constraint */
   compact?: boolean;
-  /** Whether wake word listening is active (avatar mode waiting for wake word) */
-  isWakeWordListening?: boolean;
-  /** Initial scene state to restore when opening a saved session */
-  initialSceneState?: {
-    background?: { type: 'color' | 'image'; color?: string; imageUrl?: string } | null;
-    lighting?: {
-      ambient?: { color?: string; intensity?: number };
-      directional?: {
-        color?: string;
-        intensity?: number;
-        position?: { x: number; y: number; z: number };
-      };
-    } | null;
-    spawnedObjects?: Array<{
-      id: string;
-      type: 'box' | 'sphere' | 'cylinder' | 'plane' | 'model';
-      modelUrl?: string;
-      position?: { x: number; y: number; z: number };
-      scale?: { x: number; y: number; z: number };
-      rotation?: { x: number; y: number; z: number };
-      color?: string;
-      texture?: string;
-    }>;
-  } | null;
-  /** Initial dialog content to restore when reopening a session */
-  initialDialogContent?: string | null;
-  /** Callback when dialog content changes (for persistence) */
-  onDialogContentChange?: (content: string) => void;
   /** Trigger greeting animation (e.g., on window focus) - incremented to trigger */
   triggerGreeting?: number;
 }
 
 export const VoiceChatContainer = memo(function VoiceChatContainer({
   sessionId,
-  streamingText,
-  onExitAvatarMode: _onExitAvatarMode,
-  audioLevel = 0,
-  micAudioLevel: _micAudioLevel = 0,
-  isRecording = false,
-  isProcessing = false,
-  isTTSPlaying = false,
-  phonemeSchedule,
-  audioStartTime,
-  isLoading = false,
-  liveStreams: _liveStreams = [],
-  onStreamClick: _onStreamClick,
-  voiceTranscription,
-  lastUserMessage,
-  speakerSegments = [],
-  voiceAssistantResponse,
-  voiceError,
-  agentName = 'Assistant',
+  voiceSessionId,
+  agentId,
+  onStreamClick,
   suggestedFollowUps = [],
   onSuggestionSelect,
-  pendingToolApproval,
-  isAgentModeEnabled: _isAgentModeEnabled = false,
-  isApproving = false,
-  isRejecting = false,
-  onApprovePendingTool,
-  onRejectPendingTool,
-  onApproveAllTools,
-  onViewApprovalDetails,
   onOpenReasoningDialog,
   onIntroReady,
   introductionPhrases = [],
-  hasExistingMessages = false,
-  agentId,
-  voiceSessionId,
   onPlayTTS,
-  onStopTTS: _onStopTTS,
   disableSpeechQueue = false,
   compact = false,
-  isWakeWordListening: _isWakeWordListening = false,
-  initialSceneState,
-  avatarModelOverride,
-  avatarSceneOverride,
-  initialDialogContent,
-  onDialogContentChange,
   triggerGreeting,
 }: VoiceChatContainerProps) {
-  // isWakeWordListening is used to keep avatar in idle during wake word detection
-  const isWakeWordListening = _isWakeWordListening;
+  // ============================================================================
+  // READ STATE FROM STORES
+  // State is read directly from stores to eliminate prop drilling from ChatDialog.
+  // - voiceSessionStore: recording, TTS, transcription, session metadata
+  // - liveStreamStore: live streams for the session
+  // - providerSettingsStore: global avatar settings
+  // - agentStore: agent config (avatar model/scene settings)
+  // - sessionConversationStore: session data (messages, scene state)
+  // ============================================================================
+  const storeState = useVoiceSession(voiceSessionId ?? '');
+
+  // Read streamingText and agentName from voiceSessionStore
+  const streamingText = storeState.streamingOutput ?? undefined;
+  const agentName = storeState.agentName ?? 'Assistant';
+
+  // Read agent data from agentStore (for avatar settings)
+  const agents = useAgentStore(state => state.agents);
+  const agent = useMemo(
+    () => (agentId ? agents.find(a => a.id === agentId) : undefined),
+    [agents, agentId]
+  );
+  const avatarModelOverride = agent?.providerSettings?.avatarModel ?? null;
+  const avatarSceneOverride = agent?.providerSettings?.avatarScene ?? null;
+
+  // Read session data from sessionConversationStore
+  const getConversation = useSessionConversationStore(state => state.getConversation);
+  const conversation = useMemo(
+    () => (sessionId ? getConversation(sessionId) : null),
+    [sessionId, getConversation]
+  );
+  const hasExistingMessages = useMemo(() => {
+    if (!conversation?.messages) return false;
+    return conversation.messages.some(m => m.role === 'user');
+  }, [conversation?.messages]);
+  const initialSceneState = conversation?.sessionContext?.sceneState ?? null;
+  const initialDialogContent = conversation?.sessionContext?.lastDialogContent ?? null;
+
+  // Read liveStreams from liveStreamStore
+  const getSessionStreams = useLiveStreamStore(state => state.getSessionStreams);
+  const liveStreams = useMemo(
+    () => (sessionId ? getSessionStreams(sessionId) : []),
+    [sessionId, getSessionStreams]
+  );
+
+  // Read agentModeEnabled from providerSettingsStore
+  // Currently unused but available for future agent mode features
+  void useProviderSettingsStore(state => state.agentModeEnabled);
+
+  // Recording state from store
+  const effectiveIsRecording = storeState.recordingState === 'recording';
+  const effectiveIsProcessing = storeState.recordingState === 'processing';
+  const effectiveMicAudioLevel = storeState.micAudioLevel;
+
+  // TTS state from store
+  const effectiveIsTTSPlaying = storeState.isTTSPlaying;
+  const effectivePhonemeSchedule = storeState.phonemeSchedule ?? [];
+  const effectiveAudioStartTime = storeState.audioStartTime ?? null;
+  const effectiveTTSAudioLevel = storeState.ttsAudioLevel;
+
+  // Computed audio level (uses TTS when playing, otherwise mic)
+  const effectiveAudioLevel = effectiveIsTTSPlaying ? effectiveTTSAudioLevel : effectiveMicAudioLevel;
+
+  // Transcription state from store
+  const effectiveVoiceTranscription = storeState.voiceTranscription ?? null;
+  const effectiveLastUserMessage = storeState.lastUserMessage ?? null;
+  const effectiveSpeakerSegments = storeState.speakerSegments;
+  const effectiveVoiceAssistantResponse = storeState.voiceAssistantResponse ?? null;
+  const effectiveVoiceError = storeState.voiceError ?? null;
+
+  // Session state from store
+  const effectiveIsLoading = storeState.isLoading;
+
+  // Approval state from store
+  const effectivePendingApproval = storeState.pendingApproval ?? null;
+  const effectiveIsApproving = storeState.isApproving;
+  const effectiveIsRejecting = storeState.isRejecting;
+
+  // Approval handlers from store (registered by ChatDialog)
+  const {
+    onApproveTool: onApprovePendingTool,
+    onRejectTool: onRejectPendingTool,
+    onApproveAllTools,
+    onViewApprovalDetails,
+  } = useApprovalHandlers(voiceSessionId);
+
+  // Wake word state from store
+  const effectiveIsWakeWordListening = storeState.isWakeWordListening;
   // Translation hook - unused now but keeping import for future i18n
   void useTypedTranslation;
   // Unique mount ID for this component instance - used to track intro across lazy session upgrades
@@ -319,14 +299,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Current/last spoken text for dialog display - initialize from persisted content if available
   const [dialogText, setDialogText] = useState<string | null>(initialDialogContent ?? null);
 
-  // Helper to update dialog text and persist to session
-  const updateDialogText = useCallback(
-    (text: string) => {
-      setDialogText(text);
-      onDialogContentChange?.(text);
-    },
-    [onDialogContentChange]
-  );
+  // Helper to update dialog text
+  // Note: Dialog content persistence has been removed as part of prop reduction
+  const updateDialogText = useCallback((text: string) => {
+    setDialogText(text);
+  }, []);
 
   const {
     currentEmotion,
@@ -514,7 +491,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // after queuing audio, not after playback completes
   const wasTTSPlayingRef = useRef(false);
   useEffect(() => {
-    if (isTTSPlaying) {
+    if (effectiveIsTTSPlaying) {
       wasTTSPlayingRef.current = true;
     } else if (wasTTSPlayingRef.current) {
       // TTS just finished playing
@@ -528,7 +505,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         setDialogText(null);
       }
     }
-  }, [isTTSPlaying, isPlayingIntro, speechQueue.length]);
+  }, [effectiveIsTTSPlaying, isPlayingIntro, speechQueue.length]);
 
   // Restore persisted scene state when opening a saved session
   const hasRestoredSceneRef = useRef<string | null>(null);
@@ -574,17 +551,17 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     [suggestedFollowUps]
   );
   // Hide suggestions when user has sent a message (voice or text)
-  const hasUserMessage = userMessageQueue.length > 0 || isProcessing || isLoading;
+  const hasUserMessage = userMessageQueue.length > 0 || effectiveIsProcessing || effectiveIsLoading;
 
   const showFollowUpList =
     trimmedFollowUps.length > 0 && isLoaded && phase !== 'entering' && !hasUserMessage;
 
   const showApprovalActions = Boolean(
-    pendingToolApproval && pendingToolApproval.status === 'pending'
+    effectivePendingApproval && effectivePendingApproval.status === 'pending'
   );
   const isManualApproval =
-    pendingToolApproval?.type === 'manual' && pendingToolApproval.status === 'pending';
-  const manualActions = isManualApproval ? (pendingToolApproval?.manualActions ?? []) : [];
+    effectivePendingApproval?.type === 'manual' && effectivePendingApproval.status === 'pending';
+  const manualActions = isManualApproval ? (effectivePendingApproval?.manualActions ?? []) : [];
   const approvalPrimaryLabel = isManualApproval ? (manualActions[0]?.label ?? 'Done') : 'Approve';
   const approvalSecondaryLabel = isManualApproval
     ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
@@ -597,7 +574,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Clear dialogText and speech queue when approval completes (prevents flash of old content)
   useEffect(() => {
-    const currentStatus = pendingToolApproval?.status ?? null;
+    const currentStatus = effectivePendingApproval?.status ?? null;
     const prevStatus = prevApprovalStatusRef.current;
 
     // If status changed from 'pending' to something else (approved/rejected/null)
@@ -612,21 +589,21 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
 
     prevApprovalStatusRef.current = currentStatus;
-  }, [pendingToolApproval?.status]);
+  }, [effectivePendingApproval?.status]);
 
   // Thought bubble just shows "Thinking..." while waiting for LLM
   // const thoughtBubbleText = null; // Temporarily disabled
 
   // Extract approval text for display (if pending)
   const approvalDialogText = useMemo(() => {
-    if (!showApprovalActions || !pendingToolApproval) return null;
-    const reason = pendingToolApproval.tool?.arguments?.x_aglit_tool_reason;
+    if (!showApprovalActions || !effectivePendingApproval) return null;
+    const reason = effectivePendingApproval.tool?.arguments?.x_aglit_tool_reason;
     if (reason && typeof reason === 'string') return reason;
-    if (pendingToolApproval.message) return pendingToolApproval.message;
-    const toolName = pendingToolApproval.tool?.displayName || pendingToolApproval.tool?.name;
+    if (effectivePendingApproval.message) return effectivePendingApproval.message;
+    const toolName = effectivePendingApproval.tool?.displayName || effectivePendingApproval.tool?.name;
     if (toolName) return `Requesting to use: ${toolName}`;
     return 'Tool approval pending.';
-  }, [showApprovalActions, pendingToolApproval]);
+  }, [showApprovalActions, effectivePendingApproval]);
 
   // Dialog displays: approval text, queue dialog text, tool reason, voice response, streaming text, or empty
   // Use multiple fallbacks to ensure dialog shows something when content is available
@@ -635,7 +612,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     approvalDialogText ||
     dialogText ||
     currentToolReason ||
-    voiceAssistantResponse ||
+    effectiveVoiceAssistantResponse ||
     streamingText ||
     '';
   const displayDialogText = stripPhonemeSyntax(rawDialogText);
@@ -656,7 +633,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }
   // Clear the ref when a new user message arrives (new conversation turn)
   // This allows the dialog to show a clean state while waiting for the new response
-  const hasNewUserMessage = isProcessing || isLoading || userMessageQueue.length > 0;
+  const hasNewUserMessage = effectiveIsProcessing || effectiveIsLoading || userMessageQueue.length > 0;
   const prevHasNewUserMessageRef = useRef(false);
   if (hasNewUserMessage && !prevHasNewUserMessageRef.current) {
     // New user message just arrived - clear the last displayed text
@@ -705,7 +682,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, []);
 
   // Effective speaking state - either from avatar controller or TTS playback
-  const effectivelySpeaking = isSpeaking || isTTSPlaying;
+  const effectivelySpeaking = isSpeaking || effectiveIsTTSPlaying;
 
   // Log when speaking state changes
   const prevEffectivelySpeakingRef = useRef(effectivelySpeaking);
@@ -713,11 +690,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     if (prevEffectivelySpeakingRef.current !== effectivelySpeaking) {
       console.log('[AvatarMode] effectivelySpeaking:', effectivelySpeaking, {
         isSpeaking,
-        isTTSPlaying,
+        effectiveIsTTSPlaying,
       });
       prevEffectivelySpeakingRef.current = effectivelySpeaking;
     }
-  }, [effectivelySpeaking, isSpeaking, isTTSPlaying]);
+  }, [effectivelySpeaking, isSpeaking, effectiveIsTTSPlaying]);
 
   // Handle phase transitions based on state
   // Skip animation changes when tool execution animation is active (handled by useAvatarController)
@@ -764,7 +741,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         setAnimation('thinking');
         setEmotion('thinking');
       }
-    } else if ((isRecording || isProcessing) && !isWakeWordListening) {
+    } else if ((effectiveIsRecording || effectiveIsProcessing) && !effectiveIsWakeWordListening) {
       // Recording or processing voice (STT) - stay in listening pose
       // But NOT in wake word mode - that stays in idle
       if (phaseRef.current !== 'listening') {
@@ -787,9 +764,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [
     isLoaded,
     isWaitingForResponse,
-    isRecording,
-    isProcessing,
-    isWakeWordListening,
+    effectiveIsRecording,
+    effectiveIsProcessing,
+    effectiveIsWakeWordListening,
     streamingText,
     effectivelySpeaking,
     toolExecutionState.isActive,
@@ -949,8 +926,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // This provides immediate audio feedback while waiting for LLM response
   // Filler phrases to buy time while waiting for LLM response
   // Keep these natural and conversational - avoid robotic phrases
-  // Initialize with current isLoading to avoid false transition detection on mount
-  const wasLoadingRef = useRef(isLoading);
+  // Initialize with current effectiveIsLoading to avoid false transition detection on mount
+  const wasLoadingRef = useRef(effectiveIsLoading);
   const SHORT_FILLERS = [
     'Hmm, let me think...',
     'Okay, one moment...',
@@ -967,9 +944,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   ];
   useEffect(() => {
     // Only trigger on transition from not-loading to loading
-    if (isLoading && !wasLoadingRef.current && !isPlayingIntro && !isTTSPlaying) {
+    if (effectiveIsLoading && !wasLoadingRef.current && !isPlayingIntro && !effectiveIsTTSPlaying) {
       // User just sent a message - mark as waiting for response
-      voiceDebugLog('Filler trigger (normal mode):', { isLoading, isPlayingIntro, isTTSPlaying });
+      voiceDebugLog('Filler trigger (normal mode):', { effectiveIsLoading, isPlayingIntro, effectiveIsTTSPlaying });
       setIsWaitingForResponse(true);
       // Prefer short fillers for immediate feedback (70% chance)
       const useShort = Math.random() < 0.7;
@@ -977,8 +954,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       const ack = pool[Math.floor(Math.random() * pool.length)];
       queueSpeech(ack, 'ack');
     }
-    wasLoadingRef.current = isLoading;
-  }, [isLoading, isPlayingIntro, isTTSPlaying, queueSpeech]);
+    wasLoadingRef.current = effectiveIsLoading;
+  }, [effectiveIsLoading, isPlayingIntro, effectiveIsTTSPlaying, queueSpeech]);
 
   // Server loop mode filler trigger - fires when user message is added to queue
   // In server loop mode, isLoading may not toggle since session is invoked server-side
@@ -990,18 +967,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     // Only trigger in server loop mode when user message count increases
     if (!disableSpeechQueue) return; // Only for server loop mode
     const currentCount = userMessageQueue.length;
-    if (currentCount > prevUserMessageCountRef.current && !isPlayingIntro && !isTTSPlaying) {
+    if (currentCount > prevUserMessageCountRef.current && !isPlayingIntro && !effectiveIsTTSPlaying) {
       // New user message - set waiting for response to show thinking animation
       // Filler text and TTS are handled server-side (voice-websocket-service.ts)
       voiceDebugLog('Server loop mode: setting isWaitingForResponse:', {
         msgCount: currentCount,
         isPlayingIntro,
-        isTTSPlaying,
+        effectiveIsTTSPlaying,
       });
       setIsWaitingForResponse(true);
     }
     prevUserMessageCountRef.current = currentCount;
-  }, [userMessageQueue.length, disableSpeechQueue, isPlayingIntro, isTTSPlaying]);
+  }, [userMessageQueue.length, disableSpeechQueue, isPlayingIntro, effectiveIsTTSPlaying]);
 
   // Clear isWaitingForResponse when we get streaming text, loading ends, or TTS starts
   // This ensures thinking animation stops when response arrives
@@ -1016,25 +993,20 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       setIsWaitingForResponse(false);
     }
     // Loading ended - response complete
-    if (!isLoading && isWaitingForResponse) {
+    if (!effectiveIsLoading && isWaitingForResponse) {
       voiceDebugLog('Clearing isWaitingForResponse: loading ended');
       setIsWaitingForResponse(false);
     }
     // TTS started playing - response is being spoken (important for voice-only responses)
-    if (isTTSPlaying && isWaitingForResponse) {
+    if (effectiveIsTTSPlaying && isWaitingForResponse) {
       voiceDebugLog('Clearing isWaitingForResponse: TTS started');
       setIsWaitingForResponse(false);
     }
-  }, [streamingText, isLoading, isTTSPlaying, isWaitingForResponse]);
+  }, [streamingText, effectiveIsLoading, effectiveIsTTSPlaying, isWaitingForResponse]);
 
-  // Queue tool reason when it changes (auto-narrate what the agent is doing)
-  const lastSpokenReasonRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!currentToolReason) return;
-    if (lastSpokenReasonRef.current === currentToolReason) return;
-    lastSpokenReasonRef.current = currentToolReason;
-    queueSpeech(currentToolReason, 'tool');
-  }, [currentToolReason, queueSpeech]);
+  // NOTE: Tool reason TTS is now handled server-side in voice-websocket-service.ts
+  // The server queues tool reasons with 'tool_reason' priority before tool execution.
+  // See: voice-websocket-service.ts tool_start handler and queueSpeech/processSpeechQueue
 
   // =========== SENTENCE-BOUNDARY TTS (OpenAI-style streaming) ===========
   // Queue complete sentences for TTS as they stream in, don't wait for full response
@@ -1115,7 +1087,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Add new user messages to the queue immediately when they arrive
   const lastQueuedMessageRef = useRef<string | null>(null);
   useEffect(() => {
-    const text = lastUserMessage?.trim();
+    const text = effectiveLastUserMessage?.trim();
     if (!text) return;
     if (text === lastQueuedMessageRef.current) return;
     lastQueuedMessageRef.current = text;
@@ -1127,12 +1099,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       fading: false,
     };
     setUserMessageQueue(prev => [...prev, newMessage]);
-  }, [lastUserMessage]);
+  }, [effectiveLastUserMessage]);
 
   // Also add voice transcriptions to the queue
   const lastQueuedTranscriptionRef = useRef<string | null>(null);
   useEffect(() => {
-    const text = voiceTranscription?.trim();
+    const text = effectiveVoiceTranscription?.trim();
     if (!text) return;
     if (text === lastQueuedTranscriptionRef.current) return;
     lastQueuedTranscriptionRef.current = text;
@@ -1144,7 +1116,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       fading: false,
     };
     setUserMessageQueue(prev => [...prev, newMessage]);
-  }, [voiceTranscription]);
+  }, [effectiveVoiceTranscription]);
 
   // Timer to manage message fading and removal
   useEffect(() => {
@@ -1204,11 +1176,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           emotion={currentEmotion}
           animation={resolvedAnimation}
           isSpeaking={effectivelySpeaking}
-          audioLevel={audioLevel}
+          audioLevel={effectiveAudioLevel}
           sceneState={sceneState}
           sceneId={avatarScene}
-          phonemeSchedule={phonemeSchedule}
-          audioStartTime={audioStartTime}
+          phonemeSchedule={effectivePhonemeSchedule}
+          audioStartTime={effectiveAudioStartTime}
           onLoad={handleAvatarLoad}
           onProgress={setLoadingProgress}
           onAnimationComplete={wrappedOnAnimationComplete}
@@ -1223,6 +1195,20 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
             isVisible={true}
           />
         )} */}
+
+        {/* Live streams - top left corner */}
+        {sessionId && liveStreams.length > 0 && (
+          <div className="absolute left-3 top-3 max-w-[200px] z-10 pointer-events-auto space-y-2">
+            {liveStreams.slice(0, 3).map(stream => (
+              <CollapsedStreamPreview
+                key={stream.streamId}
+                sessionId={sessionId}
+                streamId={stream.streamId}
+                onExpand={() => onStreamClick?.(stream.streamId)}
+              />
+            ))}
+          </div>
+        )}
 
         {/* Loading indicator - 0-100% progress bar */}
         {!isLoaded && (
@@ -1243,11 +1229,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         )}
 
         {/* User messages - queue of messages that fade away (right side) */}
-        {(userMessageQueue.length > 0 || hasMultipleSpeakers(speakerSegments)) && (
+        {(userMessageQueue.length > 0 || hasMultipleSpeakers(effectiveSpeakerSegments)) && (
           <div className="absolute right-3 top-3 max-w-[320px] max-h-[250px] overflow-y-auto pointer-events-none space-y-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
-            {hasMultipleSpeakers(speakerSegments)
+            {hasMultipleSpeakers(effectiveSpeakerSegments)
               ? // Multiple speakers detected - show each with User 1, User 2 labels
-                speakerSegments.map((segment, index) => {
+                effectiveSpeakerSegments.map((segment, index) => {
                   const color = getSpeakerColor(segment.speaker);
                   return (
                     <div
@@ -1282,7 +1268,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         )}
 
         {/* Voice error display - inside avatar area */}
-        {voiceError && (
+        {effectiveVoiceError && (
           <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 max-w-md z-10">
             <div className="flex items-center gap-2 bg-red-500/20 text-red-400 px-4 py-2 rounded-lg text-sm border border-red-500/30 backdrop-blur-sm">
               <svg
@@ -1298,7 +1284,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
                 />
               </svg>
-              {voiceError}
+              {effectiveVoiceError}
             </div>
           </div>
         )}
@@ -1340,7 +1326,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                             style={{ background: 'linear-gradient(135deg, #06b6d4, #0891b2)' }}
                             title={phrase}
                           >
-                            <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-left text-sm font-medium text-cyan-200 truncate">
+                            <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-left text-sm font-medium text-cyan-200 whitespace-normal break-words">
                               {startIdx + index + 1}. {phrase}
                             </div>
                           </button>
@@ -1388,18 +1374,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                 <button
                   type="button"
                   onClick={() => onApprovePendingTool?.()}
-                  disabled={isApproving || isRejecting}
+                  disabled={effectiveIsApproving || effectiveIsRejecting}
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                 >
                   <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                    {isApproving ? '...' : approvalPrimaryLabel}
+                    {effectiveIsApproving ? '...' : approvalPrimaryLabel}
                   </div>
                 </button>
                 <button
                   type="button"
                   onClick={() => onApproveAllTools?.()}
-                  disabled={isApproving || isRejecting || isManualApproval}
+                  disabled={effectiveIsApproving || effectiveIsRejecting || isManualApproval}
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                 >
@@ -1410,12 +1396,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                 <button
                   type="button"
                   onClick={() => onRejectPendingTool?.()}
-                  disabled={isApproving || isRejecting}
+                  disabled={effectiveIsApproving || effectiveIsRejecting}
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                 >
                   <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                    {isRejecting ? '...' : approvalSecondaryLabel}
+                    {effectiveIsRejecting ? '...' : approvalSecondaryLabel}
                   </div>
                 </button>
                 <button
@@ -1495,7 +1481,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                       </div>
                     ) : null}
                     {/* Thinking indicator when processing and queue is empty */}
-                    {isProcessing && speechQueue.length === 0 && !isTTSPlaying && (
+                    {effectiveIsProcessing && speechQueue.length === 0 && !effectiveIsTTSPlaying && (
                       <div className="flex items-center gap-1 mt-2">
                         <div
                           className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"

@@ -3,6 +3,7 @@ import type {
   Provider,
   ProviderModelSettings,
   SessionConversation,
+  SessionMessageAttachment,
   ToolId,
 } from '@aglit-ai/types';
 import type { ApiAgent } from '../../../types/api';
@@ -120,3 +121,47 @@ export type ChatAgentSummary = {
   /** Wake words for voice activation */
   wakeWords?: string[];
 };
+
+// ============================================================================
+// Types extracted from ChatDialog.tsx
+// ============================================================================
+
+/** Pending attachment with file and preview URL */
+export type PendingAttachmentState = SessionMessageAttachment & {
+  file: File;
+  previewUrl: string | null;
+};
+
+/** Phoneme timing for TTS lip sync */
+export interface TTSPhoneme {
+  phoneme: string;
+  start: number;
+  end: number;
+}
+
+/** Coordinates for tool annotations (click positions, window bounds) */
+export type AnnotationCoordinates = {
+  x?: number;
+  y?: number;
+  windowCoordinates?: { x?: number; y?: number };
+  windowBounds?: { x?: number; y?: number; width?: number; height?: number };
+};
+
+/** Bounds with required size dimensions */
+export type BoundsWithSize = {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+};
+
+/** Flexible bounds type for parsing */
+export type BoundsLike =
+  | {
+      x?: number | null;
+      y?: number | null;
+      width?: number | null;
+      height?: number | null;
+    }
+  | undefined
+  | null;

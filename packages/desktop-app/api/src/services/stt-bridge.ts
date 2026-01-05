@@ -8,7 +8,7 @@ import * as readline from 'readline';
 /**
  * STT Backend Selection
  * - 'whisper': Local faster-whisper, better accuracy, speaker diarization (default)
- * - 'moonshine': Slightly faster local, lower memory, good for real-time
+ * - 'moonshine': Faster but less accurate, not recommended for wake word detection
  */
 const STT_BACKEND = (process.env.AGLIT_STT_BACKEND || 'whisper') as 'moonshine' | 'whisper';
 
@@ -32,6 +32,26 @@ function getVenvDir(): string {
 }
 function getVenvPython(): string {
   return path.join(getVenvDir(), 'bin', 'python3');
+}
+
+/**
+ * Get the appropriate model for the current STT backend.
+ * Maps Whisper-only models to Moonshine equivalents when needed.
+ */
+function resolveModelForBackend(
+  requestedModel?: 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo'
+): string {
+  const model = requestedModel || 'base';
+
+  if (STT_BACKEND === 'moonshine') {
+    // Moonshine only supports 'tiny' and 'base'
+    // Map larger Whisper models to 'base' (Moonshine's most accurate)
+    if (model === 'small' || model === 'medium' || model === 'large' || model === 'turbo') {
+      return 'base';
+    }
+  }
+
+  return model;
 }
 
 let setupPromise: Promise<void> | null = null;
@@ -453,6 +473,44 @@ class MoonshineServer {
 
         this.pendingRequests.set(id, {
           resolve: response => resolve(!!response.pong),
+          reject: () => resolve(false),
+          timeout,
+        });
+
+        this.process!.stdin!.write(JSON.stringify(request) + '\n');
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Keep the model warm by running a quick inference on silent audio.
+   * This prevents the first real transcription from being slow after idle.
+   */
+  async warmup(): Promise<boolean> {
+    if (!this.isReady || !this.process) {
+      return false;
+    }
+
+    try {
+      const id = randomUUID();
+      const request = { id, cmd: 'warmup' };
+
+      return new Promise(resolve => {
+        const timeout = setTimeout(() => {
+          this.pendingRequests.delete(id);
+          resolve(false);
+        }, 10000); // 10 second timeout for warmup
+
+        this.pendingRequests.set(id, {
+          resolve: response => {
+            const success = !!(response as any).warmup;
+            if (success) {
+              console.log(`🎤 [STTServer] Warmup complete in ${(response as any).elapsed?.toFixed(2)}s`);
+            }
+            resolve(success);
+          },
           reject: () => resolve(false),
           timeout,
         });
@@ -1264,7 +1322,7 @@ export async function transcribeAudio(
       const server = getMoonshineServer();
       const response = await server.transcribe(
         audioPath,
-        options.model || 'base',
+        resolveModelForBackend(options.model),
         options.language
       );
 
@@ -1334,7 +1392,7 @@ export async function transcribeAudioBuffer(
     // This prevents Whisper from rejecting audio that we've already determined has speech.
     const response = await server.transcribeBuffer(
       audioBuffer,
-      options.model || 'base',
+      resolveModelForBackend(options.model),
       options.language,
       16000, // sample rate
       true // disableVad - caller already did VAD
@@ -1391,7 +1449,7 @@ export async function transcribeAudioStreaming(
       const server = getMoonshineServer();
       const response = await server.transcribeStreaming(
         audioPath,
-        options.model || 'base',
+        resolveModelForBackend(options.model),
         options.language,
         {
           onInfo: info => {
@@ -1507,6 +1565,10 @@ export async function isWhisperAvailable(): Promise<boolean> {
  * Call this early in app startup (after the server is running) to avoid
  * blocking delays when the user first uses voice chat.
  */
+// Periodic warmup interval (30 seconds) to keep model hot
+const WARMUP_INTERVAL_MS = 30_000;
+let warmupIntervalId: NodeJS.Timeout | null = null;
+
 export async function prewarmWhisper(): Promise<void> {
   const backendNames: Record<string, string> = {
     moonshine: 'Moonshine',
@@ -1523,6 +1585,16 @@ export async function prewarmWhisper(): Promise<void> {
       const server = getMoonshineServer();
       await server.start();
       console.log(`✅ [STTBridge] ${backendName} persistent server ready`);
+
+      // Start periodic warmup to keep model hot
+      if (!warmupIntervalId) {
+        warmupIntervalId = setInterval(() => {
+          server.warmup().catch(() => {
+            // Ignore warmup errors - best effort
+          });
+        }, WARMUP_INTERVAL_MS);
+        console.log(`🔥 [STTBridge] Periodic warmup started (every ${WARMUP_INTERVAL_MS / 1000}s)`);
+      }
     } else {
       // For Whisper, just ensure the environment is set up
       await ensurePythonEnvironment();

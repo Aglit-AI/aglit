@@ -1,4 +1,4 @@
-import type { LiveStream, VisualFrame } from '@aglit-ai/types';
+import type { LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 
 import { deriveStreamTargetHints, findStreamForToolPreview } from '../../../stores/liveStreamStore';
 
@@ -14,8 +14,160 @@ const toIdentifierString = (value: unknown): string | undefined => {
 
 const clamp = (value: number, min = 0, max = 1): number => Math.min(Math.max(value, min), max);
 
-const toFiniteNumber = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? value : null;
+const toFiniteNumber = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+type AnnotationCoordinates = {
+  x?: number;
+  y?: number;
+  windowCoordinates?: { x?: number; y?: number };
+  windowBounds?: { x?: number; y?: number; width?: number; height?: number };
+};
+
+type BoundsWithSize = { x?: number; y?: number; width: number; height: number };
+
+type BoundsLike =
+  | {
+      x?: number | null;
+      y?: number | null;
+      width?: number | null;
+      height?: number | null;
+    }
+  | undefined
+  | null;
+
+const readBounds = (value: BoundsLike): BoundsWithSize | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const candidate = value as { x?: number; y?: number; width?: number; height?: number };
+  const { x, y, width, height } = candidate;
+  if (
+    typeof width !== 'number' ||
+    !Number.isFinite(width) ||
+    width <= 0 ||
+    typeof height !== 'number' ||
+    !Number.isFinite(height) ||
+    height <= 0
+  ) {
+    return null;
+  }
+  return { x, y, width, height };
+};
+
+const extractBoundsFromArgs = (args: Record<string, any>): BoundsWithSize | null => {
+  const directBounds = readBounds(
+    (args.windowBounds as BoundsLike) ??
+      (args.window as BoundsLike) ??
+      (args.bounds as BoundsLike) ??
+      (args.captureBounds as BoundsLike)
+  );
+  if (directBounds) {
+    return directBounds;
+  }
+
+  const widthCandidate =
+    toFiniteNumber(args.windowWidth) ??
+    toFiniteNumber(args.captureWidth) ??
+    toFiniteNumber(args.viewportWidth);
+  const heightCandidate =
+    toFiniteNumber(args.windowHeight) ??
+    toFiniteNumber(args.captureHeight) ??
+    toFiniteNumber(args.viewportHeight);
+  if (typeof widthCandidate === 'number' && typeof heightCandidate === 'number') {
+    const xCandidate = toFiniteNumber(args.windowX) ?? toFiniteNumber(args.captureX);
+    const yCandidate = toFiniteNumber(args.windowY) ?? toFiniteNumber(args.captureY);
+    return {
+      x: xCandidate ?? undefined,
+      y: yCandidate ?? undefined,
+      width: widthCandidate,
+      height: heightCandidate,
+    };
+  }
+
+  const viewportBounds = readBounds(args.pageOverview?.page?.viewport);
+  if (viewportBounds) {
+    return viewportBounds;
+  }
+
+  return null;
+};
+
+const computeOverlayFromCoordinates = (
+  coords: AnnotationCoordinates,
+  frame: VisualFrame
+): { xPercent: number; yPercent: number } | null => {
+  const baseWidth =
+    coords.windowBounds?.width ??
+    frame.viewportWidth ??
+    frame.captureWidth ??
+    frame.displayBounds?.width ??
+    undefined;
+  const baseHeight =
+    coords.windowBounds?.height ??
+    frame.viewportHeight ??
+    frame.captureHeight ??
+    frame.displayBounds?.height ??
+    undefined;
+
+  if (!baseWidth || !baseHeight) {
+    return null;
+  }
+
+  const source = coords.windowCoordinates ?? coords;
+  let adjustedX =
+    typeof source.x === 'number' ? source.x : typeof coords.x === 'number' ? coords.x : undefined;
+  let adjustedY =
+    typeof source.y === 'number' ? source.y : typeof coords.y === 'number' ? coords.y : undefined;
+
+  if (typeof adjustedX !== 'number' || typeof adjustedY !== 'number') {
+    return null;
+  }
+
+  if (!coords.windowCoordinates && coords.windowBounds) {
+    if (typeof coords.windowBounds.x === 'number') {
+      adjustedX -= coords.windowBounds.x;
+    }
+    if (typeof coords.windowBounds.y === 'number') {
+      adjustedY -= coords.windowBounds.y;
+    }
+  }
+
+  return {
+    xPercent: clamp(adjustedX / baseWidth),
+    yPercent: clamp(adjustedY / baseHeight),
+  };
+};
+
+export const deriveOverlayFromAnnotations = (
+  stream: LiveStream | null,
+  frame: VisualFrame
+): { xPercent: number; yPercent: number } | null => {
+  if (!stream?.annotations || stream.annotations.length === 0) {
+    return null;
+  }
+  for (let i = stream.annotations.length - 1; i >= 0; i--) {
+    const annotation = stream.annotations[i] as ToolAnnotation | undefined;
+    const coordinatesValue = (annotation as { coordinates?: AnnotationCoordinates } | undefined)
+      ?.coordinates;
+    if (!coordinatesValue || typeof coordinatesValue !== 'object') {
+      continue;
+    }
+    const overlay = computeOverlayFromCoordinates(coordinatesValue, frame);
+    if (overlay) {
+      return overlay;
+    }
+  }
+  return null;
+};
 
 const toTimestampNumber = (value: unknown): number | null => {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -293,10 +445,19 @@ export const computeClickOverlay = (
   args: Record<string, any>,
   frame: VisualFrame
 ): { xPercent: number; yPercent: number } | null => {
+  const argBounds = extractBoundsFromArgs(args);
   const baseWidth =
-    frame.viewportWidth ?? frame.captureWidth ?? frame.displayBounds?.width ?? undefined;
+    argBounds?.width ??
+    frame.viewportWidth ??
+    frame.captureWidth ??
+    frame.displayBounds?.width ??
+    undefined;
   const baseHeight =
-    frame.viewportHeight ?? frame.captureHeight ?? frame.displayBounds?.height ?? undefined;
+    argBounds?.height ??
+    frame.viewportHeight ??
+    frame.captureHeight ??
+    frame.displayBounds?.height ??
+    undefined;
   if (!baseWidth || !baseHeight) {
     return null;
   }
@@ -322,28 +483,43 @@ export const computeClickOverlay = (
   const coordinateSystem =
     typeof args.coordinateSystem === 'string' ? args.coordinateSystem.toLowerCase() : 'screen';
 
-  if (coordinateSystem === 'screen' && frame.displayBounds) {
-    if (frame.displayBounds.x !== undefined) {
-      adjustedX -= frame.displayBounds.x;
-    }
-    if (frame.displayBounds.y !== undefined) {
-      adjustedY -= frame.displayBounds.y;
+  if (coordinateSystem === 'screen') {
+    const screenBounds = argBounds ?? frame.displayBounds ?? null;
+    if (screenBounds) {
+      if (typeof screenBounds.x === 'number') {
+        adjustedX -= screenBounds.x;
+      }
+      if (typeof screenBounds.y === 'number') {
+        adjustedY -= screenBounds.y;
+      }
+    } else if (frame.displayBounds) {
+      if (frame.displayBounds.x !== undefined) {
+        adjustedX -= frame.displayBounds.x;
+      }
+      if (frame.displayBounds.y !== undefined) {
+        adjustedY -= frame.displayBounds.y;
+      }
     }
   }
 
-  if (coordinateSystem === 'viewport' && (frame.scrollX !== undefined || frame.scrollY !== undefined)) {
+  if (
+    coordinateSystem === 'viewport' &&
+    (frame.scrollX !== undefined || frame.scrollY !== undefined)
+  ) {
     adjustedX += frame.scrollX ?? 0;
     adjustedY += frame.scrollY ?? 0;
   }
 
-  if (coordinateSystem === 'window' && (frame.offsetX !== undefined || frame.offsetY !== undefined)) {
+  if (
+    coordinateSystem === 'window' &&
+    (frame.offsetX !== undefined || frame.offsetY !== undefined)
+  ) {
     adjustedX += frame.offsetX ?? 0;
     adjustedY += frame.offsetY ?? 0;
   }
 
   const xPercent = clamp(adjustedX / baseWidth);
   const yPercent = clamp(adjustedY / baseHeight);
-
   return { xPercent, yPercent };
 };
 

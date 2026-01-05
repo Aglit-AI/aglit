@@ -1,112 +1,25 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback } from 'react';
 
-import {
-  BrowserSecurityCard,
-  DesktopAppSecurityCard,
-  TerminalSecurityCard,
-} from '@aglit-ai/shared-ui';
-import type {
-  ManagedBrowserProfileDefinition,
-  ManagedDesktopAppProfileDefinition,
-  ManagedTerminalProfileDefinition,
-  Provider,
-} from '@aglit-ai/types';
-import {
-  MANAGED_BROWSER_PROFILES,
-  MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
-  MANAGED_TERMINAL_PROFILES,
-  getProviderLogoFile,
-} from '@aglit-ai/types';
-import { Bot, Download, Shield } from 'lucide-react';
+import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 
-import { getAssetPath } from '../../../utils/assets';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { buildSessionExportData, downloadJson } from '../../../utils/downloadUtils';
 import { Dialog } from '../../Dialog';
-import { stripPastedTags } from '../PastedContentInput';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ToolSummaryList } from '../shared/ToolSummaryRow';
+import type { SessionConfigSummary } from './SessionDetailsTab';
+import { SessionDetailsTab } from './SessionDetailsTab';
+import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
+import { SessionSecurityTab } from './SessionSecurityTab';
 
-/**
- * Get browser profile settings by ID
- */
-function getBrowserProfileSettings(
-  profileId: string | undefined
-): ManagedBrowserProfileDefinition | null {
-  if (!profileId) return null;
-  return (
-    MANAGED_BROWSER_PROFILES.find((p: ManagedBrowserProfileDefinition) => p.id === profileId) ??
-    null
-  );
-}
-
-/**
- * Get terminal profile settings by ID
- */
-function getTerminalProfileSettings(
-  profileId: string | undefined
-): ManagedTerminalProfileDefinition | null {
-  if (!profileId) return null;
-  return (
-    MANAGED_TERMINAL_PROFILES.find((p: ManagedTerminalProfileDefinition) => p.id === profileId) ??
-    null
-  );
-}
-
-/**
- * Get desktop app profile settings by ID
- */
-function getDesktopAppProfileSettings(
-  profileId: string | undefined
-): ManagedDesktopAppProfileDefinition | null {
-  if (!profileId) return null;
-  return (
-    MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS.find(
-      (p: ManagedDesktopAppProfileDefinition) => p.id === profileId
-    ) ?? null
-  );
-}
+// Re-export types for backwards compatibility
+export type { SessionConfigSummary, ProfileSecurityData, SessionProfilesSummary };
 
 export type ChatSessionSettingsTab = 'details' | 'session' | 'tools' | 'profiles';
 /** @deprecated Use ChatSessionSettingsTab instead */
 export type ChatConfigSection = 'session' | 'tools' | 'profiles';
-
-export interface SessionConfigSummary {
-  /** Display label for the provider (e.g., "Google", "Anthropic") */
-  provider: string | null;
-  /** Raw provider type for logo lookup (e.g., "gemini", "claude") */
-  providerRaw: Provider | null;
-  model: string | null;
-  visionProvider: string | null;
-  visionProviderRaw: Provider | null;
-  visionModel: string | null;
-  agentVersion: string | null;
-  agentName: string | null;
-}
-
-/** Full profile data for security display */
-export interface ProfileSecurityData {
-  id?: string;
-  name?: string;
-  description?: string;
-  allowedOrigins?: string[];
-  allowedCommands?: string[];
-  allowedReadDirectories?: string[];
-  allowedWriteDirectories?: string[];
-  allowedAppIds?: string[];
-}
-
-interface SessionProfilesSummary {
-  browserProfileId?: string;
-  terminalProfileId?: string;
-  desktopAppProfileId?: string;
-  /** Full browser profile data (when available) */
-  browserProfile?: ProfileSecurityData;
-  /** Full terminal profile data (when available) */
-  terminalProfile?: ProfileSecurityData;
-  /** Full desktop app profile data (when available) */
-  desktopAppProfile?: ProfileSecurityData;
-}
 
 interface ChatSessionSettingsDialogProps {
   isOpen: boolean;
@@ -114,8 +27,6 @@ interface ChatSessionSettingsDialogProps {
   activeTab: ChatSessionSettingsTab;
   onTabChange: (tab: ChatSessionSettingsTab) => void;
   sessionId?: string | null;
-  exportJson: string | null;
-  onDownloadExport: () => void;
   sessionConfigSummary: SessionConfigSummary;
   /** @deprecated No longer used - tabs are flattened */
   configSection?: ChatConfigSection;
@@ -132,6 +43,12 @@ interface ChatSessionSettingsDialogProps {
   onShowHiddenMessagesChange: (value: boolean) => void;
   onCloseResources?: () => void;
   closeResourcesLoading?: boolean;
+  /**
+   * If true, closing the dialog (via X button, backdrop, or escape) will also
+   * trigger onCloseResources to clean up session resources.
+   * Defaults to false.
+   */
+  closeResourcesOnDialogClose?: boolean;
   /** Current chat title for inline editing */
   chatTitle?: string;
   /** Callback to save the new chat title */
@@ -154,8 +71,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   activeTab,
   onTabChange,
   sessionId,
-  exportJson,
-  onDownloadExport,
   sessionConfigSummary,
   toolSummary,
   sessionProfiles,
@@ -163,6 +78,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   onAutoApproveChange,
   onCloseResources,
   closeResourcesLoading = false,
+  closeResourcesOnDialogClose = false,
   chatTitle,
   onSaveChatTitle,
   renameSaving = false,
@@ -176,6 +92,40 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   // Suppress unused variable warnings - these may be used in future iterations
   void _onNavigateToBrowserProfile;
   void _onNavigateToTerminalProfile;
+
+  // Handle dialog close with optional resource cleanup
+  const handleDialogClose = useCallback(() => {
+    // If closeResourcesOnDialogClose is enabled and we have a cleanup function,
+    // call it before closing the dialog
+    if (closeResourcesOnDialogClose && onCloseResources) {
+      onCloseResources();
+    }
+    onClose();
+  }, [closeResourcesOnDialogClose, onCloseResources, onClose]);
+
+  // Get session from store for export functionality
+  const currentSession = useSessionConversationStore(
+    state => (sessionId ? state.conversations[sessionId] : null) ?? null
+  );
+
+  // Derive provider label for export
+  const providerLabel = (() => {
+    const raw = currentSession?.sessionContext?.providerSettings?.chatProvider ?? null;
+    if (!raw) return null;
+    const normalized = typeof raw === 'string' ? normalizeProviderInput(raw) : raw;
+    return providerDisplayLabel(normalized);
+  })();
+
+  // Check if we have export data available
+  const hasExportData = currentSession !== null;
+
+  // Handle download export
+  const handleDownloadExport = useCallback(() => {
+    if (!currentSession) return;
+    const exportData = buildSessionExportData(currentSession, providerLabel);
+    downloadJson(exportData, `session-${currentSession.id}.json`);
+  }, [currentSession, providerLabel]);
+
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
     { id: 'details', label: t('common.sessionSettings.tabs.details') },
     { id: 'tools', label: t('common.sessionSettings.tabs.tools') },
@@ -183,292 +133,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   ];
 
   const displaySessionId = sessionId ?? t('common.sessionSettings.unavailable');
-
-  // Local state for chat title editing
-  const [localTitle, setLocalTitle] = useState(stripPastedTags(chatTitle ?? ''));
-  const [titleDirty, setTitleDirty] = useState(false);
-
-  // Sync local title when chatTitle prop changes (e.g., after save)
-  useEffect(() => {
-    if (!titleDirty) {
-      setLocalTitle(stripPastedTags(chatTitle ?? ''));
-    }
-  }, [chatTitle, titleDirty]);
-
-  const handleTitleChange = useCallback((value: string) => {
-    setLocalTitle(value);
-    setTitleDirty(true);
-  }, []);
-
-  const handleSaveTitle = useCallback(async () => {
-    if (!onSaveChatTitle || !localTitle.trim()) return;
-    await onSaveChatTitle(localTitle.trim());
-    setTitleDirty(false);
-  }, [onSaveChatTitle, localTitle]);
-
-  const handleAutoApproveChange = (nextValue: boolean) => {
-    onAutoApproveChange(nextValue);
-  };
-
-  const renderDetailsTab = () => (
-    <div className="space-y-3 text-sm text-slate-200">
-      {/* Chat name field */}
-      {onSaveChatTitle ? (
-        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
-          <div className="px-3 py-2 border-b border-slate-800/50">
-            <p className="text-sm font-semibold text-slate-100">
-              {t('common.sessionSettings.chatName')}
-            </p>
-          </div>
-          <div className="px-3 py-2 flex items-center gap-2">
-            <input
-              type="text"
-              value={localTitle}
-              onChange={e => handleTitleChange(e.target.value)}
-              disabled={renameSaving}
-              placeholder={t('common.sessionSettings.namePlaceholder')}
-              className="flex-1 rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
-            />
-            {titleDirty && localTitle.trim() ? (
-              <button
-                type="button"
-                onClick={() => void handleSaveTitle()}
-                disabled={renameSaving}
-                className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
-              >
-                {renameSaving
-                  ? t('common.sessionSettings.saving')
-                  : t('common.sessionSettings.save')}
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {/* See your actions + Show hidden messages are temporarily disabled */}
-      {/*
-        {isDevMode ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div
-              className={`rounded-lg border overflow-hidden transition-all ${
-                allowAgentViewUserActions
-                  ? 'border-emerald-400/40 bg-gradient-to-br from-emerald-950/50 to-slate-900/70'
-                  : 'border-slate-800/70 bg-slate-900/70'
-              }`}
-            >
-              <div className="px-3 py-3 flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-semibold text-slate-100">See your actions</p>
-                  <Switch
-                    checked={allowAgentViewUserActions}
-                    onChange={handleAgentViewActionsChange}
-                    className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
-                      allowAgentViewUserActions ? 'bg-emerald-500/80' : 'bg-slate-600/80'
-                    }`}
-                  >
-                    <span className="sr-only">Let agent see your actions</span>
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                        allowAgentViewUserActions ? 'translate-x-5' : 'translate-x-1'
-                      }`}
-                    />
-                  </Switch>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Agent can observe your interactions when you interact with a live stream
-                </p>
-              </div>
-            </div>
-
-            <div
-              className={`rounded-lg border overflow-hidden transition-all ${
-                showHiddenMessages
-                  ? 'border-amber-400/40 bg-gradient-to-br from-amber-950/50 to-slate-900/70'
-                  : 'border-slate-800/70 bg-slate-900/70'
-              }`}
-            >
-              <div className="px-3 py-3 flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-semibold text-slate-100">Show hidden messages</p>
-                  <Switch
-                    checked={showHiddenMessages}
-                    onChange={handleShowHiddenMessagesChange}
-                    className={`relative inline-flex h-5 w-10 items-center rounded-full transition ${
-                      showHiddenMessages ? 'bg-amber-500/80' : 'bg-slate-600/80'
-                    }`}
-                  >
-                    <span className="sr-only">Show hidden messages</span>
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                        showHiddenMessages ? 'translate-x-5' : 'translate-x-1'
-                      }`}
-                    />
-                  </Switch>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Expand thought/internal messages for debugging
-                </p>
-              </div>
-            </div>
-          </div>
-        ) : null}
-      */}
-
-      {/* Compact session info */}
-      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 overflow-hidden">
-        {/* Agent + Version row */}
-        <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50">
-          <span className="text-slate-400">{t('common.sessionSettings.agent')}</span>
-          <div className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-cyan-400" />
-            <span className="font-semibold text-slate-100">
-              {sessionConfigSummary.agentName ?? t('common.sessionSettings.agent')}
-            </span>
-            {sessionConfigSummary.agentVersion && (
-              <span className="text-xs text-slate-500 font-mono">
-                v{sessionConfigSummary.agentVersion}
-              </span>
-            )}
-          </div>
-        </div>
-        {/* Provider + Model row */}
-        <div className="flex flex-col border-b border-slate-800/50">
-          <div className="flex items-center justify-between px-3 py-2">
-            <span className="text-slate-400">{t('common.sessionSettings.chatAiProvider')}</span>
-            <div className="flex items-center gap-2">
-              {sessionConfigSummary.providerRaw && (
-                <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
-                  <img
-                    src={getAssetPath(getProviderLogoFile(sessionConfigSummary.providerRaw))}
-                    alt={sessionConfigSummary.provider ?? t('common.sessionSettings.provider')}
-                    className="h-full w-full object-contain"
-                  />
-                </div>
-              )}
-              <span className="font-semibold text-slate-100">
-                {sessionConfigSummary.provider ?? t('common.sessionSettings.unknown')}
-              </span>
-              <span className="text-slate-500">·</span>
-              <span className="text-sm text-slate-300 truncate max-w-[200px]">
-                {sessionConfigSummary.model ?? t('common.sessionSettings.notRecorded')}
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center justify-between px-3 py-2">
-            <span className="text-slate-400">{t('common.sessionSettings.visionAiProvider')}</span>
-            <div className="flex items-center gap-2">
-              {sessionConfigSummary.visionProviderRaw && (
-                <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
-                  <img
-                    src={getAssetPath(getProviderLogoFile(sessionConfigSummary.visionProviderRaw))}
-                    alt={
-                      sessionConfigSummary.visionProvider ??
-                      t('common.sessionSettings.visionProvider')
-                    }
-                    className="h-full w-full object-contain"
-                  />
-                </div>
-              )}
-              <span className="font-semibold text-slate-100">
-                {sessionConfigSummary.visionProvider ?? t('common.sessionSettings.unknown')}
-              </span>
-              <span className="text-slate-500">·</span>
-              <span className="text-sm text-slate-300 truncate max-w-[200px]">
-                {sessionConfigSummary.visionModel ?? t('common.sessionSettings.notRecorded')}
-              </span>
-            </div>
-          </div>
-        </div>
-        {/* Approval Mode row */}
-        <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/50">
-          <span className="text-slate-400 shrink-0">
-            {t('common.sessionSettings.approvalMode')}
-          </span>
-          <select
-            value={autoApproveTools ? 'approve-all' : 'per-tool'}
-            onChange={e => handleAutoApproveChange(e.target.value === 'approve-all')}
-            className={`appearance-none rounded-md border px-2.5 py-1 text-sm font-medium transition focus:outline-none focus:ring-1 ${
-              autoApproveTools
-                ? 'border-sky-500/50 bg-slate-800 text-slate-100 focus:ring-sky-500/50'
-                : 'border-slate-700/70 bg-slate-900 text-slate-300 focus:border-slate-600 focus:ring-slate-500/50'
-            }`}
-          >
-            <option value="approve-all" className="text-slate-900">
-              {t('common.sessionSettings.approveAll')}
-            </option>
-            <option value="per-tool" className="text-slate-900">
-              {t('common.sessionSettings.perToolConfig')}
-            </option>
-          </select>
-        </div>
-        {/* Session ID row */}
-        <div className="flex items-center justify-between gap-2 px-3 py-2">
-          <span className="text-slate-400 shrink-0">{t('common.sessionSettings.sessionId')}</span>
-          <div className="flex items-center gap-1 min-w-0">
-            <code className="font-mono text-xs text-slate-100 truncate sm:truncate-none sm:whitespace-nowrap">
-              {displaySessionId}
-            </code>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard.writeText(displaySessionId);
-              }}
-              className="shrink-0 text-slate-400 hover:text-sky-400 transition-colors p-1"
-              title={t('common.sessionSettings.copySessionId')}
-            >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
-                />
-              </svg>
-            </button>
-          </div>
-        </div>
-      </div>
-      {/* Download and Delete buttons */}
-      <div className="flex flex-col sm:flex-row gap-2 mt-1">
-        {onCloseResources ? (
-          <button
-            type="button"
-            onClick={onCloseResources}
-            disabled={closeResourcesLoading}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
-          >
-            {closeResourcesLoading
-              ? t('common.sessionSettings.closing')
-              : t('common.sessionSettings.closeResources')}
-          </button>
-        ) : null}
-        {exportJson ? (
-          <button
-            type="button"
-            onClick={onDownloadExport}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white"
-          >
-            <Download size={16} />
-            {t('common.sessionSettings.download')}
-          </button>
-        ) : (
-          <p className="text-sm text-slate-400 flex-1">
-            {t('common.sessionSettings.noExportData')}
-          </p>
-        )}
-        {onDeleteChat ? (
-          <button
-            type="button"
-            onClick={onDeleteChat}
-            disabled={deleteDisabled}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/10 px-4 py-2 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-60"
-          >
-            {t('common.sessionSettings.delete')}
-          </button>
-        ) : null}
-      </div>
-    </div>
-  );
 
   const renderToolsTab = () => (
     <div className="space-y-2 text-sm text-slate-200">
@@ -481,72 +145,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     </div>
   );
 
-  const renderSecurityTab = () => {
-    // Use full profile data if available, otherwise fall back to managed profile lookup
-    const browserProfileDef = getBrowserProfileSettings(sessionProfiles.browserProfileId);
-    const terminalProfileDef = getTerminalProfileSettings(sessionProfiles.terminalProfileId);
-    const desktopAppProfileDef = getDesktopAppProfileSettings(sessionProfiles.desktopAppProfileId);
-
-    // Merge full profile data with managed profile definitions (full data takes precedence)
-    const browserData = sessionProfiles.browserProfile ?? {
-      name: browserProfileDef?.name,
-      description: browserProfileDef?.description,
-      allowedOrigins: browserProfileDef?.settings.securitySettings?.allowedOrigins,
-    };
-    const terminalData = sessionProfiles.terminalProfile ?? {
-      name: terminalProfileDef?.name,
-      description: terminalProfileDef?.description,
-      allowedCommands: (terminalProfileDef?.settings.securitySettings as any)?.allowedCommands,
-      allowedReadDirectories: (terminalProfileDef?.settings.securitySettings as any)
-        ?.allowedReadDirectories,
-      allowedWriteDirectories: (terminalProfileDef?.settings.securitySettings as any)
-        ?.allowedWriteDirectories,
-    };
-    const desktopAppData = sessionProfiles.desktopAppProfile ?? {
-      name: desktopAppProfileDef?.name,
-      description: desktopAppProfileDef?.description,
-      allowedAppIds: desktopAppProfileDef?.settings.securitySettings.allowedAppIds,
-    };
-
-    return (
-      <div className="space-y-4 text-sm text-slate-200">
-        {/* Header */}
-        <div className="flex items-center gap-2 text-slate-400">
-          <Shield className="h-4 w-4" />
-          <span>{t('common.sessionSettings.securityDescription')}</span>
-        </div>
-
-        <div className="space-y-3">
-          {/* Browser Profile */}
-          <BrowserSecurityCard
-            name={browserData.name}
-            description={browserData.description}
-            allowedOrigins={browserData.allowedOrigins}
-            variant="preview"
-          />
-
-          {/* Terminal Profile */}
-          <TerminalSecurityCard
-            name={terminalData.name}
-            description={terminalData.description}
-            allowedCommands={terminalData.allowedCommands}
-            allowedReadDirectories={terminalData.allowedReadDirectories}
-            allowedWriteDirectories={terminalData.allowedWriteDirectories}
-            variant="preview"
-          />
-
-          {/* Desktop App Profile */}
-          <DesktopAppSecurityCard
-            name={desktopAppData.name}
-            description={desktopAppData.description}
-            allowedAppIds={desktopAppData.allowedAppIds}
-            variant="preview"
-          />
-        </div>
-      </div>
-    );
-  };
-
   const customHeader = (
     <div className="flex items-center px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
       <h2 className="text-lg sm:text-xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
@@ -556,7 +154,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   );
 
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} headerContent={customHeader} maxWidth="4xl">
+    <Dialog isOpen={isOpen} onClose={handleDialogClose} headerContent={customHeader} maxWidth="4xl">
       <div className="space-y-4">
         <div className="overflow-x-auto -mx-4 sm:-mx-8 px-4 sm:px-8">
           <div className="flex border-b border-slate-700 min-w-max">
@@ -580,9 +178,25 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
           </div>
         </div>
 
-        {activeTab === 'details' || activeTab === 'session' ? renderDetailsTab() : null}
+        {activeTab === 'details' || activeTab === 'session' ? (
+          <SessionDetailsTab
+            sessionConfigSummary={sessionConfigSummary}
+            displaySessionId={displaySessionId}
+            autoApproveTools={autoApproveTools}
+            onAutoApproveChange={onAutoApproveChange}
+            chatTitle={chatTitle}
+            onSaveChatTitle={onSaveChatTitle}
+            renameSaving={renameSaving}
+            onCloseResources={onCloseResources}
+            closeResourcesLoading={closeResourcesLoading}
+            hasExportData={hasExportData}
+            onDownloadExport={handleDownloadExport}
+            onDeleteChat={onDeleteChat}
+            deleteDisabled={deleteDisabled}
+          />
+        ) : null}
         {activeTab === 'tools' ? renderToolsTab() : null}
-        {activeTab === 'profiles' ? renderSecurityTab() : null}
+        {activeTab === 'profiles' ? <SessionSecurityTab sessionProfiles={sessionProfiles} /> : null}
       </div>
     </Dialog>
   );

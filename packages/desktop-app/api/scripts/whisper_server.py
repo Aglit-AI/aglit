@@ -368,10 +368,14 @@ def main() -> int:
         wf.setframerate(sample_rate)
         wf.writeframes(struct.pack('<' + 'h' * num_samples, *([0] * num_samples)))
 
+    # Preload the model specified by AGLIT_STT_MODEL env var (or "small" default)
+    # Only load ONE model to conserve memory on consumer hardware
+    preload_model = os.environ.get("AGLIT_STT_MODEL", "small")
     try:
-        transcribe(preload_path, "base")
+        log(f"Preloading model: {preload_model}")
+        transcribe(preload_path, preload_model)
         preload_elapsed = time.time() - preload_start
-        log(f"Model preloaded in {preload_elapsed:.2f}s")
+        log(f"Model {preload_model} preloaded in {preload_elapsed:.2f}s")
     except Exception as e:
         log(f"Preload failed: {e}")
         import traceback
@@ -401,6 +405,27 @@ def main() -> int:
 
         if request.get("cmd") == "ping":
             print(json.dumps({"id": request_id, "pong": True}), flush=True)
+            continue
+
+        if request.get("cmd") == "warmup":
+            # Keep model warm by transcribing tiny silent audio
+            # This prevents the first real transcription from being slow after idle
+            log("Warmup requested - running quick inference")
+            warmup_start = time.time()
+            try:
+                # Create tiny silent audio (0.1s) and transcribe
+                import base64
+                silent_samples = int(16000 * 0.1)  # 0.1 seconds
+                silent_audio = b'\x00\x00' * silent_samples  # 16-bit silence
+                audio_b64 = base64.b64encode(silent_audio).decode('ascii')
+                model = request.get("model") or os.environ.get("AGLIT_STT_MODEL", "small")
+                transcribe_buffer(audio_b64, model, "en", 16000, True)
+                warmup_elapsed = time.time() - warmup_start
+                log(f"Warmup complete in {warmup_elapsed:.2f}s")
+                print(json.dumps({"id": request_id, "warmup": True, "elapsed": warmup_elapsed}), flush=True)
+            except Exception as e:
+                log(f"Warmup failed: {e}")
+                print(json.dumps({"id": request_id, "warmup": False, "error": str(e)}), flush=True)
             continue
 
         if request.get("cmd") == "shutdown":

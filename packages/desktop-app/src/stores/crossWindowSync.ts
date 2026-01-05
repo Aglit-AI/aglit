@@ -92,6 +92,22 @@ export function crossWindowSync<T extends object>(
 
         debounceTimer = setTimeout(() => {
           const filteredState = filterState(state);
+
+          // Debug: Log session-conversation-store broadcasts
+          if (channelName === 'session-conversation-store') {
+            const convos = (filteredState as any).conversations;
+            const sessionIds = convos ? Object.keys(convos) : [];
+            const summary: Record<string, number> = {};
+            for (const sessId of sessionIds) {
+              summary[sessId] = convos[sessId]?.messages?.length ?? 0;
+            }
+            console.log(
+              '[CrossWindowSync] Broadcasting session-conversation-store:',
+              'sessions=' + sessionIds.join(','),
+              'messages=' + JSON.stringify(summary)
+            );
+          }
+
           const message: SyncMessage<T> = {
             type: 'state-update',
             state: filteredState,
@@ -115,6 +131,21 @@ export function crossWindowSync<T extends object>(
         if (senderId === windowId) return;
 
         if (type === 'state-update' && incomingState) {
+          // Debug: Log session-conversation-store updates
+          if (channelName === 'session-conversation-store') {
+            const convos = (incomingState as any).conversations;
+            const sessionIds = convos ? Object.keys(convos) : [];
+            const summary: Record<string, number> = {};
+            for (const sessId of sessionIds) {
+              summary[sessId] = convos[sessId]?.messages?.length ?? 0;
+            }
+            console.log(
+              '[CrossWindowSync] Received session-conversation-store update:',
+              'sessions=' + sessionIds.join(','),
+              'messages=' + JSON.stringify(summary)
+            );
+          }
+
           // Debug: Log when receiving state updates for live-stream-store
           if (channelName === 'live-stream-store') {
             const streams = (incomingState as any).streams;
