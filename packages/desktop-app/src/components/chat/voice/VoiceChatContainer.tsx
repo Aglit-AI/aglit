@@ -456,6 +456,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Track if user sent a message and we're waiting for LLM response
   // This is separate from isLoading which just reflects session state
   const [isWaitingForResponse, setIsWaitingForResponse] = useState(false);
+  // Briefly suppress filler phrases after explicit approvals to avoid awkward "Sure, give me a sec"
+  const fillerSuppressionUntilRef = useRef(0);
+  const suppressFillerAfterApproval = useCallback(() => {
+    // Suppress filler for a short window; reset after first use
+    fillerSuppressionUntilRef.current = Date.now() + 4000;
+  }, []);
   // Current/last spoken text for dialog display - initialize from persisted content if available
   const [dialogText, setDialogText] = useState<string | null>(initialDialogContent ?? null);
 
@@ -731,6 +737,23 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const approvalSecondaryLabel = isManualApproval
     ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
     : 'Reject';
+
+  const handleApproveAllToolsClick = useCallback(() => {
+    suppressFillerAfterApproval();
+    onApproveAllTools?.();
+  }, [onApproveAllTools, suppressFillerAfterApproval]);
+
+  const handleApprovePendingToolClick = useCallback(() => {
+    suppressFillerAfterApproval();
+    onApprovePendingTool?.();
+  }, [onApprovePendingTool, suppressFillerAfterApproval]);
+
+  const handleRejectPendingToolClick = useCallback(() => {
+    if (isManualApproval) {
+      suppressFillerAfterApproval();
+    }
+    onRejectPendingTool?.();
+  }, [isManualApproval, onRejectPendingTool, suppressFillerAfterApproval]);
 
   // Track previous approval status to detect transitions
   const prevApprovalStatusRef = useRef<string | null>(null);
@@ -1118,11 +1141,17 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         effectiveIsTTSPlaying,
       });
       setIsWaitingForResponse(true);
-      // Prefer short fillers for immediate feedback (70% chance)
-      const useShort = Math.random() < 0.7;
-      const pool = useShort ? SHORT_FILLERS : LONGER_FILLERS;
-      const ack = pool[Math.floor(Math.random() * pool.length)];
-      queueSpeech(ack, 'ack');
+      const suppressionActive = fillerSuppressionUntilRef.current > Date.now();
+      if (suppressionActive) {
+        // Reset so future turns get fillers again
+        fillerSuppressionUntilRef.current = 0;
+      } else {
+        // Prefer short fillers for immediate feedback (70% chance)
+        const useShort = Math.random() < 0.7;
+        const pool = useShort ? SHORT_FILLERS : LONGER_FILLERS;
+        const ack = pool[Math.floor(Math.random() * pool.length)];
+        queueSpeech(ack, 'ack');
+      }
     }
     wasLoadingRef.current = effectiveIsLoading;
   }, [effectiveIsLoading, isPlayingIntro, effectiveIsTTSPlaying, queueSpeech]);
@@ -1538,7 +1567,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
               <div className="flex flex-col gap-1.5 w-28">
                 <button
                   type="button"
-                  onClick={() => onApproveAllTools?.()}
+                  onClick={handleApproveAllToolsClick}
                   disabled={effectiveIsApproving || effectiveIsRejecting || isManualApproval}
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
@@ -1549,7 +1578,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onApprovePendingTool?.()}
+                  onClick={handleApprovePendingToolClick}
                   disabled={effectiveIsApproving || effectiveIsRejecting}
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
@@ -1560,7 +1589,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onRejectPendingTool?.()}
+                  onClick={handleRejectPendingToolClick}
                   disabled={effectiveIsApproving || effectiveIsRejecting}
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}

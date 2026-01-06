@@ -247,6 +247,7 @@ async function main() {
   const onChainTable = buildMarkdownTable(onChainTransactions);
   const sheetTable = buildMarkdownTable(sheetTransactions);
   let explorerScraped: TxRow[] = [];
+  let sheetScraped: TxRow[] = [];
 
   try {
     await runTool(
@@ -380,14 +381,45 @@ async function main() {
     } catch (error) {
       console.warn('Spreadsheet paste attempt failed:', (error as Error)?.message || error);
     }
+
+    // Scrape the sheet grid (best effort) to verify rows were populated
+    const sheetScrapeJs = `(() => {
+      const rows = [];
+      const grid = document.querySelector('[role=\"grid\"]');
+      if (!grid) return { rows: [] };
+      const cells = Array.from(grid.querySelectorAll('[role=\"row\"]')).slice(0, 6);
+      for (const row of cells) {
+        const cols = Array.from(row.querySelectorAll('[role=\"gridcell\"]')).map(td => td.textContent?.trim() || '');
+        if (!cols.length) continue;
+        rows.push({
+          hash: cols[0] || '',
+          from: cols[1] || '',
+          to: cols[2] || '',
+          value: cols[3] || '',
+          status: cols[4] || '',
+          time: cols[5] || '',
+        });
+      }
+      return { rows };
+    })();`;
+    try {
+      const sheetResult = await runTool(
+        'p1_browser',
+        { action: 'execute_javascript', code: sheetScrapeJs, windowId: sheetWindowId },
+        'Scraping sheet grid to confirm populated rows'
+      );
+      sheetScraped = normalizeScrapedRows(sheetResult?.result || sheetResult?.data || sheetResult);
+    } catch (error) {
+      console.warn('Sheet scrape failed:', (error as Error)?.message || error);
+    }
   }
 
-  // Step 2: open blockchain explorer in a new tab/window and search the address
-  let explorerWindowId = sheetWindowId;
+  // Step 2: open blockchain explorer in a new window and search the address
+  let explorerWindowId: string | undefined;
   try {
     const nav = await runTool(
       'p1_browser',
-      { action: sheetWindowId ? 'open_tab' : 'navigate', url: explorerUrl, windowId: sheetWindowId },
+      { action: 'navigate', url: explorerUrl, browserType: 'chrome' },
       'Opening the blockchain explorer to compare against the sheet'
     );
     explorerWindowId = extractWindowId(nav) || explorerWindowId;
@@ -474,6 +506,12 @@ async function main() {
     console.log('\n## Explorer scrape (first 10 rows)\n');
     console.log(explorerTable);
   }
+  const missingTxMarkdown = buildFinalizeMarkdown(removedTx);
+  const sheetScrapeTable = buildExplorerScrapeTable(sheetScraped);
+  if (sheetScrapeTable) {
+    console.log('\n## Sheet scrape (first rows)\n');
+    console.log(sheetScrapeTable);
+  }
 
   // Send a follow-up chat so the LLM can reason over the explorer vs sheet data.
   const followUpPrompt = buildMissingPrompt({
@@ -509,6 +547,17 @@ async function main() {
         await_response: true,
       },
       'Follow-up: explicitly ask which transactions are missing'
+    );
+    await runTool(
+      'p1_chat',
+      {
+        action: 'send_message',
+        message: `Missing transaction (removed from sheet):\n${missingTxMarkdown}`,
+        agent_id: agentId,
+        session_id: scenarioSessionId,
+        await_response: true,
+      },
+      'Finalize with missing transaction table'
     );
   } catch (error) {
     console.warn('Chat follow-up failed:', (error as Error)?.message || error);

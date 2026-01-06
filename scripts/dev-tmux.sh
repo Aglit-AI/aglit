@@ -12,6 +12,15 @@ SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LOG_DIR="$HOME/.aglit-ai-dev/logs"
 
+# Ensure published agents are built before starting panes (desktop depends on the package)
+cd "$PROJECT_ROOT"
+echo "🔨 Building @aglit-ai/published-agents..."
+pnpm --filter @aglit-ai/published-agents run build >/tmp/aglit-published-agents-build.log 2>&1 || {
+  echo "❌ Failed to build published agents. See /tmp/aglit-published-agents-build.log"
+  cat /tmp/aglit-published-agents-build.log
+  exit 1
+}
+
 # Create log directory
 mkdir -p "$LOG_DIR"
 

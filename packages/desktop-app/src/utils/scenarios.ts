@@ -2,6 +2,7 @@ import type { AgentScenario } from '@aglit-ai/types';
 
 import type { ToolExecutionResult } from '../hooks/useToolsAPI';
 import { executeTool } from '../hooks/useToolsAPI';
+import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 
 export interface ScenarioLaunchOptions {
   scenario: AgentScenario;
@@ -107,6 +108,19 @@ export async function runAgentScenario({
 
   if (Object.keys(env).length > 0) {
     args.env = env;
+  }
+
+  // Ensure the session is marked active immediately so the UI shows Stop even
+  // before SSE or provider messages arrive (prevents stuck Send-only state).
+  if (sessionId) {
+    const markSessionActive = useSessionStreamingStore.getState().markSessionActive;
+    markSessionActive(sessionId, {
+      agentId,
+      agentName: scenario.name,
+      title: scenario.name,
+      startedAt: Date.now(),
+      isStreaming: true,
+    });
   }
 
   const invokeScenarioTool = async (): Promise<ToolExecutionResult> =>

@@ -17,6 +17,20 @@ export {
   SESSION_HOME_READONLY_TERMINAL_PROFILE,
   BROWSER_ONLY_DESKTOP_APP_PROFILE,
 } from './profiles/crypto-accountant-profiles.js';
+export {
+  ROOT_AGENT,
+  ROOT_AGENT_ID,
+  ROOT_AGENT_SCENARIOS,
+  ALL_ROOT_AGENT_EXAMPLE_PHRASES,
+  ROOT_AGENT_EXAMPLE_PHRASES,
+  ROOT_AGENT_FILLER_PHRASES,
+  ROOT_AGENT_INTRODUCTION_PHRASES,
+  ROOT_AGENT_TOOLS,
+  COMBINED_SYSTEM_PROMPT,
+  BASE_SYSTEM_PROMPT,
+  OSWORLD_BENCHMARK_PROMPTS,
+  OSWORLD_STATS,
+} from './agents/root-agent.js';
 
 // Re-export the agent archive builder and utilities
 export {
@@ -40,6 +54,13 @@ import {
 } from './agents/crypto-accountant.js';
 import { CRYPTO_ACCOUNTANT_PROFILES } from './profiles/crypto-accountant-profiles.js';
 import { CRYPTO_ACCOUNTANT_CUSTOM_TOOLS } from './tools/crypto-accountant-tools.js';
+import {
+  ROOT_PUBLISHED_AGENT,
+  ROOT_PUBLISHED_SCENARIOS,
+  ROOT_PUBLISHED_AGENT_ID,
+  ROOT_AGENT_PROFILES,
+} from './agents/root-agent.js';
+import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools.js';
 
 // Re-export custom tools
 export {
@@ -48,9 +69,32 @@ export {
 } from './tools/crypto-accountant-tools.js';
 export type { CustomToolRecord } from './tools/crypto-accountant-tools.js';
 
+type ProfileSecuritySettings = {
+  allowedOrigins?: string[];
+  allowedCommands?: string[];
+  allowedReadDirectories?: string[];
+  allowedWriteDirectories?: string[];
+  allowedAppIds?: string[];
+};
+
+type ProfileDefinition = {
+  id: string;
+  name?: string;
+  description?: string;
+  settings?: {
+    securitySettings?: ProfileSecuritySettings;
+  };
+};
+
+type ProfileSet = {
+  browserProfile: ProfileDefinition;
+  terminalProfile: ProfileDefinition;
+  desktopAppProfile: ProfileDefinition;
+};
+
 export interface PublishedAgent {
   agent: AgentConfig;
-  profiles: typeof CRYPTO_ACCOUNTANT_PROFILES;
+  profiles: ProfileSet;
   customTools?: unknown[];
   scenarios?: AgentScenario[];
 }
@@ -65,5 +109,11 @@ export const PUBLISHED_AGENTS: Record<string, PublishedAgent> = {
     agent: CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT,
     profiles: CRYPTO_ACCOUNTANT_PROFILES,
     customTools: CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
+  },
+  [ROOT_PUBLISHED_AGENT_ID]: {
+    agent: ROOT_PUBLISHED_AGENT,
+    profiles: ROOT_AGENT_PROFILES,
+    customTools: ROOT_AGENT_CUSTOM_TOOLS,
+    scenarios: ROOT_PUBLISHED_SCENARIOS,
   },
 };

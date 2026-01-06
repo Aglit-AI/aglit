@@ -28,6 +28,7 @@ import {
   parseToolId,
 } from './tool-provider-types';
 import type { ToolsProviderService } from './tools-provider-service';
+import { PathManager } from '../../utils/path-manager';
 
 type StoredToolDefinition = {
   id: string;
@@ -680,6 +681,37 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(key);
   }
 
+  private buildNodePathEnv(): string | undefined {
+    const candidates: string[] = [];
+
+    const existing = process.env.NODE_PATH;
+    if (existing) {
+      candidates.push(...existing.split(path.delimiter).filter(Boolean));
+    }
+
+    const appPath = PathManager.getAppInstallationPath();
+    const workspaceRoot = PathManager.findWorkspaceRoot();
+    const possibleRoots = [appPath, workspaceRoot].filter(Boolean) as string[];
+
+    possibleRoots.forEach(root => {
+      const nodeModules = path.join(root, 'node_modules');
+      if (fs.existsSync(nodeModules)) {
+        candidates.push(nodeModules);
+      }
+      const asarNodeModules = path.join(root, 'app.asar', 'node_modules');
+      if (fs.existsSync(asarNodeModules)) {
+        candidates.push(asarNodeModules);
+      }
+    });
+
+    const deduped = Array.from(new Set(candidates.filter(Boolean)));
+    if (deduped.length === 0) {
+      return undefined;
+    }
+
+    return deduped.join(path.delimiter);
+  }
+
   private convertJsonToCliArgs(args: Record<string, any>): string {
     const cliParts: string[] = [];
 
@@ -868,6 +900,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       CUSTOM_TOOL_LANGUAGE: inferredLanguage,
       ...envOverrides,
     };
+    const nodePathEnv = this.buildNodePathEnv();
+    if (nodePathEnv) {
+      environmentVariables.NODE_PATH = nodePathEnv;
+    }
 
     const executionResult = await this.runCustomToolCommand(shellCommand, execution, {
       workingDirectory: normalizedToolDir,

@@ -160,6 +160,8 @@ export function AgentPage() {
   const safeShortDescription = sanitizeDisplayText(agent.shortDescription, 500);
   const safeCategories = agent.categories?.map(c => sanitizeDisplayText(c, 64)) ?? [];
 
+  const isRootAgent = agentId === 'root-agent';
+
   return (
     <div className="h-screen flex flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950">
       {/* Background effects */}
@@ -178,20 +180,22 @@ export function AgentPage() {
             <LogoBadge variant="default" />
           </a>
           {/* Download Agent Button */}
-          <a
-            href={`${APP_SCHEME}://agents/${agentId}`}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-500 text-white text-sm font-medium hover:from-cyan-400 hover:to-blue-400 transition-all shadow-lg shadow-cyan-500/25"
-          >
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-              />
-            </svg>
-            <span>Download Agent</span>
-          </a>
+          {!isRootAgent && (
+            <a
+              href={`${APP_SCHEME}://agents/${agentId}`}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-500 text-white text-sm font-medium hover:from-cyan-400 hover:to-blue-400 transition-all shadow-lg shadow-cyan-500/25"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                />
+              </svg>
+              <span>Download Agent</span>
+            </a>
+          )}
         </div>
       </header>
 
@@ -270,7 +274,7 @@ export function AgentPage() {
             desktopAppProfile={agent.desktopAppProfile}
             evaluations={state.evaluations}
             scenarios={state.scenarios}
-            scenariosDownloadUrl={`${STORE_BASE_URL}/agents/${agentId}/scenarios.zip`}
+            scenariosDownloadUrl={isRootAgent ? undefined : `${STORE_BASE_URL}/agents/${agentId}/scenarios.zip`}
           />
         </main>
       </div>

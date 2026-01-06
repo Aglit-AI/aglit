@@ -78,6 +78,10 @@ interface SessionStreamingState {
   markSessionStoppedLocally: (sessionId: string) => void;
 
   // Utility methods
+  applySseSnapshot: (
+    activeSessions: Record<string, ActiveSessionEntry>,
+    recentlyEnded?: string[]
+  ) => void;
   clearAll: () => void;
 }
 
@@ -192,6 +196,32 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       sseSubscriptionManager.markSessionStoppedLocally(sessionId);
     },
 
+    applySseSnapshot: (nextActiveSessions, recentlyEnded = []) => {
+      set(currentState => {
+        const nextEnded = { ...currentState.endedSessions };
+
+        for (const [sessionId, entry] of Object.entries(nextActiveSessions)) {
+          if (entry.status === 'ended') {
+            nextEnded[sessionId] = true;
+          } else if (entry.status === 'active' || entry.status === 'stopped') {
+            if (nextEnded[sessionId]) {
+              delete nextEnded[sessionId];
+            }
+          }
+        }
+
+        for (const sessionId of recentlyEnded) {
+          nextEnded[sessionId] = true;
+        }
+
+        return {
+          ...currentState,
+          activeSessions: nextActiveSessions,
+          endedSessions: nextEnded,
+        };
+      });
+    },
+
     clearAll: () => {
       set({ endedSessions: {} });
     },
@@ -217,27 +247,10 @@ const performStateUpdate = () => {
   }
 
   // Update Zustand state with new sessions data and track ended sessions
-  useSessionStreamingStore.setState(currentState => {
-    const nextEnded = { ...currentState.endedSessions };
-    for (const [sessionId, entry] of Object.entries(activeSessions)) {
-      if (entry.status === 'ended') {
-        nextEnded[sessionId] = true;
-      } else if (entry.status === 'active' || entry.status === 'stopped') {
-        if (nextEnded[sessionId]) {
-          delete nextEnded[sessionId];
-        }
-      }
-    }
-    const recentlyEnded = sseSubscriptionManager.getRecentlyEndedSessionIds();
-    for (const sessionId of recentlyEnded) {
-      nextEnded[sessionId] = true;
-    }
-    return {
-      ...currentState,
-      activeSessions,
-      endedSessions: nextEnded,
-    };
-  });
+  // Use store action (not setState) so cross-window sync broadcasts updates
+  const applySseSnapshot = useSessionStreamingStore.getState().applySseSnapshot;
+  const recentlyEnded = sseSubscriptionManager.getRecentlyEndedSessionIds();
+  applySseSnapshot(activeSessions, recentlyEnded);
 };
 
 const subscribeStoreToSseManager = () => {

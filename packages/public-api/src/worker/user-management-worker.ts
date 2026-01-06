@@ -433,12 +433,13 @@ function validateArchiveCustomTools(
     return errors.length > 0 ? errors : null;
   } catch (error) {
     // If we can't parse the ZIP, return an error
-  return [
-    {
-      field: 'archive',
-      message: `Failed to parse archive: ${error instanceof Error ? error.message : 'Unknown error'}`,
-    },
-  ];
+    return [
+      {
+        field: 'archive',
+        message: `Failed to parse archive: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      },
+    ];
+  }
 }
 
 const extractScenarioArtifacts = (
@@ -463,16 +464,16 @@ const extractScenarioArtifacts = (
     }
 
     const zipped = zipSync(scenarioEntries);
+    const zipBuffer = zipped.buffer as ArrayBuffer;
     return {
       manifest: Array.isArray(manifest) ? manifest : [],
-      zipBuffer: zipped.buffer,
+      zipBuffer,
     };
   } catch (error) {
     console.warn('⚠️ [AgentArchive] Failed to extract scenarios:', error);
     return null;
   }
 };
-}
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 

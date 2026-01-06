@@ -245,6 +245,12 @@ async function main() {
     log('📦 Building packages...', colors.yellow);
     await runCommand('pnpm', ['--filter', '@aglit-ai/types', 'run', 'build'], ROOT_DIR, 'TYPES-BUILD');
     await runCommand('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'build'], ROOT_DIR, 'CRYPTO-BUILD');
+    await runCommand(
+      'pnpm',
+      ['--filter', '@aglit-ai/published-agents', 'run', 'build'],
+      ROOT_DIR,
+      'PUBLISHED-AGENTS-BUILD'
+    );
 
     log('🔧 Verifying native dependencies...', colors.yellow);
     await runCommand('node', ['scripts/rebuild-native.js'], ROOT_DIR, 'ELECTRON-REBUILD');

@@ -7,7 +7,6 @@
  * 2. Agent index lookup (for user-published agents)
  */
 
-import { unzipSync, zipSync } from 'fflate';
 import { Hono } from 'hono';
 import type { KVNamespace } from '@cloudflare/workers-types';
 
@@ -44,38 +43,6 @@ interface AgentIndexEntry {
   userId: string;
   publishedAt: string;
 }
-
-const extractScenarioArtifacts = (
-  archiveBuffer: ArrayBuffer
-): { manifest: any[]; zipBuffer: ArrayBuffer } | null => {
-  try {
-    const files = unzipSync(new Uint8Array(archiveBuffer));
-    const manifestEntry = files['defaults/scenarios/manifest.json'];
-    const manifest: any[] = manifestEntry
-      ? JSON.parse(new TextDecoder().decode(manifestEntry))
-      : [];
-
-    const scenarioEntries: Record<string, Uint8Array> = {};
-    for (const [name, data] of Object.entries(files)) {
-      if (name.startsWith('defaults/scenarios/')) {
-        scenarioEntries[name] = data;
-      }
-    }
-
-    if (Object.keys(scenarioEntries).length === 0) {
-      return null;
-    }
-
-    const zipped = zipSync(scenarioEntries);
-    return {
-      manifest: Array.isArray(manifest) ? manifest : [],
-      zipBuffer: zipped.buffer,
-    };
-  } catch (error) {
-    console.warn('⚠️ [AgentStore] Failed to extract scenarios:', error);
-    return null;
-  }
-};
 
 const clampInt = (value: unknown, min: number, max: number): number => {
   if (typeof value !== 'number' || Number.isNaN(value)) {
@@ -201,10 +168,20 @@ const buildAgentScenariosKey = (userId: string, agentId: string): string =>
 const buildAgentScenariosZipKey = (userId: string, agentId: string): string =>
   `${AGENT_SCENARIOS_ZIP_PREFIX}${userId}:${agentId}`;
 
-const buildAgentEvaluationsKey = (agentId: string): string => `${AGENT_EVALS_DAILY_PREFIX}${agentId}`;
+const buildAgentEvaluationsKey = (agentId: string, ownerHash: string): string =>
+  `${AGENT_EVALS_DAILY_PREFIX}${agentId}:${ownerHash}`;
 
 // Create Hono app for store routes
 const app = new Hono<{ Bindings: Env }>();
+
+const hashString = async (input: string): Promise<string> => {
+  const data = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  const hex = Array.from(new Uint8Array(digest))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+  return hex.slice(0, 32); // truncated hash for KV keys
+};
 
 // Health check
 app.get('/health', c => {
@@ -227,6 +204,17 @@ app.get('/agents/:agentId', async c => {
           message: 'Agent ID is required.',
         },
         400
+      );
+    }
+
+    // Managed root agent is delivered via app updates, not downloadable from store
+    if (agentId === 'root-agent') {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'This agent is managed and cannot be downloaded from the store.',
+        },
+        403
       );
     }
 
@@ -433,18 +421,6 @@ app.get('/agents/:agentId/scenarios', async c => {
     }
 
     if (!manifest) {
-      // Fallback: derive from archive
-      const archive = await c.env.AGENT_STORE.get(
-        buildAgentArchiveKey(lookupUserId || SYSTEM_OWNER_ID, agentId),
-        'arrayBuffer'
-      );
-      if (archive) {
-        const artifacts = extractScenarioArtifacts(archive);
-        manifest = artifacts?.manifest ?? null;
-      }
-    }
-
-    if (!manifest) {
       return c.json([], 200);
     }
 
@@ -485,17 +461,6 @@ app.get('/agents/:agentId/scenarios.zip', async c => {
     }
 
     if (!scenarioZip) {
-      const archive = await c.env.AGENT_STORE.get(
-        buildAgentArchiveKey(lookupUserId || SYSTEM_OWNER_ID, agentId),
-        'arrayBuffer'
-      );
-      if (archive) {
-        const artifacts = extractScenarioArtifacts(archive);
-        scenarioZip = artifacts?.zipBuffer ?? null;
-      }
-    }
-
-    if (!scenarioZip) {
       return c.json(
         {
           error: 'Not Found',
@@ -533,6 +498,14 @@ app.post('/agents/:agentId/evaluations/daily', async c => {
       return c.json({ error: 'Bad Request', message: 'Agent ID is required.' }, 400);
     }
 
+    // Validate agent exists by checking index or system owner
+    const indexEntry = await c.env.AGENT_STORE.get<AgentIndexEntry>(
+      buildAgentIndexKey(agentId),
+      'json'
+    );
+    const ownerId = indexEntry?.userId || SYSTEM_OWNER_ID;
+    const ownerHash = await hashString(ownerId);
+
     let body: any;
     try {
       body = await c.req.json();
@@ -545,8 +518,8 @@ app.post('/agents/:agentId/evaluations/daily', async c => {
       return c.json({ error: 'Bad Request', message: 'evaluations array is required.' }, 400);
     }
 
-    const normalized = evaluations
-      .map(entry => normalizeDailyEvaluation(agentId, entry))
+    const normalized = (evaluations as any[])
+      .map((entry: any) => normalizeDailyEvaluation(agentId, entry))
       .filter(Boolean) as any[];
 
     if (normalized.length === 0) {
@@ -554,7 +527,7 @@ app.post('/agents/:agentId/evaluations/daily', async c => {
     }
 
     const existing =
-      (await c.env.AGENT_STORE.get(buildAgentEvaluationsKey(agentId), 'json')) || [];
+      (await c.env.AGENT_STORE.get(buildAgentEvaluationsKey(agentId, ownerHash), 'json')) || [];
     const mergedMap = new Map<string, any>();
     for (const entry of existing as any[]) {
       if (entry?.date && entry?.agentVersion) {
@@ -562,7 +535,7 @@ app.post('/agents/:agentId/evaluations/daily', async c => {
         mergedMap.set(key, entry);
       }
     }
-    for (const entry of normalized) {
+    for (const entry of normalized as any[]) {
       const key = `${entry.date}:${entry.agentVersion}:${entry.source || 'desktop'}`;
       mergedMap.set(key, entry);
     }
@@ -570,7 +543,10 @@ app.post('/agents/:agentId/evaluations/daily', async c => {
     const merged = Array.from(mergedMap.values()).sort((a, b) =>
       a.date === b.date ? 0 : a.date < b.date ? -1 : 1
     );
-    await c.env.AGENT_STORE.put(buildAgentEvaluationsKey(agentId), JSON.stringify(merged));
+    await c.env.AGENT_STORE.put(
+      buildAgentEvaluationsKey(agentId, ownerHash),
+      JSON.stringify(merged)
+    );
 
     return c.json({ success: true, stored: merged.length });
   } catch (error) {
@@ -593,12 +569,22 @@ app.get('/agents/:agentId/evaluations/daily', async c => {
       return c.json({ error: 'Bad Request', message: 'Agent ID is required.' }, 400);
     }
 
+    const indexEntry = await c.env.AGENT_STORE.get<AgentIndexEntry>(
+      buildAgentIndexKey(agentId),
+      'json'
+    );
+    const ownerId = indexEntry?.userId || SYSTEM_OWNER_ID;
+    const ownerHash = await hashString(ownerId);
+
     const since = c.req.query('since');
     const until = c.req.query('until');
     const data =
-      ((await c.env.AGENT_STORE.get(buildAgentEvaluationsKey(agentId), 'json')) as any[]) || [];
+      ((await c.env.AGENT_STORE.get(
+        buildAgentEvaluationsKey(agentId, ownerHash),
+        'json'
+      )) as any[]) || [];
 
-    const filtered = data.filter(entry => {
+    const filtered = data.filter((entry: any) => {
       if (!entry?.date) return false;
       if (since && entry.date < since) return false;
       if (until && entry.date > until) return false;

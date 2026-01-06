@@ -11,7 +11,10 @@ import { ensureToolDirectory, resolveToolDirectory } from '../tool/shared/tool-f
 type ScenarioRecord = AgentScenario & { variables?: Record<string, string> };
 
 const DATABASE_NAME = 'agent-scenarios';
-const DEFAULT_SCENARIO_TOOL_ID = 'custom_scenario_blockchain_walkthrough';
+const DEFAULT_SCENARIO_TOOL_IDS = [
+  'custom_scenario_blockchain_walkthrough',
+  'custom_scenario_lucas_intro_showcase',
+] as const;
 const DEFAULT_SCENARIO_TEMPLATE = '';
 
 @singleton()
@@ -19,14 +22,16 @@ export class AgentScenarioService {
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     // Ensure the bundled default scenario tool is present in the user data dir
     // so executions don't 404 when the server starts fresh.
-    try {
-      this.ensureBundledScenarioTool(DEFAULT_SCENARIO_TOOL_ID);
-    } catch (error) {
-      console.warn(
-        '[AgentScenarioService] Failed to sync bundled scenario tool on startup:',
-        (error as Error)?.message || error
-      );
-    }
+    DEFAULT_SCENARIO_TOOL_IDS.forEach(toolId => {
+      try {
+        this.ensureBundledScenarioTool(toolId);
+      } catch (error) {
+        console.warn(
+          '[AgentScenarioService] Failed to sync bundled scenario tool on startup:',
+          (error as Error)?.message || error
+        );
+      }
+    });
   }
 
   private syncBundledScenarioFiles(toolId: string, toolPath: string): boolean {
@@ -63,7 +68,7 @@ export class AgentScenarioService {
   }
 
   private ensureBundledScenarioTool(toolId: string): void {
-    if (toolId !== DEFAULT_SCENARIO_TOOL_ID) {
+    if (!DEFAULT_SCENARIO_TOOL_IDS.includes(toolId as (typeof DEFAULT_SCENARIO_TOOL_IDS)[number])) {
       return;
     }
 
