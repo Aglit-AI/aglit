@@ -25,6 +25,8 @@ export interface AgentArchiveMetadata {
     desktopAppProfiles?: number;
     customTools: number;
     toolDirectoriesIncluded: boolean;
+    scenarios?: number;
+    scenarioDirectoriesIncluded?: boolean;
   };
 }
 
@@ -49,6 +51,8 @@ export interface AgentArchiveInput {
   desktopAppProfiles?: unknown[];
   /** Custom tools metadata to include */
   customTools?: unknown[];
+  /** Agent scenarios to include */
+  scenarios?: unknown[];
   /** Optional AdmZip instance to add tool directories to */
   zip?: AdmZip;
 }
@@ -130,6 +134,7 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
     terminalProfiles = [],
     desktopAppProfiles = [],
     customTools = [],
+    scenarios = [],
   } = input;
 
   const now = new Date().toISOString();
@@ -145,6 +150,8 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
       desktopAppProfiles: desktopAppProfiles.length,
       customTools: customTools.length,
       toolDirectoriesIncluded: false,
+      scenarios: scenarios.length,
+      scenarioDirectoriesIncluded: false,
     },
   };
 
@@ -188,6 +195,8 @@ export function buildDefaultsArchive(input: DefaultsArchiveInput): AgentArchive 
       terminalProfiles: terminalProfiles.length,
       customTools: customTools.length,
       toolDirectoriesIncluded: false,
+      scenarios: 0,
+      scenarioDirectoriesIncluded: false,
     },
   };
 
@@ -230,8 +239,12 @@ export function updateArchiveMetadata(zip: AdmZip, metadata: AgentArchiveMetadat
  * @param published - The published agent definition
  * @param toolsDir - Optional directory containing tool scripts (e.g., main.sh files)
  */
-export function buildAgentArchive(published: PublishedAgent, toolsDir?: string): AgentArchive {
-  const { agent, profiles, customTools = [] } = published;
+export function buildAgentArchive(
+  published: PublishedAgent,
+  toolsDir?: string,
+  scenariosDir?: string
+): AgentArchive {
+  const { agent, profiles, customTools = [], scenarios = [] } = published;
 
   const zip = new AdmZip();
 
@@ -241,8 +254,17 @@ export function buildAgentArchive(published: PublishedAgent, toolsDir?: string):
     terminalProfiles: profiles.terminalProfile ? [profiles.terminalProfile] : [],
     desktopAppProfiles: profiles.desktopAppProfile ? [profiles.desktopAppProfile] : [],
     customTools,
+    scenarios,
     zip,
   });
+
+  // Add scenario manifest if provided
+  if (scenarios && scenarios.length > 0) {
+    zip.addFile(
+      'defaults/scenarios/manifest.json',
+      Buffer.from(JSON.stringify(serializeRecord(scenarios), null, 2), 'utf8')
+    );
+  }
 
   // Add tool directories if provided
   if (toolsDir) {
@@ -262,6 +284,26 @@ export function buildAgentArchive(published: PublishedAgent, toolsDir?: string):
         archive.metadata.counts.toolDirectoriesIncluded = true;
         updateArchiveMetadata(zip, archive.metadata);
       }
+    }
+  }
+
+  // Add scenarios if provided
+  if (scenariosDir && fs.existsSync(scenariosDir)) {
+    const scenarioDirs = fs
+      .readdirSync(scenariosDir)
+      .filter(name => {
+        const fullPath = path.join(scenariosDir, name);
+        return fs.statSync(fullPath).isDirectory() && !name.startsWith('.');
+      })
+      .map(name => ({ id: name, fullPath: path.join(scenariosDir, name) }));
+
+    for (const scenario of scenarioDirs) {
+      zip.addLocalFolder(scenario.fullPath, `defaults/scenarios/directories/${scenario.id}`);
+    }
+
+    if (scenarioDirs.length > 0) {
+      archive.metadata.counts.scenarioDirectoriesIncluded = true;
+      updateArchiveMetadata(zip, archive.metadata);
     }
   }
 

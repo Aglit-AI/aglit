@@ -33,7 +33,7 @@ export {
 } from './archive-builder.js';
 
 // Export list of all published agents
-import type { AgentConfig } from '@aglit-ai/types';
+import type { AgentConfig, AgentScenario } from '@aglit-ai/types';
 import {
   CRYPTO_ACCOUNTANT_AGENT,
   CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT,
@@ -52,6 +52,7 @@ export interface PublishedAgent {
   agent: AgentConfig;
   profiles: typeof CRYPTO_ACCOUNTANT_PROFILES;
   customTools?: unknown[];
+  scenarios?: AgentScenario[];
 }
 
 export const PUBLISHED_AGENTS: Record<string, PublishedAgent> = {

@@ -22,6 +22,7 @@ p1_system:
     - update: Check for, download, or install desktop app updates
     - expand_live_stream: Expand a live stream to full screen view
     - collapse_live_stream: Collapse the currently expanded live stream
+    - replay_speech: Replay the most recent captured speech audio (voice debug wavs)
     - play_audio: Play an audio file (e.g., voice debug recordings)
     - play_video: Play a video file (copies to session folder for remote playback)
   inputSchema:
@@ -184,6 +185,10 @@ p1_system:
           details:
             type: string
             description: Additional context for the manual step
+          detect_cutoff:
+            type: boolean
+            description: |
+              When true (default), detect if recent speech was cut off or empty and attach hints.
           actions:
             type: array
             description: |
@@ -214,6 +219,27 @@ p1_system:
           sessionId:
             type: string
             description: Session ID to stop
+      # View recent speech transcripts
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: view_speech
+          startTime:
+            type: string
+            format: date-time
+            description: ISO timestamp to start from (defaults to endTime - windowSeconds)
+          endTime:
+            type: string
+            format: date-time
+            description: ISO timestamp to end at (defaults to now)
+          windowSeconds:
+            type: integer
+            minimum: 5
+            maximum: 600
+            description: Fallback window in seconds when startTime is not provided (default 30s)
       # Update action (merged from p1_system_update_system)
       - type: object
         additionalProperties: false
@@ -248,6 +274,24 @@ p1_system:
           stream_id:
             type: string
             description: Optional stream ID to collapse (if not provided, collapses any currently expanded stream)
+      # Replay speech action
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: replay_speech
+          windowSeconds:
+            type: number
+            minimum: 5
+            maximum: 600
+            default: 60
+            description: Look back this many seconds for the most recent captured speech audio (voice debug wav) to replay
+          copy_to_session:
+            type: boolean
+            default: true
+            description: If true, copy the audio to the session folder for remote playback compatibility
       # Play audio action
       - type: object
         additionalProperties: false
@@ -462,6 +506,27 @@ p1_system:
           duration:
             type: number
             description: Duration of the audio in seconds (if available)
+          message:
+            type: string
+            description: Status message
+        required: [action, success]
+      # Replay speech action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: replay_speech
+          success:
+            type: boolean
+          path:
+            type: string
+            description: Path to the replayed audio file
+          sessionAssetUri:
+            type: string
+            description: Session asset URI if file was copied to session folder
+          windowSeconds:
+            type: number
+            description: Lookback window used to find the audio
           message:
             type: string
             description: Status message

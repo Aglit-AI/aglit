@@ -226,6 +226,8 @@ interface VoiceSession {
   lastSegmentTime: number;
   /** Timer for utterance completion timeout */
   utteranceTimeoutId: NodeJS.Timeout | null;
+  /** Whether we've already spoken the final message for this session */
+  finalMessageSpoken?: boolean;
   // ─── Wake Word Mode ───────────────────────────────────────────────────────
   /** Whether wake word detection is enabled */
   wakeWordEnabled: boolean;
@@ -883,12 +885,19 @@ class VoiceWebSocketService {
               const finalizeArgs = args as Partial<SystemFinalizeArguments> | undefined;
               const finalMessage = finalizeArgs?.finalMessage;
               if (typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
+                if (session.finalMessageSpoken) {
+                  voiceLog(
+                    `🗣️ [VoiceWS] Finalize already spoken for ${chatSessionId} - skipping repeat`
+                  );
+                  return;
+                }
                 // Prepend idle animation so avatar returns to idle pose while speaking
                 const finalMessageWithIdle = `\${action:idle} ${finalMessage}`;
                 voiceLog(
                   `🗣️ [VoiceWS] Finalize: Queueing finalMessage: "${finalMessage.slice(0, 50)}..."`
                 );
                 void this.queueSpeech(chatSessionId, finalMessageWithIdle);
+                session.finalMessageSpoken = true;
 
                 // Send as llm_chunk for dialog display
                 if (!globalLlmStarted) {
@@ -1142,12 +1151,14 @@ class VoiceWebSocketService {
       }
     }
 
-    if (
+    const canRunWakeWord =
       session.wakeWordEnabled &&
       !session.wakeWordDetected &&
-      now >= session.wakeWordCooldownUntil &&
-      !session.ttsPlaying // Normal wake word detection when not playing TTS
-    ) {
+      now >= session.wakeWordCooldownUntil;
+
+    // Run wake-word VAD even while TTS is playing so barge-in works; downstream checks
+    // still rely on silence/energy drop, so echo from TTS should not trigger by itself.
+    if (canRunWakeWord) {
       // Maintain pre-speech ring buffer (captures audio before speech detected)
       session.wakeWordPreSpeechBuffer.push(decryptedData);
       if (session.wakeWordPreSpeechBuffer.length > PRE_SPEECH_BUFFER_FRAMES) {
@@ -1190,7 +1201,7 @@ class VoiceWebSocketService {
         const energyDropRatio =
           session.wakeWordPeakEnergy > 0 ? energy / session.wakeWordPeakEnergy : 1;
         const ENERGY_DROP_THRESHOLD = 0.15; // Require 85% energy drop (was 0.3 = 70%)
-        const MIN_SUSTAINED_DROP_MS = 150; // Drop must persist for 150ms
+        const MIN_SUSTAINED_DROP_MS = 1000; // Drop must persist for 1s
 
         const isDropped = energyDropRatio < ENERGY_DROP_THRESHOLD && session.wakeWordPeakEnergy > 0.01;
 
@@ -1301,7 +1312,7 @@ class VoiceWebSocketService {
       const currentEnergy = session.lastEnergy ?? 0;
       const energyDropRatio = session.peakEnergy > 0 ? currentEnergy / session.peakEnergy : 1;
       const ENERGY_DROP_THRESHOLD = 0.15; // Require 85% energy drop (was 0.3 = 70%)
-      const MIN_SUSTAINED_DROP_MS = 150; // Drop must persist for 150ms
+      const MIN_SUSTAINED_DROP_MS = 1000; // Drop must persist for 1s
 
       const isDropped = energyDropRatio < ENERGY_DROP_THRESHOLD && session.peakEnergy > 0.01;
 
@@ -2101,6 +2112,7 @@ class VoiceWebSocketService {
     session.ttsBuffer = '';
     session.ttsQueue = [];
     session.ttsDisabled = false;
+    session.finalMessageSpoken = false;
     session.ttsGenerationId = (session.ttsGenerationId ?? 0) + 1;
   }
 
@@ -3014,12 +3026,18 @@ class VoiceWebSocketService {
         `🎤 [VoiceWS] Approval intent result: ${intentResult.intent} (handled: ${intentResult.handled})`
       );
 
-      if (
-        intentResult.handled &&
-        (intentResult.intent === 'approve' ||
-          intentResult.intent === 'reject' ||
-          intentResult.intent === 'approve_all')
-      ) {
+      const isApprovalIntent =
+        intentResult.intent === 'approve' ||
+        intentResult.intent === 'reject' ||
+        intentResult.intent === 'approve_all';
+
+      if (intentResult.handled && isApprovalIntent) {
+        // Clear any pending TTS so we do not replay tool reasons/fillers after approval
+        session.ttsBuffer = '';
+        session.ttsQueue = [];
+        session.ttsPlaying = false;
+        session.ttsDisabled = false;
+
         // Send approval result to client
         this.sendJson(session.ws, {
           type: 'voice_approval_result',
@@ -3043,6 +3061,17 @@ class VoiceWebSocketService {
         // Clear the flag so we can prompt again if a new approval comes in later
         session.approvalPromptSpoken = false;
       } else {
+        if (isApprovalIntent) {
+          // Surface the intent to the UI even if classifier did not auto-handle, so the flow can advance.
+          this.sendJson(session.ws, {
+            type: 'voice_approval_result',
+            action: intentResult.intent,
+            spokenResponse: intentResult.spokenResponse,
+            result: intentResult.result,
+            originalTranscription: text,
+            timestamp: Date.now(),
+          });
+        }
         // Not an approval command - notify user there's a pending approval
         // Only speak the prompt if we haven't already done so
         if (!session.approvalPromptSpoken) {

@@ -2475,10 +2475,27 @@ async function initializeServices() {
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
       const taskScheduler = container.resolve(TaskSchedulerService);
+      // Start evaluation publisher (daily)
+      try {
+        const evalPublisher = container.resolve(
+          require('../api/src/services/agent/evaluation-publish-service').EvaluationPublishService
+        );
+        evalPublisher.start();
+      } catch (error) {
+        console.warn('⚠️ [App] Failed to start evaluation publisher:', error);
+      }
       taskScheduler.start();
       app?.on?.('before-quit', async () => {
         console.log('🛑 [App] Shutting down services...');
         taskScheduler.stop();
+        try {
+          const evalPublisher = container.resolve(
+            require('../api/src/services/agent/evaluation-publish-service').EvaluationPublishService
+          );
+          evalPublisher.stop();
+        } catch (error) {
+          console.warn('⚠️ [App] Failed to stop evaluation publisher:', error);
+        }
 
         // Shut down remote access resources (gateway proxies, tunnels, heartbeats)
         try {
@@ -3999,6 +4016,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
 
+  // Initialize Avatar Overlay mode handlers before the renderer loads (so invoke calls don't race)
+  setupSessionOverlayHandlers(mainWindow);
+
   if (mode === 'remote') {
     const targetUrl = options?.remoteUrl;
     if (!targetUrl) {
@@ -4060,11 +4080,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
     await waitForServer(productionURL);
   }
-
-  // Services are now initialized before window creation
-
-  // Initialize Avatar Overlay mode handlers (must be before renderer tries to use them)
-  setupSessionOverlayHandlers(mainWindow);
 
   // Configure external link handling - open all links in native browser
   mainWindow.webContents.setWindowOpenHandler(({ url }: { url: string }) => {

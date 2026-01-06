@@ -19,6 +19,7 @@ import {
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   MANAGED_CONTAINER_PROFILE_DEFINITIONS,
   type AgentConfig,
+  type AgentScenario,
   type PublishableAgentInfo,
   INTRO_PHRASE_ASSET_SUBDIR,
   INTRO_PHRASE_SESSION_ID,
@@ -31,6 +32,7 @@ import {
 } from '@aglit-ai/published-agents';
 
 import { AgentManagementService } from '../agent/agent-management-service';
+import { AgentScenarioService } from '../agent/agent-scenario-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
@@ -38,6 +40,7 @@ import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { inferMimeTypeFromPath } from '../tool/first-party-providers/file/file-tool-service';
+import { resolveToolDirectory } from '../tool/shared/tool-filesystem';
 
 export type DefaultAssetType = 'agents' | 'browsers' | 'containers' | 'tools';
 
@@ -117,6 +120,7 @@ export class AgentSyncService {
   constructor(
     @inject(delay(() => AgentManagementService))
     private readonly agentManagementService: AgentManagementService,
+    @inject(AgentScenarioService) private readonly agentScenarioService: AgentScenarioService,
     @inject(BrowserProfileService) private readonly browserProfileService: BrowserProfileService,
     @inject(TerminalProfileService) private readonly terminalProfileService: TerminalProfileService,
     @inject(DesktopAppProfileService)
@@ -383,6 +387,119 @@ export class AgentSyncService {
     return serializeRecord(tools);
   }
 
+  private async collectScenarios(agentId: string): Promise<AgentScenario[]> {
+    try {
+      return await this.agentScenarioService.list(agentId);
+    } catch (error) {
+      console.warn('⚠️ [AgentSync] Failed to collect scenarios:', error);
+      return [];
+    }
+  }
+
+  private computeAllowedToolIds(agent: AgentConfig, scenarios: AgentScenario[]): Set<string> {
+    const allowed = new Set<string>();
+    (agent.toolIds || []).forEach(id => {
+      if (typeof id === 'string' && id.trim()) {
+        allowed.add(id.trim());
+      }
+    });
+    scenarios.forEach(scenario => {
+      const toolId = (scenario as any).toolId;
+      if (typeof toolId === 'string' && toolId.trim()) {
+        allowed.add(toolId.trim());
+      }
+    });
+    return allowed;
+  }
+
+  private filterCustomToolsByIds(customTools: any[], allowedToolIds: Set<string>): any[] {
+    if (allowedToolIds.size === 0) {
+      return [];
+    }
+    return (customTools || []).filter(record => {
+      const id = (record?.id as string) || (record?.tool?.id as string);
+      return typeof id === 'string' && allowedToolIds.has(id);
+    });
+  }
+
+  private async addAllowedToolDirectoriesToZip(
+    zip: AdmZip,
+    allowedToolIds: Set<string>
+  ): Promise<boolean> {
+    if (allowedToolIds.size === 0) {
+      return false;
+    }
+
+    const toolsRoot = this.storageManager.getFullFilePath(['tools'], { ensureParent: false });
+    if (!toolsRoot || !fs.existsSync(toolsRoot)) {
+      return false;
+    }
+
+    let added = false;
+    for (const toolId of allowedToolIds) {
+      const toolDir = resolveToolDirectory(toolId);
+      if (!toolDir || !fs.existsSync(toolDir)) {
+        continue;
+      }
+      const relative = path.relative(toolsRoot, toolDir);
+      if (!relative || relative.startsWith('..')) {
+        continue;
+      }
+      const normalizedRelative = relative.split(path.sep).join('/');
+      try {
+        zip.addLocalFolder(toolDir, `defaults/tools/directories/${normalizedRelative}`);
+        added = true;
+      } catch (error) {
+        console.warn(`⚠️ [AgentSync] Failed to bundle tool directory for ${toolId}:`, error);
+      }
+    }
+
+    return added;
+  }
+
+  private addScenarioManifestToZip(zip: AdmZip, scenarios: AgentScenario[]): void {
+    zip.addFile(
+      'defaults/scenarios/manifest.json',
+      Buffer.from(JSON.stringify(serializeRecord(scenarios), null, 2), 'utf8')
+    );
+  }
+
+  private async addScenarioDirectoriesToZip(
+    zip: AdmZip,
+    agentId: string,
+    scenarios: AgentScenario[]
+  ): Promise<boolean> {
+    if (!Array.isArray(scenarios) || scenarios.length === 0) {
+      return false;
+    }
+
+    let added = false;
+    for (const scenario of scenarios) {
+      const scenarioId = scenario.id?.trim();
+      if (!scenarioId) continue;
+
+      const explicitScenarioDir = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'scenarios', scenarioId],
+        { ensureParent: false }
+      );
+      const toolId = (scenario as any).toolId as string | undefined;
+      const toolDir = toolId ? resolveToolDirectory(toolId) : null;
+      const sourceDir =
+        (explicitScenarioDir && fs.existsSync(explicitScenarioDir) && explicitScenarioDir) ||
+        (toolDir && fs.existsSync(toolDir) ? toolDir : null);
+      if (!sourceDir) continue;
+
+      try {
+        zip.addLocalFolder(sourceDir, `defaults/scenarios/directories/${scenarioId}`);
+        added = true;
+      } catch (error) {
+        console.warn(`⚠️ [AgentSync] Failed to bundle scenario directory ${scenarioId}:`, error);
+      }
+    }
+
+    return added;
+  }
+
   private async createAgentArchive(agentId: string): Promise<AgentArchive> {
     const agent = await this.agentManagementService.getAgent(agentId);
     if (!agent) {
@@ -391,33 +508,50 @@ export class AgentSyncService {
 
     await this.agentManagementService.getAllAgents(true).catch(() => undefined);
 
-    const [browserProfiles, terminalProfiles, customTools] = await Promise.all([
+    const [browserProfiles, terminalProfiles, customTools, scenarios] = await Promise.all([
       this.collectBrowserProfiles(),
       this.collectTerminalProfiles(),
       this.collectCustomTools(),
+      this.collectScenarios(agentId),
     ]);
+
+    const allowedToolIds = this.computeAllowedToolIds(agent, scenarios);
+    const filteredCustomTools = this.filterCustomToolsByIds(customTools, allowedToolIds);
 
     // Build the base archive using the shared builder
     const archive = buildSingleAgentArchive({
       agent,
       browserProfiles,
       terminalProfiles,
-      customTools,
+      customTools: filteredCustomTools,
+      scenarios,
     });
 
     const zip = new AdmZip(archive.buffer);
     let updated = false;
 
     // Add tool directories if they exist (desktop-app specific feature)
-    const toolsRoot = this.storageManager.getFullFilePath(['tools'], { ensureParent: false });
-    if (toolsRoot && fs.existsSync(toolsRoot)) {
-      try {
-        zip.addLocalFolder(toolsRoot, 'defaults/tools/directories');
+    try {
+      const toolDirsAdded = await this.addAllowedToolDirectoriesToZip(zip, allowedToolIds);
+      if (toolDirsAdded) {
         archive.metadata.counts.toolDirectoriesIncluded = true;
         updated = true;
-      } catch (error) {
-        console.warn('⚠️ [AgentSync] Failed to bundle custom tool directories:', error);
       }
+    } catch (error) {
+      console.warn('⚠️ [AgentSync] Failed to bundle custom tool directories:', error);
+    }
+
+    // Add scenarios (manifest + directories)
+    try {
+      this.addScenarioManifestToZip(zip, scenarios);
+      updated = true;
+      const scenarioDirsAdded = await this.addScenarioDirectoriesToZip(zip, agentId, scenarios);
+      if (scenarioDirsAdded) {
+        archive.metadata.counts.scenarioDirectoriesIncluded = true;
+        updated = true;
+      }
+    } catch (error) {
+      console.warn('⚠️ [AgentSync] Failed to bundle scenarios:', error);
     }
 
     // Add intro phrase audio assets if present
@@ -503,6 +637,71 @@ export class AgentSyncService {
         await fsPromises.mkdir(path.dirname(targetPath), { recursive: true });
         await fsPromises.writeFile(targetPath, entry.getData());
       }
+    }
+  }
+
+  private readScenarioManifestFromArchive(zip: AdmZip): AgentScenario[] {
+    const entry = zip.getEntry('defaults/scenarios/manifest.json');
+    if (!entry) {
+      return [];
+    }
+    try {
+      const parsed = JSON.parse(entry.getData().toString('utf8'));
+      return Array.isArray(parsed) ? (parsed as AgentScenario[]) : [];
+    } catch (error) {
+      console.warn('⚠️ [AgentSync] Failed to parse scenario manifest:', error);
+      return [];
+    }
+  }
+
+  private async restoreScenarioDirectoriesFromArchive(
+    zip: AdmZip,
+    agentIdMap: Map<string, string>
+  ): Promise<void> {
+    if (agentIdMap.size === 0) {
+      return;
+    }
+
+    const scenarios = this.readScenarioManifestFromArchive(zip);
+    if (scenarios.length === 0) {
+      return;
+    }
+
+    const targetAgentId = agentIdMap.values().next().value;
+    if (!targetAgentId) {
+      return;
+    }
+
+    const tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'aglit-scenarios-import-'));
+    try {
+      zip.extractEntryTo('defaults/scenarios/directories/', tempDir, true, true);
+      const extractedRoot = path.join(tempDir, 'defaults', 'scenarios', 'directories');
+      if (fs.existsSync(extractedRoot)) {
+        const scenarioDirs = await fsPromises.readdir(extractedRoot, { withFileTypes: true });
+        for (const dir of scenarioDirs) {
+          if (!dir.isDirectory()) continue;
+          const sourcePath = path.join(extractedRoot, dir.name);
+          const targetPath = this.storageManager.getFullFilePath(
+            ['agents', targetAgentId, 'scenarios', dir.name],
+            { ensureDirectory: true }
+          );
+          await this.copyDirectory(sourcePath, targetPath);
+        }
+      }
+
+      // Persist manifest to storage for the target agent
+      const manifestPath = this.storageManager.getFullFilePath(
+        ['agents', targetAgentId, 'scenarios', 'manifest.json'],
+        { ensureParent: true }
+      );
+      await fsPromises.writeFile(manifestPath, JSON.stringify(serializeRecord(scenarios), null, 2), 'utf8');
+
+      // Store scenarios via service for UI/launchers
+      await this.agentScenarioService.replaceAll(targetAgentId, scenarios);
+    } catch (error) {
+      console.warn('⚠️ [AgentSync] Failed to restore scenarios from archive:', error);
+    } finally {
+      await fsPromises.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
@@ -688,6 +887,7 @@ export class AgentSyncService {
     }
 
     await this.restoreIntroPhraseAssetsFromArchive(zip, agentIdMap);
+    await this.restoreScenarioDirectoriesFromArchive(zip, agentIdMap);
 
     return createdAgents;
   }

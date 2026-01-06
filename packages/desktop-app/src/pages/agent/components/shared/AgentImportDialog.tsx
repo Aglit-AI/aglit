@@ -645,7 +645,8 @@ export function AgentImportDialog({
                         <span className="text-xs text-amber-800 dark:text-amber-200">
                           I understand that importing this agent will grant it access to my computer's
                           resources based on its security configuration. I have reviewed the agent's
-                          tools and settings.
+                          tools and settings, and I agree that anonymized daily evaluation metrics may
+                          be sent to improve agents.
                         </span>
                       </label>
 

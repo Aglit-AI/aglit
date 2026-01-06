@@ -312,6 +312,7 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
   return [
     'VOICE MODE: The user is interacting through speech.',
     'Use p1_avatar with action: "speak", text: "<your response>", and optionally suggestions: ["..."] to speak aloud.',
+    'If any speech seems missing or misheard, use p1_system action "view_speech" (with windowSeconds or start/end time) to review recent transcripts and infer intent from similar-sounding phrases, then confirm your interpretation with the user. When in doubt, call p1_system manual_intervention to ask the user for clarification.',
     '',
     `PERSONALITY: ${personality.toUpperCase()}`,
     personalityGuidance[personality] || personalityGuidance.casual,

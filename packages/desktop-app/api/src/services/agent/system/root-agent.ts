@@ -645,21 +645,18 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
     id: 'blockchain-walkthrough',
     name: 'Blockchain Explorer Demo',
     description:
-      'Walkthrough that opens a blockchain explorer, enters a wallet, and narrates the flow.',
-    toolId: 'scenario_blockchain_walkthrough',
+      'Walkthrough that opens a blockchain explorer, stages transactions in a Google Sheet, and highlights a removed row for reconciliation.',
+    toolId: 'custom_scenario_blockchain_walkthrough',
     entryPoint: 'main.ts',
-    variables: {},
-    isVisibleInDropdown: false,
-  },
-  {
-    id: 'ledger-alignment-demo',
-    name: 'Ledger Alignment Demo',
-    description:
-      'Script placeholder for ledger alignment workflows (fill in variables before sharing).',
-    toolId: 'scenario_blockchain_walkthrough',
-    entryPoint: 'main.ts',
-    variables: {},
-    isVisibleInDropdown: false,
+    variables: {
+      INTRO_PHRASE:
+        'Hey Leo, sorry for the delay. I wanted to show how we track wallet activity.',
+      EXPLORER_URL: 'https://www.blockchain.com/explorer',
+      ADDRESS: '0x8ba1f109551bd432803012645ac136ddd64dba72',
+      SHEET_URL:
+        'https://docs.google.com/spreadsheets/d/1jJUUnX8oL9asL7wt1S1lD-gOzL0krgRqkpRXGhEFA5I/edit?gid=0#gid=0',
+    },
+    isVisibleInDropdown: true,
   },
 ];
 

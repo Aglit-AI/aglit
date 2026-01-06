@@ -1359,6 +1359,7 @@ export function emitEventToSession(
   // Track session_finalized events to know if the session properly finalized
   if (event.type === 'session_finalized') {
     markSessionAsFinalized(sessionId);
+    markSessionFinalized(sessionId);
     console.log(`🏁 [ChatOrchestratorService] Session ${sessionId} marked as properly finalized`);
   }
 

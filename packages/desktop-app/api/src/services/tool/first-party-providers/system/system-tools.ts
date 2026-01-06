@@ -6,6 +6,7 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 
 import {
   CallToolResult,
@@ -358,6 +359,10 @@ export class SystemToolsProvider {
             return this.handleExpandLiveStream(args, context);
           case 'collapse_live_stream':
             return this.handleCollapseLiveStream(args, context);
+          case 'replay_speech':
+            return this.handleReplaySpeech(args, context);
+          case 'view_speech':
+            return this.viewSpeech(args, context);
           case 'play_audio':
             return this.handlePlayAudio(args, context);
           case 'play_video':
@@ -1621,6 +1626,192 @@ export class SystemToolsProvider {
     return normalized.slice(0, MAX_FOLLOW_UP_SUGGESTIONS);
   }
 
+  private getVoiceLogPath(): string | null {
+    const home = os.homedir();
+    const candidates = [
+      path.join(home, '.aglit-ai-dev', 'logs', 'voice-ws.log'),
+      path.join(home, '.aglit-ai', 'logs', 'voice-ws.log'),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  private extractVoiceText(line: string): string {
+    const textMatch = line.match(/\"text\":\"(.*?)\"/);
+    if (textMatch && textMatch[1]) {
+      return textMatch[1];
+    }
+    const resultMatch = line.match(/Direct buffer result: (.+)$/);
+    if (resultMatch && resultMatch[1]) {
+      return resultMatch[1];
+    }
+    return line.replace(/^\[[^\]]+\]\s*/, '').trim();
+  }
+
+  private readVoiceLogEntries(
+    startMs: number,
+    endMs: number
+  ): Array<{ timestamp: string; text: string }> {
+    const logPath = this.getVoiceLogPath();
+    if (!logPath) return [];
+    let data: string;
+    try {
+      data = fs.readFileSync(logPath, 'utf-8');
+    } catch (err) {
+      console.warn('⚠️ [SystemTools] Failed to read voice-ws log:', err);
+      return [];
+    }
+    const lines = data.split('\n');
+    const entries: Array<{ timestamp: string; text: string }> = [];
+    for (const line of lines) {
+      const tsMatch = line.match(/^\[([^\]]+)\]/);
+      if (!tsMatch) continue;
+      const ts = Date.parse(tsMatch[1]);
+      if (Number.isNaN(ts)) continue;
+      if (ts < startMs || ts > endMs) continue;
+      entries.push({ timestamp: new Date(ts).toISOString(), text: this.extractVoiceText(line) });
+    }
+    return entries;
+  }
+
+  private detectRecentSpeechCutoff(): { suspected: boolean; entries: string[] } {
+    const endMs = Date.now();
+    const startMs = endMs - 20_000;
+    const entries = this.readVoiceLogEntries(startMs, endMs);
+    const cutoffEntries = entries.filter(e =>
+      /Empty transcription|no_speech_prob|audio energy too low|skipping transcription/i.test(e.text)
+    );
+    return {
+      suspected: cutoffEntries.length > 0,
+      entries: cutoffEntries.slice(-5).map(e => `${e.timestamp} ${e.text}`),
+    };
+  }
+
+  private getVoiceDebugDir(): string | null {
+    const home = os.homedir();
+    const candidates = [
+      path.join(home, '.aglit-ai-dev', 'logs', 'voice-debug'),
+      path.join(home, '.aglit-ai', 'logs', 'voice-debug'),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate) && fs.lstatSync(candidate).isDirectory()) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  private findRecentVoiceDebugAudio(windowSeconds: number): Array<{ path: string; mtime: number }> {
+    const dir = this.getVoiceDebugDir();
+    if (!dir) return [];
+    const now = Date.now();
+    const cutoff = now - windowSeconds * 1000;
+    try {
+      const entries = fs.readdirSync(dir);
+      const files: Array<{ path: string; mtime: number }> = [];
+      for (const entry of entries) {
+        if (!entry.endsWith('.wav')) continue;
+        const fullPath = path.join(dir, entry);
+        try {
+          const stats = fs.statSync(fullPath);
+          if (stats.isFile() && stats.mtimeMs >= cutoff) {
+            files.push({ path: fullPath, mtime: stats.mtimeMs });
+          }
+        } catch {
+          // ignore bad entry
+        }
+      }
+      return files.sort((a, b) => b.mtime - a.mtime);
+    } catch {
+      return [];
+    }
+  }
+
+  private async handleReplaySpeech(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const windowSecondsRaw = typeof args?.windowSeconds === 'number' ? args.windowSeconds : undefined;
+    const windowSeconds = Math.max(5, Math.min(windowSecondsRaw ?? 60, 600));
+    const copyToSession = args?.copy_to_session !== false; // default true
+
+    const recent = this.findRecentVoiceDebugAudio(windowSeconds);
+    if (recent.length === 0) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `No speech audio found in the last ${windowSeconds}s (voice debug wavs).`,
+          },
+        ],
+        isError: true,
+        _meta: { action: 'replay_speech', success: false, windowSeconds },
+      };
+    }
+
+    const target = recent[0];
+    const playResult = await this.handlePlayAudio(
+      { action: 'play_audio', path: target.path, copy_to_session: copyToSession },
+      context
+    );
+
+    return {
+      ...playResult,
+      _meta: {
+        ...(playResult._meta ?? {}),
+        action: 'replay_speech',
+        success: true,
+        path: target.path,
+        windowSeconds,
+      },
+    };
+  }
+
+  private async viewSpeech(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const endMs =
+      typeof args.endTime === 'string' && args.endTime
+        ? Date.parse(args.endTime)
+        : Date.now();
+    const windowSeconds =
+      typeof args.windowSeconds === 'number' && args.windowSeconds > 0
+        ? Math.min(Math.max(args.windowSeconds, 5), 600)
+        : 30;
+    const startMs =
+      typeof args.startTime === 'string' && args.startTime
+        ? Date.parse(args.startTime)
+        : endMs - windowSeconds * 1000;
+
+    const entries = this.readVoiceLogEntries(startMs, endMs);
+    const contentLines = entries.length
+      ? entries.map(e => `- ${e.timestamp}: ${e.text}`).join('\n')
+      : 'No speech transcripts found in the requested window.';
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Speech transcripts (${new Date(startMs).toISOString()} – ${new Date(endMs).toISOString()}):\n${contentLines}`,
+        },
+      ],
+      isError: false,
+      _meta: {
+        result: {
+          action: 'view_speech',
+          startTime: new Date(startMs).toISOString(),
+          endTime: new Date(endMs).toISOString(),
+          entries,
+        },
+      },
+    };
+  }
+
   // ─────────────────────────────────────────────────────────────
   // REMOTE MCP – Support Methods
   //
@@ -2268,6 +2459,7 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const detectCutoff = args.detect_cutoff !== false;
     const sessionId =
       (typeof args.sessionId === 'string' && args.sessionId.trim()) ||
       (context?.sessionId ?? '').trim();
@@ -2294,6 +2486,9 @@ export class SystemToolsProvider {
     }
 
     const manualActions = this.normalizeManualActions(args.actions);
+    const cutoffSignal = detectCutoff
+      ? this.detectRecentSpeechCutoff()
+      : { suspected: false, entries: [] };
     const nowIso = new Date().toISOString();
     const manualEntry: PendingApprovalEntry = {
       id: randomUUID(),
@@ -2305,6 +2500,7 @@ export class SystemToolsProvider {
         ...args,
         action: 'manual_intervention',
         summary,
+        ...(detectCutoff ? { detect_cutoff: true } : {}),
         ...(details ? { details } : {}),
         x_aglit_tool_reason: summary,
       },
@@ -2367,6 +2563,8 @@ export class SystemToolsProvider {
       success: true,
       manualActionId: chosenId,
       manualActionLabel: chosenLabel,
+      cutoffSuspected: cutoffSignal.suspected,
+      cutoffSnippets: cutoffSignal.entries,
       message: chosenLabel
         ? `Manual action completed: ${chosenLabel}`
         : 'Manual intervention completed.',

@@ -284,11 +284,19 @@ export class TestHarness {
 
     // Extract the result from the tool response
     const data = result.rawResult?._meta?.result ?? result.rawResult;
-    if (!data || data.operation !== 'get') {
-      throw new Error(`Unexpected response from p1_chat: ${JSON.stringify(data)}`);
+    if (!data) {
+      throw new Error('Unexpected empty response from p1_chat');
     }
 
-    return data as GetChatResponse;
+    if (data.operation === 'get') {
+      return data as GetChatResponse;
+    }
+
+    if (data.action === 'get' && data.conversation) {
+      return { ...(data as any), operation: 'get' } as GetChatResponse;
+    }
+
+    throw new Error(`Unexpected response from p1_chat: ${JSON.stringify(data)}`);
   }
 
   async deleteBrowserSessionResources(sessionId: string): Promise<any> {
@@ -378,19 +386,22 @@ export class TestHarness {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          toolName: 'p1_system',
-          args: {
-            action: 'approve',
-            toolExecutionId: params.toolExecutionId,
-            tool: {
-              name: params.toolName,
-              resolvedId: params.toolName,
-              arguments: params.arguments ?? {},
+          params: {
+            name: 'p1_system',
+            arguments: {
+              action: 'approve',
+              toolExecutionId: params.toolExecutionId,
+              tool: {
+                name: params.toolName,
+                resolvedId: params.toolName,
+                arguments: params.arguments ?? {},
+              },
+              targetSessionId: params.sessionId,
+              ...(params.manualActionId ? { manualActionId: params.manualActionId } : {}),
+              x_aglit_tool_reason: 'Test: Approve pending tool',
             },
-            targetSessionId: params.sessionId,
-            ...(params.manualActionId ? { manualActionId: params.manualActionId } : {}),
           },
-          x_aglit_tool_reason: 'Test: Approve pending tool',
+          ...(params.sessionId ? { _meta: { sessionId: params.sessionId } } : {}),
         }),
       }
     );

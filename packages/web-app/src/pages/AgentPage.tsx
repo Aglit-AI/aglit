@@ -17,6 +17,8 @@ interface AgentPageState {
   loading: boolean;
   error: string | null;
   agent: PublishableAgentInfo | null;
+  evaluations: any[];
+  scenarios: any[];
 }
 
 /**
@@ -33,6 +35,8 @@ export function AgentPage() {
     loading: true,
     error: null,
     agent: null,
+    evaluations: [],
+    scenarios: [],
   });
 
   useEffect(() => {
@@ -69,10 +73,29 @@ export function AgentPage() {
         }
 
         const agentInfo: PublishableAgentInfo = await response.json();
+
+        // Fetch scenarios + evaluations in parallel
+        const [scenariosRes, evalsRes] = await Promise.allSettled([
+          fetch(`${STORE_BASE_URL}/agents/${agentId}/scenarios`),
+          fetch(`${STORE_BASE_URL}/agents/${agentId}/evaluations/daily`),
+        ]);
+
+        let scenarios: any[] = [];
+        if (scenariosRes.status === 'fulfilled' && scenariosRes.value.ok) {
+          scenarios = await scenariosRes.value.json();
+        }
+
+        let evaluations: any[] = [];
+        if (evalsRes.status === 'fulfilled' && evalsRes.value.ok) {
+          evaluations = await evalsRes.value.json();
+        }
+
         setState({
           loading: false,
           error: null,
           agent: agentInfo,
+          evaluations,
+          scenarios,
         });
       } catch (err) {
         clearTimeout(timeoutId);
@@ -85,6 +108,8 @@ export function AgentPage() {
               ? err.message
               : 'Failed to load agent information',
           agent: null,
+          evaluations: [],
+          scenarios: [],
         });
       }
     };
@@ -243,6 +268,9 @@ export function AgentPage() {
             browserProfile={agent.browserProfile}
             terminalProfile={agent.terminalProfile}
             desktopAppProfile={agent.desktopAppProfile}
+            evaluations={state.evaluations}
+            scenarios={state.scenarios}
+            scenariosDownloadUrl={`${STORE_BASE_URL}/agents/${agentId}/scenarios.zip`}
           />
         </main>
       </div>

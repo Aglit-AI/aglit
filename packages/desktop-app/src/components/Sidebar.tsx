@@ -42,15 +42,9 @@ import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { stripPastedTags } from './chat/PastedContentInput';
-import { ChatDialog } from './chat/dialog/ChatDialog';
 import { SettingsDialog } from './settings/SettingsDialog';
 import { SidebarCollapsibleSection } from './sidebar/SidebarCollapsibleSection';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
-import {
-  initialChatDialogState,
-  type SidebarChatDialogState,
-  useOverlaySessionBridge,
-} from './sidebar/useOverlaySessionBridge';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -122,8 +116,6 @@ export const Sidebar = memo(function Sidebar({
     React.useState<DependencySetupStatus | null>(null);
   const providerSetupStatusRef = React.useRef<ProviderSetupStatus | null>(null);
   const dependencySetupStatusRef = React.useRef<DependencySetupStatus | null>(null);
-  const [chatDialogState, setChatDialogState] =
-    React.useState<SidebarChatDialogState>(initialChatDialogState);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const openChatDialog = React.useCallback(
@@ -195,8 +187,6 @@ export const Sidebar = memo(function Sidebar({
     });
     consumeNavigation();
   }, [pendingNavigation, consumeNavigation, openChatDialog, savedModel]);
-
-  useOverlaySessionBridge(setChatDialogState);
 
   const refreshSetupStatus = React.useCallback(async () => {
     try {
@@ -682,21 +672,6 @@ export const Sidebar = memo(function Sidebar({
 
       {/* User Settings Modal */}
       <SettingsDialog isOpen={showUserModal} onClose={closeSettings} />
-
-      {/* Session Viewer Dialog - only shown when expand button clicked or stream opened from overlay */}
-      {chatDialogState.agentId && chatDialogState.session && chatDialogState.isOpen && (
-      <ChatDialog
-        key={chatDialogState.session.id}
-        isOpen={chatDialogState.isOpen}
-        onClose={() =>
-            setChatDialogState(initialChatDialogState)
-          }
-        agentId={chatDialogState.agentId}
-        initialSession={chatDialogState.session}
-        skipAutoOverlay
-        initialActiveStreamId={chatDialogState.expandStreamId}
-        />
-      )}
     </>
   );
 });

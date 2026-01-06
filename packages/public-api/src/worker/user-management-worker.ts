@@ -18,7 +18,7 @@ import {
   validateAgentInfo,
   validateToolName,
 } from '@aglit-ai/types';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -132,6 +132,8 @@ const DEFAULT_AGENT_ARCHIVE_CONTENT_TYPE = 'application/zip';
 const MAX_AGENT_PICTURE_BYTES = 1024 * 1024;
 const EXPECTED_AGENT_PICTURE_SIZE = 100;
 const AGENT_FILENAME_HEADER = 'x-aglit-agent-filename';
+const AGENT_SCENARIOS_PREFIX = 'agent-scenarios:';
+const AGENT_SCENARIOS_ZIP_PREFIX = 'agent-scenarios-zip:';
 // Apple mobile bundle ID - must match app.json and Info.plist
 // Loaded from env (APPLE_BUNDLE_ID in worker env), falls back to production value
 const getAppleMobileBundleId = (env: Env): string => env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
@@ -431,13 +433,45 @@ function validateArchiveCustomTools(
     return errors.length > 0 ? errors : null;
   } catch (error) {
     // If we can't parse the ZIP, return an error
-    return [
-      {
-        field: 'archive',
-        message: `Failed to parse archive: ${error instanceof Error ? error.message : 'Unknown error'}`,
-      },
-    ];
+  return [
+    {
+      field: 'archive',
+      message: `Failed to parse archive: ${error instanceof Error ? error.message : 'Unknown error'}`,
+    },
+  ];
+}
+
+const extractScenarioArtifacts = (
+  archiveBuffer: ArrayBuffer
+): { manifest: any[]; zipBuffer: ArrayBuffer } | null => {
+  try {
+    const files = unzipSync(new Uint8Array(archiveBuffer));
+    const manifestEntry = files['defaults/scenarios/manifest.json'];
+    const manifest: any[] = manifestEntry
+      ? JSON.parse(new TextDecoder().decode(manifestEntry))
+      : [];
+
+    const scenarioEntries: Record<string, Uint8Array> = {};
+    for (const [name, data] of Object.entries(files)) {
+      if (name.startsWith('defaults/scenarios/')) {
+        scenarioEntries[name] = data;
+      }
+    }
+
+    if (Object.keys(scenarioEntries).length === 0) {
+      return null;
+    }
+
+    const zipped = zipSync(scenarioEntries);
+    return {
+      manifest: Array.isArray(manifest) ? manifest : [],
+      zipBuffer: zipped.buffer,
+    };
+  } catch (error) {
+    console.warn('⚠️ [AgentArchive] Failed to extract scenarios:', error);
+    return null;
   }
+};
 }
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -1039,6 +1073,12 @@ const buildAgentIndexKey = (agentId: string): string => `${AGENT_INDEX_PREFIX}${
 const buildAgentPictureKey = (userId: string, agentId: string): string =>
   `${AGENT_PICTURE_PREFIX}${userId}:${agentId}`;
 
+const buildAgentScenariosKey = (userId: string, agentId: string): string =>
+  `${AGENT_SCENARIOS_PREFIX}${userId}:${agentId}`;
+
+const buildAgentScenariosZipKey = (userId: string, agentId: string): string =>
+  `${AGENT_SCENARIOS_ZIP_PREFIX}${userId}:${agentId}`;
+
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8];
 
@@ -1194,6 +1234,14 @@ const deleteAllAgentArchivesForUser = async (c: WorkerContext, userId: string): 
   if (agentIds.length > 0) {
     await Promise.all(
       agentIds.map(agentId => c.env.AGENT_STORE.delete(buildAgentIndexKey(agentId)))
+    );
+    await Promise.all(
+      agentIds.map(agentId =>
+        Promise.all([
+          c.env.AGENT_STORE.delete(buildAgentScenariosKey(userId, agentId)),
+          c.env.AGENT_STORE.delete(buildAgentScenariosZipKey(userId, agentId)),
+        ])
+      )
     );
   }
 
@@ -2278,6 +2326,24 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
       })
     );
 
+    // Store scenarios (manifest + zip) if present
+    const scenarios = extractScenarioArtifacts(archiveBuffer);
+    if (scenarios) {
+      try {
+        await Promise.all([
+          c.env.AGENT_STORE.put(
+            buildAgentScenariosKey(resolvedUser.userId, publicAgentId),
+            JSON.stringify(scenarios.manifest)
+          ),
+          c.env.AGENT_STORE.put(buildAgentScenariosZipKey(resolvedUser.userId, publicAgentId), scenarios.zipBuffer, {
+            metadata: { uploadedAt: metadata.uploadedAt },
+          }),
+        ]);
+      } catch (error) {
+        console.warn('⚠️ [AgentArchive] Failed to persist scenarios:', error);
+      }
+    }
+
     const shareUrl = `https://store.aglit.ai/agents/${publicAgentId}`;
     const pageUrl = `https://store.aglit.ai/agents/${publicAgentId}`;
 
@@ -2420,6 +2486,8 @@ app.delete('/:userId/agents/:agentId', requireAuth, async c => {
       c.env.AGENT_STORE.delete(buildAgentArchiveKey(resolvedUser.userId, publicAgentId)),
       c.env.AGENT_STORE.delete(buildAgentInfoKey(resolvedUser.userId, publicAgentId)),
       c.env.AGENT_STORE.delete(buildAgentPictureKey(resolvedUser.userId, publicAgentId)),
+      c.env.AGENT_STORE.delete(buildAgentScenariosKey(resolvedUser.userId, publicAgentId)),
+      c.env.AGENT_STORE.delete(buildAgentScenariosZipKey(resolvedUser.userId, publicAgentId)),
       c.env.AGENT_STORE.delete(buildAgentIndexKey(publicAgentId)),
     ]);
 

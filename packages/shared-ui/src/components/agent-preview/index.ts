@@ -2,7 +2,12 @@
  * Agent preview components for displaying agent information in tabs.
  */
 export { AgentPreviewTabs } from './AgentPreviewTabs';
-export type { AgentPreviewTabsProps, AgentPreviewTabType } from './AgentPreviewTabs';
+export type {
+  AgentPreviewTabsProps,
+  AgentPreviewTabType,
+  DailyEvaluationAggregate,
+  ScenarioManifest,
+} from './AgentPreviewTabs';
 
 export { OverviewTab } from './OverviewTab';
 export type { OverviewTabProps } from './OverviewTab';

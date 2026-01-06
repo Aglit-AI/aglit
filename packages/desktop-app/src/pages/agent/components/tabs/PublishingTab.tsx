@@ -490,10 +490,6 @@ export function PublishingTab({
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {paginatedScenarios.map(scenario => {
                   const contextEntries = getScenarioEntries(scenario);
-                  const variables =
-                    scenario.variables && Object.keys(scenario.variables).length > 0
-                      ? Object.entries(scenario.variables)
-                      : [];
 
                   return (
                     <tr key={scenario.id} className="align-top">
@@ -506,23 +502,7 @@ export function PublishingTab({
                             {scenario.description ||
                               'Runs a scripted tool sequence for this agent.'}
                           </span>
-                          {variables.length > 0 ? (
-                            <div className="flex flex-wrap gap-1 pt-1">
-                              {variables.map(([key, value]) => (
-                                <span
-                                  key={key}
-                                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                                >
-                                  <span className="text-slate-500 dark:text-slate-400">
-                                    {key}:
-                                  </span>
-                                  <span className="text-slate-700 dark:text-slate-100">
-                                    {String(value)}
-                                  </span>
-                                </span>
-                              ))}
-                            </div>
-                          ) : null}
+
                         </div>
                       </td>
                       <td className="px-3 py-3 w-[420px]">

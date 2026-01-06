@@ -16,6 +16,8 @@ export {
 export type {
   AgentPreviewTabsProps,
   AgentPreviewTabType,
+  DailyEvaluationAggregate,
+  ScenarioManifest,
   OverviewTabProps,
   ToolsTabProps,
   SecurityTabProps,
