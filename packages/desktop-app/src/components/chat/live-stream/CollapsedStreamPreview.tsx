@@ -1,6 +1,7 @@
 import { memo, useCallback } from 'react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { PREVIEW_COMPACT_HEIGHT, PREVIEW_MAX_WIDTH_COMPACT } from './live-stream-props';
 import { LiveStreamWindow } from './LiveStreamWindow';
 
 interface CollapsedStreamPreviewProps {
@@ -9,16 +10,14 @@ interface CollapsedStreamPreviewProps {
   onExpand: () => void;
 }
 
-// Preview dimensions - the visible container size (larger box for readability)
-const PREVIEW_WIDTH = 150;
-const PREVIEW_HEIGHT = 72;
-
-// Scale for the miniature view so the full window fits in the box
+// Preview dimensions - derived from inner size + scale
 const SCALE = 0.6;
+const INNER_WIDTH = PREVIEW_MAX_WIDTH_COMPACT;
+const INNER_HEIGHT = PREVIEW_COMPACT_HEIGHT;
+const PREVIEW_WIDTH = Math.ceil(INNER_WIDTH * SCALE);
+const PREVIEW_HEIGHT = Math.ceil(INNER_HEIGHT * SCALE);
 
 // Inner dimensions - sized to the viewport at the given scale
-const INNER_WIDTH = Math.ceil(PREVIEW_WIDTH / SCALE);
-const INNER_HEIGHT = Math.ceil(PREVIEW_HEIGHT / SCALE);
 
 export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   sessionId,

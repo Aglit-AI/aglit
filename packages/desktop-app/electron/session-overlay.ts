@@ -360,7 +360,15 @@ export async function enableSessionOverlay(
     // Check if window already exists for this key
     const existing = state.windows.get(windowKey);
     if (existing && !existing.window.isDestroyed()) {
+      // Ensure the window is visible and focused
+      if (existing.window.isMinimized()) {
+        existing.window.restore();
+      }
+      if (!existing.window.isVisible()) {
+        existing.window.show();
+      }
       existing.window.focus();
+      state.focusedWindowKey = existing.windowKey;
       return { success: true, windowKey };
     }
 

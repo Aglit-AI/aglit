@@ -16,6 +16,8 @@ import {
   PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
+  PREVIEW_COMPACT_HEIGHT,
+  PREVIEW_MAX_WIDTH_COMPACT,
 } from './live-stream-props';
 
 /** File type categories for rendering */
@@ -477,21 +479,23 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // When we’re rendering a tiny, borderless preview (collapsed stream tile), shrink the internal
   // height so scaling doesn’t crop content.
   const previewHeight =
-    borderless && isPreview && fitPreviewToContent ? Math.min(PREVIEW_HEIGHT_BORDERLESS, 120) : borderless
+    borderless && isPreview && fitPreviewToContent ? PREVIEW_COMPACT_HEIGHT : borderless
       ? PREVIEW_HEIGHT_BORDERLESS
       : basePreviewHeight;
-  // Container uses previewHeight - 10, so body calculation must account for this
-  const containerHeight = previewHeight - 10;
+  const containerHeight =
+    borderless && isPreview && fitPreviewToContent ? previewHeight : previewHeight - 10;
   const previewBodyHeight = borderless
     ? containerHeight
     : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
-  // Internal mode state - only used in full variant
-  const [mode] = useState<LiveStreamInteractionMode>('replay');
-  const isInteractive = mode === 'interact';
-
   // Check if we have the required context for interactive mode
   const hasInteractionContext = Boolean(sessionId && agentId && windowId);
+
+  // Internal mode state - only used in full variant
+  const defaultMode: LiveStreamInteractionMode =
+    !isPreview && hasInteractionContext ? 'interact' : 'replay';
+  const [mode] = useState<LiveStreamInteractionMode>(defaultMode);
+  const isInteractive = mode === 'interact';
 
   // windowId is typically the file path for file streams
   const filePath = windowId;
@@ -860,23 +864,25 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
   // Container classes
   // Full variant: height is controlled by parent Dialog, no max-h needed
-  // Preview: rounded-xl, Full: rounded-3xl to match Dialog component
+  // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
   const containerClasses = isPreview
     ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col ${className ?? ''}`
-    : `flex flex-col overflow-hidden rounded-3xl border border-slate-800/70 ${className ?? ''}`;
+    : `flex flex-col overflow-hidden rounded-xl border border-slate-800/70 ${className ?? ''}`;
 
   const previewTextSize = isPreview ? 'xs' : 'xs';
+  const previewWidthStyle =
+    fitPreviewToContent && isPreview
+      ? { width: 'fit-content', maxWidth: `${PREVIEW_MAX_WIDTH_COMPACT}px` }
+      : { width: '100%' };
 
   return (
     <div
       className={containerClasses}
       style={{
         ...(isPreview
-          ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
+          ? { height: `${containerHeight}px`, minHeight: `${containerHeight}px` }
           : {}),
-        ...(fitPreviewToContent && isPreview
-          ? { width: 'fit-content', maxWidth: '100%' }
-          : { width: '100%' }),
+        ...previewWidthStyle,
         ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
       }}
     >
@@ -895,10 +901,20 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
       {/* File content - renders based on file category */}
       <div
-        className={`${isPreview ? 'cursor-pointer' : 'min-h-[200px] flex-1'} overflow-hidden`}
+        className={`${isPreview ? 'cursor-pointer flex flex-col w-full h-full' : 'min-h-[200px] flex-1'} overflow-hidden`}
         style={{
           ...(isPreview ? { height: `${previewBodyHeight}px` } : { maxHeight: 'calc(85vh - 200px)' }),
-          ...(isPreview ? { display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start' } : {}),
+          ...(isPreview
+            ? {
+                display: 'flex',
+                alignItems: 'flex-start',
+                justifyContent: 'flex-start',
+                alignContent: 'flex-start',
+                textAlign: 'left',
+                width: '100%',
+                paddingInline: '0px',
+              }
+            : {}),
         }}
         onClick={undefined}
         onWheel={
@@ -1000,6 +1016,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 scrollable={!isPreview}
                 textSize={previewTextSize}
                 showLineNumbers={!isPreview}
+                compact={isPreview}
               />
             ) : selectedFrameIndex >= 0 && !diffContent && displayContent ? (
               // Historical frame but no diff available - show file content with message
@@ -1016,6 +1033,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                   showLineNumbers={!isPreview}
                   header={textSpanHeader ?? undefined}
                   lineHighlights={textSpanLineHighlights}
+                  compact={isPreview}
                 />
               </div>
             ) : displayContent ? (
@@ -1029,6 +1047,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 showLineNumbers={!isPreview}
                 header={textSpanHeader ?? undefined}
                 lineHighlights={textSpanLineHighlights}
+                compact={isPreview}
               />
             ) : (
               <div className="flex h-full items-center justify-center text-slate-500 text-sm">
@@ -1042,7 +1061,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
             <SecureImage
               src={latestVisualSrc}
               alt={windowName || 'File preview'}
-              className="max-h-full max-w-full object-contain rounded"
+              className="max-h-full max-w-full object-contain object-left-top rounded"
             />
           </div>
         ) : (

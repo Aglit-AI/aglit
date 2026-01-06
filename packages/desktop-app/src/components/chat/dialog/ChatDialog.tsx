@@ -2850,7 +2850,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             className={
               isVoiceMode
                 ? 'absolute top-2 right-2 z-20 left-2 pointer-events-auto'
-                : 'flex justify-end pl-2 pr-2 pt-2 pb-1'
+                : 'flex justify-end pl-2 pr-2 pt-2 pb-2'
             }
           >
             <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">

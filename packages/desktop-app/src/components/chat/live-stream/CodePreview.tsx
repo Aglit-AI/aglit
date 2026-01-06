@@ -28,6 +28,7 @@ interface CodePreviewProps {
   showLineNumbers?: boolean;
   textSize?: CodePreviewTextSize;
   lineHighlights?: CodePreviewLineHighlight[];
+  compact?: boolean;
 }
 
 const DEFAULT_HIGHLIGHT_COLOR = '#38bdf8';
@@ -117,6 +118,7 @@ export const CodePreview = memo(function CodePreview({
   showLineNumbers = false,
   textSize = 'sm',
   lineHighlights,
+  compact = false,
 }: CodePreviewProps) {
   const resolvedLanguage = formatLanguage(language);
   // Ensure value is a string to prevent hljs errors
@@ -309,6 +311,8 @@ export const CodePreview = memo(function CodePreview({
 
   const codeClassName = resolvedLanguage ? `language-${resolvedLanguage} block` : 'block';
 
+  const paddingClass = compact ? 'p-1' : 'p-3';
+
   return (
     <div className={`flex h-full min-h-0 w-full flex-col overflow-hidden ${className ?? ''}`}>
       {header ? <div className="shrink-0 border-b border-slate-800/60">{header}</div> : null}
@@ -320,13 +324,9 @@ export const CodePreview = memo(function CodePreview({
         ) : null}
         <div className={`flex-1 min-h-0 ${scrollable ? 'overflow-auto' : ''}`}>
           <pre
-            className={`hljs m-0 p-3 whitespace-pre-wrap break-words leading-relaxed font-mono text-slate-100 ${textSizeClass}`}
+            className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words leading-relaxed font-mono text-slate-100 text-left ${textSizeClass} w-full h-full flex-1`}
           >
-            <code
-              className={codeClassName}
-            >
-              {renderedCodeLines}
-            </code>
+            <code className={codeClassName}>{renderedCodeLines}</code>
           </pre>
         </div>
       </div>

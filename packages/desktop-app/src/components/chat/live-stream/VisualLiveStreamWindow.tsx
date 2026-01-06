@@ -261,12 +261,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     ? containerHeight
     : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
-  // Internal mode state - only used in full variant
-  const [mode] = useState<LiveStreamInteractionMode>('replay');
-
-  // Interaction is only enabled in 'interact' mode and full variant
-  const isInteractive = mode === 'interact' && !isPreview;
-
   // Determine stream type for tool mapping
   const streamType = useMemo(() => getVisualStreamType(appId), [appId]);
 
@@ -294,6 +288,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         return false;
     }
   }, [sessionId, agentId, streamType, windowId, appId]);
+
+  // Internal mode state - only used in full variant
+  const defaultMode: LiveStreamInteractionMode =
+    !isPreview && hasInteractionContext ? 'interact' : 'replay';
+  const [mode] = useState<LiveStreamInteractionMode>(defaultMode);
+
+  // Interaction is only enabled in 'interact' mode and full variant
+  const isInteractive = mode === 'interact' && !isPreview;
 
   // Use visual stream interaction hook for click/scroll/type
   // Only enable when we have all required context
@@ -1070,10 +1072,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
-  // Preview: rounded-xl, Full: rounded-3xl to match Dialog component
+  // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
   const containerClasses = isPreview
     ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
-    : 'flex flex-col overflow-hidden rounded-3xl border border-slate-800/70 max-h-[85vh]';
+    : 'flex flex-col overflow-hidden rounded-xl border border-slate-800/70 max-h-[85vh]';
 
   const imageAnnotationOverlays = useMemo<ImageAnnotationOverlay[]>(() => {
     if (!isImageHighlightingAnnotation(currentAction)) {

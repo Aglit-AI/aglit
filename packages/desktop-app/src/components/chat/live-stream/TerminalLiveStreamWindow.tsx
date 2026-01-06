@@ -14,6 +14,8 @@ import {
   PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
+  PREVIEW_COMPACT_HEIGHT,
+  PREVIEW_MAX_WIDTH_COMPACT,
 } from './live-stream-props';
 import { useTerminalStream } from './useTerminalStream';
 
@@ -172,15 +174,25 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
   // In borderless mode, use a smaller fixed height with no header/footer overhead
-  const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
-  // Container uses previewHeight - 10, so body calculation must account for this
-  const containerHeight = previewHeight - 10;
+  const previewHeight =
+    borderless && isPreview && fitPreviewToContent ? PREVIEW_COMPACT_HEIGHT : borderless
+      ? PREVIEW_HEIGHT_BORDERLESS
+      : basePreviewHeight;
+  const containerHeight =
+    borderless && isPreview && fitPreviewToContent ? previewHeight : previewHeight - 10;
   const previewBodyHeight = borderless
     ? containerHeight
     : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
+  // Check if we have the required context for interactive mode
+  // Allow interaction as long as we have the required identifiers - the PTY may still be alive
+  // even if the session has stopped. The backend will return an error if the resource is gone.
+  const hasInteractionContext = Boolean(sessionId && agentId && windowId);
+
   // Internal mode state - only used in full variant
-  const [mode] = useState<LiveStreamInteractionMode>('replay');
+  const defaultMode: LiveStreamInteractionMode =
+    !isPreview && hasInteractionContext ? 'interact' : 'replay';
+  const [mode] = useState<LiveStreamInteractionMode>(defaultMode);
 
   // Interaction is only enabled in 'interact' mode and full variant
   const isInteractive = mode === 'interact' && !isPreview;
@@ -190,10 +202,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
   const frameStripRef = useRef<HTMLDivElement | null>(null);
 
-  // Check if we have the required context for interactive mode
-  // Allow interaction as long as we have the required identifiers - the PTY may still be alive
-  // even if the session has stopped. The backend will return an error if the resource is gone.
-  const hasInteractionContext = Boolean(sessionId && agentId && windowId);
   const isStreamStatusRunning = status === 'running' || typeof status !== 'string';
   const shouldStreamLiveTerminal =
     hasInteractionContext && (isInteractive || isStreamStatusRunning);
@@ -503,17 +511,17 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const showTimeline = false;
 
   // Container classes based on variant
-  // Preview: rounded-xl, Full: rounded-3xl to match Dialog component
+  // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
   const containerClasses = isPreview
     ? 'relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col'
-    : 'flex flex-col overflow-hidden rounded-3xl border border-slate-800/70';
+    : 'flex flex-col overflow-hidden rounded-xl border border-slate-800/70';
 
   const containerStyle: CSSProperties = {
     ...(isPreview
-      ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
+      ? { height: `${containerHeight}px`, minHeight: `${containerHeight}px` }
       : {}),
     ...(fitPreviewToContent && isPreview
-      ? { width: 'fit-content', maxWidth: '100%' }
+      ? { width: 'fit-content', maxWidth: `${PREVIEW_MAX_WIDTH_COMPACT}px` }
       : { width: '100%' }),
     ...(zIndex !== undefined ? { zIndex, position: 'relative' } : {}),
   };
@@ -534,7 +542,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
       {/* Terminal body */}
       <div
-        className={`${isPreview ? 'cursor-pointer' : 'flex-1 min-h-[150px]'} bg-black`}
+        className={`${isPreview ? 'cursor-pointer flex flex-col w-full h-full' : 'flex-1 min-h-[150px]'} bg-black`}
         style={
           isPreview
             ? { height: `${previewBodyHeight}px` }

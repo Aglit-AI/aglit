@@ -127,7 +127,7 @@ export const Sidebar = memo(function Sidebar({
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const openChatDialog = React.useCallback(
-    (
+    async (
       conversation: SessionConversation | null,
       _provider: Provider,
       _model: string | null,
@@ -138,11 +138,10 @@ export const Sidebar = memo(function Sidebar({
         return;
       }
 
-      // Generate session ID upfront if not provided
       const sessionId = conversation?.id ?? crypto.randomUUID();
-      const isExistingSession = conversation?.messages && conversation.messages.length > 0;
+      const isExistingSession = Boolean(conversation?.messages && conversation.messages.length > 0);
 
-      // Open directly in windowed overlay - no in-app dialog
+      // Open directly in windowed overlay only (no in-app dialog fallback)
       const electronAPI = (
         window as {
           electronAPI?: {
@@ -152,18 +151,30 @@ export const Sidebar = memo(function Sidebar({
                 sessionId: string | null,
                 mode: 'text' | 'voice',
                 options?: { skipMinimize?: boolean }
-              ) => Promise<{ success: boolean }>;
+              ) => Promise<{ success: boolean; error?: string }>;
             };
           };
         }
       ).electronAPI;
 
       if (electronAPI?.avatarMode?.enable) {
-        electronAPI.avatarMode.enable(resolvedAgentId, sessionId, 'voice', {
-          // Don't minimize when opening existing sessions
-          skipMinimize: isExistingSession,
-        });
+        try {
+          const result = await electronAPI.avatarMode.enable(resolvedAgentId, sessionId, 'voice', {
+            // Don't minimize when opening existing sessions
+            skipMinimize: isExistingSession,
+          });
+
+          if (result?.success) {
+            return;
+          }
+
+          console.warn('Avatar overlay failed to open:', result?.error);
+        } catch (error) {
+          console.error('Failed to open avatar overlay:', error);
+        }
       }
+
+      console.warn('Avatar overlay API unavailable; session was not opened.');
     },
     []
   );
@@ -179,7 +190,9 @@ export const Sidebar = memo(function Sidebar({
       pendingNavigation.provider,
       savedModel,
       pendingNavigation.agentId
-    );
+    ).catch(error => {
+      console.error('Failed to open pending navigation session:', error);
+    });
     consumeNavigation();
   }, [pendingNavigation, consumeNavigation, openChatDialog, savedModel]);
 
@@ -571,7 +584,7 @@ export const Sidebar = memo(function Sidebar({
                   });
 
                   if (isActive && isSynthetic) {
-                    openChatDialog(
+                    await openChatDialog(
                       buildSyntheticConversation(),
                       fallbackProvider,
                       savedModel,
@@ -592,7 +605,7 @@ export const Sidebar = memo(function Sidebar({
                       const normalizedProvider = normalizeSessionProvider(
                         conversation.sessionContext?.providerSettings?.chatProvider
                       );
-                      openChatDialog(
+                      await openChatDialog(
                         conversation,
                         normalizedProvider,
                         savedModel,
@@ -604,7 +617,7 @@ export const Sidebar = memo(function Sidebar({
                     console.warn(
                       '⚠️ Failed to load conversation from history, falling back to synthetic session.'
                     );
-                    openChatDialog(
+                    await openChatDialog(
                       buildSyntheticConversation(),
                       fallbackProvider,
                       savedModel,
@@ -614,7 +627,7 @@ export const Sidebar = memo(function Sidebar({
                     console.error('Failed to load conversation:', error);
                     // Always try to open the dialog, even for non-active sessions
                     // This ensures clicking on a conversation always does something
-                    openChatDialog(
+                    await openChatDialog(
                       buildSyntheticConversation(),
                       fallbackProvider,
                       savedModel,

@@ -200,3 +200,8 @@ export const PREVIEW_HEIGHT_BORDERLESS = 160;
 
 /** Height of the preview header (py-1.5 = 6px * 2 + content) */
 export const PREVIEW_HEADER_HEIGHT = 36;
+
+/** Max width for compact, fit-to-content previews (terminal/file) */
+export const PREVIEW_MAX_WIDTH_COMPACT = 200;
+/** Height for compact, borderless previews (terminal/file) */
+export const PREVIEW_COMPACT_HEIGHT = 110;

@@ -91,30 +91,29 @@ export const ToolSummaryRow = memo(function ToolSummaryRow({ item, onClick }: To
         </div>
       </div>
       {item.operations && item.operations.length > 0 && (
-        <div className="pl-7">
-          <ul className="mt-1.5 space-y-1.5">
-            {item.operations.map(operation => (
-              <li key={operation.name} className="flex items-start gap-2">
-                <span className="mt-2 h-1.5 w-1.5 rounded-full bg-slate-500/60" />
+        <div className="pl-4 mt-1 space-y-1">
+          {item.operations.map(operation => (
+            <div
+              key={operation.name}
+              className="rounded-md border border-slate-800/70 bg-slate-900/60 px-2 py-1.5"
+            >
+              <div className="flex items-start justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-medium border border-slate-700/60 bg-slate-900/60 text-slate-200">
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-slate-700/60 bg-slate-800/80 text-slate-100">
                     {operation.label}
                   </span>
                   {!operation.autoExecute && (
                     <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-400/30">
-                      Approval Required
+                      Approval required
                     </span>
                   )}
-                  {operation.description && (
-                    <span className="text-xs text-slate-400">{operation.description}</span>
-                  )}
-                  <span className="text-[10px] text-slate-400">
-                    {operation.count ?? 0} run{operation.count === 1 ? '' : 's'}
-                  </span>
                 </div>
-              </li>
-            ))}
-          </ul>
+                <span className="text-[10px] text-slate-400">
+                  {operation.count ?? 0} run{operation.count === 1 ? '' : 's'}
+                </span>
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>
