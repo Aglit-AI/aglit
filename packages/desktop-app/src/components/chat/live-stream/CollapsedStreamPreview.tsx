@@ -10,15 +10,15 @@ interface CollapsedStreamPreviewProps {
 }
 
 // Preview dimensions - the visible container size
-const PREVIEW_WIDTH = 80;
-const PREVIEW_HEIGHT = 48;
+const PREVIEW_WIDTH = 72;
+const PREVIEW_HEIGHT = 44;
 
 // Scale for the miniature view (larger = bigger text)
-const SCALE = 0.5;
+const SCALE = 0.55;
 
-// Inner dimensions - slightly wider to account for terminal padding/margins
-const INNER_WIDTH = (PREVIEW_WIDTH / SCALE) + 20;   // 180px - extra room for terminal chrome
-const INNER_HEIGHT = 200; // Tall enough to show wrapped terminal content
+// Inner dimensions - calculated to fill preview at given scale
+const INNER_WIDTH = Math.ceil(PREVIEW_WIDTH / SCALE) + 20;
+const INNER_HEIGHT = Math.ceil(PREVIEW_HEIGHT / SCALE) + 100; // Extra for terminal content
 
 export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   sessionId,
@@ -38,7 +38,8 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   return (
     <button
       onClick={onExpand}
-      className="group flex items-center gap-2 rounded-lg bg-slate-800/80 hover:bg-slate-700/90 border border-slate-600/50 p-1.5 transition-all duration-200 hover:border-slate-500/70 w-full"
+      className="group flex items-center gap-2 rounded-lg bg-slate-800/80 hover:bg-slate-700/90 border border-slate-600/50 p-1 transition-all duration-200 hover:border-slate-500/70 flex-shrink-0"
+      style={{ maxWidth: 180 }}
     >
       {/* Preview container - fixed size, clips the scaled content */}
       <div
@@ -64,12 +65,13 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         </div>
       </div>
 
+      {/* Labels on the right */}
       <div className="flex-1 min-w-0 flex flex-col items-start">
-        <span className="truncate w-full text-left text-xs text-slate-300 group-hover:text-white">
+        <span className="truncate w-full text-left text-[10px] text-slate-300 group-hover:text-white">
           {displayAppName}
         </span>
         {displayWindowName && (
-          <span className="truncate w-full text-left text-[10px] text-slate-500 group-hover:text-slate-400">
+          <span className="truncate w-full text-left text-[9px] text-slate-500 group-hover:text-slate-400">
             {displayWindowName}
           </span>
         )}

@@ -66,6 +66,8 @@ import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { Dialog } from '../../Dialog';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
+import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
+import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
@@ -1638,6 +1640,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     layoutHydrated,
     pendingExpandedStreamRef,
     handleOpenLiveStream,
+    handleCloseLiveStream,
     handleRestoreStream,
     setActiveStreamId,
     setMinimizedStreamIds,
@@ -2730,63 +2733,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [agent?.id]); // setCurrentView is stable from Zustand and doesn't need to be in deps
 
-  // Floating stream dock for windowed mode (left side of overlay)
-  // Debounced to prevent spam from frequent visibleStreams updates
-  const lastStreamDockUpdateRef = useRef<{ streamIds: string[]; showing: boolean }>({
-    streamIds: [],
-    showing: false,
-  });
-  useEffect(() => {
-    if (!windowed) return;
-
-    const api = (
-      window as {
-        avatarOverlayAPI?: {
-          showStreamDock?: (
-            streams: Array<{ streamId: string; type: string; title?: string }>,
-            streamData?: Record<string, unknown>
-          ) => Promise<{ success: boolean }>;
-          hideStreamDock?: () => Promise<{ success: boolean }>;
-        };
-      }
-    ).avatarOverlayAPI;
-
-    if (!api) return;
-
-    const shouldShow = dockStreamsAvailable && visibleStreams.length > 0;
-    const currentStreamIds = visibleStreams.map(s => s.streamId).sort();
-    const lastStreamIds = lastStreamDockUpdateRef.current.streamIds;
-
-    // Skip update if nothing changed (same streams, same show state)
-    if (
-      lastStreamDockUpdateRef.current.showing === shouldShow &&
-      currentStreamIds.length === lastStreamIds.length &&
-      currentStreamIds.every((id, i) => id === lastStreamIds[i])
-    ) {
-      return;
-    }
-
-    // Update tracking ref
-    lastStreamDockUpdateRef.current = { streamIds: currentStreamIds, showing: shouldShow };
-
-    if (shouldShow) {
-      // Show/update the floating dock with current streams and their data
-      const streamInfos = visibleStreams.map(s => ({
-        streamId: s.streamId,
-        type: 'visual',
-        title: s.windowName || s.appName,
-      }));
-      // Build stream data record for initial render in dock window
-      const streamData: Record<string, unknown> = {};
-      for (const stream of visibleStreams) {
-        streamData[stream.streamId] = stream;
-      }
-      void api.showStreamDock?.(streamInfos, streamData);
-    } else {
-      // Hide when no streams
-      void api.hideStreamDock?.();
-    }
-  }, [windowed, dockStreamsAvailable, visibleStreams]);
+  // Floating stream dock disabled - using collapsed previews instead
 
   const mainPanelMaxHeightClass =
     isPublicLayout || windowed ? 'max-h-full' : 'max-h-[calc(100vh-96px)]';
@@ -2869,7 +2816,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         </div>
       ) : null}
 
-      <div className="flex flex-1 min-h-0 flex-col">
+      <div className="relative flex flex-1 min-h-0 flex-col">
+        {/* Collapsed stream previews - voice mode: float on top right; chat mode: push content down */}
+        {orderedStreams.length > 0 ? (
+          <div
+            className={
+              isVoiceMode
+                ? 'absolute top-2 right-2 z-20 max-w-[60%] pointer-events-auto'
+                : 'flex justify-end pr-2 pt-2 pb-1'
+            }
+          >
+            <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
+              {orderedStreams.map(stream => {
+                const previewSessionId =
+                  stream.sessionId ?? sessionIdForStreams ?? sessionId ?? null;
+                if (!previewSessionId) return null;
+                return (
+                  <CollapsedStreamPreview
+                    key={stream.streamId}
+                    sessionId={previewSessionId}
+                    streamId={stream.streamId}
+                    onExpand={() => handleOpenLiveStream(previewSessionId, stream.streamId)}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
         <div
           className={`flex flex-1 min-h-0 min-w-0 flex-col ${
             windowed
@@ -3364,6 +3338,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       />
     ) : null;
 
+  // Expanded stream dialog - shows when a collapsed preview is clicked
+  const activeStream = activeStreamId
+    ? liveStreams.find(s => s.streamId === activeStreamId)
+    : null;
+  const expandedStreamDialog = activeStream ? (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+      <div className="relative w-full max-w-4xl max-h-[85vh] m-4 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl">
+        <LiveStreamWindow
+          event={activeStream}
+          variant="full"
+          onClose={handleCloseLiveStream}
+          showControls={true}
+        />
+      </div>
+    </div>
+  ) : null;
+
   if (isPublicLayout) {
     return (
       <>
@@ -3386,6 +3377,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           />
         )}
         {rejectReasonDialog}
+        {expandedStreamDialog}
       </>
     );
   }
@@ -3461,6 +3453,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {approvalDialogReminder}
         {assistantReasoningDialog}
         {rejectReasonDialog}
+        {expandedStreamDialog}
 
         {/* Fixed drag strip at top - stays above dialogs for window dragging */}
         {ReactDOM.createPortal(
@@ -3520,6 +3513,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         />
       )}
       {!avatarOverlayActive && rejectReasonDialog}
+      {expandedStreamDialog}
     </>
   );
 });
