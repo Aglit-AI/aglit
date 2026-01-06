@@ -101,8 +101,8 @@ describe('ToolDetailDialog', () => {
     // Approval mode should invoke callbacks and close.
     const onClose = jest.fn();
     const onApprove = jest.fn();
+    const onApproveAll = jest.fn();
     const onReject = jest.fn();
-    const onToggleAgentMode = jest.fn();
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog
         execution={null}
@@ -114,8 +114,7 @@ describe('ToolDetailDialog', () => {
         onClose={onClose}
         onApprove={onApprove}
         onReject={onReject}
-        onToggleAgentMode={onToggleAgentMode}
-        isAgentModeEnabled={false}
+        onApproveAll={onApproveAll}
       />
     );
 
@@ -144,8 +143,7 @@ describe('ToolDetailDialog', () => {
       approveAllButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
-    expect(onToggleAgentMode).toHaveBeenCalled();
-    expect(onApprove).toHaveBeenCalled();
+    expect(onApproveAll).toHaveBeenCalled();
 
     await cleanup();
   });

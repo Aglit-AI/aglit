@@ -225,6 +225,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   browserProfileId,
   hideUserActionsFromAgent: _hideUserActionsFromAgent,
   variant = 'full',
+  fitPreviewToContent = false,
   onClose,
   showControls = true,
   onMouseEvent,
@@ -1186,6 +1187,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         ...(isPreview && !borderless
           ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
           : {}),
+        ...(fitPreviewToContent && isPreview
+          ? { width: 'fit-content', maxWidth: '100%' }
+          : { width: '100%' }),
         ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
       }}
     >

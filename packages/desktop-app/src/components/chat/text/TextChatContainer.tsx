@@ -28,8 +28,6 @@ interface TextChatContainerProps {
   onRejectTool?: (executionId: string) => Promise<void>;
   /** Live stream preview open callback */
   onLiveStreamPreviewOpen?: (streamId: string, frameTimestamp?: number | null) => void;
-  /** Toggle agent mode callback */
-  onToggleAgentMode?: () => void;
   /** Streaming text from LLM */
   streamingText?: string;
   /** Show hidden messages for debugging */
@@ -62,7 +60,6 @@ export function TextChatContainer({
   onApproveTool,
   onRejectTool,
   onLiveStreamPreviewOpen,
-  onToggleAgentMode,
   streamingText,
   showHiddenMessages,
   userMessageSentCounter,
@@ -88,7 +85,6 @@ export function TextChatContainer({
       onApproveTool={onApproveTool}
       onRejectTool={onRejectTool}
       onLiveStreamPreviewOpen={onLiveStreamPreviewOpen}
-      onToggleAgentMode={onToggleAgentMode}
       // Optional UI props
       streamingText={streamingText}
       showHiddenMessages={showHiddenMessages}

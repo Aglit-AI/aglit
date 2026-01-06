@@ -462,6 +462,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   onClose,
   showControls = true,
   className,
+  fitPreviewToContent = false,
   hideUserActionsFromAgent,
   startFrame,
   zIndex,
@@ -473,8 +474,12 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   const isPreview = variant === 'preview';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
-  // In borderless mode, use a smaller fixed height with no header/footer overhead
-  const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
+  // When we’re rendering a tiny, borderless preview (collapsed stream tile), shrink the internal
+  // height so scaling doesn’t crop content.
+  const previewHeight =
+    borderless && isPreview && fitPreviewToContent ? Math.min(PREVIEW_HEIGHT_BORDERLESS, 120) : borderless
+      ? PREVIEW_HEIGHT_BORDERLESS
+      : basePreviewHeight;
   // Container uses previewHeight - 10, so body calculation must account for this
   const containerHeight = previewHeight - 10;
   const previewBodyHeight = borderless
@@ -519,6 +524,12 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     if (!latestPath) return null;
     return resolveSessionAssetSrc([latestPath]) ?? null;
   }, [visualFrames]);
+
+  const hasFileContent = useMemo(
+    () => fileFrames.some(frame => (frame.after ?? '').trim().length > 0),
+    [fileFrames]
+  );
+  const shouldUseVisualFallback = Boolean(!hasFileContent && latestVisualSrc);
 
   // Special index: -1 means "Latest" (editable current content)
   // 0+ means viewing historical frames (0 = most recent frame, 1 = second most recent, etc.)
@@ -854,6 +865,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col ${className ?? ''}`
     : `flex flex-col overflow-hidden rounded-3xl border border-slate-800/70 ${className ?? ''}`;
 
+  const previewTextSize = isPreview ? 'xs' : 'xs';
+
   return (
     <div
       className={containerClasses}
@@ -861,6 +874,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         ...(isPreview
           ? { height: `${previewHeight - 10}px`, minHeight: `${previewHeight - 10}px` }
           : {}),
+        ...(fitPreviewToContent && isPreview
+          ? { width: 'fit-content', maxWidth: '100%' }
+          : { width: '100%' }),
         ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
       }}
     >
@@ -880,9 +896,10 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
       {/* File content - renders based on file category */}
       <div
         className={`${isPreview ? 'cursor-pointer' : 'min-h-[200px] flex-1'} overflow-hidden`}
-        style={
-          isPreview ? { height: `${previewBodyHeight}px` } : { maxHeight: 'calc(85vh - 200px)' }
-        }
+        style={{
+          ...(isPreview ? { height: `${previewBodyHeight}px` } : { maxHeight: 'calc(85vh - 200px)' }),
+          ...(isPreview ? { display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start' } : {}),
+        }}
         onClick={undefined}
         onWheel={
           isPreview
@@ -903,16 +920,24 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
       >
         {/* Image files */}
         {fileCategory === 'image' && latestVisualSrc ? (
-          <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
+          <div
+            className={`h-full flex items-start justify-start bg-slate-900/50 ${
+              isPreview ? 'p-0' : 'p-2'
+            }`}
+          >
             <SecureImage
               src={latestVisualSrc}
               alt={windowName || 'Image preview'}
-              className="max-h-full max-w-full object-contain rounded"
+              className="max-h-full max-w-full object-contain object-left-top rounded"
             />
           </div>
         ) : fileCategory === 'video' && latestVisualSrc ? (
           /* Video files */
-          <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
+          <div
+            className={`h-full flex items-start justify-start bg-slate-900/50 ${
+              isPreview ? 'p-0' : 'p-2'
+            }`}
+          >
             <SecureVideo src={latestVisualSrc} controls className="max-h-full max-w-full rounded" />
           </div>
         ) : fileCategory === 'pdf' && latestVisualSrc ? (
@@ -922,6 +947,19 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
             className="h-full w-full border-0"
             title={windowName || 'PDF preview'}
           />
+        ) : shouldUseVisualFallback ? (
+          /* Fallback to latest visual frame when file content is missing */
+          <div
+            className={`h-full flex items-start justify-start bg-slate-900/50 ${
+              isPreview ? 'p-0' : 'p-2'
+            }`}
+          >
+            <SecureImage
+              src={latestVisualSrc as string}
+              alt={windowName || 'File preview'}
+              className="max-h-full max-w-full object-contain object-left-top rounded"
+            />
+          </div>
         ) : fileCategory === 'code' || fileFrames.length > 0 ? (
           /* Code/text files */
           <>
@@ -960,7 +998,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 language="diff"
                 className="h-full"
                 scrollable={!isPreview}
-                textSize={isPreview ? 'xxs' : 'xs'}
+                textSize={previewTextSize}
                 showLineNumbers={!isPreview}
               />
             ) : selectedFrameIndex >= 0 && !diffContent && displayContent ? (
@@ -974,7 +1012,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                   language={languageFormat ?? undefined}
                   className="flex-1"
                   scrollable={!isPreview}
-                  textSize={isPreview ? 'xxs' : 'xs'}
+                  textSize={previewTextSize}
                   showLineNumbers={!isPreview}
                   header={textSpanHeader ?? undefined}
                   lineHighlights={textSpanLineHighlights}
@@ -987,7 +1025,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 language={languageFormat ?? undefined}
                 className="h-full"
                 scrollable={!isPreview}
-                textSize={isPreview ? 'xxs' : 'xs'}
+                textSize={previewTextSize}
                 showLineNumbers={!isPreview}
                 header={textSpanHeader ?? undefined}
                 lineHighlights={textSpanLineHighlights}

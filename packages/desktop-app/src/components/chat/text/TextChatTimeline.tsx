@@ -140,7 +140,6 @@ export interface TextChatTimelineItem {
  *
  * Props moved to useTextChatTimelineController hook:
  * - liveStreams, resolveStreamById (from useLiveStreamStore)
- * - isAgentModeEnabled (from useProviderSettingsStore)
  * - isStreaming (from useSessionStreamingStore)
  * - collapsedMessages, expandedArgs (local UI state in hook)
  * - pendingToolApproval, approvingToolId (from useVoiceSessionStore)
@@ -161,7 +160,6 @@ interface TextChatTimelineProps {
   onApproveTool?: (executionId: string, payload?: unknown) => Promise<void>;
   onRejectTool?: (executionId: string) => Promise<void>;
   onLiveStreamPreviewOpen?: (streamId: string, frameTimestamp?: number | null) => void;
-  onToggleAgentMode?: () => void;
 
   // Optional UI props
   streamingText?: string;
@@ -572,7 +570,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   onApproveTool: _onApproveTool,
   onRejectTool: _onRejectTool,
   onLiveStreamPreviewOpen,
-  onToggleAgentMode,
 
   // Optional UI props
   streamingText,
@@ -681,7 +678,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const {
     liveStreams,
     resolveStreamById,
-    isAgentModeEnabled,
     isStreaming,
     pendingToolApproval,
     collapsedMessages,
@@ -1643,8 +1639,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           liveStreams={liveStreams}
           resolveStreamById={resolveStreamById}
           formatTimestamp={formatTimestamp}
-          isAgentModeEnabled={isAgentModeEnabled}
-          onToggleAgentMode={onToggleAgentMode}
         />
       )}
     </Fragment>

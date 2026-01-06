@@ -237,9 +237,11 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
       <span className="pointer-events-none absolute left-0 top-3 inline-flex h-4 w-4 -translate-y-1/2 items-center justify-center">
         <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
       </span>
-      <div className="ml-6 flex flex-col gap-2 text-sm text-slate-300">
+      <div className="ml-6 flex flex-col gap-2 text-xs sm:text-[13px] text-slate-300">
         <div className="flex items-start gap-3">
-          <p className="min-w-0 flex-1 text-sm leading-relaxed text-slate-100">{row.text}</p>
+          <p className="min-w-0 flex-1 text-xs sm:text-[13px] leading-relaxed text-slate-100">
+            {row.text}
+          </p>
           <span className="shrink-0 whitespace-nowrap text-right text-xs text-slate-500">
             {timestampLabel}
           </span>

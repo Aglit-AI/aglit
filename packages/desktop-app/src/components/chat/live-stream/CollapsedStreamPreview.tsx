@@ -9,16 +9,16 @@ interface CollapsedStreamPreviewProps {
   onExpand: () => void;
 }
 
-// Preview dimensions - the visible container size
-const PREVIEW_WIDTH = 72;
-const PREVIEW_HEIGHT = 44;
+// Preview dimensions - the visible container size (larger box for readability)
+const PREVIEW_WIDTH = 150;
+const PREVIEW_HEIGHT = 72;
 
-// Scale for the miniature view (larger = bigger text)
-const SCALE = 0.55;
+// Scale for the miniature view so the full window fits in the box
+const SCALE = 0.6;
 
-// Inner dimensions - calculated to fill preview at given scale
-const INNER_WIDTH = Math.ceil(PREVIEW_WIDTH / SCALE) + 20;
-const INNER_HEIGHT = Math.ceil(PREVIEW_HEIGHT / SCALE) + 100; // Extra for terminal content
+// Inner dimensions - sized to the viewport at the given scale
+const INNER_WIDTH = Math.ceil(PREVIEW_WIDTH / SCALE);
+const INNER_HEIGHT = Math.ceil(PREVIEW_HEIGHT / SCALE);
 
 export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   sessionId,
@@ -39,7 +39,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     <button
       onClick={onExpand}
       className="group flex items-center gap-2 rounded-lg bg-slate-800/80 hover:bg-slate-700/90 border border-slate-600/50 p-1 transition-all duration-200 hover:border-slate-500/70 flex-shrink-0"
-      style={{ maxWidth: 180 }}
+      style={{ maxWidth: 240 }}
     >
       {/* Preview container - fixed size, clips the scaled content */}
       <div
@@ -53,11 +53,13 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             width: INNER_WIDTH,
             height: INNER_HEIGHT,
             transform: `scale(${SCALE})`,
+            transformOrigin: 'top left',
           }}
         >
           <LiveStreamWindow
             event={liveEntry}
             variant="preview"
+            fitPreviewToContent
             showControls={false}
             borderless
             className="w-full h-full"
@@ -67,11 +69,11 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
       {/* Labels on the right */}
       <div className="flex-1 min-w-0 flex flex-col items-start">
-        <span className="truncate w-full text-left text-[10px] text-slate-300 group-hover:text-white">
+        <span className="truncate w-full text-left text-[12px] text-slate-300 group-hover:text-white">
           {displayAppName}
         </span>
         {displayWindowName && (
-          <span className="truncate w-full text-left text-[9px] text-slate-500 group-hover:text-slate-400">
+          <span className="truncate w-full text-left text-[11px] text-slate-500 group-hover:text-slate-400">
             {displayWindowName}
           </span>
         )}

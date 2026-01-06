@@ -147,7 +147,7 @@ export function WindowedChatApp() {
         mode={mode}
         windowed={true}
         initialSession={sessionId ? ({ id: sessionId } as any) : null}
-        allowSessionActions={false}
+        allowSessionActions={true}
         hideHeader={true}
         examplePhraseTagFilter={examplePhraseTagFilter}
       />

@@ -33,16 +33,14 @@ interface ToolDetailDialogProps {
   } | null;
   /** Approval handlers */
   onApprove?: () => void;
+  /** Approve all tools for session */
+  onApproveAll?: () => void;
   onReject?: () => void;
   /** Loading states for approval actions */
   isApproving?: boolean;
   isRejecting?: boolean;
   /** Timestamp formatter */
   formatTimestamp?: (date: Date) => string;
-  /** Agent mode - auto-approve tools */
-  onToggleAgentMode?: () => void;
-  /** Whether agent mode is currently enabled */
-  isAgentModeEnabled?: boolean;
   /** Function to resolve asset paths to URLs */
   resolveAssetUrl?: (path: string) => string;
   /** Live streams connected to the session (for annotated previews) */
@@ -89,11 +87,10 @@ function ToolDetailDialogComponent({
   toolReason: _toolReason,
   streamPreview,
   onApprove,
+  onApproveAll,
   onReject,
   isApproving = false,
   isRejecting = false,
-  onToggleAgentMode,
-  isAgentModeEnabled = false,
   resolveAssetUrl,
   liveStreams = EMPTY_STREAMS,
   resolveStreamById,
@@ -516,24 +513,12 @@ function ToolDetailDialogComponent({
               <button
                 type="button"
                 onClick={() => {
-                  onToggleAgentMode?.();
-                  if (!isAgentModeEnabled) {
-                    onClose();
-                    onApprove?.();
-                  }
+                  onApproveAll?.();
                 }}
-                disabled={!onToggleAgentMode || isManualApproval}
-                className={`py-1.5 px-2 text-[10px] font-medium rounded transition disabled:opacity-60 ${
-                  isAgentModeEnabled
-                    ? 'border border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
-                    : 'bg-sky-600/80 text-white hover:bg-sky-500/80'
-                }`}
+                disabled={!onApproveAll || isManualApproval || isApproving || isRejecting}
+                className="py-1.5 px-2 text-[10px] font-medium rounded border border-amber-400/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 disabled:opacity-60"
               >
-                {isManualApproval
-                  ? 'Manual action required'
-                  : isAgentModeEnabled
-                    ? t('common.toolDetail.approval.agentModeOn')
-                    : t('common.toolDetail.approval.approveAll')}
+                {isManualApproval ? 'Manual action' : t('common.toolDetail.approval.approveAll')}
               </button>
               <button
                 type="button"

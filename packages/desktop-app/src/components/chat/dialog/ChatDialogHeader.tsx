@@ -1,6 +1,6 @@
 import { memo, useCallback, useState } from 'react';
 
-import { Bot, Maximize2, Mic, MicOff, MoreVertical } from 'lucide-react';
+import { Bot, Maximize2, Mic, MicOff, Settings } from 'lucide-react';
 
 import type { ApiAgent } from '../../../types/api';
 import { DocsButton } from '../../DocsButton';
@@ -132,7 +132,7 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
                     title={settingsLabel}
                     aria-label={settingsLabel}
                   >
-                    <MoreVertical className="h-3.5 w-3.5" />
+                    <Settings className="h-3.5 w-3.5" />
                   </button>
                 ) : null}
                 {onExpand ? (

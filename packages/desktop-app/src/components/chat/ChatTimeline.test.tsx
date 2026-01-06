@@ -40,53 +40,59 @@ jest.mock('../shared/SecureMedia', () => ({
 }));
 
 // Mock the stores used by useTextChatTimelineController
+const createSelectorMock = <T extends object>(state: T) => (selector?: (s: T) => any) =>
+  typeof selector === 'function' ? selector(state) : state;
+
 jest.mock('../../stores/liveStreamStore', () => ({
-  useLiveStreamStore: () => ({
-    getSessionStreams: () => [],
-    getStream: () => null,
-  }),
+  useLiveStreamStore: (selector?: (state: any) => any) =>
+    createSelectorMock({
+      getSessionStreams: () => [],
+      getStream: () => null,
+    })(selector),
 }));
 
 jest.mock('../../stores/providerSettingsStore', () => ({
-  useProviderSettingsStore: () => ({
-    agentModeEnabled: false,
-  }),
+  useProviderSettingsStore: (selector?: (state: any) => any) =>
+    createSelectorMock({ agentModeEnabled: false })(selector),
 }));
 
 jest.mock('../../stores/sessionStreamingStore', () => ({
-  useSessionStreamingStore: () => ({
-    activeSessions: {},
-    endedSessions: {},
-  }),
+  useSessionStreamingStore: (selector?: (state: any) => any) =>
+    createSelectorMock({ activeSessions: {}, endedSessions: {} })(selector),
 }));
 
 jest.mock('../../stores/voiceSessionStore', () => ({
-  useVoiceSessionStore: () => ({
-    getSessionState: () => ({
-      pendingApproval: null,
-      isApproving: false,
-    }),
-  }),
+  useVoiceSessionStore: (selector?: (state: any) => any) =>
+    createSelectorMock({
+      getSessionState: () => ({
+        pendingApproval: null,
+        isApproving: false,
+      }),
+    })(selector),
 }));
 
 // Mock sessionConversationStore (new)
 jest.mock('../../stores/sessionConversationStore', () => ({
-  useSessionConversationStore: () => ({
-    getConversation: () => null,
-  }),
+  useSessionConversationStore: (selector?: (state: any) => any) =>
+    createSelectorMock({
+      getConversation: () => null,
+    })(selector),
 }));
 
 // Mock agentStore (new)
 jest.mock('../../stores/agentStore', () => ({
-  useAgentStore: () => ({
-    agents: [
-      {
-        id: 'test-agent',
-        name: 'Test Agent',
-        examplePhrases: [{ phrase: 'Run tests' }],
-      },
-    ],
-  }),
+  useAgentStore: (selector?: (state: any) => any) => {
+    const state = {
+      agents: [
+        {
+          id: 'test-agent',
+          name: 'Test Agent',
+          examplePhrases: [{ phrase: 'Run tests' }],
+        },
+      ],
+    };
+    return typeof selector === 'function' ? selector(state) : state;
+  },
 }));
 
 const renderTimeline = async (element: ReactElement) => {
@@ -169,6 +175,44 @@ describe('ChatTimeline', () => {
 
     // Agent name from store should be 'Test Agent'
     expect(host).toBeDefined();
+
+    await cleanup();
+  });
+
+  it('opens reasoning dialog when assistant message bubble is clicked', async () => {
+    const now = new Date();
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: now,
+      lastActivity: now,
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'assistant',
+          content: 'Thinking about your request…',
+          timestamp: now,
+          messageType: 'thought',
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    const assistantBubble = host.querySelector('[role="button"]');
+    expect(assistantBubble).not.toBeNull();
+
+    await act(async () => {
+      assistantBubble?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(host.textContent).toContain('AssistantReasoningTimeline');
 
     await cleanup();
   });

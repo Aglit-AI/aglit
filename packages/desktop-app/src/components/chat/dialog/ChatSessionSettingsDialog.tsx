@@ -135,7 +135,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   const displaySessionId = sessionId ?? t('common.sessionSettings.unavailable');
 
   const renderToolsTab = () => (
-    <div className="space-y-2 text-sm text-slate-200">
+    <div className="space-y-2 text-xs sm:text-sm text-slate-200">
       <ToolSummaryList
         tools={toolSummary}
         filterInternal
@@ -147,7 +147,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
 
   const customHeader = (
     <div className="flex items-center px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
-      <h2 className="text-lg sm:text-xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+      <h2 className="text-base sm:text-lg font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
         {t('common.sessionSettings.title')}
       </h2>
     </div>
@@ -161,7 +161,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
       maxWidth="4xl"
       zIndex={100015}
     >
-      <div className="space-y-4">
+      <div className="space-y-4 text-xs sm:text-sm">
         <div className="overflow-x-auto -mx-4 sm:-mx-8 px-4 sm:px-8">
           <div className="flex border-b border-slate-700 min-w-max">
             {tabs.map(tab => {
@@ -171,7 +171,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                   key={tab.id}
                   type="button"
                   onClick={() => onTabChange(tab.id)}
-                  className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 whitespace-nowrap ${
+                  className={`px-4 py-2 text-xs sm:text-sm font-semibold transition-colors border-b-2 whitespace-nowrap ${
                     isActive
                       ? 'text-sky-400 border-sky-400'
                       : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-600'

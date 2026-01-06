@@ -25,7 +25,7 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { GripVertical, Maximize2, Monitor, Terminal as TerminalIcon, X } from 'lucide-react';
+import { GripVertical, Monitor, Settings, Terminal as TerminalIcon, X } from 'lucide-react';
 
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -69,7 +69,6 @@ import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { stripPastedTags } from '../PastedContentInput';
-import { ToolDetailDialog } from '../ToolDetailDialog';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   type AssistantChainMessage,
@@ -80,6 +79,7 @@ import {
   buildTimelineItems,
   collapseAssistantTimelineItems,
 } from '../text/TextChatTimeline';
+import { ToolDetailDialog } from '../ToolDetailDialog';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { computeClickOverlay, deriveOverlayFromAnnotations } from '../utils/toolPreview';
 import { VoiceChatContainer, preloadVRM } from '../voice';
@@ -88,6 +88,7 @@ import { getStoredAudioDevice, storeAudioDevice } from '../voice/VoiceWaveButton
 import { ChatDeleteDialog } from './ChatDeleteDialog';
 import { ChatDialogHeader } from './ChatDialogHeader';
 import { ChatRenameDialog } from './ChatRenameDialog';
+import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatDialogProps } from './types';
 import { useAutoApproveHandler } from './useAutoApproveHandler';
@@ -534,12 +535,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => currentSession?.title ?? initialSession?.title ?? 'Session',
     [currentSession?.title, initialSession?.title]
   );
+  const settingsLabel = useMemo(
+    () => (sessionTitle ? `Chat settings for ${sessionTitle}` : 'Chat settings'),
+    [sessionTitle]
+  );
   const settingsSessionId = useMemo(
     () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
     [currentSession?.id, initialSession?.id, sessionId]
   );
   const updateSettingsSession = useChatSettingsStore(state => state.updateSession);
   const clearSettingsSession = useChatSettingsStore(state => state.clearSession);
+  const openSettings = useChatSettingsStore(state => state.openSettings);
+  const handleOpenSettings = useCallback(() => {
+    if (!settingsSessionId || !allowSessionActions) return;
+    openSettings(settingsSessionId);
+  }, [allowSessionActions, openSettings, settingsSessionId]);
 
   // Chat title rename logic - extracted to dedicated hook
   const effectiveSessionIdForRename = currentSession?.id ?? sessionId ?? null;
@@ -1587,8 +1597,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const timelineItems = useMemo(() => buildTimelineItems(currentSession), [currentSession]);
 
   const collapsedReasoningItems = useMemo(
-    () => collapseAssistantTimelineItems(timelineItems),
-    [timelineItems]
+    () => collapseAssistantTimelineItems(timelineItems, currentSession?.toolExecutions ?? []),
+    [timelineItems, currentSession?.toolExecutions]
   );
 
   const exampleChipsVisible = useMemo(() => {
@@ -2132,12 +2142,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [findAssistantReasoningTarget]
   );
 
+  const voiceReasoningDialogOpen = voiceSessionState.showReasoningDialog;
+
   useEffect(() => {
     if (!isAssistantReasoningOpen) {
       return;
     }
     const target = refreshAssistantReasoningMessages(assistantReasoningTargetKey);
-    if (!target) {
+    if (!target && !voiceReasoningDialogOpen) {
       setIsAssistantReasoningOpen(false);
     }
   }, [
@@ -2145,10 +2157,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isAssistantReasoningOpen,
     refreshAssistantReasoningMessages,
     collapsedReasoningItems,
+    voiceReasoningDialogOpen,
   ]);
 
   // Reasoning dialog trigger from VoiceChatContainer (via voiceSessionStore)
-  const voiceReasoningDialogOpen = voiceSessionState.showReasoningDialog;
   useEffect(() => {
     if (!voiceReasoningDialogOpen) return;
     const target = refreshAssistantReasoningMessages(assistantReasoningTargetKey);
@@ -2754,6 +2766,36 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .trim();
   const effectiveSessionId = currentSession?.id ?? sessionId ?? null;
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
+  const settingsHandlers = useMemo(
+    () => ({
+      onCloseResources: canUseSessionActions ? handleCloseResources : undefined,
+      onSaveChatTitle: canRename ? handleSaveChatTitle : undefined,
+      onDeleteChat: canUseSessionActions
+        ? () => {
+            setDeleteDialogOpen(true);
+          }
+        : undefined,
+      onToolClick: (toolId: string) => {
+        setToolPageToolId(toolId);
+        setCurrentView('tools-builtin');
+      },
+      onAutoApproveChange: handleAutoApproveChange,
+      onAgentViewUserActionsChange: setShareUserActionsWithAgent,
+      onShowHiddenMessagesChange: setShowHiddenMessages,
+    }),
+    [
+      canUseSessionActions,
+      canRename,
+      handleCloseResources,
+      handleSaveChatTitle,
+      handleAutoApproveChange,
+      setShareUserActionsWithAgent,
+      setShowHiddenMessages,
+      setCurrentView,
+      setToolPageToolId,
+      setDeleteDialogOpen,
+    ]
+  );
 
   const mainPanel = (
     <div className={mainPanelClasses}>
@@ -2781,22 +2823,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           loadPublishAgent={loadPublishAgent}
           docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
           sessionId={effectiveSessionId}
-          settingsHandlers={{
-            onCloseResources: canUseSessionActions ? handleCloseResources : undefined,
-            onSaveChatTitle: canRename ? handleSaveChatTitle : undefined,
-            onDeleteChat: canUseSessionActions
-              ? () => {
-                  setDeleteDialogOpen(true);
-                }
-              : undefined,
-            onToolClick: toolId => {
-              setToolPageToolId(toolId);
-              setCurrentView('tools-builtin');
-            },
-            onAutoApproveChange: handleAutoApproveChange,
-            onAgentViewUserActionsChange: setShareUserActionsWithAgent,
-            onShowHiddenMessagesChange: setShowHiddenMessages,
-          }}
+          settingsHandlers={settingsHandlers}
         />
       ) : null}
 
@@ -2822,8 +2849,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <div
             className={
               isVoiceMode
-                ? 'absolute top-2 right-2 z-20 max-w-[60%] pointer-events-auto'
-                : 'flex justify-end pr-2 pt-2 pb-1'
+                ? 'absolute top-2 right-2 z-20 left-2 pointer-events-auto'
+                : 'flex justify-end pl-2 pr-2 pt-2 pb-1'
             }
           >
             <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
@@ -2878,9 +2905,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       onApproveTool={toolId => handleApproveTool(toolId)}
                       onRejectTool={toolId => handleRejectTool(toolId).then(() => undefined)}
                       onLiveStreamPreviewOpen={handleReasoningStreamPreview}
-                      onToggleAgentMode={() => {
-                        void handleAutoApproveChange(!autoApproveTools);
-                      }}
                       streamingText={streamingOutput}
                       showHiddenMessages={showHiddenMessages}
                       userMessageSentCounter={userMessageSentCounter}
@@ -2919,9 +2943,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   onApproveTool={toolId => handleApproveTool(toolId)}
                   onRejectTool={toolId => handleRejectTool(toolId).then(() => undefined)}
                   onLiveStreamPreviewOpen={handleReasoningStreamPreview}
-                  onToggleAgentMode={() => {
-                    void handleAutoApproveChange(!autoApproveTools);
-                  }}
                   // Optional UI props
                   streamingText={streamingOutput}
                   showHiddenMessages={showHiddenMessages}
@@ -3302,11 +3323,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }}
         isApproving={approvalLoadingState.isApproving}
         isRejecting={approvalLoadingState.isRejecting}
-        isAgentModeEnabled={autoApproveTools}
-        onToggleAgentMode={() => {
-          void handleAutoApproveChange(!autoApproveTools);
-        }}
         resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+        onApproveAll={() => {
+          void handleAutoApproveChange(true);
+        }}
       />
     ) : null;
 
@@ -3353,6 +3373,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         />
       </div>
     </div>
+  ) : null;
+  const windowedSettingsDialogPortal = windowed ? (
+    <ChatSettingsDialogPortal sessionId={settingsSessionId} {...settingsHandlers} />
   ) : null;
 
   if (isPublicLayout) {
@@ -3406,9 +3429,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             <span className="text-xs font-medium text-slate-300 truncate">{resolvedAgentName}</span>
           </div>
           <div
-            className="no-drag flex items-center gap-1 shrink-0"
+            className="no-drag flex items-center gap-2 shrink-0"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
+            {allowSessionActions && settingsSessionId ? (
+              <button
+                type="button"
+                onClick={handleOpenSettings}
+                className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
+                title={settingsLabel}
+                aria-label={settingsLabel}
+              >
+                <Settings size={14} />
+              </button>
+            ) : null}
             {isVoiceMode ? (
               <VoiceMicControl
                 isVoiceMode={isVoiceMode}
@@ -3447,6 +3481,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">{mainPanel}</div>
 
         {/* Dialogs */}
+        {windowedSettingsDialogPortal}
         {renameDialog}
         {deleteDialog}
         {approvalDialog}

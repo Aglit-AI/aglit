@@ -1538,17 +1538,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
               <div className="flex flex-col gap-1.5 w-28">
                 <button
                   type="button"
-                  onClick={() => onApprovePendingTool?.()}
-                  disabled={effectiveIsApproving || effectiveIsRejecting}
-                  className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                  style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                >
-                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                    {effectiveIsApproving ? '...' : approvalPrimaryLabel}
-                  </div>
-                </button>
-                <button
-                  type="button"
                   onClick={() => onApproveAllTools?.()}
                   disabled={effectiveIsApproving || effectiveIsRejecting || isManualApproval}
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
@@ -1556,6 +1545,17 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                 >
                   <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
                     {isManualApproval ? 'Manual action' : 'Approve All'}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onApprovePendingTool?.()}
+                  disabled={effectiveIsApproving || effectiveIsRejecting}
+                  className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+                  style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
+                >
+                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
+                    {effectiveIsApproving ? '...' : approvalPrimaryLabel}
                   </div>
                 </button>
                 <button
