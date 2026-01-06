@@ -14,6 +14,7 @@ import { useUserContext } from '../../../../hooks/useUser';
 import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
 import { useAgentStore } from '../../../../stores/agentStore';
 import { useThemeStore } from '../../../../stores/themeStore';
+import type { Agent } from '../../../../stores/agentStore';
 import type { ApiAgent } from '../../../../types/api';
 import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
 import { ClaudeDesktopConnectorSection } from './connectors/ClaudeDesktopConnectorSection';
@@ -33,8 +34,10 @@ type ConnectorProvider =
   | 'gemini-web'
   | 'qwen-code';
 
+type ConnectableAgent = ApiAgent | Agent;
+
 interface ConnectorsTabProps {
-  item: ApiAgent;
+  item: ConnectableAgent;
   onLaunchAgent: (
     agentId: string,
     message?: string,

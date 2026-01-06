@@ -2,7 +2,13 @@ import { useTypedTranslation } from '@/i18n';
 
 import React from 'react';
 
-import type { AgentAsset, AgentExamplePhrase, ImportSource, Provider } from '@aglit-ai/types';
+import type {
+  AgentAsset,
+  AgentExamplePhrase,
+  AgentSecurityConfig,
+  ImportSource,
+  Provider,
+} from '@aglit-ai/types';
 import { getProviderModels, getVisionModels, providerDisplayLabel } from '@aglit-ai/types';
 import { ChevronDown, ExternalLink, Plus, X } from 'lucide-react';
 
@@ -15,6 +21,7 @@ import {
   getDefaultVisionModelForProvider,
 } from '../../../../utils/providerSettings';
 import { AgentVersions } from '../shared/AgentVersions';
+import { AgentSecurity } from '../shared/AgentSecurity';
 
 /** Dialog showing import source details */
 function ImportSourceDialog({
@@ -133,6 +140,7 @@ interface AgentDetailsFormData {
   examplePhrases: AgentExamplePhrase[];
   introductionPhrases: string[];
   fillerPhrases: string[];
+  wakeWords: string[];
   assets: AgentAsset[];
   chatProvider: 'system' | Provider;
   chatModel: string;
@@ -154,6 +162,11 @@ interface DetailsTabProps {
   onSystemPromptChange: (systemPrompt: string) => void;
   systemChatProvider: Provider;
   systemVisionProvider: Provider;
+  onSecurityConfigChange: (config: AgentSecurityConfig) => void;
+  onSecuritySave: () => void;
+  onSecurityRevert: () => void;
+  securitySaveStatus: 'idle' | 'saving' | 'saved';
+  securityConfigOverride?: AgentSecurityConfig | null;
 }
 
 export function DetailsTab({
@@ -166,6 +179,11 @@ export function DetailsTab({
   onSystemPromptChange: _onSystemPromptChange,
   systemChatProvider,
   systemVisionProvider,
+  onSecurityConfigChange,
+  onSecuritySave,
+  onSecurityRevert,
+  securitySaveStatus,
+  securityConfigOverride,
 }: DetailsTabProps) {
   const isSystemAgent = Array.isArray(item?.categories)
     ? item.categories.includes('System')
@@ -725,6 +743,26 @@ export function DetailsTab({
         </div>
       </DetailSectionCard>
 
+      <div className="space-y-2">
+        <div>
+          <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+            Security Profiles
+          </h3>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Choose which browser, terminal, and desktop profiles this agent should use.
+          </p>
+        </div>
+        <AgentSecurity
+          agent={item}
+          onSecurityConfigChange={onSecurityConfigChange}
+          onSave={onSecuritySave}
+          onRevert={onSecurityRevert}
+          saveStatus={securitySaveStatus}
+          securityConfigOverride={securityConfigOverride}
+          disabled={isSystemAgent}
+        />
+      </div>
+
       <DetailSectionCard
         title="Assets"
         description="Provide files or URLs that the agent should reference when it starts working. Include a short description so the model knows how to use each asset."
@@ -902,6 +940,8 @@ export function DetailsTab({
             {paginatedExamplePhrases.map((phraseEntry, pageIndex) => {
               const globalIndex = (examplePhrasesPage - 1) * EXAMPLE_PHRASES_PER_PAGE + pageIndex;
               const phrase = phraseEntry?.phrase || '';
+              const tags = Array.isArray(phraseEntry?.tags) ? phraseEntry.tags : [];
+              const tagsValue = tags.join(', ');
               return (
                 <div key={globalIndex} className="space-y-2">
                   <div className="flex items-center gap-2">
@@ -937,6 +977,38 @@ export function DetailsTab({
                       </button>
                     )}
                   </div>
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {tags.length > 0 ? (
+                        tags.map(tag => (
+                          <span
+                            key={tag}
+                            className="inline-flex items-center rounded-full bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-200 ring-1 ring-slate-700/60"
+                          >
+                            {tag}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-[11px] text-slate-500">No tags</span>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      className="rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-1.5 text-xs text-slate-100"
+                      value={tagsValue}
+                      onChange={e => {
+                        const raw = e.target.value.split(',').map(tag => tag.trim()).filter(Boolean);
+                        const newPhrases = [...(formData.examplePhrases || [])];
+                        newPhrases[globalIndex] = {
+                          ...newPhrases[globalIndex],
+                          tags: raw,
+                        };
+                        onFormChange('examplePhrases', newPhrases);
+                      }}
+                      placeholder="Tags (comma separated, e.g. hero, onboarding)"
+                      disabled={isSystemAgent}
+                    />
+                  </div>
                 </div>
               );
             })}
@@ -947,7 +1019,7 @@ export function DetailsTab({
               <button
                 type="button"
                 onClick={() => {
-                  const newPhrases = [...(formData.examplePhrases || []), { phrase: '' }];
+                  const newPhrases = [...(formData.examplePhrases || []), { phrase: '', tags: [] }];
                   onFormChange('examplePhrases', newPhrases);
                   setExamplePhrasesPage(totalExamplePhrasePages);
                 }}
@@ -1021,6 +1093,70 @@ export function DetailsTab({
                 disabled={isSystemAgent}
               >
                 <Plus size={14} /> Add introduction phrase
+              </button>
+            </div>
+          )}
+        </div>
+      </DetailSectionCard>
+
+      <DetailSectionCard
+        title="Wake Words"
+        description="Phrases that wake this agent in voice mode. Include common ASR variations (e.g., “Aglit”, “Aglet”)."
+      >
+        <div className="space-y-4">
+          {(formData.wakeWords || []).length === 0 && (
+            <p className="text-xs text-slate-400">
+              {isSystemAgent
+                ? 'System agents do not expose wake words.'
+                : 'No wake words yet. Add one or more activation phrases.'}
+            </p>
+          )}
+
+          <div className="space-y-2">
+            {(formData.wakeWords || []).map((phrase, index) => (
+              <div key={index} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  className="flex-1 rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm"
+                  value={phrase}
+                  onChange={e => {
+                    const newPhrases = [...(formData.wakeWords || [])];
+                    newPhrases[index] = e.target.value;
+                    onFormChange('wakeWords', newPhrases);
+                  }}
+                  placeholder="e.g., Aglit"
+                  disabled={isSystemAgent}
+                />
+                {!isSystemAgent && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newPhrases = (formData.wakeWords || []).filter((_, i) => i !== index);
+                      onFormChange('wakeWords', newPhrases);
+                    }}
+                    disabled={isSystemAgent}
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-700/60 px-2 py-2 text-slate-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Remove wake word"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {!isSystemAgent && (
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  const newPhrases = [...(formData.wakeWords || []), ''];
+                  onFormChange('wakeWords', newPhrases);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-900/40"
+                disabled={isSystemAgent}
+              >
+                <Plus size={14} /> Add wake word
               </button>
             </div>
           )}

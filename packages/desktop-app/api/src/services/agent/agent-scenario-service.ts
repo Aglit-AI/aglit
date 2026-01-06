@@ -189,7 +189,7 @@ export class AgentScenarioService {
     const isVisibleInDropdown =
       typeof (record as any).isVisibleInDropdown === 'boolean'
         ? (record as any).isVisibleInDropdown
-        : undefined;
+        : true;
     const description =
       typeof scenario.description === 'string' && scenario.description.trim().length > 0
         ? scenario.description.trim()
@@ -219,7 +219,7 @@ export class AgentScenarioService {
       ...(toolId ? { toolId } : {}),
       ...(entryPoint ? { entryPoint } : {}),
       ...(variables ? { variables } : {}),
-      ...(isVisibleInDropdown === false ? { isVisibleInDropdown } : {}),
+      isVisibleInDropdown,
     };
   }
 

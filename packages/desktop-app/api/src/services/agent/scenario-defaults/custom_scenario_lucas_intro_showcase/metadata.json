@@ -10,5 +10,5 @@
   "entryPoint": "main.ts",
   "language": "typescript",
   "categories": ["Demo", "intro"],
-  "description": "Lucas spotlights terminal, browser, and native app control (hello world, Yahoo scrape, Numbers checkerboard + pawn move)."
+  "description": "Learn how Lucas can control your computer by controlling apps, terminal, and your browser."
 }

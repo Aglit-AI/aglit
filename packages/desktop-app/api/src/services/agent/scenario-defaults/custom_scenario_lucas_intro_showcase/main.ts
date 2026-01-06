@@ -155,6 +155,11 @@ async function speak(text: string, reason: string): Promise<void> {
   );
 }
 
+async function narrateAndPause(text: string, reason: string, pauseMs = 750) {
+  await speak(text, reason);
+  await sleep(pauseMs);
+}
+
 async function openTerminalAndHello(): Promise<string | undefined> {
   const open = await runTool(
     'p1_terminal',
@@ -182,26 +187,36 @@ async function fetchYahooHeadlines(): Promise<{ browserId?: string; headlines: s
     'Opening Yahoo News to pull top headlines'
   );
   const browserId = extractWindowId(nav);
-  await sleep(1500);
+  await sleep(2500);
 
   const js = `
     (() => {
-      const anchors = Array.from(document.querySelectorAll('a'))
-        .map(a => ({
-          title: (a.textContent || '').trim(),
-          url: a.href || a.getAttribute('href') || ''
-        }))
-        .filter(entry => entry.title && entry.url && entry.title.length > 25 && /news|article/i.test(entry.url));
-      const deduped: { title: string; url: string }[] = [];
       const seen = new Set();
-      for (const entry of anchors) {
-        const key = entry.title.toLowerCase();
-        if (seen.has(key)) continue;
+      const results = [];
+      const pushItem = (title, url) => {
+        const cleanTitle = (title || '').trim();
+        const cleanUrl = (url || '').trim();
+        if (!cleanTitle || !cleanUrl) return;
+        const key = cleanTitle.toLowerCase();
+        if (seen.has(key)) return;
         seen.add(key);
-        deduped.push(entry);
-        if (deduped.length >= 7) break;
+        results.push({ title: cleanTitle, url: cleanUrl });
+      };
+
+      document.querySelectorAll('h1 a, h2 a, h3 a, article a, a[href*="news.yahoo.com"]').forEach(a => {
+        pushItem(a.textContent, a.href || a.getAttribute('href'));
+      });
+
+      // Fallback: look for <h1>/<h2> without anchors
+      if (results.length < 5) {
+        document.querySelectorAll('h1, h2, h3').forEach(h => {
+          const text = (h.textContent || '').trim();
+          const link = h.querySelector('a');
+          pushItem(text, link?.href || link?.getAttribute('href') || window.location.href);
+        });
       }
-      return { headlines: deduped.slice(0, 5) };
+
+      return { headlines: results.slice(0, 5) };
     })();
   `;
 
@@ -224,6 +239,10 @@ async function fetchYahooHeadlines(): Promise<{ browserId?: string; headlines: s
 async function createCheckerboardSheet(
   preferredTerminalId?: string
 ): Promise<{ path?: string; terminalId?: string }> {
+  await narrateAndPause(
+    'Finally, I will generate a checkerboard CSV with a pawn move and open it in Numbers.',
+    'Narrating the Numbers checkerboard step'
+  );
   const terminalId =
     preferredTerminalId ||
     extractWindowId(
@@ -294,17 +313,19 @@ open -a "Numbers" "${csvPath}"
 }
 
 async function main() {
-  await speak(
-    introLine,
-    'Narrating Lucas introduction before the showcase runs'
-  );
-  await speak(
-    'I will do three things: open a terminal and run hello world, open a browser to pull top headlines, and generate a checkerboard in Numbers to show native app control.',
-    'Outlining the terminal, browser, and native app plan'
+  await narrateAndPause(introLine, 'Narrating Lucas introduction before the showcase runs');
+  await narrateAndPause(
+    'I will do three things: first open a terminal and run hello world, then open Yahoo News and extract the top headlines with JavaScript, and finally generate a checkerboard in Numbers.',
+    'Outlining the terminal, browser, and native app plan',
+    1000
   );
 
   let terminalId: string | undefined;
   try {
+    await narrateAndPause(
+      'Starting with terminal control: opening a shell window and typing echo hello world.',
+      'Narrating the terminal step'
+    );
     terminalId = await openTerminalAndHello();
     await speak(
       'That hello world shows direct terminal control, from opening a shell to typing commands.',
@@ -316,6 +337,10 @@ async function main() {
 
   let headlines: string[] = [];
   try {
+    await narrateAndPause(
+      'Next, I will open Yahoo News, wait for the page, and run JavaScript to pull the top five headlines.',
+      'Narrating the browser step'
+    );
     const news = await fetchYahooHeadlines();
     headlines = news.headlines;
     if (headlines.length) {

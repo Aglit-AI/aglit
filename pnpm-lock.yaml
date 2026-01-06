@@ -688,6 +688,9 @@ importers:
 
   packages/published-agents:
     dependencies:
+      '@aglit-ai/sdk':
+        specifier: workspace:*
+        version: link:../sdk
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types
@@ -701,6 +704,9 @@ importers:
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.27
+      '@types/uuid':
+        specifier: ^10.0.0
+        version: 10.0.0
       chokidar:
         specifier: ^3.5.3
         version: 3.6.0
@@ -720,6 +726,9 @@ importers:
       '@openapitools/openapi-generator-cli':
         specifier: ^2.25.2
         version: 2.26.0(@types/node@22.19.3)(class-validator@0.14.3)(encoding@0.1.13)
+      '@types/uuid':
+        specifier: ^11.0.0
+        version: 11.0.0
       openai:
         specifier: ^4.104.0
         version: 4.104.0(encoding@0.1.13)(ws@8.18.3)(zod@3.25.76)
@@ -4505,6 +4514,9 @@ packages:
 
   '@types/use-sync-external-store@0.0.6':
     resolution: {integrity: sha512-zFDAD+tlpf2r4asuHEj0XH6pY6i0g5NeAHPn+15wk3BV6JA69eERFXC1gyGThDkVa1zCyKr5jox1+2LbV/AMLg==}
+
+  '@types/uuid@10.0.0':
+    resolution: {integrity: sha512-7gqG38EyHgyP1S+7+xomFtL+ZNHcKv6DwNaCZmJmo1vgMugyF3TCnXVg4t1uk89mLNwnLtnY3TpOpCOyp1/xHQ==}
 
   '@types/uuid@11.0.0':
     resolution: {integrity: sha512-HVyk8nj2m+jcFRNazzqyVKiZezyhDKrGUA3jlEcg/nZ6Ms+qHwocba1Y/AaVaznJTAM9xpdFSh+ptbNrhOGvZA==}
@@ -16121,6 +16133,8 @@ snapshots:
       boxen: 7.1.1
 
   '@types/use-sync-external-store@0.0.6': {}
+
+  '@types/uuid@10.0.0': {}
 
   '@types/uuid@11.0.0':
     dependencies:

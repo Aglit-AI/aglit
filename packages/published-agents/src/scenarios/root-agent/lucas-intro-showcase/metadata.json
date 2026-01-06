@@ -1,0 +1,6 @@
+{
+  "id": "lucas-intro-showcase",
+  "description": "Learn how Lucas can control your computer by controlling apps, terminal, and your browser.",
+  "toolId": "custom_scenario_lucas_intro_showcase",
+  "entryPoint": "main.ts"
+}

@@ -314,8 +314,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     [sessionId, getConversation]
   );
   const hasExistingMessages = useMemo(() => {
-    if (!conversation?.messages) return false;
-    return conversation.messages.some(m => m.role === 'user');
+    const msgs = conversation?.messages;
+    if (!msgs) return false;
+    // Treat any prior message (user or assistant) as existing history to avoid replaying intro
+    return msgs.length > 0;
   }, [conversation?.messages]);
   const initialSceneState = conversation?.sessionContext?.sceneState ?? null;
   const initialDialogContent = conversation?.sessionContext?.lastDialogContent ?? null;

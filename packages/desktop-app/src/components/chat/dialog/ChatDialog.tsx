@@ -1152,6 +1152,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (event.spokenResponse) {
           setVoiceAssistantResponse(event.spokenResponse);
         }
+        // Clear pending approval UI immediately so chips disappear in voice mode
+        setPendingToolApproval(null);
+        if (voiceSessionId) {
+          setPendingApproval(voiceSessionId, null);
+          setApprovalLoading(voiceSessionId, false, false);
+        }
         // Refresh pending approvals since they may have changed
         // The approval service will emit events that update the UI
       }

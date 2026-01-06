@@ -1580,6 +1580,8 @@ class VoiceWebSocketService {
               case 'approve':
               case 'reject':
               case 'approve_all': {
+                // Clear queued speech (tool reasons, fillers) so we don't replay them after approval
+                this.clearSpeechQueue(session);
                 // Always emit a voice_approval_result so the UI advances, even if handled=false
                 this.sendJson(session.ws, {
                   type: 'voice_approval_result',
@@ -2912,7 +2914,7 @@ class VoiceWebSocketService {
         const { PausedToolService: PTS } = require('../agent/paused-tool-service');
         const pausedToolService = container.resolve(PTS) as any;
         const pendingApprovals =
-          pausedToolService.getPendingApprovalsForSession?.(chatSessionId) || [];
+          pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
 
         if (pendingApprovals.length > 0) {
           voiceLog(
@@ -3033,6 +3035,7 @@ class VoiceWebSocketService {
 
       if (intentResult.handled && isApprovalIntent) {
         // Clear any pending TTS so we do not replay tool reasons/fillers after approval
+        this.clearSpeechQueue(session);
         session.ttsBuffer = '';
         session.ttsQueue = [];
         session.ttsPlaying = false;

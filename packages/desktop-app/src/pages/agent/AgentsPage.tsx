@@ -31,7 +31,6 @@ import {
   Plus,
   Settings,
   Share2,
-  Shield,
   Sparkles,
   Trash2,
   Wrench,
@@ -95,7 +94,6 @@ import { DetailsTab } from './components/tabs/DetailsTab';
 import { MemoriesTab } from './components/tabs/MemoriesTab';
 import { PublishingTab } from './components/tabs/PublishingTab';
 import { ScenariosTab } from './components/tabs/ScenariosTab';
-import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 
 type AgentCategoryTab =
@@ -250,6 +248,7 @@ type AgentDetailsFormData = {
   examplePhrases: AgentExamplePhrase[];
   introductionPhrases: string[];
   fillerPhrases: string[];
+  wakeWords: string[];
   assets: AgentAsset[];
   chatProvider: Provider | 'system';
   chatModel: string;
@@ -275,6 +274,11 @@ interface DetailsTabContentProps {
   onSystemPromptChange: (systemPrompt: string) => void;
   systemChatProvider: Provider;
   systemVisionProvider: Provider;
+  onSecurityConfigChange: (config: AgentSecurityConfig) => void;
+  onSecuritySave: () => void;
+  onSecurityRevert: () => void;
+  securitySaveStatus: 'idle' | 'saving' | 'saved';
+  securityConfigOverride?: AgentSecurityConfig | null;
 }
 
 const DetailsTabContent = ({
@@ -287,6 +291,11 @@ const DetailsTabContent = ({
   onSystemPromptChange,
   systemChatProvider,
   systemVisionProvider,
+  onSecurityConfigChange,
+  onSecuritySave,
+  onSecurityRevert,
+  securitySaveStatus,
+  securityConfigOverride,
 }: DetailsTabContentProps) => (
   <DetailsTab
     item={item}
@@ -300,6 +309,11 @@ const DetailsTabContent = ({
     onSystemPromptChange={onSystemPromptChange}
     systemChatProvider={systemChatProvider}
     systemVisionProvider={systemVisionProvider}
+    onSecurityConfigChange={onSecurityConfigChange}
+    onSecuritySave={onSecuritySave}
+    onSecurityRevert={onSecurityRevert}
+    securitySaveStatus={securitySaveStatus}
+    securityConfigOverride={securityConfigOverride}
   />
 );
 
@@ -420,33 +434,6 @@ const MemoriesTabContent = ({
   />
 );
 
-interface SecurityTabContentProps {
-  item: Agent;
-  onSecurityConfigChange: (config: AgentSecurityConfig) => void;
-  onSave: () => void;
-  onRevert: () => void;
-  saveStatus: 'idle' | 'saving' | 'saved';
-  securityConfigOverride?: AgentSecurityConfig | null;
-}
-
-const SecurityTabContent = ({
-  item,
-  onSecurityConfigChange,
-  onSave,
-  onRevert,
-  saveStatus,
-  securityConfigOverride,
-}: SecurityTabContentProps) => (
-  <SecurityTab
-    item={item}
-    onSecurityConfigChange={onSecurityConfigChange}
-    onSave={onSave}
-    onRevert={onRevert}
-    saveStatus={saveStatus}
-    securityConfigOverride={securityConfigOverride}
-  />
-);
-
 interface EvaluationTabContentProps {
   item: Agent;
   evaluationToolsEnabled: boolean;
@@ -487,8 +474,8 @@ interface PublishingTabContentProps {
   canPublishLocal: boolean;
   isPublicChatPublished?: boolean;
   publicChatUrl?: string;
-  onCopyPublicChatUrl: () => void;
-  onOpenPublicChatUrl: () => void;
+  onCopyPublicChatUrl: (url?: string) => void;
+  onOpenPublicChatUrl: (url?: string) => void;
   copiedPublicChatUrl: boolean;
   agentId?: string | null;
   // Local publish state with URLs and public agent ID
@@ -510,7 +497,6 @@ const PublishingTabContent = ({
   onCopyPublicChatUrl,
   onOpenPublicChatUrl,
   copiedPublicChatUrl,
-  agentId,
   localPublishState,
   item,
   onLaunchAgent,
@@ -527,9 +513,8 @@ const PublishingTabContent = ({
     onCopyPublicChatUrl={onCopyPublicChatUrl}
     onOpenPublicChatUrl={onOpenPublicChatUrl}
     copiedPublicChatUrl={copiedPublicChatUrl}
-    agentId={agentId}
     localPublishState={localPublishState}
-    agent={item as any}
+    agent={item}
     onLaunchAgent={onLaunchAgent}
   />
 );
@@ -650,6 +635,7 @@ export function AgentsPage() {
   const setAgentShortDescription = useAgentStore(state => state.setAgentShortDescription);
   const setAgentPicture = useAgentStore(state => state.setAgentPicture);
   const setAgentCategories = useAgentStore(state => state.setAgentCategories);
+  const setAgentWakeWords = useAgentStore(state => state.setAgentWakeWords);
   const setAgentExamplePhrases = useAgentStore(state => state.setAgentExamplePhrases);
   const setAgentStartDirectory = useAgentStore(state => state.setAgentStartDirectory);
   const setAgentSecurityConfig = useAgentStore(state => state.setAgentSecurityConfig);
@@ -1163,6 +1149,7 @@ export function AgentsPage() {
     examplePhrases: [] as AgentExamplePhrase[],
     introductionPhrases: [] as string[],
     fillerPhrases: [] as string[],
+    wakeWords: [] as string[],
     assets: [] as AgentAsset[],
     chatProvider: 'system',
     chatModel: '',
@@ -1205,6 +1192,15 @@ export function AgentsPage() {
     const sanitizedResolvedExamplePhrases = sanitizeExamplePhrases(resolvedExamplePhrases || []);
     const sanitizedCurrentAssets = sanitizeAgentAssets(detailsFormData.assets);
     const sanitizedSavedAssets = sanitizeAgentAssets(detailsComparisonSource.assets);
+    const sanitizedCurrentWakeWords = (detailsFormData.wakeWords || [])
+      .map(p => (typeof p === 'string' ? p.trim() : ''))
+      .filter(Boolean);
+    const sanitizedSavedWakeWords = Array.isArray(detailsComparisonSource.wakeWords)
+      ? detailsComparisonSource.wakeWords
+          .filter((p): p is string => typeof p === 'string')
+          .map(p => p.trim())
+          .filter(Boolean)
+      : [];
 
     const currentSnapshot = {
       name: detailsFormData.name || '',
@@ -1220,6 +1216,7 @@ export function AgentsPage() {
       fillerPhrases: (detailsFormData.fillerPhrases || [])
         .map(p => (typeof p === 'string' ? p.trim() : ''))
         .filter(Boolean),
+      wakeWords: sanitizedCurrentWakeWords,
       assets: sanitizedCurrentAssets,
       chatProvider: detailsFormData.chatProvider || 'system',
       chatModel: (detailsFormData.chatModel || '').trim(),
@@ -1256,6 +1253,7 @@ export function AgentsPage() {
             .map(p => p.trim())
             .filter(Boolean)
         : [],
+      wakeWords: sanitizedSavedWakeWords,
       assets: sanitizedSavedAssets,
       chatProvider: savedChatProvider || 'system',
       chatModel: (detailsComparisonSource.providerSettings?.chatModel || '').trim(),
@@ -1951,6 +1949,9 @@ export function AgentsPage() {
         fillerPhrases: Array.isArray(source.fillerPhrases)
           ? source.fillerPhrases.filter((p): p is string => typeof p === 'string')
           : [],
+        wakeWords: Array.isArray(source.wakeWords)
+          ? source.wakeWords.filter((p): p is string => typeof p === 'string')
+          : [],
         assets: sanitizeAgentAssets(source.assets as AgentAsset[] | undefined),
         chatProvider: chatProviderSelection,
         chatModel:
@@ -2334,6 +2335,9 @@ export function AgentsPage() {
       fillerPhrases: Array.isArray(agentConfig.fillerPhrases)
         ? agentConfig.fillerPhrases.filter((p): p is string => typeof p === 'string')
         : [],
+      wakeWords: Array.isArray(agentConfig.wakeWords)
+        ? agentConfig.wakeWords.filter((p): p is string => typeof p === 'string')
+        : [],
       assets: sanitizeAgentAssets(agentConfig.assets),
       chatProvider:
         normalizeProviderInput(
@@ -2630,6 +2634,9 @@ export function AgentsPage() {
           fillerPhrases: Array.isArray(current.fillerPhrases)
             ? current.fillerPhrases.filter((p): p is string => typeof p === 'string')
             : [],
+          wakeWords: Array.isArray(current.wakeWords)
+            ? current.wakeWords.filter((p): p is string => typeof p === 'string')
+            : [],
           assets: sanitizeAgentAssets(current.assets),
           chatProvider:
             normalizeProviderInput(
@@ -2689,6 +2696,9 @@ export function AgentsPage() {
       const sanitizedFillerPhrases = (detailsFormData.fillerPhrases || [])
         .map(p => (typeof p === 'string' ? p.trim() : ''))
         .filter(Boolean);
+      const sanitizedWakeWords = (detailsFormData.wakeWords || [])
+        .map(p => (typeof p === 'string' ? p.trim() : ''))
+        .filter(Boolean);
       const sanitizedAssets = sanitizeAgentAssets(detailsFormData.assets);
       const updates: ApiUpdateAgentRequest = {
         name: detailsFormData.name.trim() || current.name,
@@ -2726,10 +2736,14 @@ export function AgentsPage() {
       const persistedExamplePhrases = sanitizeExamplePhrases(
         updatedAgent.examplePhrases || updates.examplePhrases || []
       );
+      const persistedWakeWords = Array.isArray(updatedAgent.wakeWords)
+        ? updatedAgent.wakeWords.filter((p): p is string => typeof p === 'string')
+        : sanitizedWakeWords;
       const persistedAssets = sanitizeAgentAssets(updatedAgent.assets || updates.assets || []);
       setAgentExamplePhrases(current.id, persistedExamplePhrases);
       setAgentStartDirectory(current.id, updatedAgent.startDirectory ?? updates.startDirectory);
       setAgentAssets(current.id, persistedAssets);
+      setAgentWakeWords(current.id, persistedWakeWords);
 
       const updatedChatProviderNormalized = normalizeProviderInput(
         typeof updatedAgent.providerSettings?.chatProvider === 'string'
@@ -2757,6 +2771,7 @@ export function AgentsPage() {
         fillerPhrases: Array.isArray(updatedAgent.fillerPhrases)
           ? updatedAgent.fillerPhrases.filter((p): p is string => typeof p === 'string')
           : sanitizedFillerPhrases,
+        wakeWords: persistedWakeWords,
         assets: persistedAssets,
         chatProvider: updatedChatProviderNormalized ?? 'system',
         chatModel:
@@ -2793,6 +2808,7 @@ export function AgentsPage() {
     setAgentCategories,
     setAgentExamplePhrases,
     setAgentStartDirectory,
+    setAgentWakeWords,
     setAgentAssets,
     updateAgentMutation,
     refetchApiAgent,
@@ -2813,6 +2829,9 @@ export function AgentsPage() {
         : [],
       fillerPhrases: Array.isArray(agentConfig.fillerPhrases)
         ? agentConfig.fillerPhrases.filter((p): p is string => typeof p === 'string')
+        : [],
+      wakeWords: Array.isArray(agentConfig.wakeWords)
+        ? agentConfig.wakeWords.filter((p): p is string => typeof p === 'string')
         : [],
       assets: sanitizeAgentAssets(agentConfig.assets),
       chatProvider:
@@ -3255,18 +3274,17 @@ export function AgentsPage() {
 
   const leftFooterActions: FooterAction[] = current
     ? [
-        {
-          id: 'revert',
-          label: 'Revert',
-          variant: 'secondary',
-          onClick: handleCombinedRevert,
-          disabled: !hasAnyUnsavedChanges || isAnySaving || isSystemAgent,
-          tooltip: isSystemAgent ? 'System agents cannot be changed' : undefined,
-        },
-        {
-          id: 'delete',
-          label: 'Delete',
-          variant: 'danger',
+      {
+        id: 'revert',
+        label: 'Revert',
+        variant: 'secondary',
+        onClick: handleCombinedRevert,
+        disabled: !hasAnyUnsavedChanges || isAnySaving,
+      },
+      {
+        id: 'delete',
+        label: 'Delete',
+        variant: 'danger',
           icon: <Trash2 size={16} />,
           onClick: handleDelete,
           disabled: isAnySaving || isSystemAgent,
@@ -3277,16 +3295,15 @@ export function AgentsPage() {
 
   const rightFooterActions: FooterAction[] = current
     ? [
-        {
-          id: 'save',
-          label: 'Save Changes',
-          variant: 'primary',
-          onClick: handleCombinedSave,
-          disabled: !hasAnyUnsavedChanges || isSystemAgent,
-          loading: isAnySaving,
-          tooltip: isSystemAgent ? 'System agents cannot be changed' : undefined,
-        },
-      ]
+      {
+        id: 'save',
+        label: 'Save Changes',
+        variant: 'primary',
+        onClick: handleCombinedSave,
+        disabled: !hasAnyUnsavedChanges,
+        loading: isAnySaving,
+      },
+    ]
     : [];
 
   const tabs: TabConfig[] = useMemo(
@@ -3297,6 +3314,7 @@ export function AgentsPage() {
         icon: <Settings size={16} />,
         component: DetailsTabContent,
         additionalProps: {
+          item: current as any,
           formData: detailsFormData,
           onFormChange: handleDetailsFormChange,
           onSave: handleDetailsSave,
@@ -3305,6 +3323,12 @@ export function AgentsPage() {
           onSystemPromptChange: handleDetailsSystemPromptChange,
           systemChatProvider: systemDefaultProvider,
           systemVisionProvider: systemDefaultVisionProvider,
+          onSecurityConfigChange,
+          onSecuritySave: handleSecuritySave,
+          onSecurityRevert: handleSecurityRevert,
+          securitySaveStatus,
+          securityConfigOverride:
+            securityConfigDraft ?? normalizeSecurityConfig(agentConfig?.securityConfig) ?? null,
         },
       },
       {
@@ -3393,20 +3417,7 @@ export function AgentsPage() {
           agentId: current?.id ?? null,
           localPublishState: current?.id ? localPublishStates[current.id] : null,
           onLaunchAgent: handleLaunchAgent,
-        },
-      },
-      {
-        id: 'security',
-        label: 'Security',
-        icon: <Shield size={16} />,
-        component: SecurityTabContent,
-        additionalProps: {
-          onSecurityConfigChange,
-          onSave: handleSecuritySave,
-          onRevert: handleSecurityRevert,
-          saveStatus: securitySaveStatus,
-          securityConfigOverride:
-            securityConfigDraft ?? normalizeSecurityConfig(agentConfig?.securityConfig) ?? null,
+          agent: current ?? null,
         },
       },
       {

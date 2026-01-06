@@ -1,188 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { P1AvatarInput, P1SystemInput } from '@aglit-ai/types';
 
-type AvatarAction =
-  | 'emotion'
-  | 'animation'
-  | 'speak'
-  | 'look_at'
-  | 'custom'
-  | 'set_background'
-  | 'set_lighting'
-  | 'spawn_object'
-  | 'remove_object'
-  | 'modify_material'
-  | 'mimic';
-
-type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
-export type AvatarAnimation =
-  | 'idle'
-  | 'walk'
-  | 'walking'
-  | 'wave'
-  | 'greeting'
-  | 'nod'
-  | 'shake_head'
-  | 'thinking'
-  | 'celebrate'
-  | 'listening'
-  | 'typing'
-  | 'running';
-
-export interface BackgroundConfig {
-  type: 'color' | 'image';
-  color?: string;
-  imageUrl?: string;
-}
-
-export interface LightingConfig {
-  ambient?: {
-    color?: string;
-    intensity?: number;
-  };
-  directional?: {
-    color?: string;
-    intensity?: number;
-    position?: { x: number; y: number; z: number };
-  };
-}
-
-export interface SpawnedObject {
-  id: string;
-  type: 'box' | 'sphere' | 'cylinder' | 'plane' | 'model';
-  modelUrl?: string;
-  position?: { x: number; y: number; z: number };
-  scale?: { x: number; y: number; z: number };
-  rotation?: { x: number; y: number; z: number };
-  color?: string;
-  texture?: string;
-}
-
-export interface MaterialModification {
-  meshPattern: string;
-  color?: string;
-  opacity?: number;
-  metalness?: number;
-  roughness?: number;
-}
-
-/**
- * A single frame of motion capture data (from MediaPipe + Kalidokit)
- */
-export interface MotionFrame {
-  /** Timestamp in milliseconds from recording start */
-  t: number;
-  /** Face blendshapes (52 ARKit-compatible values, 0-1) */
-  face?: Record<string, number>;
-  /** Body pose bone rotations (quaternions as [x,y,z,w]) */
-  pose?: Record<string, [number, number, number, number]>;
-  /** Left hand bone rotations */
-  leftHand?: Record<string, [number, number, number, number]>;
-  /** Right hand bone rotations */
-  rightHand?: Record<string, [number, number, number, number]>;
-}
-
-/**
- * Motion recording data for playback
- */
-export interface MotionRecording {
-  id: string;
-  name: string;
-  fps: number;
-  duration: number;
-  frameCount: number;
-  createdAt: string;
-  agentId: string;
-  tracks: {
-    face: boolean;
-    pose: boolean;
-    hands: boolean;
-  };
-  frames: MotionFrame[];
-}
-
-/**
- * Mimic session configuration from avatar_mimic_request event
- */
-export interface MimicRequest {
-  streamId: string;
-  recordingId?: string;
-  facingMode: 'user' | 'environment';
-  trackFace: boolean;
-  trackPose: boolean;
-  trackHands: boolean;
-}
-
-interface AvatarActionEvent {
-  type: 'avatar_action';
-  payload: {
-    action: AvatarAction;
-    emotion?: AvatarEmotion;
-    animation?: AvatarAnimation;
-    text?: string;
-    target?: { x: number; y: number; z: number };
-    blend_shapes?: Record<string, number>;
-    duration?: number;
-    background?: BackgroundConfig;
-    lighting?: LightingConfig;
-    object?: SpawnedObject;
-    material?: MaterialModification;
-  };
-  timestamp: number;
-}
-
-export interface SceneState {
-  background: BackgroundConfig | null;
-  lighting: LightingConfig | null;
-  spawnedObjects: SpawnedObject[];
-  materialModifications: MaterialModification[];
-}
-
-/** Tool categories that should trigger computer/typing animations */
-type ComputerToolCategory = 'terminal' | 'browser' | 'desktop' | 'app';
-
-/** State of tool execution for animation purposes */
-interface ToolExecutionAnimationState {
-  isActive: boolean;
-  category: ComputerToolCategory | null;
-  phase: 'walking' | 'sitting' | 'typing' | 'standing' | null;
-}
-
-interface UseAvatarControllerResult {
-  currentEmotion: AvatarEmotion;
-  currentAnimation: AvatarAnimation;
-  speakingText: string | null;
-  isSpeaking: boolean;
-  lookTarget: { x: number; y: number; z: number } | null;
-  customBlendShapes: Record<string, number>;
-  sceneState: SceneState;
-  // Tool execution animation state
-  toolExecutionState: ToolExecutionAnimationState;
-  // Current tool reason (from tool_start event)
-  currentToolReason: string | null;
-  // Mimic state
-  mimicRequest: MimicRequest | null;
-  isMimicking: boolean;
-  mimicFrameRef: React.RefObject<MotionFrame | null>;
-  playbackRecording: MotionRecording | null;
-  handleAvatarEvent: (event: AvatarActionEvent) => void;
-  setEmotion: (emotion: AvatarEmotion) => void;
-  setAnimation: (animation: AvatarAnimation) => void;
-  speak: (text: string) => void;
-  stopSpeaking: () => void;
-  setBackground: (config: BackgroundConfig) => void;
-  setLighting: (config: LightingConfig) => void;
-  spawnObject: (obj: SpawnedObject) => void;
-  removeObject: (id: string) => void;
-  modifyMaterial: (mod: MaterialModification) => void;
-  applySceneState: (state: SceneState) => void;
-  restoreSceneState: (persistedState: SceneState | null | undefined) => void;
-  // Mimic controls
-  updateMimicFrame: (frame: MotionFrame) => void;
-  stopMimic: () => void;
-  // Animation callbacks
-  onAnimationComplete: (animation: AvatarAnimation) => void;
-}
+import type {
+  AvatarActionEvent,
+  AvatarAnimation,
+  AvatarEmotion,
+  AvatarToolInput,
+  BackgroundConfig,
+  ComputerToolCategory,
+  LightingConfig,
+  MaterialModification,
+  MimicRequest,
+  MotionFrame,
+  MotionRecording,
+  SceneState,
+  SpawnedObject,
+  ToolExecutionAnimationState,
+  UseAvatarControllerResult,
+} from './avatarTypes';
 
 const DEFAULT_SCENE_STATE: SceneState = {
   background: null,

@@ -13,6 +13,7 @@ p1_memory:
     - create: Create a new memory
     - update: Update an existing memory
     - delete: Delete a memory
+    TIP: For terminal-related context (e.g., how to start dev, code locations), store it as an app memory using the terminal profile/bundle ID (e.g., "terminal-default") so the LLM can fetch it before opening a terminal.
   inputSchema:
     type: object
     properties:

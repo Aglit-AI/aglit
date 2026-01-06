@@ -2,8 +2,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PUBLISHED_AGENTS } from '../dist/index.js';
-import { buildAgentArchive, extractPublishableInfo } from '../dist/index.js';
 import AdmZip from 'adm-zip';
 
 /**
@@ -23,6 +21,28 @@ const AGENT_INFO_PREFIX = 'agent-info:';
 const AGENT_INDEX_PREFIX = 'agent-index:';
 const AGENT_SCENARIOS_PREFIX = 'agent-scenarios:';
 const AGENT_SCENARIOS_ZIP_PREFIX = 'agent-scenarios-zip:';
+const IS_DEV = (process.env.AGLIT_ENV || process.env.NODE_ENV || '').toLowerCase() === 'development';
+
+async function runCommand(command: string, args: string[], cwd: string): Promise<void> {
+  const { spawn } = await import('node:child_process');
+  await new Promise<void>((resolve, reject) => {
+    const proc = spawn(command, args, { cwd, stdio: 'inherit', shell: true });
+    proc.on('close', code => {
+      if (code === 0) resolve();
+      else reject(new Error(`Command failed (${command} ${args.join(' ')}): ${code}`));
+    });
+    proc.on('error', reject);
+  });
+}
+
+async function ensureBuilt() {
+  const distIndex = path.join(projectRoot, 'dist', 'src', 'index.js');
+  if (fs.existsSync(distIndex)) {
+    return;
+  }
+  console.log('🔨 Building published-agents (dist missing)...');
+  await runCommand('pnpm', ['run', 'build'], projectRoot);
+}
 
 function ensureDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
@@ -50,7 +70,9 @@ function readAgentStoreNamespaceId(): string {
     throw new Error('AGENT_STORE namespace id not provided and wrangler.toml not found');
   }
   const toml = fs.readFileSync(wranglerPath, 'utf8');
-  const match = toml.match(/\\[\\[kv_namespaces\\]\\][^[]*?binding\\s*=\\s*\"AGENT_STORE\"[^[]*?id\\s*=\\s*\"([^\"]+)\"/s);
+  const match = toml.match(
+    /\[\[kv_namespaces\]\][\s\S]*?binding\s*=\s*"AGENT_STORE"[\s\S]*?id\s*=\s*"([^"]+)"/
+  );
   if (!match) {
     throw new Error('Unable to find AGENT_STORE namespace id in wrangler.toml');
   }
@@ -67,11 +89,14 @@ const uploadKv = async (namespaceId: string, key: string, value: Buffer | string
     process.env.AGLIT_CLOUDFLARE_API_TOKEN ||
     process.env.CF_API_TOKEN;
 
-  if (!accountId) {
-    throw new Error('Missing Cloudflare account id (CLOUDFLARE_ACCOUNT_ID)');
-  }
-  if (!token) {
-    throw new Error('Missing Cloudflare API token (CLOUDFLARE_API_TOKEN)');
+  if (!accountId || !token) {
+    if (IS_DEV) {
+      console.log(`⚠️  Skipping KV upload for ${key} (no Cloudflare creds in dev).`);
+      return;
+    }
+    throw new Error(
+      'Missing Cloudflare credentials (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN required)'
+    );
   }
 
   const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${namespaceId}/values/${encodeURIComponent(
@@ -127,6 +152,10 @@ const extractScenarioArtifacts = (
 };
 
 async function main() {
+  await ensureBuilt();
+  const mod = (await import('../dist/src/index.js')) as typeof import('../dist/src/index.js');
+  const { PUBLISHED_AGENTS, buildAgentArchive, extractPublishableInfo } = mod;
+
   ensureDir(archivesRoot);
   const toolsDir = resolveToolsDir();
   const scenariosDir = resolveScenariosDir();

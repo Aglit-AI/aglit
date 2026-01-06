@@ -110,14 +110,10 @@ const AgentCard = memo(function AgentCard({
         <ScenarioLaunchButton
           label="Chat"
           icon={<MessageSquare size={14} />}
-          scenarios={scenarios}
+          scenarios={[]}
           onLaunchDefault={() => onLaunchAgent(agent.id, undefined, launchOptions, 'text')}
           singleButtonClassName="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
-          onLaunchScenario={
-            onLaunchScenario
-              ? scenario => onLaunchScenario(agent.id, scenario, launchOptions, 'text')
-              : undefined
-          }
+          enableDropdown={false}
           containerClassName="w-full"
           buttonClassName="inline-flex w-full items-center justify-center gap-2 rounded-l-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
           caretButtonClassName="inline-flex items-center justify-center rounded-r-xl border border-blue-400/40 border-l-0 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
@@ -486,7 +482,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       options?: LaunchOptions,
       mode?: ChatUIMode
     ) => {
-      setPendingScenarioLaunch(null);
       // Use preferred mode from settings if no explicit mode is provided
       const effectiveMode = mode ?? preferredUIMode;
       const phraseObject = normalizeExamplePhrase(examplePhrase);

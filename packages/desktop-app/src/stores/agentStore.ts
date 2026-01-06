@@ -100,6 +100,7 @@ interface AgentState {
   setAgentScope: (id: string, scope: AgentScope) => void;
   setAgentPicture: (id: string, picture: string) => void;
   setAgentCategories: (id: string, categories: string[]) => void;
+  setAgentWakeWords: (id: string, wakeWords: string[]) => void;
   setAgentExamplePhrases: (id: string, examplePhrases: AgentExamplePhrase[]) => void;
   setAgentStartDirectory: (id: string, startDirectory?: string) => void;
   setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => void;
@@ -216,6 +217,10 @@ const normalizeAgentScenarios = (
       typeof (entry as any).entryPoint === 'string' && (entry as any).entryPoint.trim().length > 0
         ? (entry as any).entryPoint.trim()
         : undefined;
+    const isVisibleInDropdown =
+      typeof (entry as any).isVisibleInDropdown === 'boolean'
+        ? (entry as any).isVisibleInDropdown
+        : true;
     const variables =
       entry &&
       typeof (entry as any).variables === 'object' &&
@@ -233,6 +238,7 @@ const normalizeAgentScenarios = (
       ...(description ? { description } : {}),
       ...(toolId ? { toolId } : {}),
       ...(entryPoint ? { entryPoint } : {}),
+      isVisibleInDropdown,
       ...(variables ? { variables } : {}),
     });
   }
@@ -538,6 +544,11 @@ export const useAgentStore = create<AgentState>()(
     },
     setAgentCategories: (id: string, categories: string[]) => {
       set(state => ({ agents: state.agents.map(a => (a.id === id ? { ...a, categories } : a)) }));
+    },
+    setAgentWakeWords: (id: string, wakeWords: string[]) => {
+      set(state => ({
+        agents: state.agents.map(a => (a.id === id ? { ...a, wakeWords } : a)),
+      }));
     },
     setAgentExamplePhrases: (id: string, examplePhrases: AgentExamplePhrase[]) => {
       const normalized = normalizeExamplePhrases(examplePhrases);

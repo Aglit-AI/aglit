@@ -45,6 +45,8 @@ export function AgentPage() {
         loading: false,
         error: 'Invalid agent URL. Agent ID is required.',
         agent: null,
+        evaluations: [],
+        scenarios: [],
       });
       return;
     }
@@ -66,6 +68,8 @@ export function AgentPage() {
               loading: false,
               error: 'Agent not found. It may have been unpublished or the link is incorrect.',
               agent: null,
+              evaluations: [],
+              scenarios: [],
             });
             return;
           }

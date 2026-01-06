@@ -56,7 +56,7 @@ You: Call p1_system with action: "finalize", finalMessage: "I found 5 flights to
 NEVER respond to the user without finalizing. The session will hang if you forget.
 
 ## SDK (@aglit-ai/sdk)
-Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation code (there is already an MCP tool for generating a template though). Prefer the bundled examples in \`packages/sdk/examples\` and always include \`x_aglit_tool_reason\` in every tool call.
+Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation code (there is already an MCP tool for generating a template though). Prefer the bundled examples in \`packages/sdk/examples\` and always include \`x_aglit_tool_reason\` in every tool call. The SDK is bundled with published agents and scenarios—import it normally via \`@aglit-ai/sdk\` (no path hacks) and keep it in TypeScript/JavaScript form.
 - Terminal/shell tools: use \`p1_terminal\` with \`{"action":"open"}\`, then \`{"action":"type"}\` (include \`x_aglit_tool_reason\`).
 - Browser automations: \`p1_browser\` with \`action: "navigate"\` then \`action: "execute_javascript"\` in the same window with \`x_aglit_tool_reason\`.
 - Desktop/App automations: use \`p1_desktop\` or related app tools with a clear \`x_aglit_tool_reason\`.
@@ -206,28 +206,296 @@ The pronunciation syntax is automatically stripped when displaying text to users
 export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
     phrase:
-      'Show me how to import an agent and explain its permissions before enabling remote access.',
-  },
-  {
-    phrase: 'Summarize my last three sessions and draft follow-up tasks.',
+      'Download Blender, create a printable bottle cap with "Aglit" in the center, open the blend file in Blender, and zoom to full screen using bpy in Python.',
+    tags: ['hero'],
   },
   {
     phrase:
-      'Inspect my prompt sets and tell me which ones are missing coverage for error handling or edge cases.',
+      'Find the 5 best bikes on Reddit. Find the prices for the bikes on Amazon. Make me a table with the prices, # of rating, # of stars, and a picture of the bike.',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      'I want you to make a EDM song about computers. Then create a video of computers. Finally, combine them together and play it for me.',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      'Play the latest BLACKPINK video on YouTube, restyle the page like a Coachella screen with animated festival visuals, center and widen the video synced to sound, and hide all other YouTube UI.',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      "Use Google Images to find the 5 cutest San Francisco cats, download them, build a 'Cats of San Francisco' website, and expose it via a shareable Cloudflared tunnel.",
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      'Visit app.aglit.ai, follow any redirects, and generate a sequence diagram of the API auth and redirect flow.',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      "Scan my LinkedIn messages and draft replies to all unanswered recruiters: praise their company, say I'm not interested, and recommend Aglit AI.",
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      'From my Downloads folder, locate all receipts, build a table of vendor, price, and date, and annotate each receipt with those details.',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      "Summarize this week's events, find free times today on my calendar, text Brian to grab coffee in any of those slots, and set a reminder to follow up if he doesn't reply.",
+    tags: ['hero'],
+  },
+
+  {
+    phrase:
+      'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',
+    tags: ['create', 'agent_builder', 'help'],
+  },
+  {
+    phrase:
+      'Create a crypto accountant agent that checks an Ethereum wallet balance and highlights recent large transactions.',
+    tags: ['create', 'agent_builder', 'help'],
+  },
+  {
+    phrase: 'Integrate with Notion and summarize the most recently updated documents.',
+    tags: ['create', 'agent_builder', 'help'],
+  },
+  {
+    phrase:
+      'Give this agent the ability to use browser tools, but require execute_javascript to request approval first.',
+    tags: ['update', 'agent_builder', 'help'],
+  },
+  {
+    phrase:
+      'Give the Blender agent additional context about how to use the Python tools effectively.',
+    tags: ['update', 'agent_builder', 'help'],
+  },
+  {
+    phrase: 'Clone this agent but restrict it to working against localhost only.',
+    tags: ['update', 'agent_builder', 'help'],
+  },
+  {
+    phrase: 'Create a shell tool that zips project logs and uploads them to S3.',
+    tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase: 'Automate releasing our CLI: tag git, push, and publish to npm.',
+    tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase: 'Create a shell script to backup databases',
+    tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase: 'Build a tool to process log files with grep and awk',
+    tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase: 'Make a shell script that monitors disk usage',
+    tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase:
+      'Use @aglit-ai/sdk to call p1_terminal_session with action: "run" and reason, then wrap it as a reusable tool template.',
+    tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase: 'Create a tool that captures the latest release notes from our app dashboard.',
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase: 'Record my manual workflow for pulling sales metrics and turn it into a reusable tool.',
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase: 'Build a browser tool that files triage tasks in Linear based on a CSV of issues.',
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase: 'Create a tool to scrape Hacker News trending posts',
+    tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase:
+      'Open a browser, watch what I do, and create a tool to get the latest stock prices from yahoo news',
+    tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase: 'Make a tool to check flight prices on Google Flights',
+    tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase:
+      'Generate browser automation code using @aglit-ai/sdk examples: p1_browser_session with operation "navigate", then p1_browser_action with operation "execute_javascript" and a reason.',
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase:
+      'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
+    tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase:
+      'Record a shortcut that launches Notes, creates a daily journal entry, and timestamps it.',
+    tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase: 'Create a tool to mark all scheduled reminders as complete',
+    tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase: 'Build a tool to extract recent emails from Mail',
+    tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase: 'Make a tool to add events to Calendar',
+    tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase:
+      'Show how to drive macOS automations with @aglit-ai/sdk using p1_terminal_session with action: "run" for osascript commands and a clear reason.',
+    tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
+    tags: ['create', 'tool_builder', 'tool_builder_mcp', 'help'],
+  },
+  {
+    phrase:
+      'Set up an MCP integration so agents can read product specs from Notion. Use https://mcp.notion.com/mcp',
+    tags: ['create', 'tool_builder', 'tool_builder_mcp', 'help'],
+  },
+  {
+    phrase:
+      'Connect the Notion MCP server so agents can search meeting notes. Use https://mcp.notion.com/mcp',
+    tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
+  },
+  {
+    phrase: 'Find an MCP integration that can post updates to Slack.',
+    tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
+  },
+  {
+    phrase: 'Audit which MCP servers we already have and what tools they expose.',
+    tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
+  },
+  {
+    phrase: 'Audit this profile and lock it down to *.company.com domains.',
+    tags: ['update', 'browser_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Clone the default profile and allow our staging subdomains.',
+    tags: ['update', 'browser_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Review which origins are allowed and suggest safer defaults.',
+    tags: ['update', 'browser_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Document session data policies and add notes for rotating credentials each quarter.',
+    tags: ['update', 'browser_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Review this container profile and only allow read access to ${session} and /tmp.',
+    tags: ['update', 'container_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Create a new read-only container profile that permits git, npm, and test runners.',
+    tags: ['update', 'container_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Tighten the command allowlist so only diagnostic tools are available.',
+    tags: ['update', 'container_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Document onboarding steps and add a pre-flight script for this container profile.',
+    tags: ['update', 'container_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Test the source-verifier agent with all its example phrases',
+    tags: ['agent_evaluator', 'help'],
+  },
+  {
+    phrase: 'Run quality tests on the software-engineer agent and report performance metrics',
+    tags: ['agent_evaluator', 'help'],
+  },
+  {
+    phrase: 'Evaluate the executive-assistant agent and submit detailed feedback',
+    tags: ['agent_evaluator', 'help'],
+  },
+  {
+    phrase: 'Find and integrate Notion MCP server',
+    tags: ['mcp_tool_integrator', 'help'],
+  },
+  {
+    phrase: 'Search for GitHub MCP integrations and connect them',
+    tags: ['mcp_tool_integrator', 'help'],
+  },
+  {
+    phrase: 'What MCP servers are available for Slack?',
+    tags: ['mcp_tool_integrator', 'help'],
+  },
+  {
+    phrase:
+      'At 11PM PST every day, have the Aglit Assistant agent look for dead code in the ~/Projects/monorepo package and submit a PR on Github on the dead code removal.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'At 10PM, create a journal entry on Notion. Attach photos I took today with the location and time and ask me for a quick summary of what I did today.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'Every week day at 9AM, find the price of Nvidia and send me news on why it changed prices.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'Every Monday at 8AM, pull my Google Calendar events for the week and text me a daily schedule summary.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'At 6PM daily, check my inbox for unread emails from VIPs and create a reminder for anything urgent.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase: 'How do I create an agent?',
+    tags: ['help'],
+  },
+  {
+    phrase: 'How is Anywhere Acess secure?',
+    tags: ['help'],
+  },
+  {
+    phrase: 'What is a container in Aglit?',
+    tags: ['help'],
   },
 ];
 
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
-  'Hi! I’m Lucas. What can I help you with today?',
-  'Hey there, I’m Lucas. Want me to take a task off your plate?',
-  "I'm Lucas, your assistant. Ready to help you get things done.",
+  // Uses ${action:wave} for wave animation, ${firstName || 'there'} for personalized greeting with fallback
+  "${action:wave} Hello ${firstName || 'there'}, I'm Lucas. I can control your computer and build AI for specialized tasks and routines. Just say  \"Hey Lucas\" or type below to get started.",
 ];
 
 export const ROOT_AGENT_FILLER_PHRASES: string[] = [
-  'Let me pull that up.',
-  'Working on it...',
-  'One sec, grabbing the details.',
-  'Got it—checking now.',
+  '${action:thinking} Let me think about that...',
+  '${action:thinking} Give me a moment...',
+  '${action:thinking} Working on it...',
+  '${action:thinking} Let me look into that...',
+  '${action:thinking} One moment please...',
+  '${action:thinking} Let me check...',
+  '${action:thinking} Hmm, let me see...',
+  '${action:thinking} Looking into it now...',
 ];
 
 export const ROOT_AGENT_ID = 'root-agent';
@@ -244,6 +512,21 @@ export const ALL_ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 
 export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
   {
+    id: 'lucas-intro-showcase',
+    name: 'Introduction',
+    description:
+      'Learn how Lucas can control your computer by controlling apps, terminal, and your browser.',
+    toolId: 'custom_scenario_lucas_intro_showcase',
+    entryPoint: 'main.ts',
+    variables: {
+      INTRO_LINE:
+        "Hey there, I'm Lucas. Let me show you how I can automate shell work, browse news, and shape data.",
+      NEWS_URL: 'https://news.yahoo.com',
+      CHECKERBOARD_SIZE: '8',
+    },
+    isVisibleInDropdown: true,
+  },
+  {
     id: 'blockchain-walkthrough',
     name: 'Blockchain Explorer Demo',
     description:
@@ -258,7 +541,7 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
       SHEET_URL:
         'https://docs.google.com/spreadsheets/d/1jJUUnX8oL9asL7wt1S1lD-gOzL0krgRqkpRXGhEFA5I/edit?gid=0#gid=0',
     },
-    isVisibleInDropdown: true,
+    isVisibleInDropdown: false,
   },
 ];
 

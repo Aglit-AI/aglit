@@ -509,19 +509,27 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     }
   }, [agentId, domainStatus, refreshAgents, unpublishRemoteAccess]);
 
-  const handleCopyUrl = useCallback(() => {
-    if (publicChatUrl) {
-      copyToClipboard(publicChatUrl);
-      setCopiedUrl(true);
-      setTimeout(() => setCopiedUrl(false), 2000);
-    }
-  }, [publicChatUrl]);
+  const handleCopyUrl = useCallback(
+    (overrideUrl?: string) => {
+      const target = (overrideUrl ?? publicChatUrl)?.trim();
+      if (target) {
+        copyToClipboard(target);
+        setCopiedUrl(true);
+        setTimeout(() => setCopiedUrl(false), 2000);
+      }
+    },
+    [publicChatUrl]
+  );
 
-  const handleOpenUrl = useCallback(() => {
-    if (publicChatUrl) {
-      window.open(publicChatUrl, '_blank');
-    }
-  }, [publicChatUrl]);
+  const handleOpenUrl = useCallback(
+    (overrideUrl?: string) => {
+      const target = (overrideUrl ?? publicChatUrl)?.trim();
+      if (target) {
+        window.open(target, '_blank');
+      }
+    },
+    [publicChatUrl]
+  );
 
   const handlePreferenceToggle = useCallback(
     (preference: PublishPreference, value: boolean) => {

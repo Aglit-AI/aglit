@@ -20,7 +20,7 @@ import { ApprovalsTool } from '../tool/first-party-providers/system/tools/approv
 
 const INTENT_CLASSIFIER_AGENT_PREFIX = 'voice-intent-classifier';
 const INTENT_CLASSIFIER_TTL_MS = 30_000; // 30 seconds TTL
-const INTENT_CLASSIFICATION_TIMEOUT_MS = 5_000; // 5 second timeout for LLM classification
+const INTENT_CLASSIFICATION_TIMEOUT_MS = 10_000; // 10 second timeout to avoid false timeouts
 
 /**
  * Known Whisper hallucination patterns that should be ignored without LLM classification.
@@ -164,8 +164,9 @@ export class VoiceIntentHandler {
     // - "approve ball" (STT mishearing "all")
     // - "a prove all", "prove all" (STT mishearing "approve")
     // - "approve them all", "approve it all"
+    // - "approve all of them/it" (extra filler words)
     const isApproveAll =
-      /\b(approv(e|ed?)( them| it| 'em)? (all|everything|ball)|yes to all|do (it|them) all|go ahead with (all|everything)|prove (all|everything))\b/.test(
+      /\b(approv(e|ed?)\b.{0,20}?(all|everything|ball)|approv(e|ed?) (them|it|em) all|approv(e|ed?) all( of (them|it))?|yes to all|do (it|them) all|go ahead with (all|everything)|prove (all|everything))\b/.test(
         lower
       );
     const isApprove =
@@ -347,13 +348,41 @@ export class VoiceIntentHandler {
     });
 
     try {
-      return await Promise.race([
+      const result = await Promise.race([
         this.classifyWithLLMInternal(transcription, chatSessionId, agentId, options),
         timeoutPromise,
       ]);
+
+      // If LLM returns a non-approval intent while approvals are pending, try a lightweight fallback
+      if (
+        execute &&
+        hasPendingApprovals &&
+        !result.handled &&
+        (result.intent === 'message' || result.intent === 'ignore')
+      ) {
+        const fallback = await this.fallbackApprovalIntent(transcription, chatSessionId, result);
+        if (fallback) {
+          return fallback;
+        }
+      }
+
+      return result;
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       console.error(`❌ [VoiceIntentHandler] Classification failed/timeout:`, errorMsg);
+
+      if (execute && hasPendingApprovals) {
+        const fallback = await this.fallbackApprovalIntent(transcription, chatSessionId, {
+          intent: 'message',
+          confidence: 'low',
+          handled: false,
+          transcription,
+          error: errorMsg,
+        });
+        if (fallback) {
+          return fallback;
+        }
+      }
 
       // Default to message on timeout - let the user's speech be processed
       return {
@@ -561,5 +590,50 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
       default:
         return '';
     }
+  }
+
+  /**
+   * Lightweight fallback when LLM classification fails or times out.
+   * Uses lenient keyword checks to keep the approval flow moving.
+   */
+  private async fallbackApprovalIntent(
+    transcription: string,
+    chatSessionId: string,
+    baseResult: VoiceIntentResult
+  ): Promise<VoiceIntentResult | null> {
+    const lower = transcription.trim().toLowerCase();
+
+    const approveAllMatch =
+      /\b(approve|approved|approval)\b.{0,15}\ball\b/.test(lower) ||
+      /\bapprove (everything|all of (them|it))\b/.test(lower) ||
+      /\byes to all\b/.test(lower);
+    const approveMatch =
+      approveAllMatch ||
+      /\b(approve|approved|approval|yes|yeah|yep|sure|ok|okay|proceed|go ahead)\b/.test(lower);
+    const rejectMatch = /\b(no|nah|nope|cancel|reject|stop)\b/.test(lower);
+
+    let intent: VoiceIntent | null = null;
+    if (approveAllMatch) {
+      intent = 'approve_all';
+    } else if (approveMatch) {
+      intent = 'approve';
+    } else if (rejectMatch) {
+      intent = 'reject';
+    }
+
+    if (!intent) {
+      return null;
+    }
+
+    return this.executeIntent(
+      {
+        ...baseResult,
+        intent,
+        confidence: 'low',
+        handled: false,
+      },
+      chatSessionId,
+      'voice-intent-fallback'
+    );
   }
 }

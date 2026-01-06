@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { AgentScenario } from '@aglit-ai/types';
-import { Check, Copy, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Check, Plus, Trash2 } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
 import type { ChatDialogMode } from '../../../../components/chat/dialog/types';
@@ -96,7 +96,6 @@ export function ScenariosTab({
   const [scenarioContexts, setScenarioContexts] = useState<Record<string, ScenarioContextEntry[]>>({
     ...scenarioContextDefaults,
   });
-  const [copiedScenarioId, setCopiedScenarioId] = useState<string | null>(null);
   const [scenarioPage, setScenarioPage] = useState(0);
   const pageSize = 4;
   const totalScenarioPages = Math.max(1, Math.ceil(scenarios.length / pageSize));
@@ -239,27 +238,13 @@ export function ScenariosTab({
     window.open(url, '_blank', 'noreferrer');
   };
 
-  const handleCopyScenarioLink = async (scenario: AgentScenario) => {
-    const url = await buildScenarioUrl(scenario);
-    if (!url) return;
-
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedScenarioId(scenario.id);
-      setTimeout(() => setCopiedScenarioId(null), 2000);
-      toast.success('Scenario link copied');
-    } catch (error) {
-      toast.error('Failed to copy link to clipboard.');
-    }
-  };
-
   const renderScenariosCard = () => (
     <div className="rounded-2xl border border-slate-200/60 bg-white/70 p-5 text-sm shadow-sm dark:border-slate-700/60 dark:bg-slate-900/60">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold text-slate-900 dark:text-white">Scenarios</h3>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-            Scripted demos powered by SDK + custom tools. Use the checklist to see which ones appear in the dropdown.
+            Scripted demos powered by SDK + custom tools. Launch them here or share with context.
           </p>
         </div>
         <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -272,27 +257,26 @@ export function ScenariosTab({
           No scenarios yet. Attach a scenario to this agent to reuse previous tool runs as a guided
           demo.
         </p>
-      ) : (
-        <div className="mt-4 overflow-hidden rounded-xl border border-slate-200/70 bg-white/80 shadow-sm dark:border-slate-700/60 dark:bg-slate-900/60">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
-              <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">
-                <tr>
-                  <th className="px-3 py-2 text-left w-1/3">Scenario</th>
-                  <th className="px-3 py-2 text-left w-1/3">Context</th>
-                  <th className="px-3 py-2 text-left w-[120px]">Actions</th>
-                  <th className="px-3 py-2 text-left w-[120px]">Dropdown</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                {paginatedScenarios.map(scenario => {
-                  const contextEntries = getScenarioEntries(scenario);
+          ) : (
+            <div className="mt-4 overflow-hidden rounded-xl border border-slate-200/70 bg-white/80 shadow-sm dark:border-slate-700/60 dark:bg-slate-900/60">
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
+                  <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">
+                    <tr>
+                      <th className="px-3 py-2 text-left w-[360px]">Scenario</th>
+                      <th className="px-3 py-2 text-left w-[240px]">Context</th>
+                      <th className="px-3 py-2 text-center w-[90px]">Visible</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                    {paginatedScenarios.map(scenario => {
+                      const contextEntries = getScenarioEntries(scenario);
                   const showInDropdown = (scenario as any).isVisibleInDropdown !== false;
 
                   return (
                     <tr key={scenario.id} className="align-top">
                       <td className="px-3 py-3">
-                        <div className="flex flex-col gap-1">
+                        <div className="flex flex-col gap-2">
                           <span className="text-base font-semibold text-slate-900 dark:text-white">
                             {scenario.name}
                           </span>
@@ -300,9 +284,28 @@ export function ScenariosTab({
                             {scenario.description ||
                               'Runs a scripted tool sequence for this agent.'}
                           </span>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <GradientButton
+                              variant="primary-light"
+                              size="sm"
+                              onClick={() => void handleLaunchScenario(scenario)}
+                              title="Run this scripted demo now"
+                              disabled={disableScenarioLaunch || !scenario.toolId}
+                            >
+                              Launch
+                            </GradientButton>
+                            <GradientButton
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => void handleOpenScenarioDirectory(scenario)}
+                              disabled={!scenario.toolId}
+                            >
+                              Open files
+                            </GradientButton>
+                          </div>
                         </div>
                       </td>
-                      <td className="px-3 py-3 w-[420px]">
+                      <td className="px-3 py-3 w-[240px]">
                         <div className="flex flex-col gap-2">
                           <div className="flex items-center gap-3">
                             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-300">
@@ -369,59 +372,14 @@ export function ScenariosTab({
                           </div>
                         </div>
                       </td>
-                      <td className="px-3 py-3 w-[140px]">
-                        <div className="flex flex-col items-stretch gap-2">
-                          <GradientButton
-                            variant="primary"
-                            size="sm"
-                            disabled={!publicChatUrl}
-                            onClick={() => void handleCopyScenarioLink(scenario)}
-                            title={
-                              publicChatUrl
-                                ? 'Copy a shareable URL with context'
-                                : 'Publish chat to copy a link'
-                            }
-                          >
-                            {copiedScenarioId === scenario.id ? (
-                              <Check className="h-4 w-4" />
-                            ) : (
-                              <Copy className="h-4 w-4" />
-                            )}
-                            <span>{copiedScenarioId === scenario.id ? 'Copied' : 'Copy link'}</span>
-                          </GradientButton>
-                          <GradientButton
-                            variant="primary-light"
-                            size="sm"
-                            onClick={() => void handleLaunchScenario(scenario)}
-                            title="Run this scripted demo now"
-                            disabled={disableScenarioLaunch || !scenario.toolId}
-                          >
-                            Launch
-                          </GradientButton>
-                          {scenario.toolId ? (
-                            <GradientButton
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => void handleOpenScenarioDirectory(scenario)}
-                            >
-                              Open files
-                            </GradientButton>
-                          ) : null}
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 w-[140px]">
-                        <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200">
-                          <input
-                            type="checkbox"
-                            checked={showInDropdown}
-                            readOnly
-                            className="h-4 w-4 accent-sky-600"
-                          />
-                          Show in dropdown
-                        </label>
-                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                          Controlled by <code>isVisibleInDropdown</code>.
-                        </p>
+                      <td className="px-3 py-3 w-[90px] align-top text-center">
+                        {showInDropdown ? (
+                          <div className="inline-flex items-center justify-center rounded-full bg-sky-100 px-2 py-2 dark:bg-sky-900/60">
+                            <Check className="h-4 w-4 text-sky-700 dark:text-sky-200" aria-label="Visible in dropdown" />
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-500 dark:text-slate-400">Hidden</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -461,19 +419,6 @@ export function ScenariosTab({
 
   return (
     <div className="space-y-6 py-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Scenarios</h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            Launch scripted demos, copy share links, and see which scenarios show up in the dropdown.
-          </p>
-        </div>
-        <div className="inline-flex items-center gap-2 rounded-full bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-700 shadow-sm dark:bg-sky-900/40 dark:text-sky-200">
-          <Sparkles className="h-4 w-4" />
-          Scenarios
-        </div>
-      </div>
-
       {renderScenariosCard()}
 
       {!isPublicChatPublished ? (

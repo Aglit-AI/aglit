@@ -2,11 +2,11 @@ import type { ChatDialogMode } from '@/components/chat/dialog/types';
 
 import { ReactNode, useState } from 'react';
 
-import { Check, Copy, ExternalLink, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Check, Copy, ExternalLink, KeyRound, Sparkles, Trash2, Upload } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
-import type { ApiAgent } from '../../../../types/api';
-import { ApiKeyGenerator } from '../shared/ApiKeyGenerator';
+import type { Agent } from '../../../../stores/agentStore';
+import { ApiKeysPanel } from '../shared/ApiKeysPanel';
 import { RemoteChatLinkCard } from '../shared/RemoteChatLinkCard';
 import { ConnectorsTab } from './ConnectorsTab';
 
@@ -21,7 +21,7 @@ interface PublishAction {
 interface PublishOptionContent {
   title: string;
   description: string;
-  actions: PublishAction[];
+  actions?: PublishAction[];
   helperText?: string;
   content?: React.ReactNode;
 }
@@ -38,11 +38,10 @@ interface PublishingTabProps {
   onCopyPublicChatUrl: () => void;
   onOpenPublicChatUrl: () => void;
   copiedPublicChatUrl: boolean;
-  agentId?: string | null;
   // Local publish state with URLs and public agent ID
   localPublishState?: { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null;
   // Connectors props
-  agent?: ApiAgent | null;
+  agent?: Agent | null;
   onLaunchAgent?: (
     agentId: string,
     message?: string,
@@ -63,7 +62,6 @@ export function PublishingTab({
   onCopyPublicChatUrl,
   onOpenPublicChatUrl,
   copiedPublicChatUrl,
-  agentId,
   localPublishState,
   agent,
   onLaunchAgent,
@@ -85,6 +83,15 @@ export function PublishingTab({
     if (localShareUrl) {
       window.open(localShareUrl, '_blank');
     }
+  };
+
+  const handleCopyPublicLink = () => {
+    onCopyPublicChatUrl();
+  };
+
+  const handleOpenPublicLink = () => {
+    if (!publicChatUrl) return;
+    onOpenPublicChatUrl();
   };
 
   const publicChatOption: PublishOptionContent = {
@@ -119,24 +126,16 @@ export function PublishingTab({
           ],
     content:
       isPublicChatPublished && publicChatUrl ? (
-        <RemoteChatLinkCard
-          url={publicChatUrl}
-          isReady={isPublicChatPublished}
-          copied={copiedPublicChatUrl}
-          onCopy={onCopyPublicChatUrl}
-          onOpen={onOpenPublicChatUrl}
-          showOpenButton={false}
-          extraActions={
-            agentId ? (
-              <ApiKeyGenerator
-                agentId={agentId}
-                variant="compact"
-                showFullForm={false}
-                defaultKeyName={`Remote Chat Key - ${new Date().toLocaleString()}`}
-              />
-            ) : null
-          }
-        />
+        <div className="space-y-4">
+          <RemoteChatLinkCard
+            url={publicChatUrl}
+            isReady={isPublicChatPublished}
+            copied={copiedPublicChatUrl}
+            onCopy={handleCopyPublicLink}
+            onOpen={handleOpenPublicLink}
+            showOpenButton={false}
+          />
+        </div>
       ) : null,
   };
 
@@ -201,7 +200,32 @@ export function PublishingTab({
       ? undefined
       : canPublishLocal
         ? 'Share the generated download URL with collaborators who want to import the agent.'
-        : 'Select an editable agent to enable publishing.',
+      : 'Select an editable agent to enable publishing.',
+  };
+
+  const apiKeysOption: PublishOptionContent = {
+    title: 'API Keys',
+    description:
+      'Manage scoped keys for public chat access and MCP connectors. Generate, rotate, or revoke keys here.',
+    actions: [],
+    content: agent ? (
+      <div className="space-y-3 rounded-xl border border-slate-200/70 bg-white/70 p-4 text-slate-900 shadow-sm dark:border-slate-700/60 dark:bg-slate-900/60 dark:text-slate-100">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-amber-400" />
+            <h4 className="text-sm font-semibold">Agent API keys</h4>
+          </div>
+          <span className="text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Remote access
+          </span>
+        </div>
+        <ApiKeysPanel agent={agent} />
+      </div>
+    ) : (
+      <p className="text-sm text-slate-600 dark:text-slate-300">
+        Select an agent to view and manage its API keys.
+      </p>
+    ),
   };
 
   const renderOptionCard = (option: PublishOptionContent) => (
@@ -212,24 +236,26 @@ export function PublishingTab({
         {option.content ? <div className="mt-4">{option.content}</div> : null}
       </div>
 
-      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
-        {option.helperText ? (
-          <span className="text-xs text-slate-500 dark:text-slate-400">{option.helperText}</span>
-        ) : null}
-        <div className="flex flex-col gap-2 sm:flex-row">
-          {option.actions.map(action => (
-            <GradientButton
-              key={action.label}
-              variant={action.variant ?? 'primary'}
-              onClick={action.disabled ? undefined : action.onClick}
-              disabled={action.disabled}
-            >
-              {action.icon}
-              <span>{action.label}</span>
-            </GradientButton>
-          ))}
+      {(option.helperText || (option.actions ?? []).length > 0) && (
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
+          {option.helperText ? (
+            <span className="text-xs text-slate-500 dark:text-slate-400">{option.helperText}</span>
+          ) : null}
+          <div className="flex flex-col gap-2 sm:flex-row">
+            {(option.actions ?? []).map(action => (
+              <GradientButton
+                key={action.label}
+                variant={action.variant ?? 'primary'}
+                onClick={action.disabled ? undefined : action.onClick}
+                disabled={action.disabled}
+              >
+                {action.icon}
+                <span>{action.label}</span>
+              </GradientButton>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 
@@ -238,6 +264,7 @@ export function PublishingTab({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {renderOptionCard(publicChatOption)}
         {renderOptionCard(sharableAgentOption)}
+        {renderOptionCard(apiKeysOption)}
       </div>
 
       {agent && onLaunchAgent && <ConnectorsTab item={agent} onLaunchAgent={onLaunchAgent} />}

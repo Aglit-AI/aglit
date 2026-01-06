@@ -5727,7 +5727,7 @@ export class AgentManagementService {
           ...(toolId ? { toolId } : {}),
           ...(entryPoint ? { entryPoint } : {}),
           ...(variables ? { variables } : {}),
-          ...(isVisibleInDropdown === false ? { isVisibleInDropdown } : {}),
+          ...(isVisibleInDropdown !== undefined ? { isVisibleInDropdown } : {}),
         });
       });
       return normalized;
@@ -5742,7 +5742,18 @@ export class AgentManagementService {
 
     const mergedMap = new Map<string, AgentScenario>();
     baselineList.forEach(s => mergedMap.set(s.id, s));
-    overrideList.forEach(s => mergedMap.set(s.id, s));
+    overrideList.forEach(s => {
+      const existing = mergedMap.get(s.id);
+      if (existing) {
+        const merged: AgentScenario = { ...existing, ...s };
+        if ((s as any).isVisibleInDropdown === undefined) {
+          (merged as any).isVisibleInDropdown = (existing as any).isVisibleInDropdown;
+        }
+        mergedMap.set(s.id, merged);
+      } else {
+        mergedMap.set(s.id, s);
+      }
+    });
     return Array.from(mergedMap.values());
   }
 

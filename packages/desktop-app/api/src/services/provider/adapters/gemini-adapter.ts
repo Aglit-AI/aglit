@@ -724,6 +724,10 @@ export class GeminiAdapter implements ProviderAdapter {
       AGLIT_SESSION_PATH: projectPath,
       MCP_TIMEOUT: mcpTimeoutMs,
       MCP_TOOL_TIMEOUT: mcpTimeoutMs,
+      // Explicitly disable thinking; some models return 400s when thinking is enabled
+      GEMINI_THINKING: 'false',
+      GEMINI_THINKING_ENABLED: 'false',
+      GEMINI_DISABLE_REASONING: 'true',
     };
 
     if (process.env.PATH) {
@@ -1024,11 +1028,11 @@ export class GeminiAdapter implements ProviderAdapter {
       }
 
       // Disable thinking mode - it causes 400 errors with models that don't support it
-      // (including gemini-2.5-pro and gemini-2.0-flash)
+      // (including gemini-2.5-flash/pro). Force to false even if already set to avoid stale configs.
       if (settings.thinking !== false) {
-        settings.thinking = false;
         settingsUpdated = true;
       }
+      settings.thinking = false;
 
       const toolsConfig =
         settings.tools && typeof settings.tools === 'object' ? { ...settings.tools } : {};

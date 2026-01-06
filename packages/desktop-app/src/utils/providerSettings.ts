@@ -74,16 +74,22 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     const response = await typedApi.get('/system/user-settings');
 
     if (response?.success && response.settings) {
-      const candidateProvider = response.settings.chatProvider ?? null;
-      const normalized = normalizeProviderInput(candidateProvider) ?? DEFAULT_PROVIDER;
-      let model =
-        typeof response.settings.chatModel === 'string' &&
-        response.settings.chatModel.trim().length > 0
-          ? response.settings.chatModel.trim()
-          : null;
       const providerSettings = response.settings.providerSettings as
         | Record<string, unknown>
         | undefined;
+      const candidateProvider =
+        (typeof providerSettings?.chatProvider === 'string'
+          ? (providerSettings.chatProvider as string)
+          : (response.settings as any).chatProvider) ?? null;
+      const normalized = normalizeProviderInput(candidateProvider) ?? DEFAULT_PROVIDER;
+      let model =
+        typeof providerSettings?.chatModel === 'string' &&
+        providerSettings.chatModel.trim().length > 0
+          ? providerSettings.chatModel.trim()
+          : (typeof response.settings.chatModel === 'string' &&
+            response.settings.chatModel.trim().length > 0
+              ? response.settings.chatModel.trim()
+              : null);
       const avatarModel =
         typeof providerSettings?.avatarModel === 'string' &&
         providerSettings.avatarModel.trim().length > 0
@@ -94,15 +100,19 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         providerSettings.avatarScene.trim().length > 0
           ? providerSettings.avatarScene.trim()
           : null;
-      const visionProvider =
-        typeof response.settings.visionProvider === 'string'
-          ? normalizeProviderInput(response.settings.visionProvider)
-          : null;
+      const visionProviderCandidate =
+        typeof providerSettings?.visionProvider === 'string'
+          ? (providerSettings.visionProvider as string)
+          : (response.settings as any).visionProvider;
+      const visionProvider = normalizeProviderInput(visionProviderCandidate) ?? null;
       let visionModel =
-        typeof response.settings.visionModel === 'string' &&
-        response.settings.visionModel.trim().length > 0
-          ? response.settings.visionModel.trim()
-          : null;
+        typeof providerSettings?.visionModel === 'string' &&
+        providerSettings.visionModel.trim().length > 0
+          ? providerSettings.visionModel.trim()
+          : (typeof response.settings.visionModel === 'string' &&
+            response.settings.visionModel.trim().length > 0
+              ? response.settings.visionModel.trim()
+              : null);
 
       if (lastProvider && normalized !== lastProvider) {
         model = null;

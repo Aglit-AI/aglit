@@ -17,6 +17,7 @@
     "allowSyntheticDefaultImports": true,
     "incremental": true,
     "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "types": ["node"],
     "baseUrl": ".",
     "paths": {
       "@aglit-ai/types/generated/*": ["../types/dist/generated/*"]

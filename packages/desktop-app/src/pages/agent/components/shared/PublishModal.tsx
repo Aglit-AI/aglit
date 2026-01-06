@@ -20,8 +20,8 @@ interface PublishModalProps {
   agentName?: string | null;
   isPublished: boolean;
   publicChatUrl: string;
-  onCopyUrl: () => void;
-  onOpenUrl: () => void;
+  onCopyUrl: (url?: string) => void;
+  onOpenUrl: (url?: string) => void;
   copiedUrl: boolean;
   children?: ReactNode;
   footerSlot?: ReactNode;

@@ -202,4 +202,33 @@ export class EvaluationStorageService {
 
     return count;
   }
+
+  /**
+   * Backwards-compatible wrapper used by p1_agent.get_evaluation
+   */
+  async getAgentEvaluation(
+    agentId: string,
+    options?: { includeAddressed?: boolean; limit?: number; version?: string }
+  ): Promise<AgentToolEvaluation[]> {
+    const includeAddressed = options?.includeAddressed ?? true;
+    const evaluations = await this.getEvaluations(
+      agentId,
+      includeAddressed,
+      options?.version ?? undefined
+    );
+
+    if (typeof options?.limit === 'number' && options.limit > 0) {
+      return evaluations.slice(0, options.limit);
+    }
+
+    return evaluations;
+  }
+
+  /**
+   * Backwards-compatible wrapper used by p1_agent.clear_evaluation
+   */
+  async markAsAddressed(evaluationIds: string[]): Promise<number> {
+    const result = await this.markEvaluationAsAddressed(evaluationIds);
+    return result.updated;
+  }
 }

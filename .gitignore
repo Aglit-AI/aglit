@@ -9,6 +9,10 @@ packages/web-app/dist-store
 packages/public-api/wrangler.toml
 stripe
 node_modules
+# Vendored SDKs for scenarios/tools (intentional; keep these tracked)
+!packages/desktop-app/api/src/services/agent/scenario-defaults/**/node_modules
+!packages/published-agents/src/scenarios/**/node_modules
+!packages/published-agents/src/tools/**/node_modules
 credentials.json
 dist
 dist-electron
