@@ -159,13 +159,20 @@ export class VoiceIntentHandler {
     // Fast path: simple keyword approvals to avoid LLM latency/flakiness
     const hasPending = this.hasPendingApprovals(chatSessionId);
     const lower = transcription.trim().toLowerCase();
+    // Match "approve all" variants including common STT errors:
+    // - "approved all" (past tense)
+    // - "approve ball" (STT mishearing "all")
+    // - "a prove all", "prove all" (STT mishearing "approve")
+    // - "approve them all", "approve it all"
     const isApproveAll =
-      /\b(approve (all|everything)|yes to all|do it all|go ahead with everything)\b/.test(lower);
+      /\b(approv(e|ed?)( them| it| 'em)? (all|everything|ball)|yes to all|do (it|them) all|go ahead with (all|everything)|prove (all|everything))\b/.test(
+        lower
+      );
     const isApprove =
       !isApproveAll &&
-      (/\b(approve|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(lower) ||
+      (/\b(approved?|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(lower) ||
         // Common STT errors: "prove", "the prove", "a prove"
-        /\b(prove|the prove|a prove)\b/.test(lower));
+        /\b(a?h?,? ?proved?|the prove|a prove)\b/.test(lower));
     const isReject =
       /\b(no|nah|nope|stop|cancel|reject|don['’]t do (it|that)|avoid)\b/.test(lower);
 

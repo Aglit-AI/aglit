@@ -4,7 +4,6 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -69,7 +68,6 @@ import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolDetailDialog } from '../ToolDetailDialog';
-import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   type AssistantChainMessage,
@@ -110,9 +108,6 @@ const chatDialogStreamLog = (...args: unknown[]): void => {
     console.log(...args);
   }
 };
-
-const clampNumber = (value: number, min: number, max: number): number =>
-  Math.min(max, Math.max(min, value));
 
 // Inline helpers for approval preview
 const toIdentifierString = (value: unknown): string | undefined => {
@@ -437,7 +432,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     layout = 'desktop',
     allowAgentNavigation = true,
     headerVariant = 'default',
-    showInlineLiveStreamDock = true,
     onBack,
     providerArgs,
     containerClassName = '',
@@ -1583,7 +1577,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Performance monitoring
   usePerformanceMonitor('ChatDialog');
-  const isDesktopLayout = layout === 'desktop';
   const inlineMode = isPublicLayout || Boolean(props.inlineModeOverride) || windowed;
   const [exampleCarouselVariant, setExampleCarouselVariant] = useState<'default' | 'compact'>(
     windowed ? 'compact' : 'default'
@@ -1645,8 +1638,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     layoutHydrated,
     pendingExpandedStreamRef,
     handleOpenLiveStream,
-    handleMinimizeStream,
-    handleCloseStream,
     handleRestoreStream,
     setActiveStreamId,
     setMinimizedStreamIds,
@@ -1661,7 +1652,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Ref for tracking last persisted layout (used below for layout persistence effect)
   const lastPersistedLayoutRef = useRef<string>('');
 
-  const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
   const [todoDialogSignal, setTodoDialogSignal] = useState(0);
   const [todoSelectedExecution, setTodoSelectedExecution] = useState<ToolExecutionRecord | null>(
     null
@@ -2183,7 +2173,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const execution = currentSession?.toolExecutions?.find(e => e.id === executionId);
       if (execution) {
         setTodoSelectedExecution(execution);
-        setIsToolDialogOpen(true);
       } else {
         console.warn('[ChatDialog] No execution found for id:', executionId);
       }
@@ -2576,9 +2565,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     examplePhrases,
   ]);
 
-  // Sort streams by recency (most recent annotation/activity first)
-  const hideUserActionsFromAgent = !shareUserActionsWithAgent;
-
   // Deduplicate streams by streamId
   const orderedStreams = useMemo(() => {
     // Deduplicate by streamId (defensive check)
@@ -2670,17 +2656,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [deferredOrderedStreams, minimizedStreamIds]
   );
 
-  // Transform to simplified format for LiveStreamDock
-  // LiveStreamWindow handles empty/loading states internally
-  const dockStreams = useMemo(
-    () =>
-      visibleStreams.map(stream => ({
-        sessionId: sessionId!,
-        streamId: stream.streamId,
-      })),
-    [visibleStreams, sessionId]
-  );
-
   // Persist layout state
   useEffect(() => {
     if (!layoutHydrated || !sessionId || !layoutAgentId) {
@@ -2736,48 +2711,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     orderedStreams,
   ]);
 
-  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
-  useEffect(() => {
-    const updateViewport = () => {
-      if (typeof window === 'undefined') {
-        return;
-      }
-      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
-    };
-
-    const handleOrientationChange = () => {
-      // Delay to allow dimensions to update after orientation change
-      setTimeout(updateViewport, 100);
-      setTimeout(updateViewport, 300);
-    };
-
-    updateViewport();
-    window.addEventListener('resize', updateViewport);
-    // Also listen for orientation changes (mobile)
-    window.addEventListener('orientationchange', handleOrientationChange);
-    return () => {
-      window.removeEventListener('resize', updateViewport);
-      window.removeEventListener('orientationchange', handleOrientationChange);
-    };
-  }, []);
-
-  const viewportWidth = viewportSize.width;
-  const viewportHeight = viewportSize.height;
-  const isLandscapeLayout =
-    viewportWidth > viewportHeight && viewportHeight > 0 && viewportHeight < 820;
-  const isHeightTight = viewportHeight > 0 && viewportHeight < 860;
-  // Side dock: when very wide, or when height is tight with moderate width (disabled in windowed mode)
-  const showSideDock =
-    !windowed &&
-    dockStreamsAvailable &&
-    (viewportWidth >= 1400 || (isHeightTight && viewportWidth >= 1100));
-  // Floating docks for non-windowed wide layouts
-  const showDesktopFloatingDock = showSideDock && isDesktopLayout;
-  const showPublicFloatingDock = showSideDock && isPublicLayout;
-  // Show top dock when side dock isn't shown (windowed mode uses floating dock instead)
-  const showTopLiveStreamDock =
-    showInlineLiveStreamDock && dockStreamsAvailable && !showSideDock && !windowed;
-
   const sendDisabled = !canSend;
 
   // Get the active stream entry from the liveStreamStore for expanded view
@@ -2796,22 +2729,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       );
     }
   }, [agent?.id]); // setCurrentView is stable from Zustand and doesn't need to be in deps
-
-  const topDock = showTopLiveStreamDock ? (
-    <div className="px-1 pt-2 sm:px-3 sm:pt-3">
-      <LiveStreamDock
-        streams={dockStreams}
-        placement="top"
-        expandedStreamId={activeStreamId}
-        onExpandedChange={streamId => setActiveStreamId(streamId ?? null)}
-        onOpenStream={handleOpenLiveStream}
-        onMinimizeStream={handleMinimizeStream}
-        onCloseStream={handleCloseStream}
-        className="w-full"
-        forceVisible
-      />
-    </div>
-  ) : null;
 
   // Floating stream dock for windowed mode (left side of overlay)
   // Debounced to prevent spam from frequent visibleStreams updates
@@ -2953,7 +2870,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ) : null}
 
       <div className="flex flex-1 min-h-0 flex-col">
-        {topDock ? <div className="flex-none">{topDock}</div> : null}
         <div
           className={`flex flex-1 min-h-0 min-w-0 flex-col ${
             windowed
@@ -2996,7 +2912,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       userMessageSentCounter={userMessageSentCounter}
                       onExamplePhraseSelect={onExamplePhraseSelect}
                       showExampleChipsInEmptyState={exampleChipsVisible}
-                      onToolDialogToggle={setIsToolDialogOpen}
                       exampleCarouselVariant={exampleCarouselVariant}
                       isDialogOpen={isOpen}
                       onOpenApprovalDialog={
@@ -3040,7 +2955,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   // Optional callbacks and dialog state
                   onExamplePhraseSelect={onExamplePhraseSelect}
                   showExampleChipsInEmptyState={exampleChipsVisible}
-                  onToolDialogToggle={setIsToolDialogOpen}
                   exampleCarouselVariant={exampleCarouselVariant}
                   isDialogOpen={isOpen}
                   onOpenApprovalDialog={
@@ -3140,52 +3054,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const dialogContentRef = useRef<HTMLDivElement | null>(null);
-  const [dockTopOffset, setDockTopOffset] = useState(96);
-
-  useLayoutEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    const updateDockTop = () => {
-      const contentEl = dialogContentRef.current;
-      if (!contentEl) {
-        return;
-      }
-      let anchorTop = contentEl.getBoundingClientRect().top;
-      const headerEl = contentEl.querySelector<HTMLElement>('[data-chat-dialog-header="true"]');
-      if (headerEl) {
-        anchorTop = headerEl.getBoundingClientRect().top;
-      }
-      setDockTopOffset(Math.max(0, anchorTop));
-    };
-
-    updateDockTop();
-    window.addEventListener('resize', updateDockTop);
-    window.addEventListener('scroll', updateDockTop, true);
-    return () => {
-      window.removeEventListener('resize', updateDockTop);
-      window.removeEventListener('scroll', updateDockTop, true);
-    };
-  }, []);
-
-  const publicDockTop = Math.max(dockTopOffset, 0);
-
-  const publicDockWidthPx = useMemo(() => {
-    if (!showPublicFloatingDock) {
-      return 0;
-    }
-    const widthRatio =
-      viewportWidth >= 1800 ? 0.32 : viewportWidth >= 1400 ? 0.3 : isLandscapeLayout ? 0.34 : 0.27;
-    const estimatedWidth = (viewportWidth || 0) * widthRatio;
-    return Math.round(clampNumber(estimatedWidth, 320, 560));
-  }, [showPublicFloatingDock, isLandscapeLayout, viewportWidth]);
-  const publicDockPadding =
-    showPublicFloatingDock && publicDockWidthPx > 0 ? publicDockWidthPx + 24 : 0;
+  const publicDockPadding = 0;
 
   const dialogMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-64px)]';
   const baseDialogContentClass = `relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible ${dialogMaxHeightClass}`;
-  const desktopSidePaddingClass = showDesktopFloatingDock ? 'lg:pr-[420px]' : '';
+  const desktopSidePaddingClass = '';
   const publicSidePaddingClass = '';
   const dialogWidthPaddingClass = isPublicLayout
     ? 'w-full'
@@ -3495,30 +3368,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return (
       <>
         {dialogContent}
-        {showPublicFloatingDock ? (
-          <div
-            className="pointer-events-none fixed right-0 bottom-0 z-[100000] flex"
-            style={{ top: isLandscapeLayout ? 0 : `${publicDockTop}px` }}
-          >
-            <div
-              className="pointer-events-auto flex pl-3"
-              style={publicDockWidthPx ? { width: `${publicDockWidthPx}px` } : undefined}
-            >
-              <LiveStreamDock
-                streams={dockStreams}
-                placement="side"
-                onOpenStream={handleOpenLiveStream}
-                onMinimizeStream={handleMinimizeStream}
-                onCloseStream={handleCloseStream}
-                className="flex w-full"
-                stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
-                forceVisible
-                hideUserActionsFromAgent={hideUserActionsFromAgent}
-                compact={isLandscapeLayout}
-              />
-            </div>
-          </div>
-        ) : null}
         {renameDialog}
         {deleteDialog}
         {approvalDialog}
@@ -3530,7 +3379,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             execution={todoSelectedExecution}
             onClose={() => {
               setTodoSelectedExecution(null);
-              setIsToolDialogOpen(false);
             }}
             liveStreams={liveStreams}
             resolveStreamById={timelineStreamResolver ?? undefined}
@@ -3538,7 +3386,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           />
         )}
         {rejectReasonDialog}
-        {/* LiveStreamDock renders the expanded stream dialog */}
       </>
     );
   }
@@ -3582,24 +3429,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 enableDeviceMenu
               />
             ) : null}
-            {/* Expand to main window - transfers session to main app */}
-            <button
-              onClick={() => {
-                // In windowed mode, we use the avatarOverlayAPI from the overlay preload
-                const avatarOverlayAPI = (
-                  window as unknown as {
-                    avatarOverlayAPI?: { toggleFullscreen?: () => Promise<boolean> };
-                  }
-                ).avatarOverlayAPI;
-                if (avatarOverlayAPI?.toggleFullscreen) {
-                  void avatarOverlayAPI.toggleFullscreen();
-                }
-              }}
-              className="p-1.5 rounded-lg bg-slate-700/50 text-slate-400 hover:bg-sky-500/20 hover:text-sky-400 transition-colors"
-              title="Expand to main window"
-            >
-              <Maximize2 size={14} />
-            </button>
             <button
               onClick={() => {
                 // Close the overlay window completely
@@ -3666,37 +3495,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           variant="default"
           contentClassName="p-0"
           overlayPaddingClassName="px-12 sm:px-16 py-12"
-          className={showDesktopFloatingDock ? 'lg:mr-[400px]' : ''}
+          className=""
         >
           {mainPanel}
         </Dialog>
       )}
-
-      {showDesktopFloatingDock && !isToolDialogOpen && !avatarOverlayActive
-        ? ReactDOM.createPortal(
-            <div
-              className="pointer-events-none fixed right-12 sm:right-16 bottom-12 z-[100000] hidden lg:flex"
-              style={{ top: '36px' }}
-            >
-              <div className="pointer-events-auto flex">
-                <LiveStreamDock
-                  streams={dockStreams}
-                  placement="side"
-                  expandedStreamId={activeStreamId}
-                  onExpandedChange={streamId => setActiveStreamId(streamId ?? null)}
-                  onOpenStream={handleOpenLiveStream}
-                  onMinimizeStream={handleMinimizeStream}
-                  onCloseStream={handleCloseStream}
-                  className="flex w-[384px]"
-                  stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
-                  forceVisible
-                  hideUserActionsFromAgent={hideUserActionsFromAgent}
-                />
-              </div>
-            </div>,
-            document.body
-          )
-        : null}
 
       {renameDialog}
       {deleteDialog}
@@ -3710,7 +3513,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           execution={todoSelectedExecution}
           onClose={() => {
             setTodoSelectedExecution(null);
-            setIsToolDialogOpen(false);
           }}
           liveStreams={liveStreams}
           resolveStreamById={timelineStreamResolver ?? undefined}

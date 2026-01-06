@@ -13,7 +13,6 @@ import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { FileStreamWindowProps, LiveStreamInteractionMode } from './live-stream-props';
 import {
   PREVIEW_HEADER_HEIGHT,
-  PREVIEW_HEIGHT,
   PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
@@ -460,7 +459,6 @@ function getOperationStyle(operation: FileFrame['operation']): string {
 export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   event,
   variant = 'full',
-  placement,
   onClose,
   showControls = true,
   className,
@@ -473,9 +471,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   const { sessionId, agentId, appName, windowId, windowName, frames, annotations, status } = event;
 
   const isPreview = variant === 'preview';
-  const isSidePlacement = placement === 'side' || placement === 'bottom';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
-  const basePreviewHeight = isSidePlacement ? sideHeight : PREVIEW_HEIGHT;
+  const basePreviewHeight = sideHeight;
   // In borderless mode, use a smaller fixed height with no header/footer overhead
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
   // Container uses previewHeight - 10, so body calculation must account for this

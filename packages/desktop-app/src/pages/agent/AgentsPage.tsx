@@ -3020,17 +3020,15 @@ export function AgentsPage() {
 
   useEffect(() => {
     if (!scenarioSessionId) return;
-    const unsubscribe = useSessionStreamingStore.subscribe(
-      state => state.activeSessions[scenarioSessionId]?.status,
-      status => {
-        if (status !== 'active') {
-          setScenarioLaunchInFlight(false);
-          setPendingScenarioLaunch(null);
-          setScenarioSessionId(null);
-          scenarioRunStartedRef.current = false;
-        }
+    const unsubscribe = useSessionStreamingStore.subscribe(state => {
+      const status = state.activeSessions[scenarioSessionId]?.status;
+      if (status !== 'active') {
+        setScenarioLaunchInFlight(false);
+        setPendingScenarioLaunch(null);
+        setScenarioSessionId(null);
+        scenarioRunStartedRef.current = false;
       }
-    );
+    });
     return unsubscribe;
   }, [scenarioSessionId]);
 

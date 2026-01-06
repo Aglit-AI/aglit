@@ -190,13 +190,12 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
       onMouseEnter={() => setIgnoreMouse(false)}
       onMouseLeave={() => setIgnoreMouse(true)}
     >
-      <LiveStreamWindow
-        event={liveEntry}
-        variant="preview"
-        placement="side"
-        showControls={false}
-        compact={true}
-      />
+          <LiveStreamWindow
+            event={liveEntry}
+            variant="preview"
+            showControls={false}
+            compact={true}
+          />
     </div>
   );
 });

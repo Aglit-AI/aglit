@@ -1,3 +1,4 @@
+import * as path from 'path';
 import type { CallToolResult } from '@aglit-ai/types';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -6,6 +7,9 @@ import type {
   PendingApprovalEntry,
 } from '../../../../agent/paused-tool-service';
 import type { AgentManagementService } from '../../../../agent/agent-management-service';
+import { setSessionAutoApproveTools } from '../../../../chat/chat-orchestrator-service';
+import { updateSessionAgentMode } from '../../../../chat/chat-history-service';
+import { PathManager } from '../../../../../utils/path-manager';
 
 /**
  * Input types for p1_approvals tool
@@ -339,16 +343,40 @@ export class ApprovalsTool extends BaseTool {
         }
       }
 
+      // Enable agent mode so future tools auto-execute without approval
+      // Get agentId from context or from the first pending approval
+      const agentId = context?.agentId || pendingApprovals[0]?.agentId;
+      if (agentId && approvedTools.length > 0) {
+        try {
+          setSessionAutoApproveTools(sessionId, true);
+          const sessionPath = path.join(
+            PathManager.getUserDataPath(),
+            'agents',
+            agentId,
+            'sessions',
+            sessionId
+          );
+          await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
+          console.log(
+            `[ApprovalsTool] Agent mode enabled (autoApproveTools=true) for session ${sessionId}`
+          );
+        } catch (err) {
+          // Non-fatal: log but don't fail the approve_all action
+          console.warn(`[ApprovalsTool] Failed to enable agent mode: ${err}`);
+        }
+      }
+
       this.logExecution('approve_all', {
         approvedCount: approvedTools.length,
         errorCount: errors.length,
         reason,
       });
 
+      const agentModeNote = agentId && approvedTools.length > 0 ? ' Agent mode enabled.' : '';
       const message =
         errors.length > 0
           ? `Approved ${approvedTools.length} tool(s), ${errors.length} failed:\n- Approved: ${approvedTools.join(', ')}\n- Errors: ${errors.join('; ')}`
-          : `Approved all ${approvedTools.length} pending tool(s): ${approvedTools.join(', ')}${reason ? ` (Reason: ${reason})` : ''}`;
+          : `Approved all ${approvedTools.length} pending tool(s): ${approvedTools.join(', ')}${reason ? ` (Reason: ${reason})` : ''}.${agentModeNote}`;
 
       return this.createSuccessResult(
         {
@@ -356,6 +384,7 @@ export class ApprovalsTool extends BaseTool {
           success: errors.length === 0,
           approvedCount: approvedTools.length,
           approvedTools,
+          agentModeEnabled: agentId && approvedTools.length > 0,
           message,
         },
         'system',

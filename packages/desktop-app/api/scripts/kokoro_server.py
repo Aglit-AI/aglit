@@ -27,8 +27,10 @@ os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['OMP_NUM_THREADS'] = '4'
 os.environ['OMP_WAIT_POLICY'] = 'PASSIVE'  # Reduce CPU spin-wait
 
-# CoreML provides ~1.45x speedup on Apple Silicon despite partial node coverage
-USE_COREML = True
+# CoreML disabled - only 43% node coverage causes 129 partition switches between
+# CoreML and CPU, resulting in "Context leak" errors and inconsistent performance.
+# Pure CPU inference is more predictable and often faster for this model.
+USE_COREML = False
 
 # Try to load espeakng-loader for multilingual support
 try:

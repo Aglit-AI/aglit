@@ -190,7 +190,6 @@ function ExpandedLiveStream({ sessionId, streamId }: { sessionId: string; stream
       <LiveStreamWindow
         event={liveEntry}
         variant="full"
-        placement="side"
         showControls={true}
         compact={false}
       />

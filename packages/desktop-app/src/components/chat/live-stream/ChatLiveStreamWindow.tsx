@@ -9,7 +9,6 @@ import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamWindowBaseProps } from './live-stream-props';
 import {
   PREVIEW_HEADER_HEIGHT,
-  PREVIEW_HEIGHT,
   PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
@@ -49,7 +48,6 @@ const mergeStreamClassNames = (...values: Array<string | undefined>): string =>
 export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
   event,
   variant = 'full',
-  placement,
   fitPreviewToContent = false,
   showControls = true,
   onClose,
@@ -60,9 +58,8 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
 }: ChatLiveStreamWindowProps) {
   const { appName, windowName, windowId, sessionId, agentId, status } = event;
   const isPreview = variant === 'preview';
-  const isSidePlacement = placement === 'side' || placement === 'bottom';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
-  const basePreviewHeight = isSidePlacement ? sideHeight : PREVIEW_HEIGHT;
+  const basePreviewHeight = sideHeight;
   // In borderless mode, use a smaller fixed height with no header/footer overhead
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
   const resolvedSessionId = windowId || sessionId || null;

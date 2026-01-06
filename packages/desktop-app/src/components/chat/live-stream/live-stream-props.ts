@@ -54,9 +54,6 @@ export function supportsInteractMode(appId: string): boolean {
 // Base Props (shared across all stream window types)
 // ============================================================================
 
-/** Placement of the preview in the dock */
-export type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
-
 /**
  * Start frame specification for jumping to a specific frame in the timeline.
  * A timestamp (number, ms since epoch) to find the closest frame.
@@ -81,8 +78,6 @@ export interface LiveStreamWindowBaseProps {
   hideUserActionsFromAgent?: boolean;
   /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
   variant?: LiveStreamWindowVariant;
-  /** Placement when in preview variant - affects sizing */
-  placement?: LiveStreamDockPlacement;
   /** Callback when window is closed */
   onClose?: () => void;
   /** Whether to show window control buttons */
