@@ -1180,6 +1180,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setIsWakeWordListening(false);
       }
     },
+    // Client-side barge-in: stop TTS immediately when user speaks during playback
+    onBargeIn: () => {
+      console.log('[ChatDialog] Barge-in: stopping TTS playback');
+      stopTTSPlayback();
+    },
   });
 
   // Combined TTS state: true if either file-based TTS or WebSocket TTS is playing

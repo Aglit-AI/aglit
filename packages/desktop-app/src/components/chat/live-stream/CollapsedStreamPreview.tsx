@@ -1,12 +1,7 @@
 import { memo, useCallback } from 'react';
 
-import type { VisualFrame } from '@aglit-ai/types';
-import { deriveStreamTitle } from '@aglit-ai/types';
-import { Maximize2 } from 'lucide-react';
-
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import { SecureImage } from '../../shared/SecureMedia';
+import { LiveStreamWindow } from './LiveStreamWindow';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -14,10 +9,17 @@ interface CollapsedStreamPreviewProps {
   onExpand: () => void;
 }
 
-/**
- * A minimized thumbnail preview for collapsed live stream dock.
- * Shows just a small thumbnail with title and expand button.
- */
+// Preview dimensions - the visible container size
+const PREVIEW_WIDTH = 80;
+const PREVIEW_HEIGHT = 48;
+
+// Scale for the miniature view (larger = bigger text)
+const SCALE = 0.5;
+
+// Inner dimensions - slightly wider to account for terminal padding/margins
+const INNER_WIDTH = (PREVIEW_WIDTH / SCALE) + 20;   // 180px - extra room for terminal chrome
+const INNER_HEIGHT = 200; // Tall enough to show wrapped terminal content
+
 export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   sessionId,
   streamId,
@@ -27,49 +29,51 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     useCallback((state) => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
   );
 
-  if (!liveEntry) {
-    return null;
-  }
+  if (!liveEntry) return null;
 
-  const { appName, windowName, frames } = liveEntry;
-  const title = deriveStreamTitle(appName, windowName);
-
-  // Get the latest visual frame for thumbnail
-  const visualFrames = (frames ?? []).filter(
-    (f): f is VisualFrame => f.type === 'visual'
-  );
-  const latestFrame = visualFrames[visualFrames.length - 1];
-  const thumbnailSrc = latestFrame?.path
-    ? resolveSessionAssetSrc([latestFrame.path])
-    : null;
+  const { appName, windowName } = liveEntry;
+  const displayAppName = appName || 'Live Stream';
+  const displayWindowName = windowName && windowName !== appName ? windowName : null;
 
   return (
     <button
       onClick={onExpand}
       className="group flex items-center gap-2 rounded-lg bg-slate-800/80 hover:bg-slate-700/90 border border-slate-600/50 p-1.5 transition-all duration-200 hover:border-slate-500/70 w-full"
     >
-      {/* Thumbnail */}
-      <div className="relative h-12 w-16 flex-shrink-0 overflow-hidden rounded bg-slate-900/50">
-        {thumbnailSrc ? (
-          <SecureImage
-            src={thumbnailSrc}
-            alt={title}
-            className="h-full w-full object-cover"
+      {/* Preview container - fixed size, clips the scaled content */}
+      <div
+        className="relative flex-shrink-0 overflow-hidden rounded bg-slate-900"
+        style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT }}
+      >
+        {/* Scaled inner container - rendered larger then scaled down */}
+        <div
+          className="absolute top-0 left-0 origin-top-left overflow-hidden"
+          style={{
+            width: INNER_WIDTH,
+            height: INNER_HEIGHT,
+            transform: `scale(${SCALE})`,
+          }}
+        >
+          <LiveStreamWindow
+            event={liveEntry}
+            variant="preview"
+            showControls={false}
+            borderless
+            className="w-full h-full"
           />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center text-slate-500">
-            <span className="text-xs">No preview</span>
-          </div>
-        )}
+        </div>
       </div>
 
-      {/* Title */}
-      <span className="flex-1 truncate text-left text-xs text-slate-300 group-hover:text-white">
-        {title || 'Live Stream'}
-      </span>
-
-      {/* Expand icon */}
-      <Maximize2 className="h-3.5 w-3.5 flex-shrink-0 text-slate-400 group-hover:text-white" />
+      <div className="flex-1 min-w-0 flex flex-col items-start">
+        <span className="truncate w-full text-left text-xs text-slate-300 group-hover:text-white">
+          {displayAppName}
+        </span>
+        {displayWindowName && (
+          <span className="truncate w-full text-left text-[10px] text-slate-500 group-hover:text-slate-400">
+            {displayWindowName}
+          </span>
+        )}
+      </div>
     </button>
   );
 });

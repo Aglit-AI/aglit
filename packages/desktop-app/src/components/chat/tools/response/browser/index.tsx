@@ -67,12 +67,12 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
     const framePath = afterFrame?.path;
     const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-          <span className="font-medium">{t('toolResponse.navigateWithNetworkLogs')}</span>
+          {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+          <span className="font-medium text-xs">{t('toolResponse.navigateWithNetworkLogs')}</span>
         </div>
         <div className="text-xs text-slate-500 break-all">{url}</div>
         <KeyValueGrid
@@ -93,11 +93,11 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
           ]}
         />
         {screenshotUrl && (
-          <div className="rounded-lg overflow-hidden border border-slate-700/60">
+          <div className="rounded overflow-hidden border border-slate-700/60">
             <SecureImage
               src={screenshotUrl}
               alt={t('toolResponse.pageScreenshot')}
-              className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+              className="w-full h-auto max-h-[120px] object-contain bg-slate-900"
               loading="lazy"
             />
           </div>
@@ -184,10 +184,10 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
     progress: result?.progress,
   };
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">{t('toolResponse.javascriptResult')}</span>
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+        <span className="font-medium text-xs">{t('toolResponse.javascriptResult')}</span>
       </div>
       <KeyValueGrid
         rows={[
@@ -215,12 +215,12 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
         ]}
       />
       {stdout && (
-        <pre className="px-3 py-2 rounded bg-slate-900 border border-slate-700/60 text-xs text-slate-300 font-mono overflow-x-auto max-h-[200px]">
+        <pre className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700/60 text-xs text-slate-300 font-mono overflow-x-auto max-h-[120px]">
           {stdout}
         </pre>
       )}
       {stderr && (
-        <pre className="px-3 py-2 rounded bg-rose-900/30 border border-rose-700/40 text-xs text-rose-300 font-mono overflow-x-auto max-h-[100px]">
+        <pre className="px-2 py-1.5 rounded bg-rose-900/30 border border-rose-700/40 text-xs text-rose-300 font-mono overflow-x-auto max-h-[80px]">
           {stderr}
         </pre>
       )}
@@ -302,10 +302,10 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
   };
   const tabList = tabs || [];
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Layers size={16} />}
-        <span className="font-medium">{t('toolResponse.tabCount', { count: tabList.length })}</span>
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Layers size={12} />}
+        <span className="font-medium text-xs">{t('toolResponse.tabCount', { count: tabList.length })}</span>
       </div>
       <KeyValueGrid
         rows={[
@@ -332,7 +332,7 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
         ]}
       />
       {tabList.length > 0 && (
-        <div className="space-y-1 max-h-[150px] overflow-y-auto">
+        <div className="space-y-1 max-h-[100px] overflow-y-auto">
           {tabList.slice(0, 10).map((tab, i) => (
             <div
               key={i}
@@ -431,10 +431,10 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
   const summary = resolvedFileName || inputFilePath;
 
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <FileCheck size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <FileCheck size={12} />}
+        <span className="font-medium text-xs">
           {isError ? t('toolResponse.uploadFailed') : t('toolResponse.fileUploadedToInput')}
         </span>
       </div>
@@ -549,10 +549,10 @@ export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolRespo
   };
   const tabIndex = args.tabIndex as number | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+        <span className="font-medium text-xs">
           {tabIndex !== undefined
             ? t('toolResponse.tabClosedNum', { num: tabIndex })
             : t('toolResponse.tabClosed')}
@@ -662,10 +662,10 @@ export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResp
   const tabIndex = args.tabIndex as number | undefined;
   const title = _meta?.title as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <ArrowRight size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <ArrowRight size={12} />}
+        <span className="font-medium text-xs">
           {tabIndex !== undefined
             ? t('toolResponse.switchedToTabNum', { num: tabIndex })
             : t('toolResponse.switchedToTab')}
@@ -737,10 +737,10 @@ export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolRespons
     count: resultCount,
   } = result || {};
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <List size={16} />}
-        <span className="font-medium">{t('toolResponse.browserSessionCount', { count })}</span>
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <List size={12} />}
+        <span className="font-medium text-xs">{t('toolResponse.browserSessionCount', { count })}</span>
       </div>
       <KeyValueGrid
         rows={[
@@ -841,10 +841,10 @@ export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponsePro
   };
   const logs = result?.logs || [];
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <FileText size={16} />}
-        <span className="font-medium">{t('toolResponse.logCount', { count: logs.length })}</span>
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <FileText size={12} />}
+        <span className="font-medium text-xs">{t('toolResponse.logCount', { count: logs.length })}</span>
       </div>
       <KeyValueGrid
         rows={[
@@ -872,7 +872,7 @@ export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponsePro
         ]}
       />
       {logs.length > 0 && (
-        <div className="space-y-1 max-h-[150px] overflow-y-auto">
+        <div className="space-y-1 max-h-[100px] overflow-y-auto">
           {logs.slice(0, 20).map((log, i) => (
             <div
               key={i}
@@ -960,10 +960,10 @@ export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolRespons
     progress: result?.progress,
   };
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Download size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Download size={12} />}
+        <span className="font-medium text-xs">
           {isError ? t('toolResponse.downloadFailed') : t('toolResponse.downloadStarted')}
         </span>
       </div>
@@ -1076,18 +1076,18 @@ export const BrowserCheckDownloadProgressResponse = memo(
     const isComplete = status === 'completed';
     const isRunning = status === 'running';
     return (
-      <div className="space-y-2">
+      <div className="space-y-1">
         <div
-          className={`flex items-center gap-2 ${isError ? 'text-rose-300' : isComplete ? 'text-emerald-300' : 'text-blue-300'}`}
+          className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : isComplete ? 'text-emerald-300' : 'text-blue-300'}`}
         >
           {isError ? (
-            <XCircle size={16} />
+            <XCircle size={12} />
           ) : isRunning ? (
-            <Loader2 size={16} className="animate-spin" />
+            <Loader2 size={12} className="animate-spin" />
           ) : (
-            <CheckCircle2 size={16} />
+            <CheckCircle2 size={12} />
           )}
-          <span className="font-medium">
+          <span className="font-medium text-xs">
             {isError
               ? t('toolResponse.downloadError')
               : isComplete

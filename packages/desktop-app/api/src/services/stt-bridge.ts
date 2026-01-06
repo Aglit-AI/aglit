@@ -7,10 +7,20 @@ import * as readline from 'readline';
 
 /**
  * STT Backend Selection
- * - 'whisper': Local faster-whisper, better accuracy, speaker diarization (default)
+ * - 'whisper': Local mlx-whisper (Apple Silicon GPU), better accuracy, speaker diarization (default)
  * - 'moonshine': Faster but less accurate, not recommended for wake word detection
  */
 const STT_BACKEND = (process.env.AGLIT_STT_BACKEND || 'whisper') as 'moonshine' | 'whisper';
+
+// Default STT model - must match Python server preload to avoid cold starts
+// Use AGLIT_STT_MODEL env var to override (same as Python server)
+const DEFAULT_STT_MODEL = (process.env.AGLIT_STT_MODEL || 'small') as
+  | 'tiny'
+  | 'base'
+  | 'small'
+  | 'medium'
+  | 'large'
+  | 'turbo';
 
 function getScriptPath(): string {
   if (STT_BACKEND === 'moonshine') {
@@ -41,7 +51,7 @@ function getVenvPython(): string {
 function resolveModelForBackend(
   requestedModel?: 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo'
 ): string {
-  const model = requestedModel || 'base';
+  const model = requestedModel || DEFAULT_STT_MODEL;
 
   if (STT_BACKEND === 'moonshine') {
     // Moonshine only supports 'tiny' and 'base'
@@ -52,6 +62,55 @@ function resolveModelForBackend(
   }
 
   return model;
+}
+
+/**
+ * Find the preferred Python executable (3.11 or 3.12).
+ * Python 3.13+ has issues with some dependencies used by mlx-whisper.
+ * Returns the full path to the Python executable, or null if not found.
+ */
+function findPreferredPython(): string | null {
+  const candidates: string[] = [];
+
+  // macOS homebrew and system Python paths - prefer 3.11/3.12
+  if (process.platform === 'darwin') {
+    candidates.push('/opt/homebrew/bin/python3.11');
+    candidates.push('/opt/homebrew/bin/python3.12');
+    candidates.push('/opt/homebrew/Cellar/python@3.11/3.11.5/Frameworks/Python.framework/Versions/3.11/bin/python3.11');
+    candidates.push('/opt/homebrew/Cellar/python@3.12/3.12.0/Frameworks/Python.framework/Versions/3.12/bin/python3.12');
+    candidates.push('/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11');
+    candidates.push('/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12');
+    candidates.push('/usr/local/bin/python3.11');
+    candidates.push('/usr/local/bin/python3.12');
+  }
+
+  // Linux paths
+  if (process.platform === 'linux') {
+    candidates.push('/usr/bin/python3.11');
+    candidates.push('/usr/bin/python3.12');
+  }
+
+  // Generic - rely on PATH (last resort)
+  candidates.push('python3.11');
+  candidates.push('python3.12');
+
+  for (const candidate of candidates) {
+    try {
+      const result = spawnSync(candidate, ['--version'], {
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+      if (result.status === 0 && result.stdout) {
+        const version = result.stdout.trim();
+        console.log(`🐍 [STTBridge] Found Python: ${candidate} (${version})`);
+        return candidate;
+      }
+    } catch {
+      // Candidate not available, try next
+    }
+  }
+
+  return null;
 }
 
 let setupPromise: Promise<void> | null = null;
@@ -342,7 +401,7 @@ class MoonshineServer {
 
   async transcribe(
     audioPath: string,
-    model: string = 'base', // Use base for better accuracy
+    model: string = DEFAULT_STT_MODEL,
     language?: string
   ): Promise<MoonshineResponse> {
     if (!this.isReady || !this.process) {
@@ -381,7 +440,7 @@ class MoonshineServer {
    */
   async transcribeBuffer(
     audioBuffer: Buffer,
-    model: string = 'base',
+    model: string = DEFAULT_STT_MODEL,
     language?: string,
     sampleRate: number = 16000,
     disableVad: boolean = false
@@ -425,7 +484,7 @@ class MoonshineServer {
    */
   async transcribeStreaming(
     audioPath: string,
-    model: string = 'base',
+    model: string = DEFAULT_STT_MODEL,
     language?: string,
     handlers?: {
       onInfo?: (info: { language?: string; duration?: number }) => void;
@@ -704,7 +763,7 @@ async function isPythonEnvReady(): Promise<boolean> {
       '  from transformers import MoonshineForConditionalGeneration; print("ok")\n' +
       'except ImportError:\n' +
       '  import moonshine_onnx; print("ok")',
-    whisper: 'from faster_whisper import WhisperModel; print("ok")',
+    whisper: 'import mlx_whisper; print("ok")',
   };
   const checkCommand = checkCommands[STT_BACKEND] || checkCommands.whisper;
 
@@ -852,14 +911,24 @@ async function manualInstallation(): Promise<void> {
   const backendName = backendNames[STT_BACKEND] || 'Whisper';
   console.log(`🔧 Manual ${backendName} installation...`);
 
-  // Find system Python
-  const systemPython = process.env.PYTHON3 || 'python3';
+  // Find Python 3.11 or 3.12 (preferred for compatibility)
+  // Python 3.13+ has issues with some dependencies (e.g., espeakng-loader for Kokoro)
+  let systemPython = findPreferredPython();
+  if (!systemPython) {
+    // Fall back to generic python3 (may be 3.13+)
+    systemPython = process.env.PYTHON3 || 'python3';
+    console.warn(
+      `⚠️ [STTBridge] Python 3.11/3.12 not found, falling back to ${systemPython}. ` +
+        `For best compatibility, install Python 3.11 or 3.12.`
+    );
+  }
 
   // Verify Python is available
   const pythonCheck = spawnSync(systemPython, ['--version'], { encoding: 'utf8' });
   if (pythonCheck.status !== 0) {
-    throw new Error(`Python not found. Please install Python 3.10+ (tried: ${systemPython})`);
+    throw new Error(`Python not found. Please install Python 3.11 or 3.12 (tried: ${systemPython})`);
   }
+  console.log(`🐍 [STTBridge] Using Python: ${systemPython} (${pythonCheck.stdout?.trim()})`)
 
   // Create venv directory
   fs.mkdirSync(getVenvDir(), { recursive: true });
@@ -909,11 +978,11 @@ async function manualInstallation(): Promise<void> {
 
     console.log('✅ Moonshine ONNX Python environment ready');
   } else {
-    // Install faster-whisper (4-8x faster than openai-whisper)
-    console.log('📥 Installing faster-whisper (this may take a few minutes)...');
+    // Install mlx-whisper (Apple Silicon GPU acceleration)
+    console.log('📥 Installing mlx-whisper (this may take a few minutes)...');
     const installResult = spawnSync(
       getVenvPython(),
-      ['-m', 'pip', 'install', '--quiet', 'faster-whisper'],
+      ['-m', 'pip', 'install', '--quiet', 'mlx-whisper'],
       {
         encoding: 'utf8',
         timeout: 300000, // 5 minutes for installation
@@ -921,13 +990,13 @@ async function manualInstallation(): Promise<void> {
     );
 
     if (installResult.status !== 0) {
-      throw new Error(`Failed to install faster-whisper: ${installResult.stderr}`);
+      throw new Error(`Failed to install mlx-whisper: ${installResult.stderr}`);
     }
 
     // Verify installation
     const verifyResult = spawnSync(
       getVenvPython(),
-      ['-c', 'from faster_whisper import WhisperModel; print("ok")'],
+      ['-c', 'import mlx_whisper; print("ok")'],
       {
         encoding: 'utf8',
         timeout: 5000,
@@ -935,10 +1004,10 @@ async function manualInstallation(): Promise<void> {
     );
 
     if (verifyResult.status !== 0) {
-      throw new Error(`Failed to verify faster-whisper installation: ${verifyResult.stderr}`);
+      throw new Error(`Failed to verify mlx-whisper installation: ${verifyResult.stderr}`);
     }
 
-    console.log('✅ Faster-Whisper Python environment ready');
+    console.log('✅ MLX-Whisper Python environment ready (Apple Silicon GPU)');
   }
 }
 

@@ -62,35 +62,35 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
   const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
 
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
-        {success ? <CheckCircle size={16} /> : <XCircle size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
+        {success ? <CheckCircle size={12} /> : <XCircle size={12} />}
+        <span className="font-medium text-xs">
           {success ? t('toolResponse.pageLoaded') : t('toolResponse.navigationFailed')}
         </span>
       </div>
-      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-4 py-3 space-y-2">
-        <div className="flex items-start gap-2 text-sm">
-          <ExternalLink size={14} className="text-blue-400 shrink-0 mt-0.5" />
+      <div className="rounded border border-emerald-500/30 bg-emerald-500/5 px-2 py-1.5 space-y-1">
+        <div className="flex items-start gap-1.5 text-[10px]">
+          <ExternalLink size={10} className="text-blue-400 shrink-0 mt-0.5" />
           <a
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-mono text-blue-200 hover:text-blue-100 underline break-all text-xs"
+            className="font-mono text-blue-200 hover:text-blue-100 underline break-all"
           >
             {url}
           </a>
         </div>
         {title && (
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex items-center gap-1.5 text-[10px]">
             <span className="text-slate-500">{t('toolResponse.titleLabel')}:</span>
             <span className="text-slate-300 truncate">{title}</span>
           </div>
         )}
         {resolvedWindowId && (
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex items-center gap-1.5 text-[10px]">
             <span className="text-slate-500">{t('toolResponse.browserLabel')}:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
+            <code className="px-1 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[9px]">
               {resolvedWindowId}
             </code>
           </div>
@@ -112,11 +112,11 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
         />
       </div>
       {screenshotUrl && (
-        <div className="rounded-lg overflow-hidden border border-slate-700/60">
+        <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage
             src={screenshotUrl}
             alt={title || t('toolResponse.pageScreenshot')}
-            className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            className="w-full h-auto max-h-[120px] object-contain bg-slate-900"
             loading="lazy"
           />
         </div>

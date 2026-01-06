@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Persistent Whisper STT server (using faster-whisper).
+Persistent Whisper STT server (using mlx-whisper for Apple Silicon GPU acceleration).
 
 Keeps the model loaded in memory and processes transcription requests via stdin/stdout.
 This avoids the ~1.5-2.5s model loading time on each transcription.
@@ -87,61 +87,48 @@ def fast_load_audio(audio_path: str, target_sr: int = 16000) -> Tuple[np.ndarray
     return librosa.load(audio_path, sr=target_sr)
 
 
-# Check for faster-whisper
+# Check for mlx-whisper (Apple Silicon GPU acceleration)
 try:
-    from faster_whisper import WhisperModel
+    import mlx_whisper
     WHISPER_AVAILABLE = True
+    log("Using mlx-whisper (Apple Silicon GPU)")
 except ImportError:
     WHISPER_AVAILABLE = False
-    print(json.dumps({"error": "faster-whisper not installed", "fatal": True}), flush=True)
+    print(json.dumps({"error": "mlx-whisper not installed", "fatal": True}), flush=True)
     sys.exit(1)
 
 
-# Model cache
-_model_cache: Dict[str, WhisperModel] = {}
+# Model name mapping: size -> HuggingFace repo
+MODEL_REPOS = {
+    "tiny": "mlx-community/whisper-tiny-mlx",
+    "base": "mlx-community/whisper-base-mlx",
+    "small": "mlx-community/whisper-small-mlx",
+    "medium": "mlx-community/whisper-medium-mlx",
+    "large": "mlx-community/whisper-large-v3-mlx",
+    "large-v2": "mlx-community/whisper-large-v2-mlx",
+    "large-v3": "mlx-community/whisper-large-v3-mlx",
+    "turbo": "mlx-community/whisper-large-v3-turbo",
+}
+
+# Track which model is currently loaded (mlx-whisper caches internally)
+_current_model: Optional[str] = None
 
 
-def get_device() -> str:
-    """Get the best available device for faster-whisper."""
-    # faster-whisper uses different device strings
-    try:
-        import torch
-        if torch.cuda.is_available():
-            return "cuda"
-        elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
-            # MPS not directly supported by faster-whisper, use CPU
-            return "cpu"
-    except ImportError:
-        pass
-    return "cpu"
+def get_model_repo(model_size: str) -> str:
+    """Get HuggingFace repo for model size."""
+    return MODEL_REPOS.get(model_size, MODEL_REPOS["small"])
 
 
-def get_compute_type() -> str:
-    """Get the best compute type for the device."""
-    device = get_device()
-    if device == "cuda":
-        return "float16"
-    return "int8"  # Use int8 for CPU for better performance
+def ensure_model_loaded(model_size: str) -> str:
+    """Ensure the model is loaded and return the repo path."""
+    global _current_model
+    repo = get_model_repo(model_size)
 
+    if _current_model != repo:
+        log(f"Loading model: {model_size} ({repo})")
+        _current_model = repo
 
-def get_model(model_size: str = "base") -> WhisperModel:
-    """Get or create a cached Whisper model."""
-    global _model_cache
-
-    if model_size not in _model_cache:
-        device = get_device()
-        compute_type = get_compute_type()
-        log(f"Loading model: {model_size} on {device} ({compute_type})")
-
-        _model_cache[model_size] = WhisperModel(
-            model_size,
-            device=device,
-            compute_type=compute_type,
-            download_root=None,  # Use default cache
-        )
-        log(f"Model {model_size} loaded")
-
-    return _model_cache[model_size]
+    return repo
 
 
 def transcribe_buffer(
@@ -158,6 +145,7 @@ def transcribe_buffer(
                      the caller has already done VAD and wants all audio transcribed.
     """
     import base64
+    import tempfile
 
     try:
         start = time.time()
@@ -178,71 +166,64 @@ def transcribe_buffer(
                 import librosa
                 audio_array = librosa.resample(audio_array, orig_sr=sample_rate, target_sr=16000)
 
-        model = get_model(model_size)
-
         # Apply audio preprocessing ONLY for English
         if PREPROCESSING_AVAILABLE and language == 'en':
             audio_array = preprocess_audio(audio_array, sr=16000, verbose=False)
 
-        # Low-latency tuning
-        beam_size_env = os.environ.get("AGLIT_STT_BEAM_SIZE")
-        best_of_env = os.environ.get("AGLIT_STT_BEST_OF")
+        # mlx-whisper requires a file path, so write to temp file
+        # TODO: Check if mlx-whisper supports numpy arrays directly in future versions
+        with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f:
+            temp_path = f.name
+            # Write WAV file
+            with wave.open(temp_path, 'w') as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                wf.writeframes((audio_array * 32767).astype(np.int16).tobytes())
+
         try:
-            beam_size = int(beam_size_env) if beam_size_env else 5
-        except ValueError:
-            beam_size = 5
-        try:
-            best_of = int(best_of_env) if best_of_env else 5
-        except ValueError:
-            best_of = 5
+            repo = ensure_model_loaded(model_size)
 
-        # Use VAD filter unless explicitly disabled
-        # Caller should disable VAD if they've already done speech detection
-        use_vad = not disable_vad
-        vad_params = dict(
-            min_silence_duration_ms=500,
-            speech_pad_ms=200,
-        ) if use_vad else None
+            # Transcribe with mlx-whisper
+            result = mlx_whisper.transcribe(
+                temp_path,
+                path_or_hf_repo=repo,
+                language=language,
+                word_timestamps=False,
+            )
+        finally:
+            # Clean up temp file
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
 
-        segments_iter, info = model.transcribe(
-            audio_array,
-            language=language,
-            beam_size=beam_size,
-            best_of=best_of,
-            temperature=0.0,
-            vad_filter=use_vad,
-            vad_parameters=vad_params,
-        )
-
-        # Collect segments
-        segments = []
-        full_text = []
-        for segment in segments_iter:
-            seg_data = {
-                "start": segment.start,
-                "end": segment.end,
-                "text": segment.text.strip(),
-            }
-            if hasattr(segment, 'no_speech_prob'):
-                seg_data["no_speech_prob"] = segment.no_speech_prob
-            if hasattr(segment, 'avg_logprob'):
-                seg_data["avg_logprob"] = segment.avg_logprob
-            segments.append(seg_data)
-            full_text.append(segment.text.strip())
-
-        text = " ".join(full_text)
+        text = result.get("text", "").strip()
         elapsed = time.time() - start
 
-        detected_lang = info.language if info else "unknown"
-        lang_prob = info.language_probability if info else 0
-        log(f"Buffer transcribed {duration:.1f}s audio in {elapsed:.2f}s: lang={detected_lang} (prob={lang_prob:.2f})")
+        # Extract language info
+        detected_lang = result.get("language", language or "en")
+
+        # Build segments from mlx-whisper output
+        segments = []
+        for seg in result.get("segments", []):
+            seg_data = {
+                "start": seg.get("start", 0),
+                "end": seg.get("end", 0),
+                "text": seg.get("text", "").strip(),
+            }
+            if "no_speech_prob" in seg:
+                seg_data["no_speech_prob"] = seg["no_speech_prob"]
+            if "avg_logprob" in seg:
+                seg_data["avg_logprob"] = seg["avg_logprob"]
+            segments.append(seg_data)
+
+        log(f"Buffer transcribed {duration:.1f}s audio in {elapsed:.2f}s: lang={detected_lang}")
         if len(text) > 50:
             log(f"  Text: '{text[:50]}...'")
 
         return {
             "text": text,
-            "language": info.language if info else (language or "en"),
-            "language_probability": info.language_probability if info else 1.0,
+            "language": detected_lang,
+            "language_probability": 1.0,  # mlx-whisper doesn't expose this
             "duration": duration,
             "elapsed": elapsed,
             "segments": segments,
@@ -255,78 +236,74 @@ def transcribe_buffer(
 
 
 def transcribe(audio_path: str, model_size: str = "base", language: Optional[str] = None) -> Dict[str, Any]:
-    """Transcribe audio file using faster-whisper."""
+    """Transcribe audio file using mlx-whisper."""
     try:
         start = time.time()
 
-        model = get_model(model_size)
-
-        # Load audio
+        # Get audio duration
         audio_array, sr = fast_load_audio(audio_path, target_sr=16000)
         duration = len(audio_array) / sr
 
         # Apply audio preprocessing ONLY for English
         # Preprocessing (high-pass, denoise, pre-emphasis) can corrupt tonal languages
         # like Chinese, Korean, and Japanese, causing Whisper to hallucinate English
+        preprocessed_path = None
         if PREPROCESSING_AVAILABLE and language == 'en':
-            audio_array = preprocess_audio(audio_array, sr=sr, verbose=False)
+            audio_array = preprocess_audio(audio_array, sr=16000, verbose=False)
+            # Write preprocessed audio to temp file
+            import tempfile
+            with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f:
+                preprocessed_path = f.name
+                with wave.open(preprocessed_path, 'w') as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(16000)
+                    wf.writeframes((audio_array * 32767).astype(np.int16).tobytes())
+            audio_path = preprocessed_path
 
-        # Transcribe
-        # Low-latency tuning: allow beam/best_of overrides via env to trade accuracy for speed
-        beam_size_env = os.environ.get("AGLIT_STT_BEAM_SIZE")
-        best_of_env = os.environ.get("AGLIT_STT_BEST_OF")
         try:
-            beam_size = int(beam_size_env) if beam_size_env else 5
-        except ValueError:
-            beam_size = 5
-        try:
-            best_of = int(best_of_env) if best_of_env else 5
-        except ValueError:
-            best_of = 5
+            repo = ensure_model_loaded(model_size)
 
-        segments_iter, info = model.transcribe(
-            audio_array,
-            language=language,
-            beam_size=beam_size,
-            best_of=best_of,
-            temperature=0.0,
-            vad_filter=True,  # Filter out non-speech
-            vad_parameters=dict(
-                min_silence_duration_ms=500,
-                speech_pad_ms=200,
-            ),
-        )
+            # Transcribe with mlx-whisper
+            result = mlx_whisper.transcribe(
+                audio_path,
+                path_or_hf_repo=repo,
+                language=language,
+                word_timestamps=False,
+            )
+        finally:
+            # Clean up preprocessed temp file
+            if preprocessed_path and os.path.exists(preprocessed_path):
+                os.remove(preprocessed_path)
 
-        # Collect segments with confidence scores
-        segments = []
-        full_text = []
-        for segment in segments_iter:
-            seg_data = {
-                "start": segment.start,
-                "end": segment.end,
-                "text": segment.text.strip(),
-            }
-            # Include confidence scores for filtering
-            if hasattr(segment, 'no_speech_prob'):
-                seg_data["no_speech_prob"] = segment.no_speech_prob
-            if hasattr(segment, 'avg_logprob'):
-                seg_data["avg_logprob"] = segment.avg_logprob
-            segments.append(seg_data)
-            full_text.append(segment.text.strip())
-
-        text = " ".join(full_text)
+        text = result.get("text", "").strip()
         elapsed = time.time() - start
 
-        detected_lang = info.language if info else "unknown"
-        lang_prob = info.language_probability if info else 0
-        log(f"Transcribed {duration:.1f}s audio in {elapsed:.2f}s: detected_lang={detected_lang} (prob={lang_prob:.2f})")
+        # Extract language info
+        detected_lang = result.get("language", language or "en")
+
+        # Build segments from mlx-whisper output
+        segments = []
+        for seg in result.get("segments", []):
+            seg_data = {
+                "start": seg.get("start", 0),
+                "end": seg.get("end", 0),
+                "text": seg.get("text", "").strip(),
+            }
+            if "no_speech_prob" in seg:
+                seg_data["no_speech_prob"] = seg["no_speech_prob"]
+            if "avg_logprob" in seg:
+                seg_data["avg_logprob"] = seg["avg_logprob"]
+            segments.append(seg_data)
+
+        log(f"Transcribed {duration:.1f}s audio in {elapsed:.2f}s: detected_lang={detected_lang}")
         if len(text) > 50:
             log(f"  Text: '{text[:50]}...'")
 
         return {
             "text": text,
-            "language": info.language if info else (language or "en"),
-            "language_probability": info.language_probability if info else 1.0,
+            "language": detected_lang,
+            "language_probability": 1.0,  # mlx-whisper doesn't expose this
             "duration": duration,
             "elapsed": elapsed,
             "segments": segments,
@@ -339,7 +316,7 @@ def transcribe(audio_path: str, model_size: str = "base", language: Optional[str
 
 
 def main() -> int:
-    log("Starting persistent Whisper server (faster-whisper)...")
+    log("Starting persistent Whisper server (mlx-whisper, Apple Silicon GPU)...")
 
     # Log preprocessing capabilities
     if PREPROCESSING_AVAILABLE:
@@ -440,7 +417,9 @@ def main() -> int:
             print(json.dumps({"id": request_id, "error": "Missing audio_path or audio_data"}), flush=True)
             continue
 
-        model = request.get("model", "base")
+        # Use same default model as preload to avoid cold starts
+        default_model = os.environ.get("AGLIT_STT_MODEL", "small")
+        model = request.get("model") or default_model
         language = request.get("language")
 
         if audio_data:

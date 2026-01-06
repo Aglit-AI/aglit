@@ -154,7 +154,13 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   );
 
   return (
-    <Dialog isOpen={isOpen} onClose={handleDialogClose} headerContent={customHeader} maxWidth="4xl">
+    <Dialog
+      isOpen={isOpen}
+      onClose={handleDialogClose}
+      headerContent={customHeader}
+      maxWidth="4xl"
+      zIndex={100015}
+    >
       <div className="space-y-4">
         <div className="overflow-x-auto -mx-4 sm:-mx-8 px-4 sm:px-8">
           <div className="flex border-b border-slate-700 min-w-max">

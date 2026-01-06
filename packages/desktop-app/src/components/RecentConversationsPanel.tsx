@@ -147,6 +147,7 @@ const sanitizeTitle = (title?: string | null, fallback?: string): string => {
   return cleanedFallback || fallback || '';
 };
 
+
 const renderChannelIcon = (channel: ConversationChannel, className: string): React.ReactElement => {
   switch (channel) {
     case 'remote-mcp':
@@ -424,6 +425,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           pausedAction,
           preview: undefined,
           status: 'active',
+          ...(activeEntry?.title ? {} : { sessionContext: existing?.summary.sessionContext }),
         };
 
         const mergedSummary = existing

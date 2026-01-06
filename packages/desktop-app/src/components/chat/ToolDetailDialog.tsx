@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useEffect, useMemo, useState } from 'react';
 
 import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-import { Code2, FileText, Image } from 'lucide-react';
+import { Code2, FileText, Image, X } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import { SecureImage } from '../shared/SecureMedia';
@@ -333,7 +333,7 @@ function ToolDetailDialogComponent({
           </button>
         )}
       </div>
-      {/* View mode icons */}
+      {/* View mode icons and close button */}
       <div className="flex items-center gap-0.5">
         <button
           type="button"
@@ -373,6 +373,14 @@ function ToolDetailDialogComponent({
             <Image size={12} />
           </button>
         )}
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors ml-1"
+          aria-label={t('dialogs.closeDialog')}
+        >
+          <X size={12} />
+        </button>
       </div>
     </div>
   );
@@ -382,10 +390,11 @@ function ToolDetailDialogComponent({
       isOpen
       onClose={onClose}
       maxWidth="md"
-      showCloseButton
+      showCloseButton={false}
       headerContent={null}
       variant="floating-window"
       contentClassName="p-0"
+      zIndex={100015}
     >
       <div className="flex flex-col max-h-[55vh]">
         {/* Tab bar */}

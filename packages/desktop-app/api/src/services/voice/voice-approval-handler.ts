@@ -321,14 +321,14 @@ IMPORTANT:
       if (count === 0) {
         spokenResponse = 'No pending tool approvals.';
       } else if (count === 1) {
-        spokenResponse = `One pending approval: ${pendingApprovals[0].displayName || pendingApprovals[0].toolName}. Say approve or reject.`;
+        spokenResponse = `\${action:typing} One pending approval: ${pendingApprovals[0].displayName || pendingApprovals[0].toolName}. Say approve or reject.`;
       } else {
-        spokenResponse = `${count} pending approvals. ${pendingApprovals.map(p => p.displayName || p.toolName).join(', ')}. Say approve, reject, or approve all.`;
+        spokenResponse = `\${action:typing} ${count} pending approvals. ${pendingApprovals.map(p => p.displayName || p.toolName).join(', ')}. Say approve, reject, or approve all.`;
       }
     } else {
       // Couldn't determine the action
       spokenResponse =
-        "I'm not sure what you want to do. Say approve, reject, or list pending tools.";
+        "\${action:typing} I'm not sure what you want to do. Say approve, reject, or list pending tools.";
     }
 
     return {

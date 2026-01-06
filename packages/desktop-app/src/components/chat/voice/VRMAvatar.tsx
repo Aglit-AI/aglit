@@ -292,7 +292,7 @@ const ANIMATION_FILES: Record<string, string> = {
   running: 'models/running.fbx',
   typing: 'models/typing.fbx',
   thinking: 'models/thinking.fbx',
-  listening: 'models/thinking.fbx', // Use thinking pose while listening/session active
+  listening: 'models/listening.fbx', // Attentive pose while actively listening to user
 };
 
 /**

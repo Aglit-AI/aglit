@@ -19,26 +19,26 @@ export const OpenTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const terminalProfileId = args.terminalProfileId as string | undefined;
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-emerald-300">
-        <Terminal size={16} />
-        <span className="font-medium">{t('toolRequest.openTerminal')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-emerald-300">
+        <Terminal size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.openTerminal')}</span>
       </div>
-      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-400 italic">{reason}</div>}
       {(workingDirectory || shell) && (
-        <div className="space-y-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3">
+        <div className="space-y-1 rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5">
           {workingDirectory && (
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex items-center gap-1.5 text-[10px]">
               <span className="text-slate-500">{t('toolRequest.labels.directory')}:</span>
-              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+              <code className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[9px]">
                 {workingDirectory}
               </code>
             </div>
           )}
           {shell && (
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex items-center gap-1.5 text-[10px]">
               <span className="text-slate-500">{t('toolRequest.labels.shell')}:</span>
-              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+              <code className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[9px]">
                 {shell}
               </code>
             </div>

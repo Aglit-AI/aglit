@@ -35,7 +35,7 @@ export const ExecuteApplescriptResponse = memo(({ isError, _meta }: ToolResponse
   );
   return (
     <BaseResponsePreview
-      icon={<Terminal size={16} className={isError ? 'text-rose-400' : 'text-purple-400'} />}
+      icon={<Terminal size={12} className={isError ? 'text-rose-400' : 'text-purple-400'} />}
       title={t('toolResponse.appleScriptResult')}
       isError={isError}
     >
@@ -79,11 +79,11 @@ export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProp
   const previewEvents = Array.isArray(result?.events) ? result.events.slice(0, 3) : [];
   return (
     <BaseResponsePreview
-      icon={<Calendar size={16} className={isError ? 'text-rose-400' : 'text-red-400'} />}
+      icon={<Calendar size={12} className={isError ? 'text-rose-400' : 'text-red-400'} />}
       title={t('toolResponse.calendarAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
@@ -98,13 +98,13 @@ export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProp
           </span>
         )}
       </div>
-      {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
       {previewEvents.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {previewEvents.map((event, index) => (
             <div
               key={`${event.id || event.title || index}`}
-              className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+              className="rounded border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
             >
               <div className="font-semibold text-slate-100">
                 {event.title || t('toolResponse.untitled')}
@@ -136,11 +136,11 @@ export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponsePro
   const previewReminders = Array.isArray(result?.reminders) ? result.reminders.slice(0, 4) : [];
   return (
     <BaseResponsePreview
-      icon={<Bell size={16} className={isError ? 'text-rose-400' : 'text-orange-400'} />}
+      icon={<Bell size={12} className={isError ? 'text-rose-400' : 'text-orange-400'} />}
       title={t('toolResponse.remindersAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
@@ -155,13 +155,13 @@ export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponsePro
           </span>
         )}
       </div>
-      {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
       {previewReminders.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {previewReminders.map((reminder, index) => (
             <div
               key={`${reminder.id || reminder.title || index}`}
-              className="flex items-start gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+              className="flex items-start gap-2 rounded border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
             >
               <div
                 className={`mt-1 h-3.5 w-3.5 rounded border ${
@@ -203,11 +203,11 @@ export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
   const previewNotes = Array.isArray(result?.notes) ? result.notes.slice(0, 2) : [];
   return (
     <BaseResponsePreview
-      icon={<StickyNote size={16} className={isError ? 'text-rose-400' : 'text-yellow-400'} />}
+      icon={<StickyNote size={12} className={isError ? 'text-rose-400' : 'text-yellow-400'} />}
       title={t('toolResponse.notesAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
@@ -222,13 +222,13 @@ export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
           </span>
         )}
       </div>
-      {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
       {previewNotes.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {previewNotes.map((note, index) => (
             <div
               key={`${note.id || note.title || index}`}
-              className="rounded-lg border border-yellow-400/20 bg-slate-900/70 p-2 text-xs text-slate-300"
+              className="rounded border border-yellow-400/20 bg-slate-900/70 p-2 text-xs text-slate-300"
             >
               <div className="border-l-4 border-yellow-400/70 pl-2">
                 <div className="font-semibold text-slate-100">
@@ -260,11 +260,11 @@ export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
   const previewMessages = Array.isArray(result?.messages) ? result.messages.slice(0, 3) : [];
   return (
     <BaseResponsePreview
-      icon={<Mail size={16} className={isError ? 'text-rose-400' : 'text-blue-400'} />}
+      icon={<Mail size={12} className={isError ? 'text-rose-400' : 'text-blue-400'} />}
       title={t('toolResponse.mailAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
@@ -279,13 +279,13 @@ export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
           </span>
         )}
       </div>
-      {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
       {previewMessages.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {previewMessages.map((message, index) => (
             <div
               key={`${message.id || message.subject || index}`}
-              className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+              className="rounded border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
             >
               <div className="font-semibold text-slate-100">
                 {message.subject || t('toolResponse.noSubject')}
@@ -324,11 +324,11 @@ export const MessagesResponse = memo(({ args, isError, _meta }: ToolResponseProp
   const previewMessages = Array.isArray(result?.messages) ? result.messages.slice(0, 3) : [];
   return (
     <BaseResponsePreview
-      icon={<MessageSquare size={16} className={isError ? 'text-rose-400' : 'text-green-400'} />}
+      icon={<MessageSquare size={12} className={isError ? 'text-rose-400' : 'text-green-400'} />}
       title={t('toolResponse.messagesAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
@@ -338,13 +338,13 @@ export const MessagesResponse = memo(({ args, isError, _meta }: ToolResponseProp
           </span>
         )}
       </div>
-      {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
       {previewMessages.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {previewMessages.map((message, index) => (
             <div
               key={`${message.id || message.text || index}`}
-              className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs ${
+              className={`max-w-[85%] rounded-xl px-2 py-1.5 text-[10px] ${
                 message.isFromMe
                   ? 'ml-auto rounded-br-sm bg-emerald-500/20 text-emerald-100'
                   : 'rounded-bl-sm bg-slate-800 text-slate-200'
@@ -388,11 +388,11 @@ export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProp
   const previewContacts = Array.isArray(result?.contacts) ? result.contacts.slice(0, 3) : [];
   return (
     <BaseResponsePreview
-      icon={<Users size={16} className={isError ? 'text-rose-400' : 'text-cyan-400'} />}
+      icon={<Users size={12} className={isError ? 'text-rose-400' : 'text-cyan-400'} />}
       title={t('toolResponse.contactsAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
@@ -407,9 +407,9 @@ export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProp
           </span>
         )}
       </div>
-      {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
       {previewContacts.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {previewContacts.map((contact, index) => {
             const name = [contact.firstName, contact.lastName].filter(Boolean).join(' ');
             const initials = name ? name.slice(0, 2).toUpperCase() : 'CT';
@@ -418,9 +418,9 @@ export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProp
             return (
               <div
                 key={`${contact.id || name || index}`}
-                className="flex items-center gap-3 rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+                className="flex items-center gap-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
               >
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-cyan-500/15 text-xs font-semibold text-cyan-100">
+                <div className="flex h-7 w-7 items-center justify-center rounded-full bg-cyan-500/15 text-xs font-semibold text-cyan-100">
                   {initials}
                 </div>
                 <div className="min-w-0 flex-1">
@@ -464,11 +464,11 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
   const previewPhotos = Array.isArray(result?.photos) ? result.photos.slice(0, 4) : [];
   return (
     <BaseResponsePreview
-      icon={<Image size={16} className={isError ? 'text-rose-400' : 'text-pink-400'} />}
+      icon={<Image size={12} className={isError ? 'text-rose-400' : 'text-pink-400'} />}
       title={t('toolResponse.photosAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
@@ -488,13 +488,13 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
           </span>
         )}
       </div>
-      {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
       {previewAlbums.length > 0 && (
-        <div className="grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
+        <div className="grid gap-1.5 text-[10px] text-slate-300 sm:grid-cols-2">
           {previewAlbums.map((album, index) => (
             <div
               key={`${album.id || album.name || index}`}
-              className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2"
+              className="rounded border border-slate-700/60 bg-slate-900/60 p-2"
             >
               <div className="font-semibold text-slate-100">
                 {album.name || t('toolResponse.album')}
@@ -511,7 +511,7 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
           {previewPhotos.map((photo, index) => (
             <div
               key={`${photo.id || photo.filename || index}`}
-              className="aspect-[4/3] rounded-lg border border-slate-700/60 bg-gradient-to-br from-pink-500/20 via-slate-900/70 to-slate-950/80 p-2 text-[11px] text-slate-300"
+              className="aspect-[4/3] rounded border border-slate-700/60 bg-gradient-to-br from-pink-500/20 via-slate-900/70 to-slate-950/80 p-2 text-[11px] text-slate-300"
             >
               <div className="font-semibold text-slate-100">
                 {photo.filename || t('toolResponse.photo')}
@@ -545,11 +545,11 @@ export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
   const previewResults = Array.isArray(result?.results) ? result.results.slice(0, 3) : [];
   return (
     <BaseResponsePreview
-      icon={<MapPin size={16} className={isError ? 'text-rose-400' : 'text-green-500'} />}
+      icon={<MapPin size={12} className={isError ? 'text-rose-400' : 'text-green-500'} />}
       title={t('toolResponse.mapsAction', { action: action || 'Search' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
         <span className="rounded-full bg-slate-800 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
@@ -569,13 +569,13 @@ export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
           </span>
         )}
       </div>
-      {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
       {previewResults.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {previewResults.map((item, index) => (
             <div
               key={`${item.name || item.address || index}`}
-              className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+              className="rounded border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
             >
               <div className="font-semibold text-slate-100">
                 {item.name || t('toolResponse.result')}
@@ -591,7 +591,7 @@ export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
         </div>
       )}
       {result?.directions?.steps && result.directions.steps.length > 0 && (
-        <div className="rounded-lg border border-emerald-500/20 bg-slate-900/70 p-2 text-xs text-slate-300">
+        <div className="rounded border border-emerald-500/20 bg-slate-900/70 p-2 text-xs text-slate-300">
           <div className="mb-1 font-semibold text-emerald-100">{t('toolResponse.directions')}</div>
           <ol className="space-y-1">
             {result.directions.steps.slice(0, 4).map((step, index) => (
@@ -618,11 +618,11 @@ export const MakeCallResponse = memo(({ isError, _meta }: ToolResponseProps) => 
   const result = extractTypedOutput<{ success?: boolean; message?: string }>(_meta?.result, _meta);
   return (
     <BaseResponsePreview
-      icon={<Phone size={16} className={isError ? 'text-rose-400' : 'text-green-400'} />}
+      icon={<Phone size={12} className={isError ? 'text-rose-400' : 'text-green-400'} />}
       title={t('toolResponse.makeCall')}
       isError={isError}
     >
-      {result?.message && <div className="text-sm text-slate-400">{result.message}</div>}
+      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
     </BaseResponsePreview>
   );
 });

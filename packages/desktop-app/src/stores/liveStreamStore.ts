@@ -439,15 +439,27 @@ export const useLiveStreamStore = create<LiveStreamState>()(
         return;
       }
 
+      // Debug: Log ALL stream events (not just visual)
+      console.log(
+        '[LiveStreamStore] ingestEvent:',
+        'session=' + sessionId,
+        'stream=' + event.streamId,
+        'appId=' + event.appId,
+        'frames=' + (event.frames?.length ?? 0),
+        'status=' + (event.status || 'unknown'),
+        'agentId=' + (agentId || 'none')
+      );
+
       // Debug: Log visual frame arrivals
       const incomingVisualFrames = event.frames?.filter(f => f.type === 'visual')?.length ?? 0;
       if (incomingVisualFrames > 0) {
         console.log(
-          '[LiveStreamStore] ingestEvent:',
+          '[LiveStreamStore] Visual frames:',
           'session=' + sessionId,
           'stream=' + event.streamId,
           'visualFrames=' + incomingVisualFrames,
-          'totalFrames=' + (event.frames?.length ?? 0)
+          'totalFrames=' + (event.frames?.length ?? 0),
+          'status=' + (event.status || 'unknown')
         );
       }
 
@@ -506,7 +518,7 @@ export const useLiveStreamStore = create<LiveStreamState>()(
           return state;
         }
 
-        return {
+        const next = {
           streams: {
             ...state.streams,
             [sessionId]: {
@@ -515,6 +527,15 @@ export const useLiveStreamStore = create<LiveStreamState>()(
             },
           },
         };
+        console.log(
+          '[LiveStreamStore] updateStream merged',
+          'session=' + sessionId,
+          'stream=' + event.streamId,
+          'visualFrames=' + (merged.frames?.filter(f => f.type === 'visual')?.length ?? 0),
+          'totalFrames=' + (merged.frames?.length ?? 0),
+          'status=' + (merged.status || 'unknown')
+        );
+        return next;
       });
     },
 

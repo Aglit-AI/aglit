@@ -281,7 +281,7 @@ const ToolsTab = memo(function ToolsTab({ stream }: { stream: LiveStream }) {
 const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
   const frames = stream.frames ?? [];
   const [page, setPage] = useState(0);
-  const pageSize = 3; // Show 3 frames at a time as image previews
+  const pageSize = 2; // Show 2 frames at a time as image previews
   const totalPages = Math.ceil(frames.length / pageSize);
 
   const pageFrames = useMemo(() => {
@@ -333,8 +333,8 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
         </div>
       )}
 
-      {/* Image previews - 3 at a time */}
-      <div className="grid grid-cols-3 gap-2 mb-4">
+      {/* Image previews - 2 at a time */}
+      <div className="grid grid-cols-2 gap-2 mb-4">
         {pageFrames.map((frame, idx) => {
           const globalIdx = page * pageSize + idx;
           const frameSrc = 'src' in frame && typeof frame.src === 'string' ? frame.src : null;
@@ -363,9 +363,9 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
             </div>
           );
         })}
-        {/* Fill empty slots if less than 3 frames on current page */}
-        {pageFrames.length < 3 &&
-          Array.from({ length: 3 - pageFrames.length }).map((_, i) => (
+        {/* Fill empty slots if less than 2 frames on current page */}
+        {pageFrames.length < 2 &&
+          Array.from({ length: 2 - pageFrames.length }).map((_, i) => (
             <div
               key={`empty-${i}`}
               className="aspect-video rounded-lg border border-slate-800/30 bg-slate-900/30"
@@ -542,11 +542,11 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
       isOpen={isOpen}
       onClose={onClose}
       title="Live Stream Debugger"
-      maxWidth="3xl"
+      maxWidth="md"
       showCloseButton
       zIndex={100005}
     >
-      <div className="min-h-[500px]">
+      <div className="min-h-[280px]">
         {/* Tabs */}
         <div className="flex items-center justify-between border-b border-slate-700 mb-4">
           <div className="flex">

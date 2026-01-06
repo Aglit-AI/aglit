@@ -83,6 +83,7 @@ type ExtractedLLMInfo = {
   providerSettings: ProviderModelSettings;
   agentVersion?: number;
   title?: string | null;
+  source?: string;
   profiles?: {
     browserProfileId?: string;
     terminalProfileId?: string;
@@ -706,11 +707,13 @@ ${toolsList}
 
     const channel =
       extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
+    const derivedSource = extractedInfo.source ?? (voiceMode ? 'voice' : undefined);
     const sessionContext = {
       totalToolCalls: toolExecutions.length,
       hasError: toolExecutions.some(t => t.isError),
       providerSettings,
       ...(agentVersion ? { agentVersion } : {}),
+      ...(derivedSource ? { source: derivedSource } : {}),
       hasPendingApproval,
       ...(profiles ? { profiles } : {}),
       ...(toolIds ? { toolIds } : {}),
@@ -1372,6 +1375,10 @@ ${toolsList}
       typeof sessionConfig?.context === 'string' && sessionConfig.context.trim().length > 0
         ? sessionConfig.context.trim()
         : null;
+    const sessionSource =
+      typeof sessionConfig?.source === 'string' && sessionConfig.source.trim().length > 0
+        ? sessionConfig.source.trim()
+        : undefined;
     const configTitle =
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
         ? stripPastedTags(sessionConfig.title).trim()
@@ -1424,6 +1431,7 @@ ${toolsList}
           ...(configProfiles ? { profiles: configProfiles } : {}),
           ...(configToolIds ? { toolIds: configToolIds } : {}),
           ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
+          ...(sessionSource ? { source: sessionSource } : {}),
           ...(contextText ? { contextText } : {}),
           ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
           ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -1444,17 +1452,38 @@ ${toolsList}
           .split('\n')
           .filter(line => line.trim());
 
+        let detectedSource: string | undefined = sessionSource;
         // Check entries for provider/model metadata
         for (const line of lines) {
           try {
             const entry: ConversationLogEntry = JSON.parse(line);
-            if (entry.metadata?.provider || entry.metadata?.model) {
+            const entryMetadata =
+              entry.metadata && typeof entry.metadata === 'object'
+                ? (entry.metadata as Record<string, unknown>)
+                : undefined;
+            const entrySource =
+              typeof entryMetadata?.source === 'string' && entryMetadata.source.trim().length > 0
+                ? entryMetadata.source.trim()
+                : undefined;
+            if (!detectedSource && entrySource) {
+              detectedSource = entrySource;
+            }
+            const metaProvider =
+              typeof entryMetadata?.provider === 'string' && entryMetadata.provider.trim().length > 0
+                ? entryMetadata.provider
+                : undefined;
+            const metaModel =
+              typeof entryMetadata?.model === 'string' && entryMetadata.model.trim().length > 0
+                ? entryMetadata.model
+                : undefined;
+
+            if (metaProvider || metaModel) {
               const normalizedProvider =
-                normalizeProviderInput(entry.metadata.provider || null) || undefined;
+                normalizeProviderInput(metaProvider || null) || undefined;
               return {
                 providerSettings: {
                   chatProvider: normalizedProvider,
-                  chatModel: entry.metadata.model,
+                  chatModel: metaModel,
                   visionProvider,
                   visionModel,
                 },
@@ -1462,6 +1491,7 @@ ${toolsList}
                 ...(configProfiles ? { profiles: configProfiles } : {}),
                 ...(configToolIds ? { toolIds: configToolIds } : {}),
                 ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
+                ...(detectedSource ? { source: detectedSource } : {}),
                 ...(contextText ? { contextText } : {}),
                 ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
                 ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -1473,6 +1503,27 @@ ${toolsList}
           } catch (error) {
             // Skip malformed lines
           }
+        }
+
+        if (detectedSource) {
+          return {
+            providerSettings: {
+              chatProvider: undefined,
+              ...(visionProvider ? { visionProvider } : {}),
+              ...(visionModel ? { visionModel } : {}),
+            },
+            ...(configTitle ? { title: configTitle } : {}),
+            ...(configProfiles ? { profiles: configProfiles } : {}),
+            ...(configToolIds ? { toolIds: configToolIds } : {}),
+            ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
+            ...(detectedSource ? { source: detectedSource } : {}),
+            ...(contextText ? { contextText } : {}),
+            ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
+            ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+            ...(voiceMode !== undefined ? { voiceMode } : {}),
+            ...(sceneState ? { sceneState } : {}),
+            ...(lastDialogContent ? { lastDialogContent } : {}),
+          };
         }
       } catch (error) {
         console.warn(`⚠️  [SessionHistoryService] Failed to extract provider/model:`, error);
@@ -1486,6 +1537,7 @@ ${toolsList}
         ...(visionProvider ? { visionProvider } : {}),
         ...(visionModel ? { visionModel } : {}),
       },
+      ...(sessionSource ? { source: sessionSource } : {}),
       ...(configProfiles ? { profiles: configProfiles } : {}),
       ...(configToolIds ? { toolIds: configToolIds } : {}),
       ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),

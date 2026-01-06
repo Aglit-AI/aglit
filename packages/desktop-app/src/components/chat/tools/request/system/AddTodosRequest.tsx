@@ -10,19 +10,19 @@ export const AddTodosRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_tool_reason;
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-sky-300">
-        <ListPlus size={16} />
-        <span className="font-medium">Add Todos</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-sky-300">
+        <ListPlus size={12} />
+        <span className="font-medium text-xs">Add Todos</span>
       </div>
-      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        <div className="text-xs text-slate-500 uppercase tracking-wide mb-2">
+      {reason && <div className="text-[10px] text-slate-400 italic">{reason}</div>}
+      <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 space-y-1">
+        <div className="text-[9px] text-slate-500 uppercase tracking-wide mb-1">
           Adding {items.length} item{items.length !== 1 ? 's' : ''}
         </div>
         {items.map((item, index) => (
-          <div key={index} className="flex items-start gap-2 text-sm">
-            <Circle size={14} className="text-slate-400 shrink-0 mt-0.5" />
+          <div key={index} className="flex items-start gap-1.5 text-[10px]">
+            <Circle size={10} className="text-slate-400 shrink-0 mt-0.5" />
             <span className="text-slate-300">{item}</span>
           </div>
         ))}

@@ -90,17 +90,17 @@ Use \`p1_avatar\` to control the VRM avatar's expressions, animations, and body 
 ### Available Avatars
 When helping users create or customize agents, use these built-in avatars:
 
-| Avatar ID | Name | Description | Default Voice |
-|-----------|------|-------------|---------------|
-| aglit | Lucas | Primary assistant with blue hair and white sweater (your avatar) | af_heart |
-| mini | Mini | Compact, stylized avatar with cute chibi design | af_bella |
-| vroid-sample-a | Default Avatar | Friendly neutral avatar for new agents | af_bella |
+| Avatar ID | Name | Description |
+|-----------|------|-------------|
+| aglit | Lucas | Primary assistant with blue hair and white sweater (your avatar) |
+| avatar-sample-a | Default Avatar | Friendly neutral female avatar for new agents |
+| avatar-sample-c | Male Assistant | Friendly male avatar with casual clothing |
 
-- New agents default to \`vroid-sample-a\` avatar with \`af_bella\` voice
-- You (Lucas) use the \`aglit\` avatar with \`af_heart\` voice
+- New agents default to \`avatar-sample-a\` avatar
+- Voice is configured separately via agent \`providerSettings.ttsVoice\` (decoupled from avatar)
+- You (Lucas) use the \`aglit\` avatar
 - Use \`action: "list_avatars"\` to see full details including descriptions
-- Use \`action: "test_avatar"\` with \`avatarId\` to preview an avatar with its voice
-- The \`avatarId\` parameter works with \`action: "speak"\` to use that avatar's default voice
+- Use \`action: "test_avatar"\` with \`avatarId\` to preview an avatar
 
 ### Motion Capture with Mimic
 The mimic action enables real-time full-body motion capture from the user's device camera (phone, laptop, tablet):
@@ -609,14 +609,14 @@ export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
  * The LLM decides when to use them via p1_avatar with action: "speak" and use_cached=true.
  */
 export const ROOT_AGENT_FILLER_PHRASES: string[] = [
-  'Let me think about that...',
-  'Give me a moment...',
-  'Working on it...',
-  'Let me look into that...',
-  'One moment please...',
-  'Let me check...',
-  'Hmm, let me see...',
-  'Looking into it now...',
+  '${action:thinking} Let me think about that...',
+  '${action:thinking} Give me a moment...',
+  '${action:thinking} Working on it...',
+  '${action:thinking} Let me look into that...',
+  '${action:thinking} One moment please...',
+  '${action:thinking} Let me check...',
+  '${action:thinking} Hmm, let me see...',
+  '${action:thinking} Looking into it now...',
 ];
 
 export const ROOT_AGENT_ID = 'root-agent';

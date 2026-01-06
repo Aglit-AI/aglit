@@ -47,12 +47,12 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
   }));
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-emerald-300">
-        <ListChecks size={16} />
-        <span className="font-medium">{t('toolResponse.todoList')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-emerald-300">
+        <ListChecks size={12} />
+        <span className="font-medium text-xs">{t('toolResponse.todoList')}</span>
         {summary && (
-          <span className="text-xs text-slate-400 ml-auto">
+          <span className="text-[10px] text-slate-400 ml-auto">
             {t('toolResponse.todoProgress', { completed: summary.completed, total: summary.total })}
           </span>
         )}
@@ -60,7 +60,7 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
       {todos.length > 0 ? (
         <TodoListSnapshot todos={todos} />
       ) : (
-        <div className="text-sm text-slate-400 italic">{t('toolResponse.noTodos')}</div>
+        <div className="text-[10px] text-slate-400 italic">{t('toolResponse.noTodos')}</div>
       )}
     </div>
   );

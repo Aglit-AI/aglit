@@ -53,9 +53,9 @@ export const ExecuteApplescriptRequest = memo(({ args }: ToolRequestProps) => {
   const script = args.script as string;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <BaseRequestPreview
-        icon={<Terminal size={14} className="text-purple-400" />}
+        icon={<Terminal size={12} className="text-purple-400" />}
         title={t('toolRequest.executeAppleScript')}
         reason={reason}
       />
@@ -79,22 +79,22 @@ export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
   const location = args.location as string | undefined;
   const notes = args.notes as string | undefined;
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <BaseRequestPreview
-        icon={<Calendar size={14} className="text-red-400" />}
+        icon={<Calendar size={12} className="text-red-400" />}
         title={t('toolRequest.calendarAction', { action: action || 'View' })}
         reason={reason}
       />
-      <div className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-3">
-        <div className="flex gap-3">
+      <div className="rounded border border-slate-700/70 bg-slate-900/60 p-2">
+        <div className="flex gap-1.5">
           <div className="w-1.5 rounded-full bg-red-400/80" />
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-slate-100">
+                <div className="text-xs font-semibold text-slate-100">
                   {eventTitle || t('toolRequest.untitledEvent')}
                 </div>
-                <div className="text-xs text-slate-400">{dateRange}</div>
+                <div className="text-[10px] text-slate-400">{dateRange}</div>
               </div>
               {args.calendarName && (
                 <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-[11px] text-red-200">
@@ -102,18 +102,18 @@ export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
                 </span>
               )}
             </div>
-            <div className="grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
-              <div className="flex items-center gap-2">
+            <div className="grid gap-1.5 text-[10px] text-slate-300 sm:grid-cols-2">
+              <div className="flex items-center gap-1.5">
                 <span className="text-slate-500">{t('toolRequest.location')}</span>
                 <span className="truncate">{location || t('toolRequest.notSet')}</span>
               </div>
-              <div className="flex items-center gap-2 sm:justify-end">
+              <div className="flex items-center gap-1.5 sm:justify-end">
                 <span className="text-slate-500">{t('toolRequest.labels.action')}</span>
                 <span>{action || 'view'}</span>
               </div>
             </div>
             {notes && (
-              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2 text-xs text-slate-300">
+              <div className="rounded border border-slate-800 bg-slate-950/60 p-2 text-[10px] text-slate-300">
                 {notes}
               </div>
             )}
@@ -139,20 +139,20 @@ export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
   const limit =
     typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <BaseRequestPreview
-        icon={<Bell size={14} className="text-orange-400" />}
+        icon={<Bell size={12} className="text-orange-400" />}
         title={t('toolRequest.remindersAction', { action: action || 'View' })}
         reason={reason}
       />
-      <div className="rounded-xl border border-amber-500/20 bg-gradient-to-br from-amber-500/10 via-slate-900/70 to-slate-950/80 p-3">
-        <div className="flex items-start gap-3">
+      <div className="rounded border border-amber-500/20 bg-gradient-to-br from-amber-500/10 via-slate-900/70 to-slate-950/80 p-2">
+        <div className="flex items-start gap-1.5">
           <div className="mt-1 h-4 w-4 rounded border border-amber-300/70 bg-amber-400/10" />
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="text-sm font-semibold text-slate-100">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="text-xs font-semibold text-slate-100">
               {title || query || t('toolRequest.reminder')}
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
               {args.listName && (
                 <span className="rounded-full bg-amber-400/10 px-2 py-0.5 text-amber-200">
                   {args.listName as string}
@@ -175,18 +175,18 @@ export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
                 </span>
               )}
             </div>
-            <div className="grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
-              <div className="flex items-center gap-2">
+            <div className="grid gap-1.5 text-[10px] text-slate-300 sm:grid-cols-2">
+              <div className="flex items-center gap-1.5">
                 <span className="text-slate-500">{t('toolRequest.labels.due')}</span>
                 <span className="truncate">{dueDate || t('toolRequest.notSet')}</span>
               </div>
-              <div className="flex items-center gap-2 sm:justify-end">
+              <div className="flex items-center gap-1.5 sm:justify-end">
                 <span className="text-slate-500">{t('toolRequest.labels.action')}</span>
                 <span>{action || 'view'}</span>
               </div>
             </div>
             {notes && (
-              <div className="rounded-lg border border-amber-400/20 bg-slate-950/60 p-2 text-xs text-slate-300">
+              <div className="rounded border border-amber-400/20 bg-slate-950/60 p-2 text-[10px] text-slate-300">
                 {notes}
               </div>
             )}
@@ -211,19 +211,19 @@ export const NotesRequest = memo(({ args }: ToolRequestProps) => {
   const limit =
     typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <BaseRequestPreview
-        icon={<StickyNote size={14} className="text-yellow-400" />}
+        icon={<StickyNote size={12} className="text-yellow-400" />}
         title={t('toolRequest.notesAction', { action: action || 'View' })}
         reason={reason}
       />
-      <div className="rounded-xl border border-yellow-400/20 bg-[linear-gradient(180deg,rgba(15,23,42,0.9)_0%,rgba(15,23,42,0.9)_20%,rgba(30,41,59,0.85)_100%)] p-3">
+      <div className="rounded border border-yellow-400/20 bg-[linear-gradient(180deg,rgba(15,23,42,0.9)_0%,rgba(15,23,42,0.9)_20%,rgba(30,41,59,0.85)_100%)] p-2">
         <div className="border-l-4 border-yellow-400/70 pl-3">
           <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-sm font-semibold text-slate-100">
+            <div className="text-xs font-semibold text-slate-100">
               {title || noteName || query || t('toolRequest.untitledNote')}
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300">
               {folder && (
                 <span className="rounded-full bg-yellow-400/10 px-2 py-0.5 text-yellow-200">
                   {folder}
@@ -236,13 +236,13 @@ export const NotesRequest = memo(({ args }: ToolRequestProps) => {
               )}
             </div>
           </div>
-          <div className="mt-2 space-y-2 text-xs text-slate-300">
-            <div className="flex items-center gap-2">
+          <div className="mt-2 space-y-1 text-[10px] text-slate-300">
+            <div className="flex items-center gap-1.5">
               <span className="text-slate-500">{t('toolRequest.labels.action')}</span>
               <span>{action || 'view'}</span>
             </div>
             {content && (
-              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2 text-xs text-slate-300">
+              <div className="rounded border border-slate-800 bg-slate-950/60 p-2 text-[10px] text-slate-300">
                 {content}
               </div>
             )}
@@ -267,19 +267,19 @@ export const MailRequest = memo(({ args }: ToolRequestProps) => {
   const limit =
     typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <BaseRequestPreview
-        icon={<Mail size={14} className="text-blue-400" />}
+        icon={<Mail size={12} className="text-blue-400" />}
         title={t('toolRequest.mailAction', { action: action || 'View' })}
         reason={reason}
       />
-      <div className="rounded-xl border border-blue-500/20 bg-slate-900/70 p-3">
-        <div className="flex flex-col gap-2 text-xs text-slate-300">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-sm font-semibold text-slate-100">
+      <div className="rounded border border-blue-500/20 bg-slate-900/70 p-2">
+        <div className="flex flex-col gap-1.5 text-[10px] text-slate-300">
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-xs font-semibold text-slate-100">
               {args.subject ? (args.subject as string) : t('toolRequest.noSubject')}
             </div>
-            <div className="flex flex-wrap gap-2 text-[11px]">
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
               {mailboxName && (
                 <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-blue-200">
                   {mailboxName}
@@ -292,7 +292,7 @@ export const MailRequest = memo(({ args }: ToolRequestProps) => {
               )}
             </div>
           </div>
-          <div className="grid gap-2 sm:grid-cols-[auto_minmax(0,1fr)]">
+          <div className="grid gap-1.5 sm:grid-cols-[auto_minmax(0,1fr)]">
             <span className="text-slate-500">{t('toolResponse.labels.to')}</span>
             <span className="break-words">{to || t('toolRequest.notSet')}</span>
             <span className="text-slate-500">{t('toolRequest.labels.cc')}</span>
@@ -301,7 +301,7 @@ export const MailRequest = memo(({ args }: ToolRequestProps) => {
             <span className="break-words">{bcc || t('toolRequest.none')}</span>
           </div>
           {body && (
-            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2 text-xs text-slate-300">
+            <div className="rounded border border-slate-800 bg-slate-950/60 p-2 text-[10px] text-slate-300">
               {body}
             </div>
           )}
@@ -324,16 +324,16 @@ export const MessagesRequest = memo(({ args }: ToolRequestProps) => {
   const limit =
     typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <BaseRequestPreview
-        icon={<MessageSquare size={14} className="text-green-400" />}
+        icon={<MessageSquare size={12} className="text-green-400" />}
         title={t('toolRequest.messagesAction', { action: action || 'View' })}
         reason={reason}
       />
-      <div className="rounded-xl border border-emerald-500/20 bg-slate-900/70 p-3">
-        <div className="flex flex-col gap-2 text-xs text-slate-300">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-sm font-semibold text-slate-100">
+      <div className="rounded border border-emerald-500/20 bg-slate-900/70 p-2">
+        <div className="flex flex-col gap-1.5 text-[10px] text-slate-300">
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-xs font-semibold text-slate-100">
               {args.recipient ? (args.recipient as string) : t('toolRequest.recipient')}
             </div>
             {limit && (
@@ -370,21 +370,21 @@ export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
   const contactName =
     [firstName, lastName].filter(Boolean).join(' ') || searchQuery || t('toolRequest.contact');
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <BaseRequestPreview
-        icon={<Users size={14} className="text-cyan-400" />}
+        icon={<Users size={12} className="text-cyan-400" />}
         title={t('toolRequest.contactsAction', { action: action || 'View' })}
         reason={reason}
       />
-      <div className="rounded-xl border border-cyan-500/20 bg-slate-900/70 p-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-cyan-500/15 text-sm font-semibold text-cyan-100">
+      <div className="rounded border border-cyan-500/20 bg-slate-900/70 p-2">
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-1.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-cyan-500/15 text-xs font-semibold text-cyan-100">
               {contactName.slice(0, 2).toUpperCase()}
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-semibold text-slate-100">{contactName}</div>
-              <div className="text-xs text-slate-400">
+              <div className="text-xs font-semibold text-slate-100">{contactName}</div>
+              <div className="text-[10px] text-slate-400">
                 {searchQuery
                   ? `${t('toolRequest.labels.search')}: ${searchQuery}`
                   : `${t('toolRequest.labels.action')}: ${action || 'view'}`}
@@ -393,20 +393,20 @@ export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
           </div>
           <TagList items={[action || 'view'].filter(Boolean)} />
         </div>
-        <div className="mt-3 grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
-          <div className="flex items-center gap-2">
+        <div className="mt-1.5 grid gap-1.5 text-[10px] text-slate-300 sm:grid-cols-2">
+          <div className="flex items-center gap-1.5">
             <span className="text-slate-500">{t('toolRequest.labels.first')}</span>
             <span className="truncate">{firstName || '—'}</span>
           </div>
-          <div className="flex items-center gap-2 sm:justify-end">
+          <div className="flex items-center gap-1.5 sm:justify-end">
             <span className="text-slate-500">{t('toolRequest.labels.last')}</span>
             <span className="truncate">{lastName || '—'}</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <span className="text-slate-500">{t('toolRequest.labels.email')}</span>
             <span className="truncate">{email || '—'}</span>
           </div>
-          <div className="flex items-center gap-2 sm:justify-end">
+          <div className="flex items-center gap-1.5 sm:justify-end">
             <span className="text-slate-500">{t('toolRequest.labels.phone')}</span>
             <span className="truncate">{phone || '—'}</span>
           </div>
@@ -426,18 +426,18 @@ export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
     typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   const exportPath = args.exportPath as string | undefined;
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <BaseRequestPreview
-        icon={<Image size={14} className="text-pink-400" />}
+        icon={<Image size={12} className="text-pink-400" />}
         title={t('toolRequest.photosAction', { action: action || 'View' })}
         reason={reason}
       />
-      <div className="rounded-xl border border-pink-500/20 bg-slate-900/70 p-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="text-sm font-semibold text-slate-100">
+      <div className="rounded border border-pink-500/20 bg-slate-900/70 p-2">
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-xs font-semibold text-slate-100">
             {args.albumName ? (args.albumName as string) : t('toolRequest.allPhotos')}
           </div>
-          <div className="flex flex-wrap gap-2 text-[11px] text-slate-300">
+          <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-300">
             {limit && (
               <span className="rounded-full bg-slate-800 px-2 py-0.5">
                 {t('toolRequest.labels.limit')}: {limit}
@@ -450,18 +450,18 @@ export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
             )}
           </div>
         </div>
-        <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
+        <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:grid-cols-4">
           {['from-pink-500/20', 'from-amber-500/20', 'from-sky-500/20', 'from-emerald-500/20'].map(
             (tone, index) => (
               <div
                 key={`${tone}-${index}`}
-                className={`aspect-[4/3] rounded-lg border border-slate-700/60 bg-gradient-to-br ${tone} via-slate-900/70 to-slate-950/80`}
+                className={`aspect-[4/3] rounded border border-slate-700/60 bg-gradient-to-br ${tone} via-slate-900/70 to-slate-950/80`}
               />
             )
           )}
         </div>
         {exportPath && (
-          <div className="mt-3 rounded-lg border border-pink-400/20 bg-slate-950/70 p-2 text-xs text-slate-300">
+          <div className="mt-1.5 rounded border border-pink-400/20 bg-slate-950/70 p-2 text-[10px] text-slate-300">
             {t('common.exportTo')}: {exportPath}
           </div>
         )}
@@ -488,15 +488,15 @@ export const MapsRequest = memo(({ args }: ToolRequestProps) => {
       ? args.longitude.toFixed(4)
       : undefined;
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <BaseRequestPreview
-        icon={<MapPin size={14} className="text-green-500" />}
+        icon={<MapPin size={12} className="text-green-500" />}
         title={t('toolRequest.mapsAction', { action: action || 'Search' })}
         reason={reason}
       />
-      <div className="rounded-xl border border-emerald-500/20 bg-slate-900/70 p-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="text-sm font-semibold text-slate-100">
+      <div className="rounded border border-emerald-500/20 bg-slate-900/70 p-2">
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-xs font-semibold text-slate-100">
             {args.query ? (args.query as string) : t('toolRequest.location')}
           </div>
           {transportType && (
@@ -505,23 +505,23 @@ export const MapsRequest = memo(({ args }: ToolRequestProps) => {
             </span>
           )}
         </div>
-        <div className="mt-3 space-y-2 text-xs text-slate-300">
-          <div className="flex items-center justify-between gap-2">
+        <div className="mt-1.5 space-y-1 text-[10px] text-slate-300">
+          <div className="flex items-center justify-between gap-1.5">
             <span className="text-slate-500">{t('toolRequest.labels.start')}</span>
             <span className="text-right">{startAddress || '—'}</span>
           </div>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-1.5">
             <span className="text-slate-500">{t('toolRequest.labels.end')}</span>
             <span className="text-right">{endAddress || '—'}</span>
           </div>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-1.5">
             <span className="text-slate-500">{t('toolRequest.labels.coordinates')}</span>
             <span className="text-right">
               {latitude && longitude ? `${latitude}, ${longitude}` : '—'}
             </span>
           </div>
         </div>
-        <div className="mt-3 h-24 rounded-lg border border-slate-700/60 bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.2),transparent_60%),linear-gradient(120deg,rgba(15,23,42,0.8),rgba(30,41,59,0.9))]" />
+        <div className="mt-1.5 h-24 rounded border border-slate-700/60 bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.2),transparent_60%),linear-gradient(120deg,rgba(15,23,42,0.8),rgba(30,41,59,0.9))]" />
       </div>
     </div>
   );
@@ -534,7 +534,7 @@ export const MakeCallRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
     <BaseRequestPreview
-      icon={<Phone size={14} className="text-green-400" />}
+      icon={<Phone size={12} className="text-green-400" />}
       title={t('toolRequest.makeCall')}
       reason={reason}
     >

@@ -38,14 +38,14 @@ export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequest
   const reason = args.x_aglit_tool_reason as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : '';
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
-        <Network size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.navigateWithNetworkLogs')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-blue-300">
+        <Network size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.navigateWithNetworkLogs')}</span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
-      <div className="px-3 py-2 rounded bg-slate-800 border border-slate-700/60">
-        <code className="text-xs text-blue-200 break-all">{resolvedUrl}</code>
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
+        <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
       </div>
       <KeyValueGrid
         rows={[
@@ -90,13 +90,13 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
   const effectiveReason = x_aglit_tool_reason as string | undefined;
   const script = ((code || (args.script as string)) as string) || '';
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-amber-300">
-        <Code size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.executeJavascript')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-amber-300">
+        <Code size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.executeJavascript')}</span>
       </div>
-      {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
-      <pre className="px-3 py-2 rounded bg-slate-900 border border-slate-700/60 text-xs text-slate-300 font-mono overflow-x-auto max-h-[150px]">
+      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
+      <pre className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700/60 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[100px]">
         {script.length > 500 ? script.slice(0, 500) + '...' : script}
       </pre>
       <KeyValueGrid
@@ -152,14 +152,14 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
   const effectiveReason = x_aglit_tool_reason as string | undefined;
   const resolvedWindowId = typeof windowId === 'string' ? windowId : undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <Layers size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">{t('toolRequest.listBrowserTabs')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-slate-300">
+        <Layers size={12} className="text-blue-400" />
+        <span className="font-medium text-xs">{t('toolRequest.listBrowserTabs')}</span>
       </div>
-      {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
       {resolvedWindowId && (
-        <div className="text-xs text-slate-500">
+        <div className="text-[10px] text-slate-500">
           Browser: <code className="text-amber-300">{resolvedWindowId}</code>
         </div>
       )}
@@ -217,21 +217,21 @@ export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
   const resolvedFilePath = typeof filePath === 'string' ? filePath : undefined;
   const resolvedSelector = typeof selector === 'string' ? selector : undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
-        <Upload size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.uploadFileToInput')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-blue-300">
+        <Upload size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.uploadFileToInput')}</span>
       </div>
-      {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
       {resolvedFilePath && (
-        <div className="text-xs text-slate-400 break-all">{resolvedFilePath}</div>
+        <div className="text-[10px] text-slate-400 break-all">{resolvedFilePath}</div>
       )}
-      <div className="text-xs text-slate-500">
+      <div className="text-[10px] text-slate-500">
         {resolvedSelector
           ? `Selector: ${resolvedSelector}`
           : 'Targets <input type="file"> by default.'}
       </div>
-      <div className="text-xs text-slate-400 italic">
+      <div className="text-[10px] text-slate-400 italic">
         Use this to attach files to upload fields without opening the native picker.
       </div>
       <KeyValueGrid
@@ -286,15 +286,15 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
   const effectiveReason = x_aglit_tool_reason as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
-        <PlusCircle size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.openNewTab')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-blue-300">
+        <PlusCircle size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.openNewTab')}</span>
       </div>
-      {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
       {resolvedUrl && (
-        <div className="px-3 py-2 rounded bg-slate-800 border border-slate-700/60">
-          <code className="text-xs text-blue-200 break-all">{resolvedUrl}</code>
+        <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
+          <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
         </div>
       )}
       <KeyValueGrid
@@ -349,16 +349,16 @@ export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
   } = args as Record<string, unknown>;
   const effectiveReason = x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-rose-300">
-        <XCircle size={14} />
-        <span className="font-medium text-sm">
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-rose-300">
+        <XCircle size={12} />
+        <span className="font-medium text-xs">
           {tabIndex !== undefined
             ? t('toolRequest.closeTabNumber', { index: tabIndex })
             : t('toolRequest.closeTab')}
         </span>
       </div>
-      {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.operation'), value: operation },
@@ -411,16 +411,16 @@ export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
   } = args as Record<string, unknown>;
   const effectiveReason = x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
-        <ArrowRight size={14} />
-        <span className="font-medium text-sm">
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-blue-300">
+        <ArrowRight size={12} />
+        <span className="font-medium text-xs">
           {tabIndex !== undefined
             ? t('toolRequest.switchToTabNumber', { index: tabIndex })
             : t('toolRequest.switchTab')}
         </span>
       </div>
-      {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.operation'), value: operation },
@@ -462,12 +462,12 @@ export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
   } = args as Record<string, unknown>;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <List size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">{t('toolRequest.listBrowserSessions')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-slate-300">
+        <List size={12} className="text-blue-400" />
+        <span className="font-medium text-xs">{t('toolRequest.listBrowserSessions')}</span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.operation'), value: operation },
@@ -511,14 +511,14 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
   } = args as Record<string, unknown>;
   const effectiveReason = x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <FileText size={14} className="text-amber-400" />
-        <span className="font-medium text-sm">{t('toolRequest.viewConsoleLogs')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-slate-300">
+        <FileText size={12} className="text-amber-400" />
+        <span className="font-medium text-xs">{t('toolRequest.viewConsoleLogs')}</span>
       </div>
-      {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
       {Array.isArray(levels) && levels.length > 0 && (
-        <div className="text-xs text-slate-500">Levels: {(levels as string[]).join(', ')}</div>
+        <div className="text-[10px] text-slate-500">Levels: {(levels as string[]).join(', ')}</div>
       )}
       <KeyValueGrid
         rows={[
@@ -574,19 +574,19 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
   const resolvedUrl = typeof url === 'string' ? url : undefined;
   const resolvedFileName = typeof file_name === 'string' ? file_name : undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
-        <Download size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.downloadFile')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-blue-300">
+        <Download size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.downloadFile')}</span>
       </div>
-      {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
       {resolvedUrl && (
-        <div className="px-3 py-2 rounded bg-slate-800 border border-slate-700/60">
-          <code className="text-xs text-blue-200 break-all">{resolvedUrl}</code>
+        <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
+          <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
         </div>
       )}
       {resolvedFileName && (
-        <div className="text-xs text-slate-500">
+        <div className="text-[10px] text-slate-500">
           {t('toolRequest.saveAs', { fileName: resolvedFileName })}
         </div>
       )}
@@ -642,14 +642,14 @@ export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestPr
   const effectiveReason = x_aglit_tool_reason as string | undefined;
   const resolvedStreamId = typeof streamId === 'string' ? streamId : undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
-        <RefreshCw size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.checkDownloadProgress')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-blue-300">
+        <RefreshCw size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.checkDownloadProgress')}</span>
       </div>
-      {effectiveReason && <div className="text-xs text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
       {resolvedStreamId && (
-        <div className="text-xs text-slate-500">
+        <div className="text-[10px] text-slate-500">
           Stream: <code className="text-amber-300">{resolvedStreamId}</code>
         </div>
       )}

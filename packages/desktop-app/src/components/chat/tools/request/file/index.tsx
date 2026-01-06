@@ -30,17 +30,17 @@ export const FileViewRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className="flex flex-wrap items-center gap-2 text-slate-200">
-        <Eye size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">{t('toolRequest.viewFile')}</span>
+    <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-slate-200">
+        <Eye size={12} className="text-blue-400" />
+        <span className="font-medium text-xs">{t('toolRequest.viewFile')}</span>
         {filePath && (
           <span className="text-[11px] font-mono text-slate-400">{formatPath(filePath)}</span>
         )}
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {filePath && (
-        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+        <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
           {filePath}
         </div>
       )}
@@ -65,17 +65,17 @@ export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
-      <div className="flex flex-wrap items-center gap-2 text-emerald-200">
-        <File size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.writeFile')}</span>
+    <div className="space-y-1.5 rounded border border-emerald-900/60 bg-emerald-950/20 p-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-emerald-200">
+        <File size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.writeFile')}</span>
         {filePath && (
           <span className="text-[11px] font-mono text-emerald-200/70">{formatPath(filePath)}</span>
         )}
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {filePath && (
-        <div className="rounded-md border border-emerald-900/60 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-100/80 font-mono break-all">
+        <div className="rounded border border-emerald-900/60 bg-emerald-950/30 px-2 py-1.5 text-[10px] text-emerald-100/80 font-mono break-all">
           {filePath}
         </div>
       )}
@@ -87,7 +87,7 @@ export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
         ]}
       />
       {content && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-emerald-900/40 text-xs text-emerald-50/80 font-mono overflow-x-auto max-h-[160px]">
+        <pre className="px-3 py-2 rounded bg-slate-950 border border-emerald-900/40 text-xs text-emerald-50/80 font-mono overflow-x-auto max-h-[100px]">
           {content.length > 400 ? content.slice(0, 400) + '\n...' : content}
         </pre>
       )}
@@ -115,19 +115,19 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
           .join(', ')
       : undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3">
-      <div className="flex flex-wrap items-center gap-2 text-amber-200">
-        <FileEdit size={14} />
-        <span className="font-medium text-sm">
+    <div className="space-y-1.5 rounded border border-amber-900/60 bg-amber-950/20 p-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-amber-200">
+        <FileEdit size={12} />
+        <span className="font-medium text-xs">
           {t('toolRequest.updateFile')} {mode ? `(${mode})` : ''}
         </span>
         {filePath && (
           <span className="text-[11px] font-mono text-amber-200/70">{formatPath(filePath)}</span>
         )}
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {filePath && (
-        <div className="rounded-md border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-100/80 font-mono break-all">
+        <div className="rounded border border-amber-900/60 bg-amber-950/30 px-2 py-1.5 text-[10px] text-amber-100/80 font-mono break-all">
           {filePath}
         </div>
       )}
@@ -142,7 +142,7 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
         ]}
       />
       {content && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-amber-900/40 text-xs text-amber-50/80 font-mono overflow-x-auto max-h-[160px]">
+        <pre className="px-3 py-2 rounded bg-slate-950 border border-amber-900/40 text-xs text-amber-50/80 font-mono overflow-x-auto max-h-[100px]">
           {content.length > 400 ? content.slice(0, 400) + '\n...' : content}
         </pre>
       )}
@@ -158,17 +158,17 @@ export const FileDeleteRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
-      <div className="flex flex-wrap items-center gap-2 text-rose-200">
-        <Trash2 size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.deleteFile')}</span>
+    <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-rose-200">
+        <Trash2 size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.deleteFile')}</span>
         {filePath && (
           <span className="text-[11px] font-mono text-rose-200/70">{formatPath(filePath)}</span>
         )}
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {filePath && (
-        <div className="rounded-md border border-rose-900/60 bg-rose-950/30 px-3 py-2 text-xs text-rose-100/80 font-mono break-all">
+        <div className="rounded border border-rose-900/60 bg-rose-950/30 px-2 py-1.5 text-[10px] text-rose-100/80 font-mono break-all">
           {filePath}
         </div>
       )}
@@ -190,22 +190,22 @@ export const FileImageAnalyzeRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-purple-900/60 bg-purple-950/20 p-3">
-      <div className="flex flex-wrap items-center gap-2 text-purple-200">
-        <ImageIcon size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.analyzeImage')}</span>
+    <div className="space-y-1.5 rounded border border-purple-900/60 bg-purple-950/20 p-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-purple-200">
+        <ImageIcon size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.analyzeImage')}</span>
         {filePath && (
           <span className="text-[11px] font-mono text-purple-200/70">{formatPath(filePath)}</span>
         )}
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {filePath && (
-        <div className="rounded-md border border-purple-900/60 bg-purple-950/30 px-3 py-2 text-xs text-purple-100/80 font-mono break-all">
+        <div className="rounded border border-purple-900/60 bg-purple-950/30 px-2 py-1.5 text-[10px] text-purple-100/80 font-mono break-all">
           {filePath}
         </div>
       )}
       {query && (
-        <div className="text-xs text-slate-300">
+        <div className="text-[10px] text-slate-300">
           {t('toolRequest.labels.query')}: {query}
         </div>
       )}
@@ -235,22 +235,22 @@ export const FileAnnotateRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-blue-900/60 bg-blue-950/20 p-3">
-      <div className="flex flex-wrap items-center gap-2 text-blue-200">
-        <Pencil size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.annotateAsset')}</span>
+    <div className="space-y-1.5 rounded border border-blue-900/60 bg-blue-950/20 p-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-blue-200">
+        <Pencil size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.annotateAsset')}</span>
         {assetPath && (
           <span className="text-[11px] font-mono text-blue-200/70">{formatPath(assetPath)}</span>
         )}
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {assetPath && (
-        <div className="rounded-md border border-blue-900/60 bg-blue-950/30 px-3 py-2 text-xs text-blue-100/80 font-mono break-all">
+        <div className="rounded border border-blue-900/60 bg-blue-950/30 px-2 py-1.5 text-[10px] text-blue-100/80 font-mono break-all">
           {assetPath}
         </div>
       )}
       {label && (
-        <div className="text-xs text-slate-300">
+        <div className="text-[10px] text-slate-300">
           {t('toolResponse.labels.name')}: {label}
         </div>
       )}
@@ -285,15 +285,15 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className="flex flex-wrap items-center gap-2 text-slate-200">
-        <File size={14} className="text-slate-400" />
-        <span className="font-medium text-sm">{t('toolRequest.searchFiles')}</span>
+    <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-slate-200">
+        <File size={12} className="text-slate-400" />
+        <span className="font-medium text-xs">{t('toolRequest.searchFiles')}</span>
         {path && <span className="text-[11px] font-mono text-slate-400">{path}</span>}
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {pattern && (
-        <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
+        <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
           {pattern}
         </div>
       )}

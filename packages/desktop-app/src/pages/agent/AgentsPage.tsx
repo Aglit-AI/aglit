@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AgentAsset,
   AgentExamplePhrase,
+  AgentScenario,
   AgentSecurityConfig,
   AgentToolContext,
   BUILDER_SHORTCUT_COPY,
@@ -79,10 +80,12 @@ import type { Agent } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
+import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import type { ApiAgent, ApiUpdateAgentRequest } from '../../types/api';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
 import { fetchProviderSettings } from '../../utils/providerSettings';
+import { runAgentScenario } from '../../utils/scenarios';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentImportDialog } from './components/shared/AgentImportDialog';
 import { PublishConfiguratorDialog } from './components/shared/PublishConfiguratorDialog';
@@ -492,6 +495,8 @@ interface PublishingTabContentProps {
   // Connectors props
   item: Agent;
   onLaunchAgent: (agentId: string, message?: string, mode?: ChatUIMode, windowed?: boolean) => void;
+  onLaunchScenario: (agentId: string, scenario: AgentScenario, context?: string | null) => void;
+  scenarioLaunchInFlight: boolean;
 }
 
 const PublishingTabContent = ({
@@ -510,6 +515,8 @@ const PublishingTabContent = ({
   localPublishState,
   item,
   onLaunchAgent,
+  onLaunchScenario,
+  scenarioLaunchInFlight,
 }: PublishingTabContentProps) => (
   <PublishingTab
     onOpenPublishDialog={onOpenPublishDialog}
@@ -527,6 +534,8 @@ const PublishingTabContent = ({
     localPublishState={localPublishState}
     agent={item as any}
     onLaunchAgent={onLaunchAgent}
+    onLaunchScenario={onLaunchScenario}
+    disableScenarioLaunch={scenarioLaunchInFlight}
   />
 );
 
@@ -1680,6 +1689,15 @@ export function AgentsPage() {
     null
   );
   const [launchSessionWindowed, setLaunchSessionWindowed] = useState(false);
+  const [scenarioLaunchInFlight, setScenarioLaunchInFlight] = useState(false);
+  const [scenarioSessionId, setScenarioSessionId] = useState<string | null>(null);
+  const scenarioRunStartedRef = useRef(false);
+  const [pendingScenarioLaunch, setPendingScenarioLaunch] = useState<{
+    agentId: string;
+    scenario: AgentScenario;
+    context?: string | null;
+  } | null>(null);
+  const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [systemDefaultProvider, setSystemDefaultProvider] = useState<Provider>('claude');
@@ -1707,6 +1725,10 @@ export function AgentsPage() {
     setLaunchSessionAutoLaunch(false);
     setLaunchSessionMode('text');
     setLaunchSessionTagFilter(null);
+    setPendingScenarioLaunch(null);
+    setScenarioLaunchInFlight(false);
+    setScenarioSessionId(null);
+    scenarioRunStartedRef.current = false;
   }, []);
 
   const handleLaunchAutoLaunchComplete = useCallback(() => {
@@ -2900,6 +2922,118 @@ export function AgentsPage() {
     [agents, fetchPreferredProvider]
   );
 
+  const enableWindowedVoice = useCallback((agentId: string, sessionId: string) => {
+    const electronAPI = (
+      window as {
+        electronAPI?: {
+          avatarMode?: {
+            enable: (
+              agent: string,
+              session: string | null,
+              mode: 'text' | 'voice',
+              options?: { skipMinimize?: boolean }
+            ) => Promise<{ success: boolean }>;
+          };
+        };
+      }
+    ).electronAPI;
+    if (electronAPI?.avatarMode?.enable) {
+      void electronAPI.avatarMode.enable(agentId, sessionId, 'voice', { skipMinimize: true });
+    }
+  }, []);
+
+  const handleLaunchScenario = useCallback(
+    (agentId: string, scenario: AgentScenario, context?: string | null) => {
+      if (scenarioLaunchInFlight) {
+        toast.info('Scenario launch already in progress.');
+        return;
+      }
+      setPendingScenarioLaunch({
+        agentId,
+        scenario,
+        context: context ?? null,
+      });
+      setScenarioLaunchInFlight(true);
+      const launchMessage = scenario.description || '';
+      void handleLaunchAgent(agentId, launchMessage, 'voice', false).catch(err => {
+        console.error('Failed to launch agent for scenario:', err);
+        setPendingScenarioLaunch(null);
+        setScenarioLaunchInFlight(false);
+      });
+    },
+    [handleLaunchAgent, scenarioLaunchInFlight, toast]
+  );
+
+  const handleLaunchSessionIdChange = useCallback(
+    async (nextSessionId: string | null) => {
+      if (!nextSessionId || !pendingScenarioLaunch) {
+        return;
+      }
+      if (scenarioRunStartedRef.current) {
+        return;
+      }
+      scenarioRunStartedRef.current = true;
+      setScenarioSessionId(nextSessionId);
+      const { agentId, scenario, context } = pendingScenarioLaunch;
+      try {
+        enableWindowedVoice(agentId, nextSessionId);
+        markSessionActive(nextSessionId, {
+          agentId,
+          agentName: scenario.name,
+          title: scenario.name,
+        });
+        try {
+          await executeTool({
+            toolName: 'p1_avatar',
+            args: {
+              action: 'speak',
+              text: `Starting scenario ${scenario.name}. I will walk through the scripted steps now.`,
+              use_cached: true,
+            },
+            agentId,
+            sessionId: nextSessionId,
+            x_aglit_tool_reason: `Narrate scenario start: ${scenario.name}`,
+            hiddenFromConversation: true,
+          });
+        } catch (err) {
+          console.warn('Failed to narrate scenario start:', err);
+        }
+        await runAgentScenario({
+          scenario,
+          agentId,
+          sessionId: nextSessionId,
+          context: context ?? undefined,
+        });
+        toast.success(`Scenario "${scenario.name}" started`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        toast.error(`Failed to start scenario: ${message}`);
+      } finally {
+        setPendingScenarioLaunch(null);
+        setScenarioLaunchInFlight(false);
+        setScenarioSessionId(null);
+        scenarioRunStartedRef.current = false;
+      }
+    },
+    [enableWindowedVoice, markSessionActive, pendingScenarioLaunch, toast]
+  );
+
+  useEffect(() => {
+    if (!scenarioSessionId) return;
+    const unsubscribe = useSessionStreamingStore.subscribe(
+      state => state.activeSessions[scenarioSessionId]?.status,
+      status => {
+        if (status !== 'active') {
+          setScenarioLaunchInFlight(false);
+          setPendingScenarioLaunch(null);
+          setScenarioSessionId(null);
+          scenarioRunStartedRef.current = false;
+        }
+      }
+    );
+    return unsubscribe;
+  }, [scenarioSessionId]);
+
   const handleEnhanceAgent = useCallback(
     async (_userPrompt?: string) => {
       if (!current) {
@@ -3216,6 +3350,8 @@ export function AgentsPage() {
           agentId: current?.id ?? null,
           localPublishState: current?.id ? localPublishStates[current.id] : null,
           onLaunchAgent: handleLaunchAgent,
+          onLaunchScenario: handleLaunchScenario,
+          scenarioLaunchInFlight,
         },
       },
       {
@@ -3470,6 +3606,7 @@ export function AgentsPage() {
           providerArgs={launchSessionProviderArgs}
           examplePhraseTagFilter={launchSessionTagFilter}
           windowed={launchSessionWindowed}
+          onSessionIdChange={handleLaunchSessionIdChange}
         />
       )}
 

@@ -10,14 +10,14 @@ export const WaitRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_tool_reason as string | undefined;
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-amber-300">
-        <Clock size={16} />
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-amber-300">
+        <Clock size={12} />
+        <span className="font-medium text-xs">
           Wait {seconds} second{seconds !== 1 ? 's' : ''}
         </span>
       </div>
-      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-400 italic">{reason}</div>}
     </div>
   );
 });

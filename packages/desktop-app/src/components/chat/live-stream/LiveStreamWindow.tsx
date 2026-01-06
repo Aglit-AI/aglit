@@ -37,8 +37,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   variant = 'full',
   placement,
   onClose,
-  onMinimize,
-  onExpand,
   showControls = true,
   onTerminalInput,
   className,
@@ -60,8 +58,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           variant={variant}
           placement={placement}
           onClose={onClose}
-          onMinimize={onMinimize}
-          onExpand={onExpand}
           showControls={showControls}
           onInput={onTerminalInput}
           className={className}
@@ -82,8 +78,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           variant={variant}
           placement={placement}
           onClose={onClose}
-          onMinimize={onMinimize}
-          onExpand={onExpand}
           showControls={showControls}
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
@@ -103,8 +97,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           variant={variant}
           placement={placement}
           onClose={onClose}
-          onMinimize={onMinimize}
-          onExpand={onExpand}
           showControls={showControls}
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
@@ -127,8 +119,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           variant={variant}
           placement={placement}
           onClose={onClose}
-          onMinimize={onMinimize}
-          onExpand={onExpand}
           showControls={showControls}
           className={className}
           startFrame={startFrame}

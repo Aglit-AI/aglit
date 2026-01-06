@@ -12,7 +12,7 @@ import * as path from 'path';
 import { createHash } from 'crypto';
 import {
   getVoiceForLanguage,
-  speakStreaming,
+  resolveVoiceAndLanguage,
   synthesizeToFile,
   KokoroLangCode,
 } from '../tool/first-party-providers/system/tools/kokoro-bridge';
@@ -50,10 +50,20 @@ try {
 }
 
 /**
- * Generate a cache key for TTS audio based on text, voice, and speed.
+ * Generate a cache key for TTS audio based on config + text.
+ * Uses the configured voice settings (not resolved/blended) for consistency.
  */
-export function getTTSCacheKey(text: string, voice: string, speed: number): string {
-  const normalized = `${text.trim().toLowerCase()}|${voice}|${speed.toFixed(2)}`;
+export function getTTSCacheKey(
+  text: string,
+  config: { provider?: string; voice: string; speed: number; lang: string }
+): string {
+  const normalized = [
+    config.provider || 'kokoro',
+    config.voice,
+    config.speed.toFixed(2),
+    config.lang,
+    text.trim().toLowerCase(),
+  ].join('|');
   return createHash('sha256').update(normalized).digest('hex').slice(0, 16);
 }
 
@@ -141,14 +151,10 @@ export function extractSpeakableChunk(text: string): { chunk?: string; rest: str
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-/** Priority levels for speech queue - lower number = higher priority */
-export type SpeechPriority = 'filler' | 'tool_reason' | 'speech';
-
 /** Item in the server-side speech queue */
 export interface SpeechQueueItem {
   id: string;
   text: string;
-  priority: SpeechPriority;
   resolve: () => void;
   reject: (error: Error) => void;
 }
@@ -177,6 +183,7 @@ interface SessionQueueState {
   queue: SpeechQueueItem[];
   isProcessing: boolean;
   callbacks: TTSStreamCallbacks | null;
+  config: TTSConfig; // Store config per session for consistent voice settings
 }
 
 // ─── VoiceTTSService ──────────────────────────────────────────────────────────
@@ -185,13 +192,14 @@ class VoiceTTSService {
   private sessions = new Map<string, SessionQueueState>();
 
   /**
-   * Initialize a TTS session with streaming callbacks.
+   * Initialize a TTS session with streaming callbacks and voice config.
    */
-  initSession(chatSessionId: string, callbacks: TTSStreamCallbacks): void {
+  initSession(chatSessionId: string, callbacks: TTSStreamCallbacks, config: TTSConfig): void {
     this.sessions.set(chatSessionId, {
       queue: [],
       isProcessing: false,
       callbacks,
+      config,
     });
   }
 
@@ -202,6 +210,16 @@ class VoiceTTSService {
     const state = this.sessions.get(chatSessionId);
     if (state) {
       state.callbacks = callbacks;
+    }
+  }
+
+  /**
+   * Update config for a session (e.g., when voice settings change).
+   */
+  updateConfig(chatSessionId: string, config: TTSConfig): void {
+    const state = this.sessions.get(chatSessionId);
+    if (state) {
+      state.config = config;
     }
   }
 
@@ -225,39 +243,41 @@ class VoiceTTSService {
   }
 
   /**
-   * Queue speech for TTS playback.
-   * Priority order: filler (0) > tool_reason (1) > speech (2)
+   * Queue speech for TTS playback (FIFO).
+   * Config is optional - uses stored session config if not provided.
    */
-  queueSpeech(
-    chatSessionId: string,
-    text: string,
-    priority: SpeechPriority,
-    config: TTSConfig
-  ): Promise<void> {
+  queueSpeech(chatSessionId: string, text: string, config?: TTSConfig): Promise<void> {
     const state = this.sessions.get(chatSessionId);
     if (!state || !state.callbacks) {
       return Promise.resolve();
     }
 
+    // Use provided config or fall back to stored session config
+    const effectiveConfig = config || state.config;
+
+    // Ensure avatar uses typing animation for thinking/tool-reason speech unless
+    // the text already carries an action marker.
+    const needsTypingAnimation = !/^\s*\{\s*\$?action:/i.test(text);
+    const textWithAnimation = needsTypingAnimation ? `\${action:typing} ${text}` : text;
+
     return new Promise<void>((resolve, reject) => {
       const item: SpeechQueueItem = {
         id: `speech_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        text: text.trim(),
-        priority,
+        text: textWithAnimation.trim(),
         resolve,
         reject,
       };
 
       state.queue.push(item);
-      ttsLog(`🗣️ [TTS] Queued (${priority}): "${text.slice(0, 50)}..."`);
+      ttsLog(`🗣️ [TTS] Queued: "${text.slice(0, 50)}..."`);
 
       // Start processing if not already running
-      void this.processQueue(chatSessionId, config);
+      void this.processQueue(chatSessionId, effectiveConfig);
     });
   }
 
   /**
-   * Process the speech queue in priority order.
+   * Process the speech queue (FIFO).
    */
   private async processQueue(chatSessionId: string, config: TTSConfig): Promise<void> {
     const state = this.sessions.get(chatSessionId);
@@ -268,24 +288,12 @@ class VoiceTTSService {
     state.isProcessing = true;
     const callbacks = state.callbacks;
 
-    // Resolve voice settings
-    // Always use getVoiceForLanguage to normalize lang codes (e.g., 'en' -> 'en-us')
-    const defaultVoice = getVoiceForLanguage(config.language || config.lang || 'en');
-    const voice = config.ttsVoice || config.voice || defaultVoice.voice;
-    const lang = defaultVoice.lang; // Always use normalized lang from getVoiceForLanguage
+    // Speed from config (voice/lang resolved per-item for language detection)
     const speed = config.ttsSpeed || config.speed || 1.3;
-
-    // Priority order: filler first, then tool_reason, then speech
-    const priorityOrder: Record<SpeechPriority, number> = {
-      filler: 0,
-      tool_reason: 1,
-      speech: 2,
-    };
+    const requestedVoice = config.ttsVoice || config.voice;
+    const requestedLang = config.language || config.lang || 'en';
 
     while (state.queue.length > 0) {
-      // Sort by priority
-      state.queue.sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority]);
-
       const item = state.queue.shift();
       if (!item || !item.text) {
         item?.resolve();
@@ -301,73 +309,134 @@ class VoiceTTSService {
         }
 
         // Split speech items into sentences for lower UPL
-        const chunks =
-          item.priority === 'speech' ? splitIntoSentenceChunks(cleanedText) : [cleanedText];
+        const chunks = splitIntoSentenceChunks(cleanedText);
 
         if (chunks.length === 0) {
           item.resolve();
           continue;
         }
 
-        ttsLog(`🔊 [TTS] Processing (${item.priority}): ${chunks.length} chunk(s)`);
+        ttsLog(`🔊 [TTS] Processing: ${chunks.length} chunk(s)`);
 
-        for (const chunk of chunks) {
+        // Start TTS stream ONCE for all chunks (not per-chunk)
+        const streamStarted = callbacks.startStream('wav');
+        if (!streamStarted) {
+          ttsLog(`⚠️ [TTS] startStream returned false - skipping speech`);
+          item.resolve();
+          continue;
+        }
+
+        // Pipeline: pre-generate next chunk while streaming current one
+        // pendingAudio holds pre-generated audio for the CURRENT chunk (generated in previous iteration)
+        let pendingAudio: { audio: Buffer; cachePath: string; voice: string; lang: string } | null = null;
+        let nextGenPromise: Promise<{ audio: Buffer | null; error?: string; cachePath: string; voice: string; lang: string }> | null = null;
+        let anyChunkSent = false;
+
+        for (let i = 0; i < chunks.length; i++) {
+          const chunk = chunks[i];
           if (!chunk) continue;
 
-          // Check cache for fillers
-          const cacheKey = getTTSCacheKey(chunk, voice, speed);
+          // Resolve voice and language per chunk
+          const resolved = resolveVoiceAndLanguage(requestedVoice, requestedLang, chunk);
+          const voice = resolved.voice;
+          const lang = resolved.lang;
+
+          // Check cache
+          const cacheKey = getTTSCacheKey(chunk, {
+            voice: requestedVoice || 'af_heart',
+            speed,
+            lang: requestedLang,
+          });
           const cachePath = getTTSCachePath(cacheKey);
-          const hasCachedAudio = item.priority === 'filler' && fs.existsSync(cachePath);
+          const hasCachedAudio = fs.existsSync(cachePath);
 
-          const started = callbacks.startStream('wav');
-          if (!started) continue;
-
-          if (hasCachedAudio) {
-            // Use cached audio
-            ttsLog(`📦 [TTS] Using cached: ${cacheKey}`);
-            const wavData = fs.readFileSync(cachePath);
-            const chunkSize = 4096;
-            for (let offset = 0; offset < wavData.length; offset += chunkSize) {
-              if (callbacks.isDisabled()) break;
-              const audioChunk = wavData.subarray(
-                offset,
-                Math.min(offset + chunkSize, wavData.length)
-              );
-              callbacks.sendChunk(audioChunk);
-            }
-            callbacks.endStream('wav');
-          } else {
-            // Generate TTS via streaming
-            const streamResult = await speakStreaming(
-              { text: chunk, voice, lang, speed },
-              {
-                onChunk: audioChunk => {
-                  if (!callbacks.isDisabled()) {
-                    callbacks.sendChunk(audioChunk);
-                  }
-                },
-              }
-            );
-
-            callbacks.endStream('wav');
-
-            // Cache filler audio for future use
-            if (item.priority === 'filler' && !streamResult.error) {
-              try {
-                void synthesizeToFile(chunk, cachePath, {
-                  voice,
-                  speed,
-                  lang: lang as KokoroLangCode,
-                });
-              } catch {
-                // Ignore cache errors
-              }
-            }
-
-            if (streamResult.error) {
-              ttsLog(`⚠️ [TTS] Error: ${streamResult.error}`);
+          // Wait for any pending pre-generation from previous iteration
+          if (nextGenPromise) {
+            const result = await nextGenPromise;
+            nextGenPromise = null;
+            if (result.audio && !result.error) {
+              pendingAudio = { audio: result.audio, cachePath: result.cachePath, voice: result.voice, lang: result.lang };
             }
           }
+
+          // Determine audio source and start streaming
+          let audioToStream: Buffer | null = null;
+          let streamingNow = false;
+
+          if (hasCachedAudio) {
+            ttsLog(`📦 [TTS] Using cached: ${cacheKey}`);
+            audioToStream = fs.readFileSync(cachePath);
+          } else if (pendingAudio) {
+            ttsLog(`⚡ [TTS] Using pre-generated audio`);
+            audioToStream = pendingAudio.audio;
+            // Cache it in background
+            void synthesizeToFile(chunk, pendingAudio.cachePath, {
+              voice: pendingAudio.voice,
+              speed,
+              lang: pendingAudio.lang as KokoroLangCode,
+            }).catch(() => {});
+            pendingAudio = null;
+          } else {
+            streamingNow = true;
+          }
+
+          // Start pre-generating NEXT chunk while we stream/send current
+          const nextChunk = chunks[i + 1];
+          if (nextChunk) {
+            const nextResolved = resolveVoiceAndLanguage(requestedVoice, requestedLang, nextChunk);
+            const nextCacheKey = getTTSCacheKey(nextChunk, {
+              voice: requestedVoice || 'af_heart',
+              speed,
+              lang: requestedLang,
+            });
+            const nextCachePath = getTTSCachePath(nextCacheKey);
+            if (!fs.existsSync(nextCachePath)) {
+              ttsLog(`🔄 [TTS] Pre-generating chunk ${i + 1}...`);
+              // Pre-generate to cache file, then read it when needed
+              nextGenPromise = synthesizeToFile(nextChunk, nextCachePath, {
+                voice: nextResolved.voice,
+                speed,
+                lang: nextResolved.lang as KokoroLangCode,
+              }).then(result => ({
+                audio: result.success && fs.existsSync(nextCachePath)
+                  ? fs.readFileSync(nextCachePath)
+                  : null,
+                error: result.error,
+                cachePath: nextCachePath,
+                voice: nextResolved.voice,
+                lang: nextResolved.lang,
+              }));
+            }
+          }
+
+          // Now stream the audio - send complete WAV file (frontend needs complete file for decodeAudioData)
+          if (audioToStream) {
+            ttsLog(`📤 [TTS] Sending ${audioToStream.length} bytes`);
+            callbacks.sendChunk(audioToStream);
+            anyChunkSent = true;
+          } else if (streamingNow) {
+            ttsLog(`🎤 [TTS] Generating: voice=${voice}, speed=${speed}, lang=${lang}`);
+            // Generate complete WAV file and send it (frontend needs complete WAV for decodeAudioData)
+            const result = await synthesizeToFile(chunk, cachePath, { voice, speed, lang: lang as KokoroLangCode });
+            if (result.success && fs.existsSync(cachePath)) {
+              const audioData = fs.readFileSync(cachePath);
+              ttsLog(`📤 [TTS] Sending generated ${audioData.length} bytes`);
+              callbacks.sendChunk(audioData);
+              anyChunkSent = true;
+            } else if (result.error) {
+              ttsLog(`⚠️ [TTS] Error: ${result.error}`);
+            }
+          }
+        }
+
+        // End TTS stream ONCE after all chunks are sent
+        if (anyChunkSent) {
+          callbacks.endStream('wav');
+        }
+
+        // Clean up any remaining pre-gen promise
+        if (nextGenPromise) {
+          await nextGenPromise.catch(() => {});
         }
 
         item.resolve();
@@ -431,14 +500,14 @@ class VoiceTTSService {
     const phrases = await this.getFillerPhrases(agentId);
     const filler = phrases[Math.floor(Math.random() * phrases.length)];
     ttsLog(`🗣️ [TTS] Speaking filler: "${filler}"`);
-    return this.queueSpeech(chatSessionId, filler, 'filler', config);
+    return this.queueSpeech(chatSessionId, filler, config);
   }
 
   /**
    * Speak a specific filler/message.
    */
   async speakMessage(chatSessionId: string, text: string, config: TTSConfig): Promise<void> {
-    return this.queueSpeech(chatSessionId, text, 'filler', config);
+    return this.queueSpeech(chatSessionId, text, config);
   }
 }
 

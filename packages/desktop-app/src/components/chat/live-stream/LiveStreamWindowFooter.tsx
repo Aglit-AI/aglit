@@ -4,7 +4,7 @@ import { StreamFooter } from '../../shared/StreamFooter';
 import type { LiveStreamWindowVariant } from './LiveStreamWindowHeader';
 
 // Height constants for preview variant (py-1.5 = 6px * 2 + ~12px text)
-export const PREVIEW_FOOTER_HEIGHT = 24;
+export const PREVIEW_FOOTER_HEIGHT = 20;
 
 export interface LiveStreamWindowFooterProps {
   /** Text to display in the footer */
@@ -29,11 +29,13 @@ export const LiveStreamWindowFooter = memo(function LiveStreamWindowFooter({
 
   // Match header padding: py-1.5 for preview, py-2 for full
   // No rounded corners needed - container's overflow-hidden handles clipping
-  const paddingClass = isPreview ? 'py-1.5' : 'py-2';
+  const paddingClass = isPreview ? 'py-1' : 'py-1.5';
 
   return (
     <StreamFooter
-      className={`truncate ${bgClass} ${paddingClass} ${isPreview ? '' : 'min-h-[32px]'}`}
+      className={`truncate ${bgClass} ${paddingClass} ${
+        isPreview ? 'text-[10.5px]' : 'text-[11.5px]'
+      } ${isPreview ? '' : 'min-h-[28px]'}`}
       style={isPreview ? { height: `${PREVIEW_FOOTER_HEIGHT}px` } : undefined}
     >
       <span title={text ?? undefined}>{text ?? '\u00A0'}</span>

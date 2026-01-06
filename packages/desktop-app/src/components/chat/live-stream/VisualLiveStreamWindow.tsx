@@ -228,8 +228,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   variant = 'full',
   placement,
   onClose,
-  onMinimize,
-  onExpand,
   showControls = true,
   onMouseEvent,
   onScrollEvent,
@@ -266,13 +264,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
   // Internal mode state - only used in full variant
-  const [mode, setMode] = useState<LiveStreamInteractionMode>('replay');
-
-  // Zoom and pan state for full variant
-  const [zoom, setZoom] = useState(1);
-  const [panPosition, setPanPosition] = useState({ x: 0, y: 0 });
-  const [isPanning, setIsPanning] = useState(false);
-  const [panStart, setPanStart] = useState({ x: 0, y: 0 });
+  const [mode] = useState<LiveStreamInteractionMode>('replay');
 
   // Interaction is only enabled in 'interact' mode and full variant
   const isInteractive = mode === 'interact' && !isPreview;
@@ -337,7 +329,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const [frameImageNaturalSize, setFrameImageNaturalSize] = useState({ width: 0, height: 0 });
 
   // State for frame playback
-  const [showAllFrames, setShowAllFrames] = useState(false);
+  const [showAllFrames] = useState(false);
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
 
   // Thumbnail natural sizes for click indicator positioning
@@ -523,6 +515,24 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     // No pinned frame - auto-scroll to latest frame
     setCurrentFrameIndex(filteredFrames.length - 1);
   }, [filteredFrames, pinnedFrameTimestamp]);
+
+  // Track last seen frame count to detect new frames arriving
+  const lastFrameCountRef = useRef(filteredFrames.length);
+
+  // Re-enable auto-scroll for running streams when new frames arrive
+  useEffect(() => {
+    const previousCount = lastFrameCountRef.current;
+    const currentCount = filteredFrames.length;
+    lastFrameCountRef.current = currentCount;
+
+    // If stream is running and new frames arrived, re-enable auto-scroll to show latest
+    if (status === 'running' && currentCount > previousCount && currentCount > 0) {
+      // Clear any pinned frame from startFrame prop so we show latest
+      setPinnedFrameTimestamp(null);
+      setAutoScrollFrames(true);
+      setCurrentFrameIndex(currentCount - 1);
+    }
+  }, [filteredFrames.length, status]);
 
   // Selected frame (from scrubber/pin/startFrame)
   const selectedFrame = useMemo(() => {
@@ -1060,69 +1070,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     appId,
   ]);
 
-  // ============================================================================
-  // Zoom and Pan Handlers (for full variant, non-interactive mode)
-  // ============================================================================
-
-  const isZoomEnabled = !isPreview && !isInteractive;
-
-  const handleZoomIn = useCallback(() => {
-    setZoom(prev => Math.min(prev + 0.25, 4));
-  }, []);
-
-  const handleZoomOut = useCallback(() => {
-    setZoom(prev => Math.max(prev - 0.25, 0.25));
-  }, []);
-
-  const handleResetZoom = useCallback(() => {
-    setZoom(1);
-    setPanPosition({ x: 0, y: 0 });
-  }, []);
-
-  const handleZoomWheel = useCallback(
-    (e: WheelEvent<HTMLDivElement>) => {
-      if (!isZoomEnabled) return;
-      e.preventDefault();
-      const delta = e.deltaY > 0 ? -0.1 : 0.1;
-      setZoom(prev => Math.max(0.25, Math.min(4, prev + delta)));
-    },
-    [isZoomEnabled]
-  );
-
-  const handlePanStart = useCallback(
-    (e: MouseEvent<HTMLDivElement>) => {
-      // Only allow panning when zoomed in (zoom > 1)
-      if (!isZoomEnabled || zoom <= 1 || e.button !== 0) return;
-      e.preventDefault();
-      setIsPanning(true);
-      setPanStart({ x: e.clientX - panPosition.x, y: e.clientY - panPosition.y });
-    },
-    [isZoomEnabled, zoom, panPosition]
-  );
-
-  const handlePanMove = useCallback(
-    (e: MouseEvent<HTMLDivElement>) => {
-      if (!isPanning) return;
-      setPanPosition({
-        x: e.clientX - panStart.x,
-        y: e.clientY - panStart.y,
-      });
-    },
-    [isPanning, panStart]
-  );
-
-  const handlePanEnd = useCallback(() => {
-    setIsPanning(false);
-  }, []);
-
-  // Reset pan when frame changes (in non-interactive mode), but only at default zoom
-  // This prevents frustrating pan resets when zoomed in on a live stream
-  useEffect(() => {
-    if (!isInteractive && zoom === 1) {
-      setPanPosition({ x: 0, y: 0 });
-    }
-  }, [currentFrameIndex, isInteractive, zoom]);
-
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
   // Preview: rounded-xl, Full: rounded-3xl to match Dialog component
@@ -1233,17 +1180,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Show timeline in full variant with multiple frames
   const showTimeline = !isPreview && hasMultipleFrames;
 
-  const interactUnavailableMessage = useMemo(() => {
-    if (hasInteractionContext) return null;
-    if (!sessionId || !agentId) {
-      return 'Waiting for session context. Ensure the stream is associated with an active chat session.';
-    }
-    if (streamType === 'app' && !windowId) {
-      return 'Waiting for window id. Interact becomes available once the stream has a valid window target.';
-    }
-    return 'Waiting for interaction context. Ensure the stream has a valid target.';
-  }, [agentId, hasInteractionContext, sessionId, streamType, windowId]);
-
   return (
     <div
       className={`${containerClasses} ${className ?? ''}`}
@@ -1265,62 +1201,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           status={status}
           showControls={showControls}
           onClose={onClose}
-          onMinimize={onMinimize}
-          onExpand={onExpand}
           stream={event}
-          mode={mode}
-          onModeChange={setMode}
-          supportsInteract
         />
-      )}
-      {!borderless && mode === 'interact' && !hasInteractionContext && !isPreview && (
-        <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] uppercase tracking-[0.12em] text-amber-200">
-          <span className="font-semibold">Interact unavailable</span>
-          <span className="text-amber-100/80 normal-case tracking-normal">
-            {interactUnavailableMessage}
-          </span>
-        </div>
-      )}
-
-      {/* Zoom controls bar (separate row below header, above image) */}
-      {isZoomEnabled && (
-        <div className="flex items-center justify-end px-3 py-1.5 bg-slate-900/80 border-b border-slate-800/50">
-          <div className="flex items-center gap-1 bg-slate-800/50 rounded-md border border-slate-700 px-1">
-            <button
-              type="button"
-              onClick={handleZoomOut}
-              className="p-1 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
-              title="Zoom out"
-            >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={handleResetZoom}
-              className="px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-slate-100 hover:bg-slate-700 rounded transition-colors min-w-[2.5rem]"
-              title="Reset zoom"
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={handleZoomIn}
-              className="p-1 hover:bg-slate-700 text-slate-300 hover:text-slate-100 rounded transition-colors"
-              title="Zoom in"
-            >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 4v16m8-8H4"
-                />
-              </svg>
-            </button>
-          </div>
-        </div>
       )}
 
       {/* Visual content body */}
@@ -1329,16 +1211,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           mediaContainerRef.current = el;
           interactiveContainerRef.current = el;
         }}
-        className={`${isPreview ? (borderless ? 'cursor-pointer flex-1' : 'cursor-pointer') : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : isZoomEnabled && zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
+        className={`${isPreview ? (borderless ? 'flex-1' : '') : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
         style={isPreview && !borderless ? { height: `${previewBodyHeight}px` } : undefined}
-        onClick={isPreview ? onExpand : isInteractive ? handleClick : undefined}
+        onClick={isInteractive ? handleClick : undefined}
         onDoubleClick={isInteractive ? handleDoubleClick : undefined}
         onContextMenu={isInteractive ? handleContextMenu : undefined}
-        onWheel={isInteractive ? handleWheel : isZoomEnabled ? handleZoomWheel : undefined}
-        onMouseDown={isZoomEnabled && zoom > 1 ? handlePanStart : undefined}
-        onMouseMove={isPanning ? handlePanMove : undefined}
-        onMouseUp={isPanning ? handlePanEnd : undefined}
-        onMouseLeave={isPanning ? handlePanEnd : undefined}
+        onWheel={isInteractive ? handleWheel : undefined}
         onKeyDown={isInteractive ? handleKeyDown : undefined}
         tabIndex={isInteractive ? 0 : undefined}
         role={isInteractive ? 'application' : undefined}
@@ -1351,18 +1229,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         {hasContent ? (
           <>
             {/* Main image display */}
-            <div
-              className="relative flex h-full w-full items-center justify-center p-2"
-              style={
-                isZoomEnabled
-                  ? {
-                      transform: `translate(${panPosition.x}px, ${panPosition.y}px) scale(${zoom})`,
-                      transformOrigin: 'center center',
-                      transition: isPanning ? 'none' : 'transform 0.1s ease-out',
-                    }
-                  : undefined
-              }
-            >
+            <div className="relative flex h-full w-full items-center justify-center p-2">
               <img
                 ref={mediaElementRef as React.RefObject<HTMLImageElement>}
                 src={frameSrc}
@@ -1473,45 +1340,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
       {/* Frame timeline (full variant only, with multiple frames, hidden in interact mode) */}
       {showTimeline && !isInteractive && (
-        <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900 max-h-[180px]">
-          {/* Frame filter toggle */}
-          <div className="flex items-center justify-between px-3 py-2 border-b border-slate-700/50">
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400">
-                {filteredFrames.length} of {visualFrames.length} frames
-              </span>
-            </div>
-            <button
-              onClick={() => setShowAllFrames(!showAllFrames)}
-              className="flex items-center gap-2 px-2 py-1 text-xs rounded hover:bg-slate-800 transition-colors"
-              title={showAllFrames ? 'Show only frames with tool annotations' : 'Show all frames'}
-            >
-              <div
-                className={`w-3 h-3 rounded border ${
-                  showAllFrames ? 'bg-blue-500 border-blue-500' : 'border-slate-500'
-                }`}
-              >
-                {showAllFrames && (
-                  <svg className="w-full h-full text-white" viewBox="0 0 12 12" fill="none">
-                    <path
-                      d="M2 6L5 9L10 3"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                )}
-              </div>
-              <span className="text-slate-300">Show All Frames</span>
-            </button>
-          </div>
-
+        <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900">
           {/* Frame thumbnails */}
           <div
             ref={frameStripRef}
             onScroll={handleFrameStripScroll}
-            className="flex gap-2 overflow-x-auto p-3 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
+            className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
           >
             {filteredFrames.map((frame, idx) => {
               const thumbSrc = resolveSessionAssetSrc([frame.path]);
@@ -1531,23 +1365,23 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   }}
                   className={`flex-shrink-0 cursor-pointer transition-all ${
                     isActive
-                      ? 'ring-2 ring-sky-500 scale-105'
+                      ? 'ring-1 ring-sky-500 scale-105'
                       : 'opacity-60 hover:opacity-100 hover:scale-105'
                   }`}
                 >
                   {/* Timestamp above thumbnail */}
-                  <div className="text-center text-[9px] text-slate-400 mb-0.5 font-mono">
-                    {formatTimestamp(frame.timestamp)}
+                  <div className="text-center text-[7px] text-slate-500 mb-0.5 font-mono">
+                    {formatTimestamp(frame.timestamp).slice(3)}
                   </div>
                   <div
                     className="relative"
-                    style={{ width: 128, height: 80 }}
+                    style={{ width: 56, height: 35 }}
                     data-frame-index={originalFrameIndex}
                   >
                     <SecureImage
                       src={thumbSrc ?? ''}
                       alt={`Frame ${idx + 1}`}
-                      className="h-20 w-32 object-contain rounded border border-slate-700 bg-black"
+                      className="h-[35px] w-[56px] object-contain rounded border border-slate-700 bg-black"
                       draggable={false}
                       onLoad={e => {
                         if (frameAction && hasClickCoordinates(frameAction)) {
@@ -1579,8 +1413,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                             Math.max((coords.y - (bounds?.y ?? 0)) / refHeight, 0),
                             1
                           );
-                          const containerW = 128;
-                          const containerH = 80;
+                          const containerW = 56;
+                          const containerH = 35;
                           const aspect =
                             natural && natural.naturalWidth > 0 && natural.naturalHeight > 0
                               ? natural.naturalWidth / natural.naturalHeight
@@ -1609,12 +1443,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   </div>
                   {/* Action description below thumbnail */}
                   {frameAction ? (
-                    <div className="text-center text-[9px] text-sky-400 mt-0.5 px-1 truncate max-w-[128px]">
-                      {frameAction.toolReason?.replace(/^(Click|Navigate|Scroll|Type):\s*/i, '') ||
-                        frameAction.action}
+                    <div className="text-center text-[8px] text-sky-400 mt-0.5 truncate max-w-[56px]">
+                      {(
+                        frameAction.toolReason?.replace(/^(Click|Navigate|Scroll|Type):\s*/i, '') ||
+                        frameAction.action ||
+                        ''
+                      ).slice(0, 12)}
                     </div>
                   ) : (
-                    <div className="h-[14px]" />
+                    <div className="h-[12px]" />
                   )}
                 </div>
               );

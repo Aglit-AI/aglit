@@ -1334,6 +1334,10 @@ type ChatDialogController = {
   wasManuallyStoppedSession: boolean;
   hydratingSession: boolean;
   stopLatchActive: boolean;
+  /** Ensure a chat session exists for voice mode; returns the sessionId */
+  ensureSessionForVoice: () => Promise<string | null>;
+  /** Adopt a session ID created by the voice pipeline so chat mode hydrates the same session */
+  syncSessionId: (sessionId: string) => void;
 };
 
 export function useChatDialogController({
@@ -1674,13 +1678,12 @@ export function useChatDialogController({
   // Simple: always keep showing last known streams until new ones arrive
   const lastLiveStreamMapRef = useRef<SessionStreamMap | null>(null);
   const liveStreamMap = useMemo(() => {
-    const candidate = deferredLiveStreamMap;
-    // If we have new streams, use them and cache
-    if (candidate && Object.keys(candidate).length > 0) {
-      lastLiveStreamMapRef.current = candidate;
-      return candidate;
+    // Always prefer latest map, even if empty, so UI doesn't show stale previews.
+    // Caches only when there is data, but allows clearing when streams end.
+    if (deferredLiveStreamMap) {
+      lastLiveStreamMapRef.current = deferredLiveStreamMap;
+      return deferredLiveStreamMap;
     }
-    // Otherwise keep showing cached streams (prevents flicker)
     return lastLiveStreamMapRef.current ?? null;
   }, [deferredLiveStreamMap]);
 
@@ -1760,8 +1763,8 @@ export function useChatDialogController({
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = {
       browser: true,
-      app: false,
-      desktop: false,
+      app: true,
+      desktop: true,
       terminal: true,
     };
     if (!streamPreferencesOverride) {
@@ -2631,6 +2634,161 @@ export function useChatDialogController({
     [agentId, hydrateSessionLiveStreams, initializeSessionFromConversation]
   );
 
+  const resolvedApiAgent = useMemo<Agent | ApiAgent | null>(() => {
+    if (agentConfigOverride) {
+      return agentConfigOverride;
+    }
+    return agentFromStore;
+  }, [agentConfigOverride, agentFromStore]);
+
+  const resolvedAgent = useMemo<ChatAgentSummary | null>(
+    () => toAgentSummary(resolvedApiAgent),
+    [resolvedApiAgent]
+  );
+
+  // Voice WebSocket can create a session before the UI has started streaming.
+  // Adopt that ID immediately so history is hydrated and SSE subscription is established.
+  const syncSessionId = useCallback(
+    (nextSessionId: string) => {
+      const trimmed =
+        typeof nextSessionId === 'string' && nextSessionId.trim().length > 0
+          ? nextSessionId.trim()
+          : null;
+      if (!trimmed) {
+        return;
+      }
+
+      const currentKnownId = sessionIdRef.current ?? sessionId ?? null;
+      if (currentKnownId === trimmed) {
+        return;
+      }
+
+      sessionIdRef.current = trimmed;
+      setSessionId(trimmed);
+
+      const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+      if (targetAgentId && !sessionEventsManager.isSubscribed(trimmed)) {
+        sessionEventsManager.subscribeToSession(trimmed, targetAgentId).catch(error => {
+          console.warn('[ChatDialogController] Failed to subscribe after voice session_created', {
+            trimmed,
+            targetAgentId,
+            error,
+          });
+        });
+      }
+
+      void hydrateSession(trimmed, { force: true });
+      if (targetAgentId) {
+        void hydrateSessionLiveStreams(targetAgentId, trimmed, { force: false });
+      }
+    },
+    [
+      agentId,
+      currentSession?.agentId,
+      hydrateSession,
+      hydrateSessionLiveStreams,
+      resolvedAgent?.id,
+      sessionId,
+    ]
+  );
+
+  // Ensure a chat session exists before starting voice mode.
+  const ensureSessionForVoice = useCallback(async (): Promise<string | null> => {
+    const existing =
+      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
+    if (existing) {
+      return existing;
+    }
+    if (!agentId) {
+      return null;
+    }
+
+    try {
+      const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
+      let init: { success?: boolean; sessionId?: string };
+
+      if (isRemoteChat) {
+        init = await chatAPI.initSession({
+          agentId,
+          context: normalizedSessionContext ?? undefined,
+        });
+      } else {
+        init = await typedApi.post(
+          '/agents/{agentId}/sessions/init',
+          normalizedSessionContext ? { context: normalizedSessionContext } : {},
+          { params: { agentId } }
+        );
+      }
+
+      const newSessionId =
+        init && typeof init.sessionId === 'string' && init.sessionId.trim().length > 0
+          ? init.sessionId.trim()
+          : null;
+
+      if (!newSessionId) {
+        console.error('❌ [ensureSessionForVoice] Session init failed:', init);
+        return null;
+      }
+
+      sessionIdRef.current = newSessionId;
+      setSessionId(newSessionId);
+
+      const baseSession: SessionConversation = {
+        id: newSessionId,
+        agentId,
+        agentName: resolvedAgent?.name ?? agentId,
+        sessionPath: '',
+        startTime: new Date(),
+        lastActivity: new Date(),
+        title: '',
+        messages: [],
+        toolExecutions: [],
+        pausedAction: null,
+        sessionContext: {
+          providerSettings: {
+            chatProvider:
+              normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
+            chatModel: resolvedAgent?.providerSettings?.chatModel ?? undefined,
+            visionProvider: resolvedAgent?.providerSettings?.visionProvider ?? undefined,
+            visionModel: resolvedAgent?.providerSettings?.visionModel ?? undefined,
+          },
+        },
+      };
+
+      initializeSessionFromConversation(baseSession);
+
+      // Subscribe and hydrate streams for the new session
+      if (!sessionEventsManager.isSubscribed(newSessionId)) {
+        sessionEventsManager.subscribeToSession(newSessionId, agentId).catch(error => {
+          console.warn('[ensureSessionForVoice] Failed to subscribe to session events', {
+            newSessionId,
+            agentId,
+            error,
+          });
+        });
+      }
+      void hydrateSessionLiveStreams(agentId, newSessionId, { force: false });
+
+      return newSessionId;
+    } catch (error) {
+      console.error('❌ [ensureSessionForVoice] Failed to init session for voice mode:', error);
+      return null;
+    }
+  }, [
+    agentId,
+    currentSession?.id,
+    hydrateSessionLiveStreams,
+    initialSession?.id,
+    normalizedSessionContext,
+    resolvedAgent?.name,
+    resolvedAgent?.providerSettings?.chatModel,
+    resolvedAgent?.providerSettings?.chatProvider,
+    resolvedAgent?.providerSettings?.visionModel,
+    resolvedAgent?.providerSettings?.visionProvider,
+    sessionApiConfig?.buildInitSessionPath,
+    sessionId,
+  ]);
+
   useEffect(() => {
     if (!isOpen || !forkSessionId) {
       return;
@@ -2700,18 +2858,6 @@ export function useChatDialogController({
       return `/chats/${encodedSessionId}/stop`;
     },
     [sessionApiConfig]
-  );
-
-  const resolvedApiAgent = useMemo<Agent | ApiAgent | null>(() => {
-    if (agentConfigOverride) {
-      return agentConfigOverride;
-    }
-    return agentFromStore;
-  }, [agentConfigOverride, agentFromStore]);
-
-  const resolvedAgent = useMemo<ChatAgentSummary | null>(
-    () => toAgentSummary(resolvedApiAgent),
-    [resolvedApiAgent]
   );
 
   const agentSystemPrompt = useMemo(() => {
@@ -3392,6 +3538,14 @@ export function useChatDialogController({
           agentId?: string | null;
         };
         const liveEvent = envelope?.event;
+        debugLogToMain('live_stream_event received', {
+          hasEvent: !!liveEvent,
+          streamId: liveEvent?.streamId,
+          appId: liveEvent?.appId,
+          frames: liveEvent?.frames?.length ?? 0,
+          envelopeSessionId: envelope?.sessionId,
+          trackedSessionId,
+        });
         if (!liveEvent) {
           return;
         }
@@ -3401,6 +3555,10 @@ export function useChatDialogController({
             ? envelope.sessionId.trim()
             : trackedSessionId;
         if (!targetSessionId || targetSessionId !== trackedSessionId) {
+          debugLogToMain('live_stream_event: session mismatch, skipping', {
+            targetSessionId,
+            trackedSessionId,
+          });
           return;
         }
 
@@ -3410,6 +3568,11 @@ export function useChatDialogController({
             ? envelope.agentId.trim()
             : agentId; // Fall back to current agent context
 
+        debugLogToMain('live_stream_event: ingesting', {
+          targetSessionId,
+          streamId: liveEvent.streamId,
+          agentId: envelopeAgentId,
+        });
         useLiveStreamStore.getState().ingestEvent(targetSessionId, liveEvent, envelopeAgentId);
 
         return;
@@ -5120,5 +5283,7 @@ export function useChatDialogController({
     wasManuallyStoppedSession: wasManuallyStoppedSession || locallyAborted,
     hydratingSession,
     stopLatchActive,
+    ensureSessionForVoice,
+    syncSessionId,
   };
 }

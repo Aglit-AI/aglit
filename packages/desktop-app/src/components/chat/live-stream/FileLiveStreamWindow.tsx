@@ -462,8 +462,6 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   variant = 'full',
   placement,
   onClose,
-  onMinimize,
-  onExpand,
   showControls = true,
   className,
   hideUserActionsFromAgent,
@@ -487,7 +485,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
   // Internal mode state - only used in full variant
-  const [mode, setMode] = useState<LiveStreamInteractionMode>('replay');
+  const [mode] = useState<LiveStreamInteractionMode>('replay');
   const isInteractive = mode === 'interact';
 
   // Check if we have the required context for interactive mode
@@ -873,28 +871,13 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
       {!borderless && (
         <LiveStreamWindowHeader
           title={title}
-          subtitle={isPreview ? undefined : 'File stream'}
           variant={variant}
           status={status}
           showControls={showControls}
           onClose={onClose}
-          onMinimize={onMinimize}
-          onExpand={onExpand}
           stream={event}
           appIcon={resolvedAppIcon}
-          mode={mode}
-          onModeChange={setMode}
-          supportsInteract
-          rightContent={undefined}
         />
-      )}
-      {!borderless && mode === 'interact' && !hasInteractionContext && !isPreview && (
-        <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] uppercase tracking-[0.12em] text-amber-200">
-          <span className="font-semibold">Interact unavailable</span>
-          <span className="ml-2 normal-case tracking-normal text-amber-100/80">
-            Waiting for file session context.
-          </span>
-        </div>
       )}
 
       {/* File content - renders based on file category */}
@@ -903,7 +886,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         style={
           isPreview ? { height: `${previewBodyHeight}px` } : { maxHeight: 'calc(85vh - 200px)' }
         }
-        onClick={isPreview ? onExpand : undefined}
+        onClick={undefined}
         onWheel={
           isPreview
             ? event => {

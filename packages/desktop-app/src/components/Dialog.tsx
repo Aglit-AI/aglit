@@ -44,7 +44,7 @@ export const Dialog = memo(function Dialog({
   zIndex = 100002,
 }: DialogProps) {
   const { t } = useTypedTranslation();
-  useEscapeToClose(isOpen, onClose);
+  useEscapeToClose(isOpen, onClose, zIndex);
 
   // Prevent body scroll while dialog is open
   React.useEffect(() => {
@@ -124,7 +124,8 @@ export const Dialog = memo(function Dialog({
         <button
           type="button"
           onClick={onClose}
-          className="fixed top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))] z-[100003] p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50"
+          className="fixed top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))] p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50"
+          style={{ zIndex: zIndex + 1 }}
           aria-label={t('dialogs.closeDialog')}
         >
           <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />

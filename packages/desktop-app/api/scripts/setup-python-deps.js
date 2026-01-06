@@ -42,9 +42,9 @@ function writeStatusMarker(name) {
 const ENVIRONMENTS = [
   {
     name: 'whisper',
-    packages: ['faster-whisper'],
-    testImport: 'from faster_whisper import WhisperModel',
-    description: 'Speech-to-text with Faster Whisper (99 languages)',
+    packages: ['mlx-whisper'],
+    testImport: 'import mlx_whisper',
+    description: 'Speech-to-text with MLX Whisper (Apple Silicon GPU, 99 languages)',
   },
   {
     name: 'whisper-diarize-local',

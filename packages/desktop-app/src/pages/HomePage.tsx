@@ -10,6 +10,7 @@ import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
+import { useSessionStreamingStore } from '@/stores/sessionStreamingStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
@@ -216,6 +217,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const preferredUIMode = useProviderSettingsStore(state => state.preferredUIMode);
+  const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
 
   const applyRootAgentContext = useCallback(
     (
@@ -344,6 +346,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       const { agentId, scenario, context } = pendingScenarioLaunch;
       try {
         enableWindowedVoice(agentId, nextSessionId);
+        markSessionActive(nextSessionId, {
+          agentId,
+          agentName: scenario.name,
+          title: scenario.name,
+        });
         await runAgentScenario({
           scenario,
           agentId,

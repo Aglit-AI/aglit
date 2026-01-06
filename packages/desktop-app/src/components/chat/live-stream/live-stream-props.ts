@@ -85,10 +85,6 @@ export interface LiveStreamWindowBaseProps {
   placement?: LiveStreamDockPlacement;
   /** Callback when window is closed */
   onClose?: () => void;
-  /** Callback when window is minimized */
-  onMinimize?: () => void;
-  /** Callback when window is expanded */
-  onExpand?: () => void;
   /** Whether to show window control buttons */
   showControls?: boolean;
   /** Additional CSS classes */

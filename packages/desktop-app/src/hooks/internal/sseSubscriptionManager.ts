@@ -569,6 +569,13 @@ class SSESubscriptionManager {
 
     const eventType = event.type as string;
     debugLog(`📣 [SSEManager] Global session event: ${eventType} for session ${sessionId}`);
+    // If live stream events arrive via global channel, forward them for diagnostics
+    if (eventType === 'live_stream_event' || eventType === 'live_stream_snapshot') {
+      debugLog(
+        `📡 [SSEManager] Live stream global event (${eventType}) for session ${sessionId} ` +
+          `${event?.streamId ? `stream=${event.streamId}` : ''}`
+      );
+    }
 
     const session = this.sessions.get(sessionId);
 

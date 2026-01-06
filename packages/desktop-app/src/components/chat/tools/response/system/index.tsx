@@ -113,7 +113,7 @@ const KeyValueGrid = ({
   if (items.length === 0) return null;
 
   return (
-    <div className="grid grid-cols-[140px_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
+    <div className="grid grid-cols-[140px_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs">
       {items.map(row => (
         <div key={row.label} className="contents">
           <div className="text-slate-500">{row.label}</div>
@@ -154,10 +154,10 @@ const AgentSummaryCard = ({ agent }: { agent: unknown }) => {
   const importedAt =
     typeof importSource?.importedAt === 'string' ? importSource.importedAt : undefined;
   return (
-    <div className="rounded-xl border border-purple-500/20 bg-gradient-to-br from-slate-950/60 via-slate-900/60 to-purple-950/30 p-3 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="rounded border border-purple-500/20 bg-gradient-to-br from-slate-950/60 via-slate-900/60 to-purple-950/30 p-3 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-1.5">
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-slate-100">{name}</div>
+          <div className="text-xs font-semibold text-slate-100">{name}</div>
           {(shortDescription || description) && (
             <div className="text-xs text-slate-400 mt-1">
               {truncateText(shortDescription || description || '', 160)}
@@ -171,7 +171,7 @@ const AgentSummaryCard = ({ agent }: { agent: unknown }) => {
         )}
       </div>
       {(categories.length > 0 || toolIds.length > 0) && (
-        <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+        <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
           {categories.slice(0, 4).map(category => (
             <span
               key={category}
@@ -226,9 +226,9 @@ const TaskCard = ({
   }[accent];
 
   return (
-    <div className={`space-y-3 rounded-lg border p-3 ${accentClasses}`}>
-      <div className="flex flex-wrap items-center gap-2 text-slate-200">
-        <span className="text-sm font-medium">{name || 'Task'}</span>
+    <div className={`space-y-3 rounded border p-3 ${accentClasses}`}>
+      <div className="flex flex-wrap items-center gap-1.5 text-slate-200">
+        <span className="text-xs font-medium">{name || 'Task'}</span>
         {taskId && <span className="text-[11px] font-mono text-slate-400">{taskId}</span>}
         {status && (
           <span className="rounded-full border border-slate-600/40 bg-slate-800/40 px-2 py-0.5 text-[11px] text-slate-300">
@@ -238,7 +238,7 @@ const TaskCard = ({
       </div>
       {description && <div className="text-xs text-slate-300">{description}</div>}
       {categories.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
           {categories.map(category => (
             <span
               key={String(category)}
@@ -306,10 +306,10 @@ const BrowserProfileCard = ({
   }[accent];
 
   return (
-    <div className={`space-y-3 rounded-lg border p-3 ${accentClasses}`}>
-      <div className="flex flex-wrap items-center gap-2 text-slate-200">
-        <Globe size={14} className="text-blue-300" />
-        <span className="text-sm font-medium">{name || 'Browser Profile'}</span>
+    <div className={`space-y-3 rounded border p-3 ${accentClasses}`}>
+      <div className="flex flex-wrap items-center gap-1.5 text-slate-200">
+        <Globe size={12} className="text-blue-300" />
+        <span className="text-xs font-medium">{name || 'Browser Profile'}</span>
         {id && <span className="text-[11px] font-mono text-slate-400">{id}</span>}
         {isActive !== undefined && (
           <span className="rounded-full border border-slate-600/40 bg-slate-800/40 px-2 py-0.5 text-[11px] text-slate-300">
@@ -319,7 +319,7 @@ const BrowserProfileCard = ({
       </div>
       {description && <div className="text-xs text-slate-300">{description}</div>}
       {categories.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
           {categories.map(category => (
             <span
               key={category}
@@ -368,10 +368,10 @@ const BrowserSessionCard = ({ session }: { session: Record<string, unknown> }) =
   const createdAt = typeof session.createdAt === 'string' ? session.createdAt : undefined;
 
   return (
-    <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
-      <div className="flex items-center gap-2 text-slate-200">
-        <Layers size={14} className="text-blue-300" />
-        <span className="text-sm font-medium">{t('toolResponse.sections.browserSession')}</span>
+    <div className="rounded border border-slate-800/70 bg-slate-900/60 p-3 space-y-1">
+      <div className="flex items-center gap-1.5 text-slate-200">
+        <Layers size={12} className="text-blue-300" />
+        <span className="text-xs font-medium">{t('toolResponse.sections.browserSession')}</span>
       </div>
       <KeyValueGrid
         rows={[
@@ -396,10 +396,10 @@ const BrowserResourceCard = ({ resource }: { resource: Record<string, unknown> }
     typeof resource.registeredAt === 'number' ? resource.registeredAt : undefined;
 
   return (
-    <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
-      <div className="flex items-center gap-2 text-slate-200">
-        <Settings size={14} className="text-blue-300" />
-        <span className="text-sm font-medium">{t('toolResponse.sections.browserResource')}</span>
+    <div className="rounded border border-slate-800/70 bg-slate-900/60 p-3 space-y-1">
+      <div className="flex items-center gap-1.5 text-slate-200">
+        <Settings size={12} className="text-blue-300" />
+        <span className="text-xs font-medium">{t('toolResponse.sections.browserResource')}</span>
       </div>
       {url && (
         <div className="rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 font-mono break-all">
@@ -446,10 +446,10 @@ const TerminalProfileCard = ({
   }[accent];
 
   return (
-    <div className={`space-y-3 rounded-lg border p-3 ${accentClasses}`}>
-      <div className="flex flex-wrap items-center gap-2 text-slate-200">
-        <Terminal size={14} className="text-emerald-300" />
-        <span className="text-sm font-medium">{name || 'Terminal Profile'}</span>
+    <div className={`space-y-3 rounded border p-3 ${accentClasses}`}>
+      <div className="flex flex-wrap items-center gap-1.5 text-slate-200">
+        <Terminal size={12} className="text-emerald-300" />
+        <span className="text-xs font-medium">{name || 'Terminal Profile'}</span>
         {id && <span className="text-[11px] font-mono text-slate-400">{id}</span>}
         {isActive !== undefined && (
           <span className="rounded-full border border-slate-600/40 bg-slate-800/40 px-2 py-0.5 text-[11px] text-slate-300">
@@ -459,7 +459,7 @@ const TerminalProfileCard = ({
       </div>
       {description && <div className="text-xs text-slate-300">{description}</div>}
       {categories.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
           {categories.map(category => (
             <span
               key={category}
@@ -507,10 +507,10 @@ const TerminalSessionCard = ({ session }: { session: Record<string, unknown> }) 
   const lastActivity = typeof session.lastActivity === 'string' ? session.lastActivity : undefined;
 
   return (
-    <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
-      <div className="flex items-center gap-2 text-slate-200">
-        <Layers size={14} className="text-emerald-300" />
-        <span className="text-sm font-medium">{t('toolResponse.sections.terminalSession')}</span>
+    <div className="rounded border border-slate-800/70 bg-slate-900/60 p-3 space-y-1">
+      <div className="flex items-center gap-1.5 text-slate-200">
+        <Layers size={12} className="text-emerald-300" />
+        <span className="text-xs font-medium">{t('toolResponse.sections.terminalSession')}</span>
       </div>
       <KeyValueGrid
         rows={[
@@ -540,10 +540,10 @@ const TerminalResourceCard = ({ resource }: { resource: Record<string, unknown> 
     typeof resource.registeredAt === 'number' ? resource.registeredAt : undefined;
 
   return (
-    <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
-      <div className="flex items-center gap-2 text-slate-200">
-        <Settings size={14} className="text-emerald-300" />
-        <span className="text-sm font-medium">{t('toolResponse.sections.terminalResource')}</span>
+    <div className="rounded border border-slate-800/70 bg-slate-900/60 p-3 space-y-1">
+      <div className="flex items-center gap-1.5 text-slate-200">
+        <Settings size={12} className="text-emerald-300" />
+        <span className="text-xs font-medium">{t('toolResponse.sections.terminalResource')}</span>
       </div>
       <KeyValueGrid
         rows={[
@@ -596,10 +596,10 @@ const DesktopAppProfileCard = ({
   }[accent];
 
   return (
-    <div className={`space-y-3 rounded-lg border p-3 ${accentClasses}`}>
-      <div className="flex flex-wrap items-center gap-2 text-slate-200">
-        <Monitor size={14} className="text-blue-300" />
-        <span className="text-sm font-medium">{name || 'Desktop App Profile'}</span>
+    <div className={`space-y-3 rounded border p-3 ${accentClasses}`}>
+      <div className="flex flex-wrap items-center gap-1.5 text-slate-200">
+        <Monitor size={12} className="text-blue-300" />
+        <span className="text-xs font-medium">{name || 'Desktop App Profile'}</span>
         {id && <span className="text-[11px] font-mono text-slate-400">{id}</span>}
         {isActive !== undefined && (
           <span className="rounded-full border border-slate-600/40 bg-slate-800/40 px-2 py-0.5 text-[11px] text-slate-300">
@@ -609,7 +609,7 @@ const DesktopAppProfileCard = ({
       </div>
       {description && <div className="text-xs text-slate-300">{description}</div>}
       {categories.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
           {categories.map(category => (
             <span
               key={category}
@@ -631,7 +631,7 @@ const DesktopAppProfileCard = ({
         ]}
       />
       {allowedAppIds.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
           {allowedAppIds.map(appId => (
             <span
               key={appId}
@@ -643,7 +643,7 @@ const DesktopAppProfileCard = ({
         </div>
       )}
       {blockedAppIds.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
           {blockedAppIds.map(appId => (
             <span
               key={appId}
@@ -676,10 +676,10 @@ const DesktopSessionCard = ({ session }: { session: Record<string, unknown> }) =
   const lastActivity = typeof session.lastActivity === 'string' ? session.lastActivity : undefined;
 
   return (
-    <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
-      <div className="flex items-center gap-2 text-slate-200">
-        <Layers size={14} className="text-blue-300" />
-        <span className="text-sm font-medium">{t('toolResponse.sections.desktopSession')}</span>
+    <div className="rounded border border-slate-800/70 bg-slate-900/60 p-3 space-y-1">
+      <div className="flex items-center gap-1.5 text-slate-200">
+        <Layers size={12} className="text-blue-300" />
+        <span className="text-xs font-medium">{t('toolResponse.sections.desktopSession')}</span>
       </div>
       {appName && <div className="text-xs text-slate-300">{appName}</div>}
       <KeyValueGrid
@@ -710,10 +710,10 @@ const DesktopAppResourceCard = ({ resource }: { resource: Record<string, unknown
     typeof resource.registeredAt === 'number' ? resource.registeredAt : undefined;
 
   return (
-    <div className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3 space-y-2">
-      <div className="flex items-center gap-2 text-slate-200">
-        <Settings size={14} className="text-blue-300" />
-        <span className="text-sm font-medium">{t('toolResponse.sections.desktopResource')}</span>
+    <div className="rounded border border-slate-800/70 bg-slate-900/60 p-3 space-y-1">
+      <div className="flex items-center gap-1.5 text-slate-200">
+        <Settings size={12} className="text-blue-300" />
+        <span className="text-xs font-medium">{t('toolResponse.sections.desktopResource')}</span>
       </div>
       {windowName && <div className="text-xs text-slate-300">{windowName}</div>}
       <KeyValueGrid
@@ -769,9 +769,9 @@ export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolRespo
     _meta
   );
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
         <span className="font-medium">
           {isError ? t('toolResponse.finalizeFailed') : t('toolResponse.sessionFinalized')}
         </span>
@@ -802,9 +802,9 @@ export const SpeakResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
     _meta
   );
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-blue-300'}`}>
-        {isError ? <XCircle size={16} /> : <Volume2 size={16} />}
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-blue-300'}`}>
+        {isError ? <XCircle size={12} /> : <Volume2 size={12} />}
         <span className="font-medium">
           {isError ? t('toolResponse.speechFailed') : t('toolResponse.spoken')}
         </span>
@@ -838,9 +838,9 @@ export const ExecuteToolResponse = memo(({ args, isError, result, _meta }: ToolR
   }>(result, _meta);
   const resultJson = formatJsonBlock(output?.result, 900);
   return (
-    <div className="space-y-3 rounded-lg border border-blue-900/40 bg-blue-950/20 p-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Play size={16} />}
+    <div className="space-y-1.5 rounded border border-blue-900/40 bg-blue-950/20 p-3">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Play size={12} />}
         <span className="font-medium">
           {isError
             ? t('toolResponse.toolExecutionFailed', {
@@ -893,9 +893,9 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
   const hasError = output?.isError === true || isError;
   const displayResults = resultJson || contentText;
   return (
-    <div className="space-y-3 rounded-lg border border-blue-900/40 bg-blue-950/20 p-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Layers size={16} />}
+    <div className="space-y-1.5 rounded border border-blue-900/40 bg-blue-950/20 p-3">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Layers size={12} />}
         <span className="font-medium">
           {hasError
             ? t('toolResponse.toolsExecutionFailed', { count })
@@ -928,9 +928,9 @@ export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseP
   const tools = Array.isArray(output?.tools) ? output?.tools : [];
   const toolCount = output?.count ?? tools.length;
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <List size={16} />}
+    <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <List size={12} />}
         <span className="font-medium">
           {isError
             ? t('toolResponse.listFailed')
@@ -938,7 +938,7 @@ export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseP
         </span>
       </div>
       {tools.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1">
           {tools.slice(0, 4).map((tool, index) => {
             const record = toRecord(tool);
             if (!record) return null;
@@ -950,10 +950,10 @@ export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseP
             return (
               <div
                 key={id || index}
-                className="rounded-lg border border-slate-800/70 bg-slate-950/40 p-3 space-y-1"
+                className="rounded border border-slate-800/70 bg-slate-950/40 p-3 space-y-1"
               >
-                <div className="flex items-center gap-2 text-slate-200">
-                  <span className="text-sm font-medium">{name}</span>
+                <div className="flex items-center gap-1.5 text-slate-200">
+                  <span className="text-xs font-medium">{name}</span>
                   {id && <span className="text-[11px] font-mono text-slate-500">{id}</span>}
                 </div>
                 {description && <div className="text-xs text-slate-400">{description}</div>}
@@ -984,15 +984,15 @@ export const ListToolNamesResponse = memo(({ isError, result, _meta }: ToolRespo
   const tools = Array.isArray(output?.tools) ? output?.tools : [];
   const count = output?.count ?? tools.length;
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <List size={16} />}
+    <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <List size={12} />}
         <span className="font-medium">
           {isError ? t('toolResponse.listFailed') : t('toolResponse.toolNamesCount', { count })}
         </span>
       </div>
       {tools.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
           {tools.slice(0, 12).map(tool => (
             <span
               key={tool}
@@ -1030,7 +1030,7 @@ export const ListAgentsResponse = memo(({ isError, result, _meta }: ToolResponse
     <BaseResponsePreview
       title={hasError ? t('toolResponse.listFailed') : t('toolResponse.agentsFound', { count })}
       isError={hasError}
-      icon={hasError ? <XCircle size={16} /> : <Bot size={16} />}
+      icon={hasError ? <XCircle size={12} /> : <Bot size={12} />}
     >
       <KeyValueGrid
         rows={[
@@ -1040,7 +1040,7 @@ export const ListAgentsResponse = memo(({ isError, result, _meta }: ToolResponse
         ]}
       />
       {agents.length > 0 ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-1.5 sm:grid-cols-2">
           {agents.slice(0, 6).map((agent, index) => (
             <AgentSummaryCard key={`agent-${index}`} agent={agent} />
           ))}
@@ -1095,7 +1095,7 @@ export const GetAgentResponse = memo(({ args, isError, result, _meta }: ToolResp
           : t('toolResponse.agentInfo', { name: name || agentId || t('toolResponse.unknown') })
       }
       isError={hasError}
-      icon={hasError ? <XCircle size={16} /> : <Bot size={16} />}
+      icon={hasError ? <XCircle size={12} /> : <Bot size={12} />}
     >
       <KeyValueGrid
         rows={[
@@ -1116,7 +1116,7 @@ export const GetAgentResponse = memo(({ args, isError, result, _meta }: ToolResp
       {shortDescription && <KeyValueRow label="Summary" value={shortDescription} />}
       {description && <KeyValueRow label="Description" value={truncateText(description, 200)} />}
       {categories.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
           {categories.slice(0, 8).map(category => (
             <span
               key={category}
@@ -1207,7 +1207,7 @@ export const CreateOrUpdateAgentResponse = memo(
       <BaseResponsePreview
         title={title}
         isError={isError}
-        icon={isError ? <XCircle size={16} /> : <Bot size={16} />}
+        icon={isError ? <XCircle size={12} /> : <Bot size={12} />}
       >
         {(nameFromResult || name) && (
           <KeyValueRow label="Name" value={(nameFromResult || name) as string} />
@@ -1226,7 +1226,7 @@ export const CreateOrUpdateAgentResponse = memo(
         />
         {configRecord && <AgentSummaryCard agent={configRecord} />}
         {categories.length > 0 && (
-          <div className="flex flex-wrap gap-2 text-[11px]">
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
             {categories.slice(0, 6).map(category => (
               <span
                 key={category}
@@ -1243,7 +1243,7 @@ export const CreateOrUpdateAgentResponse = memo(
           </div>
         )}
         {toolIds.length > 0 && (
-          <div className="flex flex-wrap gap-2 text-[11px]">
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
             {toolIds.slice(0, 10).map(toolId => (
               <span
                 key={toolId}
@@ -1266,7 +1266,7 @@ export const CreateOrUpdateAgentResponse = memo(
           </div>
         )}
         {changes.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-1">
             <div className="text-xs text-slate-500">{t('toolResponse.sections.changes')}</div>
             <CodeBlock
               code={changes
@@ -1304,7 +1304,7 @@ export const DeleteAgentResponse = memo(({ args, isError }: ToolResponseProps) =
     <BaseResponsePreview
       title={isError ? t('toolResponse.deleteFailed') : t('toolResponse.agentDeleted')}
       isError={isError}
-      icon={isError ? <XCircle size={16} /> : <Trash2 size={16} />}
+      icon={isError ? <XCircle size={12} /> : <Trash2 size={12} />}
     >
       <KeyValueGrid
         rows={[{ label: t('toolResponse.labels.agentId'), value: agentId, mono: true }]}
@@ -1332,7 +1332,7 @@ export const PreviewAgentResponse = memo(({ isError, result, _meta }: ToolRespon
     <BaseResponsePreview
       title={hasError ? t('toolResponse.previewFailed') : t('toolResponse.agentPreviewReady')}
       isError={hasError}
-      icon={hasError ? <XCircle size={16} /> : <Eye size={16} />}
+      icon={hasError ? <XCircle size={12} /> : <Eye size={12} />}
     >
       <KeyValueGrid
         rows={[
@@ -1344,7 +1344,7 @@ export const PreviewAgentResponse = memo(({ isError, result, _meta }: ToolRespon
         ]}
       />
       {agents.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-1.5 sm:grid-cols-2">
           {agents.slice(0, 4).map((agent, index) => (
             <AgentSummaryCard key={`preview-agent-${index}`} agent={agent} />
           ))}
@@ -1380,7 +1380,7 @@ export const GetAgentVersionsResponse = memo(({ isError, result, _meta }: ToolRe
           : t('toolResponse.versionsCount', { count })
       }
       isError={hasError}
-      icon={hasError ? <XCircle size={16} /> : <List size={16} />}
+      icon={hasError ? <XCircle size={12} /> : <List size={12} />}
     >
       <KeyValueGrid
         rows={[
@@ -1390,7 +1390,7 @@ export const GetAgentVersionsResponse = memo(({ isError, result, _meta }: ToolRe
         ]}
       />
       {versions.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1">
           {versions.slice(0, 8).map((version, index) => {
             const record = toAgentRecord(version);
             const versionId = record?.version as number | undefined;
@@ -1399,10 +1399,10 @@ export const GetAgentVersionsResponse = memo(({ isError, result, _meta }: ToolRe
             return (
               <div
                 key={`agent-version-${versionId ?? index}`}
-                className="rounded-lg border border-slate-800/70 bg-slate-900/60 p-3"
+                className="rounded border border-slate-800/70 bg-slate-900/60 p-3"
               >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="text-sm font-semibold text-slate-200">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="text-xs font-semibold text-slate-200">
                     {t('toolResponse.version', { id: versionId ?? t('toolResponse.unknown') })}
                   </div>
                   {createdAt && (
@@ -1448,7 +1448,7 @@ export const GetAgentVersionResponse = memo(
             : t('toolResponse.versionRetrieved', { id: versionId ?? t('toolResponse.unknown') })
         }
         isError={hasError}
-        icon={hasError ? <XCircle size={16} /> : <Eye size={16} />}
+        icon={hasError ? <XCircle size={12} /> : <Eye size={12} />}
       >
         <KeyValueGrid
           rows={[
@@ -1494,7 +1494,7 @@ export const CompareAgentVersionsResponse = memo(
       <BaseResponsePreview
         title={hasError ? t('toolResponse.compareFailed') : t('toolResponse.versionsCompared')}
         isError={hasError}
-        icon={hasError ? <XCircle size={16} /> : <GitCompare size={16} />}
+        icon={hasError ? <XCircle size={12} /> : <GitCompare size={12} />}
       >
         <KeyValueGrid
           rows={[
@@ -1544,9 +1544,9 @@ export const UpdateSystemResponse = memo(({ args, isError, _meta }: ToolResponse
     message?: string;
   }>(_meta?.result, _meta);
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <RefreshCw size={16} />}
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <RefreshCw size={12} />}
         <span className="font-medium">
           {isError
             ? t('toolResponse.updateFailed')
@@ -1580,15 +1580,15 @@ export const ListBrowserProfilesResponse = memo(({ isError, result, _meta }: Too
   const count = profiles.length;
   const hasError = typedResult?.success === false || isError;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Globe size={16} />}
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Globe size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.listFailed') : t('toolResponse.profilesCount', { count })}
         </span>
       </div>
       {profiles.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1">
           {profiles.slice(0, 3).map((profile, index) => {
             const record = toRecord(profile);
             if (!record) return null;
@@ -1617,9 +1617,9 @@ export const GetBrowserProfileResponse = memo(({ isError, result, _meta }: ToolR
   const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
   const hasError = typedResult?.success === false || isError;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Globe size={16} />}
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Globe size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.getFailed') : t('toolResponse.profileRetrieved')}
         </span>
@@ -1646,11 +1646,11 @@ export const CreateOrUpdateBrowserProfileResponse = memo(
     const title =
       operation === 'created' ? t('toolResponse.profileCreated') : t('toolResponse.profileUpdated');
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Globe size={16} />}
+          {hasError ? <XCircle size={12} /> : <Globe size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : title}
             {name ? `: ${name}` : ''}
@@ -1681,11 +1681,11 @@ export const DeleteBrowserProfileResponse = memo(
     const profileId = (profile?.id as string | undefined) || (args.profileId as string | undefined);
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Trash2 size={16} />}
+          {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.profileDeleted')}
           </span>
@@ -1719,11 +1719,11 @@ export const LaunchBrowserProfileResponse = memo(
     const navigationJson = formatJsonBlock(typedResult?.navigation, 900);
     const securityJson = formatJsonBlock(typedResult?.securitySettings, 900);
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Globe size={16} />}
+          {hasError ? <XCircle size={12} /> : <Globe size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.launchFailed') : t('toolResponse.browserLaunched')}
           </span>
@@ -1758,17 +1758,17 @@ export const GetBrowserProfileSessionsResponse = memo(
     const count = sessions.length;
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Layers size={16} />}
+          {hasError ? <XCircle size={12} /> : <Layers size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : t('toolResponse.sessionsCount', { count })}
           </span>
         </div>
         {sessions.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-1">
             {sessions.slice(0, 3).map((session, index) => {
               const record = toRecord(session);
               if (!record) return null;
@@ -1802,17 +1802,17 @@ export const GetBrowserProfileResourcesResponse = memo(
     const resources = Array.isArray(typedResult?.resources) ? typedResult?.resources : [];
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Settings size={16} />}
+          {hasError ? <XCircle size={12} /> : <Settings size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : t('toolResponse.resourcesRetrieved')}
           </span>
         </div>
         {resources.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-1">
             {resources.slice(0, 3).map((resource, index) => {
               const record = toRecord(resource);
               if (!record) return null;
@@ -1845,11 +1845,11 @@ export const CloseBrowserProfileResourcesResponse = memo(
     );
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+          {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.resourcesClosed')}
           </span>
@@ -1875,17 +1875,17 @@ export const ListTerminalProfilesResponse = memo(
     const count = profiles.length;
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Terminal size={16} />}
+          {hasError ? <XCircle size={12} /> : <Terminal size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.listFailed') : t('toolResponse.profilesCount', { count })}
           </span>
         </div>
         {profiles.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-1">
             {profiles.slice(0, 3).map((profile, index) => {
               const record = toRecord(profile);
               if (!record) return null;
@@ -1915,9 +1915,9 @@ export const GetTerminalProfileResponse = memo(({ isError, result, _meta }: Tool
   const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
   const hasError = typedResult?.success === false || isError;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Terminal size={16} />}
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Terminal size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.getFailed') : t('toolResponse.profileRetrieved')}
         </span>
@@ -1944,11 +1944,11 @@ export const CreateOrUpdateTerminalProfileResponse = memo(
     const title =
       operation === 'created' ? t('toolResponse.profileCreated') : t('toolResponse.profileUpdated');
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Terminal size={16} />}
+          {hasError ? <XCircle size={12} /> : <Terminal size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : title}
             {name ? `: ${name}` : ''}
@@ -1981,11 +1981,11 @@ export const DeleteTerminalProfileResponse = memo(
     const profileId = (profile?.id as string | undefined) || (args.profileId as string | undefined);
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Trash2 size={16} />}
+          {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.profileDeleted')}
           </span>
@@ -2017,11 +2017,11 @@ export const LaunchTerminalProfileResponse = memo(
       (Array.isArray(typedResult?.sessions) ? toRecord(typedResult?.sessions[0]) : null);
     const securityJson = formatJsonBlock(typedResult?.securitySettings, 900);
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Terminal size={16} />}
+          {hasError ? <XCircle size={12} /> : <Terminal size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.launchFailed') : t('toolResponse.terminalLaunched')}
           </span>
@@ -2050,17 +2050,17 @@ export const GetTerminalProfileSessionsResponse = memo(
     const count = sessions.length;
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Layers size={16} />}
+          {hasError ? <XCircle size={12} /> : <Layers size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : t('toolResponse.sessionsCount', { count })}
           </span>
         </div>
         {sessions.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-1">
             {sessions.slice(0, 3).map((session, index) => {
               const record = toRecord(session);
               if (!record) return null;
@@ -2094,17 +2094,17 @@ export const GetTerminalProfileResourcesResponse = memo(
     const resources = Array.isArray(typedResult?.resources) ? typedResult?.resources : [];
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Settings size={16} />}
+          {hasError ? <XCircle size={12} /> : <Settings size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : t('toolResponse.resourcesRetrieved')}
           </span>
         </div>
         {resources.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-1">
             {resources.slice(0, 3).map((resource, index) => {
               const record = toRecord(resource);
               if (!record) return null;
@@ -2137,11 +2137,11 @@ export const CloseTerminalProfileResourcesResponse = memo(
     );
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+          {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.resourcesClosed')}
           </span>
@@ -2167,17 +2167,17 @@ export const ListDesktopAppProfilesResponse = memo(
     const count = profiles.length;
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Monitor size={16} />}
+          {hasError ? <XCircle size={12} /> : <Monitor size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.listFailed') : t('toolResponse.profilesCount', { count })}
           </span>
         </div>
         {profiles.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-1">
             {profiles.slice(0, 3).map((profile, index) => {
               const record = toRecord(profile);
               if (!record) return null;
@@ -2208,11 +2208,11 @@ export const GetDesktopAppProfileResponse = memo(
     const profile = typedResult?.profile ? toRecord(typedResult.profile) : null;
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Monitor size={16} />}
+          {hasError ? <XCircle size={12} /> : <Monitor size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.getFailed') : t('toolResponse.profileRetrieved')}
           </span>
@@ -2240,11 +2240,11 @@ export const CreateOrUpdateDesktopAppProfileResponse = memo(
     const title =
       operation === 'created' ? t('toolResponse.profileCreated') : t('toolResponse.profileUpdated');
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Monitor size={16} />}
+          {hasError ? <XCircle size={12} /> : <Monitor size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : title}
             {name ? `: ${name}` : ''}
@@ -2277,11 +2277,11 @@ export const DeleteDesktopAppProfileResponse = memo(
     const profileId = (profile?.id as string | undefined) || (args.profileId as string | undefined);
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Trash2 size={16} />}
+          {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.profileDeleted')}
           </span>
@@ -2308,17 +2308,17 @@ export const GetDesktopAppProfileResourcesResponse = memo(
     const resources = Array.isArray(typedResult?.resources) ? typedResult?.resources : [];
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Settings size={16} />}
+          {hasError ? <XCircle size={12} /> : <Settings size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : t('toolResponse.resourcesRetrieved')}
           </span>
         </div>
         {resources.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-1">
             {resources.slice(0, 3).map((resource, index) => {
               const record = toRecord(resource);
               if (!record) return null;
@@ -2353,11 +2353,11 @@ export const CloseDesktopAppProfileResourcesResponse = memo(
     }>(result, _meta);
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+          {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.resourcesClosed')}
           </span>
@@ -2388,9 +2388,9 @@ export const ListBrowserSessionsResponse = memo(({ isError, result, _meta }: Too
   const count = sessions.length;
   const hasError = typedResult?.success === false || isError;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Layers size={16} />}
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Layers size={12} />}
         <span className="font-medium">
           {hasError
             ? t('toolResponse.listFailed')
@@ -2398,7 +2398,7 @@ export const ListBrowserSessionsResponse = memo(({ isError, result, _meta }: Too
         </span>
       </div>
       {sessions.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1">
           {sessions.slice(0, 3).map((session, index) => {
             const record = toRecord(session);
             if (!record) return null;
@@ -2436,11 +2436,11 @@ export const CloseBrowserSessionResponse = memo(
       (args.sessionId as string | undefined);
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+          {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.browserSessionClosed')}
           </span>
@@ -2465,9 +2465,9 @@ export const ListDesktopSessionsResponse = memo(({ isError, result, _meta }: Too
   const count = sessions.length;
   const hasError = typedResult?.success === false || isError;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Layers size={16} />}
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Layers size={12} />}
         <span className="font-medium">
           {hasError
             ? t('toolResponse.listFailed')
@@ -2475,7 +2475,7 @@ export const ListDesktopSessionsResponse = memo(({ isError, result, _meta }: Too
         </span>
       </div>
       {sessions.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1">
           {sessions.slice(0, 3).map((session, index) => {
             const record = toRecord(session);
             if (!record) return null;
@@ -2509,11 +2509,11 @@ export const CloseDesktopSessionResponse = memo(
     const sessionId = typedResult?.sessionId || (args.sessionId as string | undefined);
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+          {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.desktopSessionClosed')}
           </span>
@@ -2541,11 +2541,11 @@ export const ListTerminalSessionsResponse = memo(
     const count = sessions.length;
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Layers size={16} />}
+          {hasError ? <XCircle size={12} /> : <Layers size={12} />}
           <span className="font-medium">
             {hasError
               ? t('toolResponse.listFailed')
@@ -2553,7 +2553,7 @@ export const ListTerminalSessionsResponse = memo(
           </span>
         </div>
         {sessions.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-1">
             {sessions.slice(0, 3).map((session, index) => {
               const record = toRecord(session);
               if (!record) return null;
@@ -2592,11 +2592,11 @@ export const CloseTerminalSessionResponse = memo(
       (args.sessionId as string | undefined);
     const hasError = typedResult?.success === false || isError;
     return (
-      <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+          {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.terminalSessionClosed')}
           </span>
@@ -2624,9 +2624,9 @@ export const CreateApiKeyResponse = memo(({ isError, result, _meta }: ToolRespon
   const hasError = isError;
   const keyLabel = output?.key ? t('toolResponse.generatedHidden') : undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Key size={16} />}
+    <div className="space-y-1.5 rounded border border-amber-900/60 bg-amber-950/20 p-3">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Key size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.createFailed') : t('toolResponse.apiKeyCreated')}
         </span>
@@ -2656,9 +2656,9 @@ export const PublishPublicChatResponse = memo(({ isError, result, _meta }: ToolR
   }>(result, _meta);
   const hasError = output?.success === false || isError;
   return (
-    <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Upload size={16} />}
+    <div className="space-y-1.5 rounded border border-emerald-900/60 bg-emerald-950/20 p-3">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Upload size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.publishFailed') : t('toolResponse.publicChatPublished')}
         </span>
@@ -2688,9 +2688,9 @@ export const UnpublishPublicChatResponse = memo(({ isError, result, _meta }: Too
   );
   const hasError = output?.success === false || isError;
   return (
-    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Download size={16} />}
+    <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Download size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.unpublishFailed') : t('toolResponse.publicChatUnpublished')}
         </span>
@@ -2719,9 +2719,9 @@ export const PublishLocalAgentResponse = memo(({ isError, result, _meta }: ToolR
   }>(result, _meta);
   const hasError = output?.success === false || isError;
   return (
-    <div className="space-y-3 rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Link size={16} />}
+    <div className="space-y-1.5 rounded border border-emerald-900/60 bg-emerald-950/20 p-3">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Link size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.publishFailed') : t('toolResponse.agentPublished')}
         </span>
@@ -2756,9 +2756,9 @@ export const UnpublishLocalAgentResponse = memo(({ isError, result, _meta }: Too
   }>(result, _meta);
   const hasError = output?.success === false || isError;
   return (
-    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Unlink size={16} />}
+    <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Unlink size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.unpublishFailed') : t('toolResponse.agentUnpublished')}
         </span>
@@ -2812,11 +2812,11 @@ export const CreateOrUpdateToolResponse = memo(
         ? `${output.executionTime}ms`
         : undefined;
     return (
-      <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
+      <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-3">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Wrench size={16} />}
+          {hasError ? <XCircle size={12} /> : <Wrench size={12} />}
           <span className="font-medium">{title}</span>
         </div>
         <KeyValueGrid
@@ -2886,9 +2886,9 @@ export const TestToolResponse = memo(({ args, isError, result, _meta }: ToolResp
   const stdout = typeof output?.stdout === 'string' ? output.stdout : undefined;
   const stderr = typeof output?.stderr === 'string' ? output.stderr : undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-amber-900/40 bg-amber-950/20 p-3">
-      <div className={`flex items-center gap-2 ${didFail ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {didFail ? <XCircle size={16} /> : <TestTube size={16} />}
+    <div className="space-y-1.5 rounded border border-amber-900/40 bg-amber-950/20 p-3">
+      <div className={`flex items-center gap-1.5 ${didFail ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {didFail ? <XCircle size={12} /> : <TestTube size={12} />}
         <span className="font-medium">
           {didFail ? t('toolResponse.toolTestFailed') : t('toolResponse.toolTestPassed')}
         </span>
@@ -2943,7 +2943,7 @@ export const TestAgentResponse = memo(({ args, isError, result, _meta }: ToolRes
     <BaseResponsePreview
       title={hasError ? t('toolResponse.agentTestFailed') : t('toolResponse.agentTestComplete')}
       isError={hasError}
-      icon={hasError ? <XCircle size={16} /> : <TestTube size={16} />}
+      icon={hasError ? <XCircle size={12} /> : <TestTube size={12} />}
     >
       <KeyValueGrid
         rows={[
@@ -2955,7 +2955,7 @@ export const TestAgentResponse = memo(({ args, isError, result, _meta }: ToolRes
         ]}
       />
       {promptsTested.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1">
           <div className="text-xs text-slate-500">{t('toolResponse.promptsTested')}</div>
           <CodeBlock
             code={promptsTested
@@ -2978,9 +2978,9 @@ TestAgentResponse.displayName = 'TestAgentResponse';
 export const ViewSessionResponse = memo(({ isError }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Eye size={16} />}
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Eye size={12} />}
         <span className="font-medium">
           {isError ? t('toolResponse.viewFailed') : t('toolResponse.sessionRetrieved')}
         </span>
@@ -2996,9 +2996,9 @@ export const IntegrateWithMcpResponse = memo(({ args, isError, _meta }: ToolResp
   const result = extractTypedOutput<{ tools?: unknown[] }>(_meta?.result, _meta);
   const toolCount = Array.isArray(result?.tools) ? result.tools.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Server size={16} />}
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Server size={12} />}
         <span className="font-medium">
           {isError
             ? t('toolResponse.integrationFailed')
@@ -3020,9 +3020,9 @@ export const SearchMcpServersResponse = memo(({ isError, _meta }: ToolResponsePr
   const result = extractTypedOutput<{ servers?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.servers) ? result.servers.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Search size={16} />}
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Search size={12} />}
         <span className="font-medium">
           {isError ? t('toolResponse.searchFailed') : t('toolResponse.mcpServersFound', { count })}
         </span>
@@ -3038,9 +3038,9 @@ export const GetEvaluationResponse = memo(({ isError, _meta }: ToolResponseProps
   const result = extractTypedOutput<{ evaluations?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.evaluations) ? result.evaluations.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <ClipboardCheck size={16} />}
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <ClipboardCheck size={12} />}
         <span className="font-medium">
           {isError ? t('common.status.failed') : t('toolResponse.evaluationsCount', { count })}
         </span>
@@ -3055,9 +3055,9 @@ export const ClearEvaluationResponse = memo(({ args, isError }: ToolResponseProp
   const evaluationIds = args.evaluationIds as string[] | undefined;
   const count = Array.isArray(evaluationIds) ? evaluationIds.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <ClipboardCheck size={16} />}
+    <div className="space-y-1">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <ClipboardCheck size={12} />}
         <span className="font-medium">
           {isError
             ? t('toolResponse.clearFailed')
@@ -3103,11 +3103,11 @@ export const CreateOrUpdateTaskResponse = memo(
               ? t('toolResponse.taskFailed')
               : t('toolResponse.taskUpdated');
     return (
-      <div className="space-y-3">
+      <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
         >
-          {hasError ? <XCircle size={16} /> : <Plus size={16} />}
+          {hasError ? <XCircle size={12} /> : <Plus size={12} />}
           <span className="font-medium">
             {headline}
             {name ? `: ${name}` : ''}
@@ -3134,15 +3134,15 @@ export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseP
   const count = tasks.length;
   const hasError = typedResult?.success === false || isError;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <List size={16} />}
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <List size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.listFailed') : t('toolResponse.tasksCount', { count })}
         </span>
       </div>
       {tasks.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-1">
           {tasks.slice(0, 3).map((task, index) => {
             const record = toTaskRecord(task);
             if (!record) return null;
@@ -3168,9 +3168,9 @@ export const ViewTaskResponse = memo(({ args, isError, result, _meta }: ToolResp
     (task && typeof task.name === 'string' ? task.name : undefined) || (args.taskId as string);
   const hasError = typedResult?.success === false || isError;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Eye size={16} />}
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Eye size={12} />}
         <span className="font-medium">
           {hasError
             ? t('toolResponse.viewFailed')
@@ -3195,9 +3195,9 @@ export const DeleteTaskResponse = memo(({ args, isError, result, _meta }: ToolRe
   const operation = output?.operation;
   const hasError = output?.success === false || isError;
   return (
-    <div className="space-y-3 rounded-lg border border-rose-900/60 bg-rose-950/20 p-3">
-      <div className={`flex items-center gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {hasError ? <XCircle size={16} /> : <Trash2 size={16} />}
+    <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
+      <div className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.taskDeleted')}
         </span>

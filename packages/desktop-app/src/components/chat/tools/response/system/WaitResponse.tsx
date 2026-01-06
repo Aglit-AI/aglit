@@ -26,18 +26,18 @@ export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
   const reason = typedResult?.reason || (args.x_aglit_tool_reason as string | undefined);
 
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
-        {success ? <CheckCircle2 size={16} /> : <Clock size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
+        {success ? <CheckCircle2 size={12} /> : <Clock size={12} />}
+        <span className="font-medium text-xs">
           {success
             ? t('toolResponse.waited', { seconds: actualSeconds.toFixed(2) })
             : t('toolResponse.waitFailed')}
         </span>
       </div>
       {reason && (
-        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3">
-          <div className="text-sm text-slate-400 italic">{reason}</div>
+        <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5">
+          <div className="text-[10px] text-slate-400 italic">{reason}</div>
         </div>
       )}
       <KeyValueGrid

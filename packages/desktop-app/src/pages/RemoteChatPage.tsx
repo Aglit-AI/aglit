@@ -2173,7 +2173,6 @@ export function RemoteChatPage() {
             useCardChrome={false}
             containerClassName="flex flex-1 min-h-0 max-h-full bg-transparent"
             layout="public"
-            showInlineLiveStreamDock={true}
             allowAgentNavigation={false}
             headerVariant="publicChat"
             onBack={isMobileEmbed ? handleMobileBack : undefined}

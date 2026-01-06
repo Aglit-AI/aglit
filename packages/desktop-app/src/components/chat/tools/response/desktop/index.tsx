@@ -53,17 +53,17 @@ export const DesktopViewResponse = memo(({ isError, _meta }: ToolResponseProps) 
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Monitor size={16} />}
-        <span className="font-medium">{t('toolResponse.desktopView')}</span>
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Monitor size={12} />}
+        <span className="font-medium text-xs">{t('toolResponse.desktopView')}</span>
       </div>
       {frameUrl && (
-        <div className="rounded-lg overflow-hidden border border-slate-700/60">
+        <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
             alt={t('toolResponse.desktopView')}
-            className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
           />
         </div>
       )}
@@ -80,21 +80,21 @@ export const DesktopClickResponse = memo(({ args, isError, _meta }: ToolResponse
   const framePath = getFramePath(_meta, true); // prefer beforeFrame to show where clicked
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <MousePointer size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <MousePointer size={12} />}
+        <span className="font-medium text-xs">
           {x !== undefined && y !== undefined
             ? t('toolResponse.clickedAt', { x, y })
             : t('toolResponse.clicked')}
         </span>
       </div>
       {frameUrl && (
-        <div className="rounded-lg overflow-hidden border border-slate-700/60">
+        <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
             alt={t('toolResponse.clickLocation')}
-            className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
           />
         </div>
       )}
@@ -111,21 +111,21 @@ export const DesktopTypeResponse = memo(({ args, isError, _meta }: ToolResponseP
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   const displayText = text ? `"${text.slice(0, 30)}${text.length > 30 ? '...' : ''}"` : '';
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-amber-300'}`}>
-        {isError ? <XCircle size={16} /> : <Type size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-amber-300'}`}>
+        {isError ? <XCircle size={12} /> : <Type size={12} />}
+        <span className="font-medium text-xs">
           {displayText
             ? t('toolResponse.typedText', { text: displayText })
             : t('toolResponse.typed')}
         </span>
       </div>
       {frameUrl && (
-        <div className="rounded-lg overflow-hidden border border-slate-700/60">
+        <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
             alt={t('toolResponse.typingResult')}
-            className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
           />
         </div>
       )}
@@ -141,21 +141,21 @@ export const DesktopScrollResponse = memo(({ args, isError, _meta }: ToolRespons
   const framePath = getFramePath(_meta, true); // prefer beforeFrame to show scroll start
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <ArrowDownUp size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <ArrowDownUp size={12} />}
+        <span className="font-medium text-xs">
           {direction
             ? t('toolResponse.scrolledDirection', { direction })
             : t('toolResponse.scrolled')}
         </span>
       </div>
       {frameUrl && (
-        <div className="rounded-lg overflow-hidden border border-slate-700/60">
+        <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
             alt={t('toolResponse.scrollLocation')}
-            className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
           />
         </div>
       )}
@@ -171,21 +171,21 @@ export const DesktopOpenResponse = memo(({ args, isError, _meta }: ToolResponseP
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <AppWindow size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <AppWindow size={12} />}
+        <span className="font-medium text-xs">
           {isError
             ? t('toolResponse.failedToOpen', { app: appId || t('toolResponse.app') })
             : t('toolResponse.opened', { app: appId || t('toolResponse.app') })}
         </span>
       </div>
       {frameUrl && (
-        <div className="rounded-lg overflow-hidden border border-slate-700/60">
+        <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
             alt={t('toolResponse.appOpened')}
-            className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
           />
         </div>
       )}
@@ -199,10 +199,10 @@ export const DesktopCloseResponse = memo(({ args, isError }: ToolResponseProps) 
   const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+        <span className="font-medium text-xs">
           {isError
             ? t('toolResponse.failedToClose', { app: appId || t('toolResponse.app') })
             : t('toolResponse.closed', { app: appId || t('toolResponse.app') })}
@@ -219,19 +219,19 @@ export const DesktopScreenshotResponse = memo(({ isError, _meta }: ToolResponseP
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Camera size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Camera size={12} />}
+        <span className="font-medium text-xs">
           {isError ? t('toolResponse.screenshotFailed') : t('toolResponse.screenshotCaptured')}
         </span>
       </div>
       {frameUrl && (
-        <div className="rounded-lg overflow-hidden border border-slate-700/60">
+        <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
             alt={t('toolResponse.screenshot')}
-            className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
           />
         </div>
       )}
@@ -250,19 +250,19 @@ export const DesktopDragResponse = memo(({ args, isError, _meta }: ToolResponseP
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
-    <div className="space-y-3">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Move size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Move size={12} />}
+        <span className="font-medium text-xs">
           {t('toolResponse.dragged', { startX, startY, endX, endY })}
         </span>
       </div>
       {frameUrl && (
-        <div className="rounded-lg overflow-hidden border border-slate-700/60">
+        <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage
             src={frameUrl}
             alt={t('toolResponse.dragResult')}
-            className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
+            className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
           />
         </div>
       )}
@@ -276,10 +276,10 @@ export const DesktopFocusWindowResponse = memo(({ args, isError }: ToolResponseP
   const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Focus size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Focus size={12} />}
+        <span className="font-medium text-xs">
           {isError
             ? t('toolResponse.failedToFocus', { target: appId || t('toolResponse.window') })
             : t('toolResponse.focused', { target: appId || t('toolResponse.window') })}
@@ -295,13 +295,13 @@ export const DesktopGetCursorPositionResponse = memo(({ isError, _meta }: ToolRe
   const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ x?: number; y?: number }>(_meta?.result, _meta);
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Crosshair size={16} />}
-        <span className="font-medium">{t('toolResponse.cursorPosition')}</span>
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Crosshair size={12} />}
+        <span className="font-medium text-xs">{t('toolResponse.cursorPosition')}</span>
       </div>
       {result?.x !== undefined && result?.y !== undefined && (
-        <div className="text-sm text-slate-400">
+        <div className="text-[10px] text-slate-400">
           ({result.x}, {result.y})
         </div>
       )}
@@ -316,10 +316,10 @@ export const DesktopMoveCursorResponse = memo(({ args, isError }: ToolResponsePr
   const x = args.x as number | undefined;
   const y = args.y as number | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Move3D size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Move3D size={12} />}
+        <span className="font-medium text-xs">
           {x !== undefined && y !== undefined
             ? t('toolResponse.cursorMovedTo', { x, y })
             : t('toolResponse.cursorMoved')}
@@ -336,10 +336,10 @@ export const DesktopGetDisplaysResponse = memo(({ isError, _meta }: ToolResponse
   const result = extractTypedOutput<{ displays?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.displays) ? result.displays.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Layout size={16} />}
-        <span className="font-medium">{t('toolResponse.displayCount', { count })}</span>
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Layout size={12} />}
+        <span className="font-medium text-xs">{t('toolResponse.displayCount', { count })}</span>
       </div>
     </div>
   );
@@ -352,10 +352,10 @@ export const DesktopListOpenApplicationsResponse = memo(({ isError, _meta }: Too
   const result = extractTypedOutput<{ applications?: unknown[] }>(_meta?.result, _meta);
   const count = Array.isArray(result?.applications) ? result.applications.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <List size={16} />}
-        <span className="font-medium">{t('toolResponse.openAppCount', { count })}</span>
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <List size={12} />}
+        <span className="font-medium text-xs">{t('toolResponse.openAppCount', { count })}</span>
       </div>
     </div>
   );
@@ -369,17 +369,17 @@ export const DesktopMenuStructureResponse = memo(({ args, isError, _meta }: Tool
   const result = extractTypedOutput<{ menus?: unknown[] }>(_meta?.result, _meta);
   const menuCount = Array.isArray(result?.menus) ? result.menus.length : 0;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Menu size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Menu size={12} />}
+        <span className="font-medium text-xs">
           {appId
             ? t('toolResponse.menuStructureFor', { app: appId })
             : t('toolResponse.menuStructure')}
         </span>
       </div>
       {menuCount > 0 && (
-        <div className="text-xs text-slate-500">
+        <div className="text-[10px] text-slate-500">
           {t('toolResponse.menuItemCount', { count: menuCount })}
         </div>
       )}
@@ -393,13 +393,13 @@ export const DesktopSelectMenuResponse = memo(({ args, isError }: ToolResponsePr
   const { t } = useTypedTranslation();
   const menuPath = args.menuPath as string[] | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Menu size={16} />}
-        <span className="font-medium">{t('toolResponse.menuSelected')}</span>
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Menu size={12} />}
+        <span className="font-medium text-xs">{t('toolResponse.menuSelected')}</span>
       </div>
       {menuPath && menuPath.length > 0 && (
-        <div className="text-xs text-slate-400">{menuPath.join(' → ')}</div>
+        <div className="text-[10px] text-slate-400">{menuPath.join(' → ')}</div>
       )}
     </div>
   );
@@ -411,10 +411,10 @@ export const DesktopSetBoundsResponse = memo(({ args, isError }: ToolResponsePro
   const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <Square size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <Square size={12} />}
+        <span className="font-medium text-xs">
           {isError
             ? appId
               ? t('toolResponse.windowBoundsFailedFor', { app: appId })
@@ -434,15 +434,15 @@ export const DesktopStartRecordingResponse = memo(({ isError, _meta }: ToolRespo
   const { t } = useTypedTranslation();
   const sessionId = _meta?.sessionId as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-rose-400'}`}>
-        {isError ? <XCircle size={16} /> : <Video size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-rose-400'}`}>
+        {isError ? <XCircle size={12} /> : <Video size={12} />}
+        <span className="font-medium text-xs">
           {isError ? t('toolResponse.recordingFailed') : t('toolResponse.recordingStarted')}
         </span>
       </div>
       {sessionId && (
-        <div className="text-xs text-slate-500">
+        <div className="text-[10px] text-slate-500">
           {t('toolResponse.session')}: {sessionId}
         </div>
       )}
@@ -456,14 +456,14 @@ export const DesktopStopRecordingResponse = memo(({ isError, _meta }: ToolRespon
   const { t } = useTypedTranslation();
   const filePath = _meta?.filePath as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? <XCircle size={16} /> : <VideoOff size={16} />}
-        <span className="font-medium">
+    <div className="space-y-1.5">
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+        {isError ? <XCircle size={12} /> : <VideoOff size={12} />}
+        <span className="font-medium text-xs">
           {isError ? t('toolResponse.stopRecordingFailed') : t('toolResponse.recordingStopped')}
         </span>
       </div>
-      {filePath && <div className="text-xs text-slate-400 break-all">{filePath}</div>}
+      {filePath && <div className="text-[10px] text-slate-400 break-all">{filePath}</div>}
     </div>
   );
 });
@@ -494,10 +494,10 @@ export const DesktopAppResponse = memo((props: ToolResponseProps) => {
     focusedWindowId?: number;
   }>(props._meta?.result, props._meta);
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <AppWindow size={16} />
-        <span className="font-medium">{t('toolResponse.desktopApp')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-slate-300">
+        <AppWindow size={12} />
+        <span className="font-medium text-xs">{t('toolResponse.desktopApp')}</span>
       </div>
       <KeyValueGrid
         rows={[
@@ -560,10 +560,10 @@ export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
     duration?: number;
   }>(props._meta?.result, props._meta);
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <Layout size={16} />
-        <span className="font-medium">{t('toolResponse.desktopWindow')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-slate-300">
+        <Layout size={12} />
+        <span className="font-medium text-xs">{t('toolResponse.desktopWindow')}</span>
       </div>
       <KeyValueGrid
         rows={[
@@ -619,10 +619,10 @@ export const DesktopInputResponse = memo((props: ToolResponseProps) => {
     screenshotPath?: string;
   }>(props._meta?.result, props._meta);
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <Move3D size={16} />
-        <span className="font-medium">{t('toolResponse.desktopInput')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-slate-300">
+        <Move3D size={12} />
+        <span className="font-medium text-xs">{t('toolResponse.desktopInput')}</span>
       </div>
       <KeyValueGrid
         rows={[

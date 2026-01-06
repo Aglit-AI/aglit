@@ -130,6 +130,8 @@ interface UseAudioRecorderOptions {
   onLLMResponse?: (text: string) => void;
   /** Callback for all voice events */
   onEvent?: (event: VoiceEvent) => void;
+  /** Callback when speech is detected during TTS playback (client-side barge-in) */
+  onBargeIn?: () => void;
 }
 
 interface UseAudioRecorderResult {
@@ -235,6 +237,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     onTTSAudio,
     onLLMResponse,
     onEvent,
+    onBargeIn,
   } = options;
 
   const [recordingState, setRecordingState] = useState<RecordingState>('idle');
@@ -978,8 +981,13 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
             return;
           }
-          // Don't send client-side interrupt events - let the server validate intent
-          // Server will send 'interrupt' or 'session_stop_command' after validating
+          // Client-side barge-in: stop TTS immediately when speech detected
+          // This provides instant feedback - server will still validate intent
+          if (energy >= 0.02 && !bargeInSentRef.current) {
+            console.log(`🛑 [AudioRecorder] Barge-in: speech during TTS (energy=${energy.toFixed(4)})`);
+            bargeInSentRef.current = true;
+            onBargeIn?.();
+          }
         }
 
         // Filter echo tail after TTS ends - speakers may still be reverberating

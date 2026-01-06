@@ -85,10 +85,10 @@ const KeyValueGrid = ({
   if (items.length === 0) return null;
 
   return (
-    <div className="grid grid-cols-[140px_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
+    <div className="grid grid-cols-[90px_minmax(0,1fr)] gap-x-2 gap-y-1 text-[10px]">
       {items.map(row => (
         <div key={row.label} className="contents">
-          <div className="text-slate-500">{row.label}</div>
+          <div className="text-slate-500 truncate">{row.label}</div>
           <div className={`text-slate-300 text-right break-words ${row.mono ? 'font-mono' : ''}`}>
             {row.displayValue}
           </div>
@@ -142,14 +142,14 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
   const displayText = finalMessage || summary;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-emerald-300">
-        <MessageSquare size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.finalizeMessage')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-emerald-300">
+        <MessageSquare size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.finalizeMessage')}</span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {displayText && (
-        <div className="text-xs text-slate-400 line-clamp-3">
+        <div className="text-[10px] text-slate-400 line-clamp-3">
           {displayText.slice(0, 150)}
           {displayText.length > 150 ? '...' : ''}
         </div>
@@ -184,17 +184,17 @@ export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
   const outputPath = args.output_path as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-blue-300">
-        <Volume2 size={14} />
-        <span className="font-medium text-sm">
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-blue-300">
+        <Volume2 size={12} />
+        <span className="font-medium text-xs">
           {t('toolRequest.speak')}
           {voice ? ` (${voice})` : ''}
         </span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {text && (
-        <div className="text-xs text-slate-400">
+        <div className="text-[10px] text-slate-400">
           "{text.slice(0, 80)}
           {text.length > 80 ? '...' : ''}"
         </div>
@@ -225,24 +225,24 @@ export const ExecuteToolRequest = memo(({ args }: ToolRequestProps) => {
   const paramsJson = formatJsonBlock(parameters, 900);
   const contextJson = formatJsonBlock(testContext, 900);
   return (
-    <div className="space-y-3 rounded-lg border border-blue-900/50 bg-blue-950/20 p-3">
-      <div className="flex items-center gap-2 text-blue-200">
-        <Play size={14} />
-        <span className="font-medium text-sm">
+    <div className="space-y-2 rounded border border-blue-900/50 bg-blue-950/20 p-2">
+      <div className="flex items-center gap-1.5 text-blue-200">
+        <Play size={12} />
+        <span className="font-medium text-xs">
           {t('toolRequest.executeTool', { tool: toolName || t('common.tool') })}
         </span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       <KeyValueGrid rows={[{ label: t('common.tool'), value: toolName }]} />
       {paramsJson && (
-        <div className="space-y-1">
-          <div className="text-xs text-slate-500">{t('toolRequest.labels.parameters')}</div>
+        <div className="space-y-0.5">
+          <div className="text-[10px] text-slate-500">{t('toolRequest.labels.parameters')}</div>
           <CodeBlock code={paramsJson} />
         </div>
       )}
       {contextJson && (
-        <div className="space-y-1">
-          <div className="text-xs text-slate-500">{t('toolRequest.labels.context')}</div>
+        <div className="space-y-0.5">
+          <div className="text-[10px] text-slate-500">{t('toolRequest.labels.context')}</div>
           <CodeBlock code={contextJson} />
         </div>
       )}
@@ -264,24 +264,24 @@ export const ExecuteToolsRequest = memo(({ args }: ToolRequestProps) => {
         .filter((name): name is string => Boolean(name))
     : [];
   return (
-    <div className="space-y-3 rounded-lg border border-blue-900/50 bg-blue-950/20 p-3">
-      <div className="flex items-center gap-2 text-blue-200">
-        <Layers size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.executeTools', { count })}</span>
+    <div className="space-y-2 rounded border border-blue-900/50 bg-blue-950/20 p-2">
+      <div className="flex items-center gap-1.5 text-blue-200">
+        <Layers size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.executeTools', { count })}</span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {toolNames.length > 0 && (
-        <div className="flex flex-wrap gap-2 text-[11px]">
+        <div className="flex flex-wrap gap-1 text-[9px]">
           {toolNames.slice(0, 8).map(name => (
             <span
               key={name}
-              className="rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-blue-200"
+              className="rounded-full border border-blue-500/20 bg-blue-500/10 px-1.5 py-0.5 text-blue-200"
             >
               {name}
             </span>
           ))}
           {toolNames.length > 8 && (
-            <span className="text-[11px] text-slate-500">
+            <span className="text-[9px] text-slate-500">
               {t('common.plusMore', { count: toolNames.length - 8 })}
             </span>
           )}
@@ -300,15 +300,15 @@ export const ListToolsRequest = memo(({ args }: ToolRequestProps) => {
   const category = args.category as string | undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className="flex items-center gap-2 text-slate-200">
-        <List size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">
+    <div className="space-y-2 rounded border border-slate-800/70 bg-slate-900/60 p-2">
+      <div className="flex items-center gap-1.5 text-slate-200">
+        <List size={12} className="text-blue-400" />
+        <span className="font-medium text-xs">
           {t('toolRequest.listTools')}
           {provider ? ` (${provider})` : ''}
         </span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.provider'), value: provider },
@@ -325,12 +325,12 @@ export const ListToolNamesRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
-      <div className="flex items-center gap-2 text-slate-200">
-        <List size={14} className="text-blue-400" />
-        <span className="font-medium text-sm">{t('toolRequest.listToolNames')}</span>
+    <div className="space-y-2 rounded border border-slate-800/70 bg-slate-900/60 p-2">
+      <div className="flex items-center gap-1.5 text-slate-200">
+        <List size={12} className="text-blue-400" />
+        <span className="font-medium text-xs">{t('toolRequest.listToolNames')}</span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
     </div>
   );
 });

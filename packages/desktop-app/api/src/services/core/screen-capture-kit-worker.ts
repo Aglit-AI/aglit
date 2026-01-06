@@ -174,8 +174,18 @@ export class ScreenCaptureKitWorker {
         return;
       }
 
-      const timeoutMs = Math.max(5000, (request.timeoutMs ?? 5000) + 2000);
+      // Increase tolerance for slow capture; live streams were timing out at 5-7s
+      const timeoutMs = Math.max(15000, (request.timeoutMs ?? 5000) + 10000);
       const timer = setTimeout(() => {
+        console.warn(
+          '[ScreenCaptureKitWorker] Capture timed out',
+          JSON.stringify({
+            target: request.target,
+            windowNumber: request.windowNumber,
+            displayId: request.displayId,
+            timeoutMs,
+          })
+        );
         this.rejectPendingRequest(
           requestId,
           new Error('Screen capture helper timed out before responding')
@@ -217,6 +227,10 @@ export class ScreenCaptureKitWorker {
       }
 
       const timer = setTimeout(() => {
+        console.warn(
+          '[ScreenCaptureKitWorker] Release timed out',
+          JSON.stringify({ sessionKey })
+        );
         this.rejectPendingRequest(
           requestId,
           new Error('Screen capture helper timed out before responding')

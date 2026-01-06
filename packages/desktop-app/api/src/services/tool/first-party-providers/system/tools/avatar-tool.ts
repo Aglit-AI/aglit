@@ -1,9 +1,4 @@
-import {
-  CallToolResult,
-  buildIntroPhraseFilename,
-  INTRO_PHRASE_SESSION_ID,
-  INTRO_PHRASE_ASSET_SUBDIR,
-} from '@aglit-ai/types';
+import { CallToolResult } from '@aglit-ai/types';
 
 // IDs of objects that cannot be removed by the agent (desk, monitor, keyboard)
 const PROTECTED_OBJECT_IDS = [
@@ -168,7 +163,7 @@ async function substituteVariables(text: string): Promise<string> {
  * These markers are for TTS animation/emotion control and shouldn't appear in UI.
  * Pattern: ${namespace:value}, ${namespace:value:option}, ${namespace:value || 'fallback'}
  */
-function stripNamespaceMarkers(text: string): string {
+export function stripNamespaceMarkers(text: string): string {
   if (!text || !text.includes('${')) {
     return text;
   }
@@ -704,51 +699,8 @@ export class AvatarTool extends BaseTool {
             }
           }
 
-          // Calculate effective TTS speed early (for cache key and TTS generation)
+          // Calculate effective TTS speed
           const ttsSpeed = typeof speed === 'number' && Number.isFinite(speed) ? speed : agentSpeed;
-
-          // Check for cached TTS audio (text + voice + speed hash based caching)
-          // Always check cache first for short phrases - saves TTS latency
-          const cachedFilename =
-            context?.agentId && text ? buildIntroPhraseFilename(text, voice, ttsSpeed) : null;
-          const cacheDir = context?.agentId
-            ? path.join(getAgentSessionsPath(context.agentId), '_tts_cache')
-            : null;
-          const cachedFilePath =
-            cachedFilename && cacheDir ? path.join(cacheDir, cachedFilename) : null;
-
-          if (cachedFilePath && !output_path && fs.existsSync(cachedFilePath)) {
-            const audioPath = `/session-assets/${encodeURIComponent(
-              context!.agentId ?? ''
-            )}/_tts_cache/${encodeURIComponent(cachedFilename!)}`;
-            // Strip namespace markers for display (${action:wave}, etc. shouldn't show in UI)
-            const displayText = stripNamespaceMarkers(processedText);
-            const preview =
-              displayText.length > 100 ? displayText.slice(0, 100) + '...' : displayText;
-
-            // Parse animation markers from text even when using cached audio
-            // The ${action:wave} markers should still trigger animations
-            const { parseActionMarkers } = await import('./kokoro-bridge');
-            const animations = parseActionMarkers(processedText);
-
-            console.log('[AvatarTool] 📦 Returning cached TTS audio:', {
-              text: text?.slice(0, 30) ?? '',
-              cached: true,
-              hasAnimations: animations.length > 0,
-            });
-
-            return this.createSuccessResult(
-              {
-                success: true,
-                audioPath,
-                text: displayText,
-                cached: true,
-                animations: animations.length > 0 ? animations : undefined,
-              },
-              'system',
-              `🔊 **Avatar Speaking (Cached)**\n\n"${preview}"`
-            );
-          }
 
           // Resolve voice and language with auto-detection and voice blending
           // - Auto-detects language from text if not explicitly provided
@@ -766,10 +718,10 @@ export class AvatarTool extends BaseTool {
           }
 
           // Check if language is supported (requires espeak-ng for CJK languages)
-          const effectiveLang = resolved.detectedLang || language || 'en';
-          if (!isLanguageSupported(effectiveLang)) {
+          const langToCheck = resolved.detectedLang || language || 'en';
+          if (!isLanguageSupported(langToCheck)) {
             return this.createErrorResult(
-              `Language "${effectiveLang}" requires espeak-ng to be installed. On macOS: brew install espeak-ng`,
+              `Language "${langToCheck}" requires espeak-ng to be installed. On macOS: brew install espeak-ng`,
               { windowId: 'system' }
             );
           }
@@ -794,19 +746,8 @@ export class AvatarTool extends BaseTool {
               )}/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
                 fileName
               )}`;
-            } else if (context?.agentId) {
-              // No session - use intro phrase session directory for audio
-              // This happens during lazy sessions before a session is created
-              const agentSessionsPath = getAgentSessionsPath(context.agentId);
-              const sessionDir = path.join(agentSessionsPath, INTRO_PHRASE_SESSION_ID, 'speech');
-              fs.mkdirSync(sessionDir, { recursive: true });
-              const fileName = `speak-${Date.now()}.wav`;
-              outputPath = path.join(sessionDir, fileName);
-              audioPath = `/session-assets/${encodeURIComponent(
-                context.agentId
-              )}/${INTRO_PHRASE_SESSION_ID}/speech/${encodeURIComponent(fileName)}`;
             } else {
-              // Fallback to tmpdir if no agent context (shouldn't normally happen)
+              // No session - use tmpdir (lazy sessions before session is created)
               const fileName = `speak-${Date.now()}.wav`;
               outputPath = path.join(os.tmpdir(), fileName);
               audioPath = outputPath;
@@ -824,11 +765,9 @@ export class AvatarTool extends BaseTool {
           } | null = null;
           let streamed = false;
           const voiceSessionId = context?.sessionId;
-          // Don't stream via WebSocket when use_cached is true (intro phrases, acks)
-          // This prevents duplicate audio - WebSocket streaming AND file playback
+          // Stream via WebSocket if voice session is active - caching is handled by voice-tts-service
           const canStreamTTS =
             !output_path &&
-            !use_cached &&
             Boolean(voiceSessionId && voiceWebSocketService.hasVoiceSession(voiceSessionId));
 
           // Get custom TTS settings from agent first, then fall back to system settings
@@ -905,7 +844,7 @@ export class AvatarTool extends BaseTool {
 
               // Queue the speech - will be processed with sentence chunking
               // Don't await - we return immediately and let queue process async
-              void voiceWebSocketService.queueSpeech(context.sessionId, processedText, 'speech');
+              void voiceWebSocketService.queueSpeech(context.sessionId, processedText);
 
               // Mark as streamed (handled by queue processor)
               streamed = true;
@@ -956,22 +895,6 @@ export class AvatarTool extends BaseTool {
           if (!streamed) {
             resultData.audioPath = audioPath;
 
-            // Cache the synthesized audio for future reuse (text + voice hash)
-            if (
-              cachedFilePath &&
-              cacheDir &&
-              !output_path &&
-              ttsResult?.path &&
-              ttsResult.path !== 'streamed'
-            ) {
-              try {
-                fs.mkdirSync(cacheDir, { recursive: true });
-                fs.copyFileSync(ttsResult.path, cachedFilePath);
-                console.log('[AvatarTool] 💾 Cached TTS audio:', text?.slice(0, 30) ?? '');
-              } catch (cacheErr) {
-                console.warn('[AvatarTool] Failed to cache TTS audio:', cacheErr);
-              }
-            }
           } else {
             resultData.audioPath = 'streamed';
             resultData.streamed = true;
@@ -1376,7 +1299,7 @@ export class AvatarTool extends BaseTool {
         console.log(`[AvatarTool] Switched to avatar: ${avatarInfo.id}`);
       }
 
-      // Use default voice for testing (agent config is SSOT for actual usage)
+      // Use default voice for testing (agent providerSettings.ttsVoice is SSOT for actual usage)
       const testVoice = DEFAULT_NEW_AGENT_VOICE_ID;
 
       // Resolve voice and language with auto-detection from sample text

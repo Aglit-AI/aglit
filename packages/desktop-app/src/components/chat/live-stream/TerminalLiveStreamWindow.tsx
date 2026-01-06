@@ -148,8 +148,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   variant = 'full',
   placement,
   onClose,
-  onMinimize,
-  onExpand,
   showControls = true,
   onInput,
   className,
@@ -185,7 +183,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
   // Internal mode state - only used in full variant
-  const [mode, setMode] = useState<LiveStreamInteractionMode>('replay');
+  const [mode] = useState<LiveStreamInteractionMode>('replay');
 
   // Interaction is only enabled in 'interact' mode and full variant
   const isInteractive = mode === 'interact' && !isPreview;
@@ -533,32 +531,19 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           status={status}
           showControls={showControls}
           onClose={onClose}
-          onMinimize={onMinimize}
-          onExpand={onExpand}
           stream={event}
-          mode={mode}
-          onModeChange={setMode}
-          supportsInteract
         />
-      )}
-      {!borderless && mode === 'interact' && !hasInteractionContext && !isPreview && (
-        <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] uppercase tracking-[0.12em] text-amber-200">
-          <span className="font-semibold">Interact unavailable</span>
-          <span className="ml-2 normal-case tracking-normal text-amber-100/80">
-            Waiting for terminal session context.
-          </span>
-        </div>
       )}
 
       {/* Terminal body */}
       <div
-        className={`${isPreview ? 'cursor-pointer' : 'flex-1 min-h-[200px]'} bg-black`}
+        className={`${isPreview ? 'cursor-pointer' : 'flex-1 min-h-[150px]'} bg-black`}
         style={
           isPreview
             ? { height: `${previewBodyHeight}px` }
-            : { maxHeight: showTimeline ? 'calc(85vh - 280px)' : 'calc(85vh - 120px)' }
+            : { maxHeight: showTimeline ? 'calc(60vh - 200px)' : 'calc(60vh - 80px)' }
         }
-        onClick={isPreview ? onExpand : undefined}
+        onClick={undefined}
         onWheel={
           isPreview
             ? event => {

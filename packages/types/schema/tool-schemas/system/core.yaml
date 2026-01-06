@@ -15,6 +15,7 @@ p1_system:
     Core session and system utilities. Actions:
     - wait: Pause execution for a specified duration
     - finalize: Finalize the session with summary and feedback
+    - manual_intervention: Request manual user input/approval (keeps mic active in voice mode)
     - approve: Approve a pending tool execution
     - reject: Reject a pending tool execution
     - stop_session: Stop a running chat session

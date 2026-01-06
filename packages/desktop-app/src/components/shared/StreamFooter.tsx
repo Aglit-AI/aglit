@@ -20,7 +20,7 @@ export const StreamFooter = memo(function StreamFooter({
 }: StreamFooterProps) {
   return (
     <div
-      className={`shrink-0 border-t border-slate-700/60 px-3 text-xs text-slate-300 ${className}`}
+      className={`shrink-0 border-t border-slate-700/60 px-2 text-[11px] leading-tight text-slate-300 ${className}`}
       style={style}
     >
       {children ?? '\u00A0'}

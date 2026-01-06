@@ -68,6 +68,10 @@ interface SessionStreamingState {
 
   // Session status check
   isActive: (sessionId: string) => boolean;
+  markSessionActive: (
+    sessionId: string,
+    metadata?: Partial<Omit<ActiveSessionEntry, 'startedAt' | 'status'>> & { startedAt?: number }
+  ) => void;
 
   // Session lifecycle
   markSessionEnded: (sessionId: string) => void;
@@ -137,6 +141,36 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
       return session?.status === 'active';
+    },
+    markSessionActive: (sessionId: string, metadata) => {
+      if (!sessionId) return;
+      const now = Date.now();
+      set(state => {
+        const existing = state.activeSessions[sessionId];
+        const entry: ActiveSessionEntry = {
+          startedAt: metadata?.startedAt ?? existing?.startedAt ?? now,
+          agentId: metadata?.agentId ?? existing?.agentId,
+          agentName: metadata?.agentName ?? existing?.agentName,
+          title: metadata?.title ?? existing?.title,
+          provider: metadata?.provider ?? existing?.provider,
+          lastActivity: metadata?.lastActivity ?? now,
+          streamId: metadata?.streamId ?? existing?.streamId ?? null,
+          status: 'active',
+          streamingOutput: existing?.streamingOutput ?? null,
+          streamingUpdatedAt: now,
+          isStreaming: metadata?.isStreaming ?? existing?.isStreaming ?? true,
+          hasPendingApproval: metadata?.hasPendingApproval ?? existing?.hasPendingApproval ?? false,
+          pausedAction: metadata?.pausedAction ?? existing?.pausedAction ?? null,
+        };
+        const nextEnded = { ...state.endedSessions };
+        if (nextEnded[sessionId]) {
+          delete nextEnded[sessionId];
+        }
+        return {
+          activeSessions: { ...state.activeSessions, [sessionId]: entry },
+          endedSessions: nextEnded,
+        };
+      });
     },
 
     markSessionEnded: (sessionId: string) => {

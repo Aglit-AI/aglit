@@ -1022,6 +1022,9 @@ async function findPythonCommand(): Promise<PythonCommand | null> {
 
   // Prefer Python 3.11/3.12 for kokoro-onnx compatibility (3.13+ has issues with espeakng-loader)
   if (process.platform === 'darwin') {
+    // Python.org installer paths (installed by scripts/install-python.js)
+    candidates.push({ executable: '/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11', prefixArgs: [] });
+    candidates.push({ executable: '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12', prefixArgs: [] });
     // macOS homebrew paths - arm64 first, then intel
     candidates.push({ executable: '/opt/homebrew/bin/python3.11', prefixArgs: [] });
     candidates.push({ executable: '/opt/homebrew/bin/python3.12', prefixArgs: [] });
@@ -1030,11 +1033,12 @@ async function findPythonCommand(): Promise<PythonCommand | null> {
   }
   candidates.push({ executable: 'python3.11', prefixArgs: [] });
   candidates.push({ executable: 'python3.12', prefixArgs: [] });
-  candidates.push({ executable: 'python3', prefixArgs: [] });
-  candidates.push({ executable: 'python', prefixArgs: [] });
+  // NOTE: We intentionally do NOT fall back to python3/python because it could be 3.13+
+  // which breaks espeakng-loader. If 3.11/3.12 isn't found, ensurePythonAvailable() will install it.
 
   if (process.platform === 'win32') {
-    candidates.push({ executable: 'py', prefixArgs: ['-3'] });
+    candidates.push({ executable: 'py', prefixArgs: ['-3.11'] });
+    candidates.push({ executable: 'py', prefixArgs: ['-3.12'] });
   }
 
   const seen = new Set<string>();
@@ -1073,8 +1077,34 @@ async function ensureKokoroEnvironment(): Promise<void> {
   if (fs.existsSync(getVenvPython())) {
     const checkResult = await runCommand(getVenvPython(), ['-c', 'import kokoro_onnx']);
     if (checkResult.success) {
-      environmentVerified = true; // Cache success to avoid repeat checks
-      return; // Environment is ready
+      // Also verify espeak works (Python 3.13+ breaks espeakng-loader)
+      const espeakCheck = await runCommand(
+        getVenvPython(),
+        ['-c', `
+import os
+try:
+    import espeakng_loader
+    os.environ['PHONEMIZER_ESPEAK_LIBRARY'] = espeakng_loader.get_library_path()
+    os.environ['PHONEMIZER_ESPEAK_DATA_PATH'] = espeakng_loader.get_data_path()
+except ImportError:
+    pass
+from phonemizer import phonemize
+result = phonemize('hello', language='en-us', backend='espeak')
+print('OK' if result else 'FAIL')
+`],
+        30000
+      );
+      if (espeakCheck.success && espeakCheck.stdout.includes('OK')) {
+        environmentVerified = true; // Cache success to avoid repeat checks
+        return; // Environment is ready
+      }
+      // Espeak broken - delete venv and reinstall
+      console.warn('⚠️ Kokoro espeak check failed, reinstalling environment...');
+      try {
+        fs.rmSync(getVenvDir(), { recursive: true, force: true });
+      } catch (e) {
+        console.error('Failed to remove broken venv:', e);
+      }
     }
   }
 

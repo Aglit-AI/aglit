@@ -47,16 +47,17 @@ import {
   warmupKokoroEnvironment,
   getVoiceForLanguage,
   primeAgentVoice,
-  speakStreaming,
 } from '../tool/first-party-providers/system/tools/kokoro-bridge';
+import { stripNamespaceMarkers } from '../tool/first-party-providers/system/tools/avatar-tool';
 import { container } from 'tsyringe';
 import type { VoiceIntentHandler, VoiceIntentResult } from './voice-intent-handler';
 import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
 import { loadConversationHistory } from '../tool/first-party-providers/system/tools/chat-history-service';
 import { ROOT_AGENT_FILLER_PHRASES } from '../agent/system/root-agent';
+import { AgentManagementService } from '../agent/agent-management-service';
 // ─── Modular Services ─────────────────────────────────────────────────────────
-import { voiceTTSService, SpeechPriority, SpeechQueueItem, TTSConfig } from './voice-tts-service';
+import { voiceTTSService, SpeechQueueItem } from './voice-tts-service';
 import {
   voiceSTTService,
   VAD_CONFIG,
@@ -86,6 +87,8 @@ import {
   STTStreamEvent,
 } from './voice-stt-service';
 import { voiceWakeWordService } from './voice-wake-word-service';
+import type { ToolStartEventPayload, P1SystemInput, P1AvatarInput, SystemFinalizeArguments } from '@aglit-ai/types';
+import { PathManager } from '../../utils/path-manager';
 
 // Voice logging - enabled for debugging
 // Set AGLIT_VOICE_DEBUG=0 to disable verbose file logging
@@ -159,9 +162,9 @@ export interface SpeakerTranscription {
   end: number;
 }
 
-// NOTE: SpeechPriority and SpeechQueueItem are now imported from voice-tts-service.ts
+// NOTE: SpeechQueueItem is imported from voice-tts-service.ts
 // Re-export for external consumers
-export { SpeechPriority, SpeechQueueItem } from './voice-tts-service';
+export { SpeechQueueItem } from './voice-tts-service';
 
 // Number of frames to keep in pre-speech buffer (captures audio just before speech is detected)
 const PRE_SPEECH_BUFFER_FRAMES = 10; // ~250ms at 4096 samples/frame @ 16kHz
@@ -185,6 +188,8 @@ interface VoiceSession {
   lastEnergy?: number;
   /** Peak energy during current speech burst (for relative drop detection) */
   peakEnergy: number;
+  /** When energy first dropped below threshold (for sustained drop detection) */
+  energyDropStart: number | null;
   /** Streaming STT session for real-time transcription */
   streamingSession?: StreamingSession;
   /** Last partial transcription (for deduplication) */
@@ -269,6 +274,8 @@ interface VoiceSession {
   bargeInSpeechStart?: number | null;
   /** Flag to prevent duplicate barge-in checks */
   bargeInChecking?: boolean;
+  /** Flag to prevent repeating "I need your approval" prompt */
+  approvalPromptSpoken?: boolean;
   // NOTE: Speech queue management has been moved to voice-tts-service.ts
   // The voiceTTSService singleton manages queue state per chat session ID
 }
@@ -333,6 +340,50 @@ class VoiceWebSocketService {
     } catch (error) {
       voiceLog('⚠️ [VoiceWS] Voice intent classifier not available yet:', error);
       return null;
+    }
+  }
+
+  /**
+   * Persist a session-level source marker so chat history can classify
+   * voice-initiated sessions without relying on UI heuristics.
+   */
+  private ensureSessionSource(agentId: string | undefined, sessionId: string | undefined): void {
+    if (!agentId || !sessionId) {
+      return;
+    }
+
+    try {
+      const sessionConfigPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+        'session-config.json'
+      );
+
+      let existing: Record<string, unknown> = {};
+      if (fs.existsSync(sessionConfigPath)) {
+        const raw = fs.readFileSync(sessionConfigPath, 'utf-8');
+        if (raw && raw.trim().length > 0) {
+          try {
+            existing = JSON.parse(raw) as Record<string, unknown>;
+          } catch {
+            // ignore parse errors, we'll overwrite below
+          }
+        }
+      } else {
+        fs.mkdirSync(path.dirname(sessionConfigPath), { recursive: true });
+      }
+
+      if (existing.source === 'voice') {
+        return;
+      }
+
+      const updated = { ...existing, source: 'voice' };
+      fs.writeFileSync(sessionConfigPath, JSON.stringify(updated, null, 2), 'utf-8');
+    } catch (error) {
+      voiceLog('⚠️ [VoiceWS] Failed to persist session source', error);
     }
   }
 
@@ -467,6 +518,7 @@ class VoiceWebSocketService {
       isProcessing: false,
       preSpeechBuffer: [],
       peakEnergy: 0,
+      energyDropStart: null,
       e2eEnabled,
       encryptionKey: encryptionKey ?? null,
       ttsBuffer: '',
@@ -547,7 +599,7 @@ class VoiceWebSocketService {
     if (typeof data === 'string') {
       try {
         const msg = JSON.parse(data);
-        this.handleJsonMessage(session, msg);
+        void this.handleJsonMessage(session, msg);
       } catch (e) {
         console.error('❌ [VoiceWS] Invalid JSON message:', e);
       }
@@ -569,7 +621,7 @@ class VoiceWebSocketService {
   /**
    * Handle JSON control message
    */
-  private handleJsonMessage(session: VoiceSession, msg: any): void {
+  private async handleJsonMessage(session: VoiceSession, msg: any): Promise<void> {
     switch (msg.type) {
       case 'config': {
         // Validate required sessionId
@@ -616,14 +668,15 @@ class VoiceWebSocketService {
         let ttsSpeed = msg.ttsSpeed;
         if ((!ttsVoice || !ttsSpeed) && msg.agentId) {
           try {
-            const AgentManagementService = container.resolve('AgentManagementService') as any;
-            const agent = AgentManagementService.getAgentById?.(msg.agentId);
+            const agentService = container.resolve(AgentManagementService);
+            const agent = await agentService.getAgent(msg.agentId);
             if (agent?.providerSettings) {
               ttsVoice = ttsVoice || agent.providerSettings.ttsVoice;
               ttsSpeed = ttsSpeed ?? agent.providerSettings.ttsSpeed;
+              console.log(`🎤 [VoiceWS] Agent TTS config: voice=${ttsVoice}, speed=${ttsSpeed}`);
             }
           } catch (err) {
-            // Ignore - will use defaults
+            console.warn(`⚠️ [VoiceWS] Failed to get agent TTS settings:`, err);
           }
         }
 
@@ -670,13 +723,24 @@ class VoiceWebSocketService {
 
         this.chatSessionIndex.set(session.config.sessionId, session.id);
 
-        // Initialize TTS service session with callbacks for WebSocket streaming
-        voiceTTSService.initSession(session.config.sessionId, {
-          startStream: (format: string) => this.startTTSStream(session.config.sessionId, format),
-          sendChunk: (chunk: Buffer) => this.sendTTSChunk(session.config.sessionId, chunk),
-          endStream: (format: string) => this.endTTSStream(session.config.sessionId, format),
-          isDisabled: () => session.ttsDisabled ?? false,
-        });
+        // Initialize TTS service session with callbacks and voice config for WebSocket streaming
+        voiceTTSService.initSession(
+          session.config.sessionId,
+          {
+            startStream: (format: string) => this.startTTSStream(session.config.sessionId, format),
+            sendChunk: (chunk: Buffer) => this.sendTTSChunk(session.config.sessionId, chunk),
+            endStream: (format: string) => this.endTTSStream(session.config.sessionId, format),
+            isDisabled: () => session.ttsDisabled ?? false,
+          },
+          {
+            voice: session.config.ttsVoice || '',
+            lang: session.config.language || 'en',
+            speed: session.config.ttsSpeed || 1.3,
+            language: session.config.language,
+            ttsVoice: session.config.ttsVoice,
+            ttsSpeed: session.config.ttsSpeed,
+          }
+        );
 
         // Subscribe to global session events to receive events even before stream subscriber is ready
         // This ensures we get notified immediately when events arrive, avoiding race conditions
@@ -720,19 +784,24 @@ class VoiceWebSocketService {
               | undefined;
             const toolName = pausedData?.tool?.displayName || pausedData?.tool?.name || 'a tool';
             const toolReason = pausedData?.tool?.arguments?.x_aglit_tool_reason;
+            const approvalHint = '(You can say approve, approve all, reject, or details)';
             const approvalMessage = toolReason
-              ? `${toolReason}. I need your approval.`
-              : `I need your approval to use ${toolName}.`;
+              ? `${toolReason}. I need your approval. ${approvalHint}`
+              : `I need your approval to use ${toolName}. ${approvalHint}`;
+            // Prepend typing animation for avatar
+            const approvalMessageWithAnimation = `\${action:typing} ${approvalMessage}`;
 
             voiceLog(`🗣️ [VoiceWS] Approval: "${approvalMessage.slice(0, 50)}..."`);
-            // Send as dialog text
+            // Send as dialog text (without animation prefix)
             this.sendJson(session.ws, {
               type: 'llm_chunk',
               text: approvalMessage,
               timestamp: Date.now(),
             });
-            // Speak it via TTS (don't set ttsDisabled so this can play)
-            void this.speakFiller(session, approvalMessage, session.config.language || 'en');
+            // Speak it via TTS with typing animation (don't set ttsDisabled so this can play)
+            void this.speakFiller(session, approvalMessageWithAnimation, session.config.language || 'en');
+            // Mark that we've already prompted for approval
+            session.approvalPromptSpoken = true;
             return;
           }
 
@@ -751,20 +820,46 @@ class VoiceWebSocketService {
 
           // Handle tool_start/tool_started - queue tool reason and handle avatar speak
           if (type === 'tool_start' || type === 'tool_started') {
-            const data = event.data as Record<string, unknown> | undefined;
-            const toolName = (data?.toolName as string) || (data?.name as string) || '';
+            const data = event.data as Partial<ToolStartEventPayload> | undefined;
+            const toolName = data?.toolName || '';
             const args = data?.arguments as Record<string, unknown> | undefined;
             const toolReason = args?.x_aglit_tool_reason as string | undefined;
 
-            const isAvatarSpeak =
-              (toolName === 'p1_avatar' || toolName === 'p1_system_speak') &&
-              args?.action === 'speak' &&
-              typeof args?.text === 'string';
+            // Check if this is a speech tool - these have their own content, don't speak tool_reason
+            const isAvatarSpeak = (() => {
+              if (toolName === 'p1_avatar') {
+                const avatarArgs = args as Partial<P1AvatarInput> | undefined;
+                return avatarArgs?.action === 'speak' && typeof avatarArgs?.text === 'string';
+              }
+              return false;
+            })();
 
-            // Queue tool reason for non-avatar-speak tools (avatar speak IS the speech, no separate reason needed)
-            if (toolReason && !isAvatarSpeak && chatSessionId) {
+            const isFinalizeMessage = (() => {
+              if (toolName === 'p1_system') {
+                const systemArgs = args as Partial<P1SystemInput> | undefined;
+                return systemArgs?.action === 'finalize';
+              }
+              return false;
+            })();
+
+            // Check for manual_intervention - keeps mic active for user response
+            const isManualIntervention = (() => {
+              if (toolName === 'p1_system') {
+                const systemArgs = args as Partial<P1SystemInput> | undefined;
+                return systemArgs?.action === 'manual_intervention';
+              }
+              return false;
+            })();
+
+            // Skip tool_reason for tools that have their own speech content
+            const skipToolReason = isAvatarSpeak || isFinalizeMessage || isManualIntervention;
+
+            // Queue tool reason for tools that don't have their own speech content
+            // Prefix with typing animation so avatar types while speaking the reason
+            if (toolReason && !skipToolReason && chatSessionId) {
+              const toolReasonWithAnimation = `\${action:typing} ${toolReason}`;
               voiceLog(`🗣️ [VoiceWS] Queueing tool reason: "${toolReason}"`);
-              void this.queueSpeech(chatSessionId, toolReason, 'tool_reason');
+              void this.queueSpeech(chatSessionId, toolReasonWithAnimation);
             }
 
             if (isAvatarSpeak) {
@@ -781,6 +876,56 @@ class VoiceWebSocketService {
                 text: speakText,
                 timestamp: Date.now(),
               });
+            }
+
+            // Handle finalize message - queue finalMessage for speech with idle animation
+            if (isFinalizeMessage && chatSessionId) {
+              const finalizeArgs = args as Partial<SystemFinalizeArguments> | undefined;
+              const finalMessage = finalizeArgs?.finalMessage;
+              if (typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
+                // Prepend idle animation so avatar returns to idle pose while speaking
+                const finalMessageWithIdle = `\${action:idle} ${finalMessage}`;
+                voiceLog(
+                  `🗣️ [VoiceWS] Finalize: Queueing finalMessage: "${finalMessage.slice(0, 50)}..."`
+                );
+                void this.queueSpeech(chatSessionId, finalMessageWithIdle);
+
+                // Send as llm_chunk for dialog display
+                if (!globalLlmStarted) {
+                  globalLlmStarted = true;
+                  this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+                }
+                this.sendJson(session.ws, {
+                  type: 'llm_chunk',
+                  text: finalMessage,
+                  timestamp: Date.now(),
+                });
+              }
+            }
+
+            // Handle manual_intervention - speak the summary and keep mic active
+            if (isManualIntervention && chatSessionId) {
+              const summary = (args as Record<string, unknown>)?.summary;
+              if (typeof summary === 'string' && summary.trim().length > 0) {
+                voiceLog(
+                  `🗣️ [VoiceWS] Manual intervention: "${summary.slice(0, 50)}..." - keeping mic active`
+                );
+                void this.queueSpeech(chatSessionId, summary);
+
+                // Keep mic active - don't require wake word for response
+                session.awaitingWakeWord = false;
+
+                // Send as llm_chunk for dialog display
+                if (!globalLlmStarted) {
+                  globalLlmStarted = true;
+                  this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+                }
+                this.sendJson(session.ws, {
+                  type: 'llm_chunk',
+                  text: summary,
+                  timestamp: Date.now(),
+                });
+              }
             }
             return;
           }
@@ -868,6 +1013,7 @@ class VoiceWebSocketService {
 
       case 'tts_start':
         // Client started TTS playback - enable barge-in detection
+        console.log(`🔊 [VoiceWS] Received tts_start from client - enabling barge-in detection`);
         session.ttsPlaying = true;
         // Reset barge-in state for fresh detection
         session.bargeInBuffer = [];
@@ -878,6 +1024,7 @@ class VoiceWebSocketService {
 
       case 'tts_stop':
         // Client stopped TTS playback - resume normal detection
+        console.log(`🔊 [VoiceWS] Received tts_stop from client - disabling barge-in detection`);
         session.ttsPlaying = false;
         // Reset wake word state to start fresh (discard any echo that was buffered)
         session.wakeWordIsSpeaking = false;
@@ -888,6 +1035,8 @@ class VoiceWebSocketService {
         session.bargeInSpeechStart = null;
         session.bargeInChecking = false;
         this.sendJson(session.ws, { type: 'tts_stop_ack' });
+        // Start conversation grace period - allow speaking without wake word for 10 seconds
+        this.startConversationGracePeriod(session);
         break;
 
       default:
@@ -959,36 +1108,37 @@ class VoiceWebSocketService {
       );
     }
 
-    // Barge-in detection during TTS - listen for wake words or "stop" to interrupt
-    if (session.ttsPlaying && session.wakeWordEnabled && isSpeech && energy > 0.02) {
-      // Higher threshold during TTS since mic picks up playback
-      // Only buffer if energy is significantly above TTS background level
+    // Barge-in detection during TTS - detect speech to interrupt
+    // Strategy: When user speaks during TTS, stop TTS immediately, then transcribe in silence
+    // Uses standard VAD_SPEECH_THRESHOLD (0.008) via isSpeech
+    if (session.ttsPlaying && session.frameCount % 25 === 0) {
+      console.log(`🔊 [BargeIn] TTS frame ${session.frameCount}: energy=${energy.toFixed(4)}, isSpeech=${isSpeech}, wakeWordEnabled=${session.wakeWordEnabled}`);
+    }
+    if (session.ttsPlaying && session.wakeWordEnabled && isSpeech) {
+      // User is speaking loudly during TTS - stop TTS and capture audio
       if (!session.bargeInBuffer) {
         session.bargeInBuffer = [];
         session.bargeInSpeechStart = Date.now();
+        // Stop TTS immediately so we can capture clean audio
+        console.log(`🛑 [BargeIn] Speech detected during TTS (energy=${energy.toFixed(4)}) - stopping TTS`);
+        this.triggerBargeIn(session, 'speech detected during TTS');
       }
       session.bargeInBuffer.push(decryptedData);
-
-      // After short utterance (0.5-2s), transcribe and check for barge-in keywords
-      const bargeInDuration = Date.now() - (session.bargeInSpeechStart || 0);
-      if (bargeInDuration > 500 && session.bargeInBuffer.length > 8) {
-        // Transcribe async and check for barge-in
-        void this.checkBargeIn(session);
-      }
-    } else if (
-      session.ttsPlaying &&
-      !isSpeech &&
-      session.bargeInBuffer &&
-      session.bargeInBuffer.length > 0
-    ) {
-      // Speech ended during TTS - transcribe what we captured
-      const bargeInDuration = Date.now() - (session.bargeInSpeechStart || 0);
-      if (bargeInDuration > 300) {
-        void this.checkBargeIn(session);
+    } else if (!session.ttsPlaying && session.bargeInBuffer && session.bargeInBuffer.length > 0) {
+      // TTS stopped and we have buffered audio - continue capturing or transcribe
+      if (isSpeech) {
+        // Still speaking after TTS stopped - continue buffering
+        session.bargeInBuffer.push(decryptedData);
       } else {
-        // Too short, discard
-        session.bargeInBuffer = [];
-        session.bargeInSpeechStart = null;
+        // Silence after TTS stopped - transcribe what we captured
+        const bargeInDuration = Date.now() - (session.bargeInSpeechStart || 0);
+        if (bargeInDuration > 300) {
+          void this.checkBargeIn(session);
+        } else {
+          // Too short, discard
+          session.bargeInBuffer = [];
+          session.bargeInSpeechStart = null;
+        }
       }
     }
 
@@ -1036,25 +1186,42 @@ class VoiceWebSocketService {
         const shouldForceFlush = speechDuration > MAX_WAKE_WORD_DURATION_MS;
 
         // Check for RELATIVE energy drop (smarter than absolute silence)
-        // If energy drops to <30% of peak, user likely stopped speaking
+        // Require 85% drop (ratio < 0.15) instead of 70% for less aggressive cutoff
         const energyDropRatio =
           session.wakeWordPeakEnergy > 0 ? energy / session.wakeWordPeakEnergy : 1;
-        const hasEnergyDrop = energyDropRatio < 0.3 && session.wakeWordPeakEnergy > 0.01;
+        const ENERGY_DROP_THRESHOLD = 0.15; // Require 85% energy drop (was 0.3 = 70%)
+        const MIN_SUSTAINED_DROP_MS = 150; // Drop must persist for 150ms
+
+        const isDropped = energyDropRatio < ENERGY_DROP_THRESHOLD && session.wakeWordPeakEnergy > 0.01;
+
+        // Track sustained energy drop - only trigger if drop persists
+        if (isDropped) {
+          if (session.wakeWordEnergyDropStart === null) {
+            session.wakeWordEnergyDropStart = Date.now();
+          }
+        } else {
+          // Energy recovered, reset drop tracking
+          session.wakeWordEnergyDropStart = null;
+        }
+
+        const sustainedDropDuration =
+          session.wakeWordEnergyDropStart !== null ? Date.now() - session.wakeWordEnergyDropStart : 0;
+        const hasSustainedEnergyDrop = isDropped && sustainedDropDuration >= MIN_SUSTAINED_DROP_MS;
 
         // End speech if:
         // 1. Force flush (max duration), OR
-        // 2. Energy drop detected (fast detection), OR
+        // 2. Sustained energy drop detected (drop persisted for MIN_SUSTAINED_DROP_MS), OR
         // 3. Absolute silence for 800ms (fallback)
         const shouldEnd =
           shouldForceFlush ||
           (speechDuration > VAD_MIN_SPEECH_DURATION_MS &&
-            (hasEnergyDrop || silenceDuration > VAD_SILENCE_DURATION_MS));
+            (hasSustainedEnergyDrop || silenceDuration > VAD_SILENCE_DURATION_MS));
 
         if (shouldEnd) {
           const reason = shouldForceFlush
             ? 'FORCE FLUSH'
-            : hasEnergyDrop
-              ? `energy drop ${((1 - energyDropRatio) * 100).toFixed(0)}%`
+            : hasSustainedEnergyDrop
+              ? `sustained energy drop ${((1 - energyDropRatio) * 100).toFixed(0)}% for ${sustainedDropDuration}ms`
               : `silence ${silenceDuration}ms`;
           console.log(`👂 [WakeWord] Speech ended after ${speechDuration}ms (${reason})`);
           session.wakeWordIsSpeaking = false;
@@ -1130,17 +1297,34 @@ class VoiceWebSocketService {
       const speechDuration = session.speechStartTime ? Date.now() - session.speechStartTime : 0;
 
       // Check for RELATIVE energy drop (smarter than absolute silence)
-      // If energy drops to <30% of peak, user likely stopped speaking
+      // Require 85% drop (ratio < 0.15) instead of 70% for less aggressive cutoff
       const currentEnergy = session.lastEnergy ?? 0;
       const energyDropRatio = session.peakEnergy > 0 ? currentEnergy / session.peakEnergy : 1;
-      const hasEnergyDrop = energyDropRatio < 0.3 && session.peakEnergy > 0.01;
+      const ENERGY_DROP_THRESHOLD = 0.15; // Require 85% energy drop (was 0.3 = 70%)
+      const MIN_SUSTAINED_DROP_MS = 150; // Drop must persist for 150ms
+
+      const isDropped = energyDropRatio < ENERGY_DROP_THRESHOLD && session.peakEnergy > 0.01;
+
+      // Track sustained energy drop - only trigger if drop persists
+      if (isDropped) {
+        if (session.energyDropStart === null) {
+          session.energyDropStart = Date.now();
+        }
+      } else {
+        // Energy recovered, reset drop tracking
+        session.energyDropStart = null;
+      }
+
+      const sustainedDropDuration =
+        session.energyDropStart !== null ? Date.now() - session.energyDropStart : 0;
+      const hasSustainedEnergyDrop = isDropped && sustainedDropDuration >= MIN_SUSTAINED_DROP_MS;
 
       // End speech if:
-      // 1. Energy drop detected (fast detection), OR
+      // 1. Sustained energy drop detected (drop persisted for MIN_SUSTAINED_DROP_MS), OR
       // 2. Absolute silence for 800ms (fallback)
       const shouldEnd =
         speechDuration >= VAD_MIN_SPEECH_DURATION_MS &&
-        (hasEnergyDrop || silenceDuration >= VAD_SILENCE_DURATION_MS);
+        (hasSustainedEnergyDrop || silenceDuration >= VAD_SILENCE_DURATION_MS);
 
       if (shouldEnd) {
         // End streaming session first to get final result
@@ -1148,13 +1332,14 @@ class VoiceWebSocketService {
           session.streamingSession.end();
         }
 
-        const reason = hasEnergyDrop
-          ? `energy drop ${((1 - energyDropRatio) * 100).toFixed(0)}%`
+        const reason = hasSustainedEnergyDrop
+          ? `sustained energy drop ${((1 - energyDropRatio) * 100).toFixed(0)}% for ${sustainedDropDuration}ms`
           : `silence ${silenceDuration}ms`;
         console.log(`🎤 [VoiceWS] Speech ended after ${speechDuration}ms (${reason})`);
 
-        // Reset peak energy for next speech burst
+        // Reset peak energy and drop tracking for next speech burst
         session.peakEnergy = 0;
+        session.energyDropStart = null;
 
         this.sendJson(session.ws, { type: 'vad_end', timestamp: Date.now() });
         this.processAccumulatedAudio(session);
@@ -1168,6 +1353,7 @@ class VoiceWebSocketService {
         session.audioBuffer = [];
         session.totalAudioBytes = 0;
         session.peakEnergy = 0;
+        session.energyDropStart = null;
         this.cleanupStreamingSession(session);
         this.stopSilenceCheck(session);
       }
@@ -1382,27 +1568,25 @@ class VoiceWebSocketService {
             switch (intentResult.intent) {
               case 'approve':
               case 'reject':
-              case 'approve_all':
-                if (intentResult.handled) {
-                  // Send approval result to client
-                  this.sendJson(session.ws, {
-                    type: 'voice_approval_result',
-                    action: intentResult.intent,
-                    spokenResponse: intentResult.spokenResponse,
-                    result: intentResult.result,
-                    originalTranscription: transcription,
-                    timestamp: Date.now(),
-                  });
+              case 'approve_all': {
+                // Always emit a voice_approval_result so the UI advances, even if handled=false
+                this.sendJson(session.ws, {
+                  type: 'voice_approval_result',
+                  action: intentResult.intent,
+                  spokenResponse: intentResult.spokenResponse,
+                  result: intentResult.result,
+                  originalTranscription: transcription,
+                  timestamp: Date.now(),
+                });
 
-                  voiceLog(
-                    `🎤 [VoiceWS] Voice approval handled: ${intentResult.intent}`,
-                    intentResult.spokenResponse
-                  );
+                voiceLog(
+                  `🎤 [VoiceWS] Voice approval intent: ${intentResult.intent} (handled: ${intentResult.handled})`,
+                  intentResult.spokenResponse
+                );
 
-                  session.isProcessing = false;
-                  return; // Don't send transcription to client - approval was handled
-                }
-                break;
+                session.isProcessing = false;
+                return; // Don't send transcription to client - approval was handled or reported
+              }
 
               case 'stop':
                 if (intentResult.handled || intentResult.confidence === 'high') {
@@ -1622,10 +1806,12 @@ class VoiceWebSocketService {
         writeWavFile(audioPath, processedAudio, session.config.sampleRate || SAMPLE_RATE);
 
         // Debug: Save a copy for analysis
+        // Force enable for now to debug transcription issues
         const isDev = process.env.NODE_ENV !== 'production' && !process.env.AGLIT_IS_PACKAGED;
         const saveDebugAudio =
           process.env.AGLIT_SAVE_VOICE_DEBUG === '1' ||
-          (isDev && process.env.AGLIT_SAVE_VOICE_DEBUG !== '0');
+          (isDev && process.env.AGLIT_SAVE_VOICE_DEBUG !== '0') ||
+          true; // TEMP: force enable for debugging
         if (saveDebugAudio) {
           try {
             const baseDir = isDev ? '.aglit-ai-dev' : '.aglit-ai';
@@ -1948,77 +2134,25 @@ class VoiceWebSocketService {
     return { rest: trimmed };
   }
 
+  /**
+   * Queue a TTS segment from streaming LLM response.
+   * Delegates to centralized voiceTTSService for consistent voice handling.
+   */
   private queueTTSSegment(session: VoiceSession, segment: string): void {
     const cleaned = segment.trim();
     if (!cleaned || session.ttsDisabled) {
       return;
     }
 
-    if (!session.ttsQueue) {
-      session.ttsQueue = [];
-    }
-
-    session.ttsQueue.push(cleaned);
-    void this.processTTSQueue(session, session.ttsGenerationId ?? 0);
-  }
-
-  private async processTTSQueue(session: VoiceSession, generationId: number): Promise<void> {
-    if (session.ttsActive || !session.ttsQueue || session.ttsQueue.length === 0) {
-      return;
-    }
-
     const chatSessionId = session.config.sessionId;
     if (!chatSessionId) {
-      session.ttsQueue = [];
       return;
     }
 
-    session.ttsActive = true;
-
-    while (session.ttsQueue.length > 0) {
-      if (session.ttsDisabled || generationId !== (session.ttsGenerationId ?? 0)) {
-        break;
-      }
-
-      const next = session.ttsQueue.shift();
-      if (!next) {
-        continue;
-      }
-
-      // Use agent's voice/speed settings if available, otherwise use defaults
-      const defaultVoice = getVoiceForLanguage(session.config.language || 'en');
-      const voice = session.config.ttsVoice || defaultVoice.voice;
-      const lang = defaultVoice.lang;
-      const speed = session.config.ttsSpeed || 1.3;
-
-      const started = this.startTTSStream(chatSessionId, 'wav');
-      if (!started) {
-        continue;
-      }
-
-      const streamResult = await speakStreaming(
-        {
-          text: next,
-          voice,
-          lang,
-          speed,
-        },
-        {
-          onChunk: chunk => {
-            if (!session.ttsDisabled && generationId === (session.ttsGenerationId ?? 0)) {
-              this.sendTTSChunk(chatSessionId, chunk);
-            }
-          },
-        }
-      );
-
-      this.endTTSStream(chatSessionId, 'wav');
-      if (streamResult.error) {
-        break;
-      }
-    }
-
-    session.ttsActive = false;
+    // Delegate to centralized TTS service
+    // Config is stored per session in voiceTTSService, so no need to pass it
+    voiceLog(`🔊 [VoiceWS] TTS queued via service: "${cleaned.slice(0, 50)}..."`);
+    void voiceTTSService.queueSpeech(chatSessionId, cleaned);
   }
 
   // ─── Consolidated Speech Queue ─────────────────────────────────────────────
@@ -2026,9 +2160,8 @@ class VoiceWebSocketService {
 
   /**
    * Queue speech for TTS playback. Returns a promise that resolves when the speech is complete.
-   * Priority order: tool_reason > speech > filler
    */
-  public queueSpeech(chatSessionId: string, text: string, priority: SpeechPriority): Promise<void> {
+  public queueSpeech(chatSessionId: string, text: string): Promise<void> {
     const voiceSessionId = this.chatSessionIndex.get(chatSessionId);
     if (!voiceSessionId) {
       return Promise.resolve(); // No voice session, skip silently
@@ -2038,18 +2171,9 @@ class VoiceWebSocketService {
       return Promise.resolve();
     }
 
-    // Delegate to voiceTTSService with TTS config from session
-    const config: TTSConfig = {
-      voice: session.config.ttsVoice || '',
-      lang: session.config.language || 'en',
-      speed: session.config.ttsSpeed || 1.3,
-      language: session.config.language,
-      ttsVoice: session.config.ttsVoice,
-      ttsSpeed: session.config.ttsSpeed,
-    };
-
-    voiceLog(`🗣️ [VoiceWS] Queued speech (${priority}): "${text.slice(0, 50)}..."`);
-    return voiceTTSService.queueSpeech(chatSessionId, text, priority, config);
+    // Delegate to voiceTTSService - config is stored per session
+    voiceLog(`🗣️ [VoiceWS] Queued speech: "${text.slice(0, 50)}..."`);
+    return voiceTTSService.queueSpeech(chatSessionId, text);
   }
 
   /**
@@ -2125,7 +2249,7 @@ class VoiceWebSocketService {
 
     // Use the consolidated speech queue - filler has highest priority
     // This prevents race conditions with tool_reason and speech TTS
-    void this.queueSpeech(chatSessionId, text, 'filler');
+    void this.queueSpeech(chatSessionId, text);
   }
 
   private async startServerSideInvocation(
@@ -2150,9 +2274,10 @@ class VoiceWebSocketService {
     );
     voiceLog(`🗣️ [VoiceWS] FILLER: Sending "${filler}"`);
 
-    // Send filler to dialog immediately
+    // Send filler to dialog immediately (strip action markers for display)
+    const fillerDisplay = stripNamespaceMarkers(filler);
     this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-    this.sendJson(session.ws, { type: 'llm_chunk', text: filler, timestamp: Date.now() });
+    this.sendJson(session.ws, { type: 'llm_chunk', text: fillerDisplay, timestamp: Date.now() });
     console.log(`🗣️ [VoiceWS] FILLER: Sent llm_start and llm_chunk to client`);
 
     // Generate and stream filler TTS in background (don't await - let invocation proceed)
@@ -2230,8 +2355,9 @@ class VoiceWebSocketService {
         }
         session.ttsDisabled = false;
         session.ttsBuffer = '';
-        session.ttsQueue = [];
-        session.ttsGenerationId = (session.ttsGenerationId ?? 0) + 1;
+        // NOTE: Do NOT clear ttsQueue or increment ttsGenerationId here!
+        // Filler phrases and other queued audio should continue playing to completion.
+        // Only barge-in (user interrupt) should stop queued audio.
         return;
       }
       if (type === 'text_delta') {
@@ -2264,11 +2390,14 @@ class VoiceWebSocketService {
         if (message?.content) {
           this.sendJson(ws, { type: 'llm_end', text: message.content, timestamp: Date.now() });
           if (!session.ttsDisabled) {
-            const combined = `${session.ttsBuffer ?? ''} ${message.content}`.trim();
+            // NOTE: Only flush the remaining ttsBuffer (text after last sentence boundary).
+            // Do NOT include message.content - that was already queued via text_delta chunks!
+            // Including it would cause duplicate speech (same text spoken twice).
+            const remaining = (session.ttsBuffer ?? '').trim();
             session.ttsBuffer = '';
-            if (combined) {
-              voiceLog(`🔊 [VoiceWS] TTS flush: "${combined.slice(0, 50)}..."`);
-              this.queueTTSSegment(session, combined);
+            if (remaining) {
+              voiceLog(`🔊 [VoiceWS] TTS flush remaining: "${remaining.slice(0, 50)}..."`);
+              this.queueTTSSegment(session, remaining);
             }
           } else {
             voiceLog(`⚠️ [VoiceWS] TTS disabled at message_added, skipping`);
@@ -2298,6 +2427,7 @@ class VoiceWebSocketService {
     session.activeStreamId = streamId;
     session.streamSubscriber = subscriber;
 
+    this.ensureSessionSource(agentId, chatSessionId);
     voiceLog(`⏱️ [VoiceWS] Calling invokeSession... (+${Date.now() - invocationStartTime}ms)`);
     const invokeStart = Date.now();
     const invocationPromise = invokeSession({
@@ -2418,17 +2548,23 @@ class VoiceWebSocketService {
   startTTSStream(chatSessionId: string, format: string = 'wav'): boolean {
     const voiceSessionId = this.chatSessionIndex.get(chatSessionId);
     if (!voiceSessionId) {
+      console.log(`🔊 [VoiceWS] startTTSStream: No voice session mapping for chat ${chatSessionId}`);
       return false;
     }
     const session = this.sessions.get(voiceSessionId);
     if (!session || session.ws.readyState !== WebSocket.OPEN) {
+      console.log(`🔊 [VoiceWS] startTTSStream: Session not found or WS not open for voice ${voiceSessionId}`);
       return false;
     }
     if (this.activeTtsStreams.has(chatSessionId)) {
+      console.log(`🔊 [VoiceWS] TTS stream already active for ${chatSessionId}, skipping tts_start`);
       return true;
     }
     this.activeTtsStreams.add(chatSessionId);
-    session.ttsPlaying = true; // Track TTS state for intent classifier context
+    // NOTE: Do NOT set ttsPlaying here - the CLIENT controls this flag.
+    // Client sends 'tts_start' when it actually starts playback and 'tts_stop' when its queue empties.
+    // Setting it here causes race conditions: server thinks TTS ended when done sending, but client is still playing.
+    console.log(`🔊 [VoiceWS] Sending tts_start to client for session ${chatSessionId}`);
     this.sendJson(session.ws, { type: 'tts_start', format });
     return true;
   }
@@ -2463,14 +2599,14 @@ class VoiceWebSocketService {
     if (this.activeTtsStreams.has(chatSessionId)) {
       this.activeTtsStreams.delete(chatSessionId);
     }
-    // Reset TTS state so wake word detection resumes
-    session.ttsPlaying = false;
+    // NOTE: Do NOT set ttsPlaying = false here - the CLIENT controls this flag.
+    // Client sends 'tts_stop' when its playback queue empties.
+    // Only clear wake word buffers here to discard any echo captured while TTS was playing.
     session.wakeWordIsSpeaking = false;
     session.wakeWordAudioBuffer = [];
     session.wakeWordPreSpeechBuffer = [];
     this.sendJson(session.ws, { type: 'tts_end', format });
-    // Start conversation grace period - allow speaking without wake word for 10 seconds
-    this.startConversationGracePeriod(session);
+    // NOTE: Grace period now starts when client sends 'tts_stop' (see case 'tts_stop' handler)
     return true;
   }
 
@@ -2559,8 +2695,19 @@ class VoiceWebSocketService {
         return;
       }
 
+      // Check audio energy before attempting transcription using standard speech threshold
+      const energy = calculateEnergy(audioBuffer);
+      if (energy < VAD_SPEECH_THRESHOLD) {
+        console.log(
+          `🛑 [BargeIn] Skipping low-energy audio (energy=${energy.toFixed(4)}, threshold=${VAD_SPEECH_THRESHOLD})`
+        );
+        return;
+      }
+
       const audioDurationMs = (audioBuffer.length / BYTES_PER_SAMPLE / SAMPLE_RATE) * 1000;
-      console.log(`🛑 [BargeIn] Checking barge-in audio: ${audioDurationMs.toFixed(0)}ms`);
+      console.log(
+        `🛑 [BargeIn] Checking barge-in audio: ${audioDurationMs.toFixed(0)}ms, energy=${energy.toFixed(4)}`
+      );
 
       // Quick transcription using wake word service
       const transcription = await voiceWakeWordService.transcribeForWakeWord(audioBuffer, {
@@ -2573,7 +2720,7 @@ class VoiceWebSocketService {
       }
 
       const text = transcription.text;
-      console.log(`🛑 [BargeIn] Heard during TTS: "${text}"`);
+      console.log(`🛑 [BargeIn] Transcribed after barge-in: "${text}"`);
 
       // Check for barge-in keywords using service
       const bargeInResult = voiceWakeWordService.checkForBargeIn(session.wakeWords, text);
@@ -2583,19 +2730,14 @@ class VoiceWebSocketService {
           `🛑 [BargeIn] Detected ${bargeInResult.reason}: "${bargeInResult.matchedKeyword}"`
         );
 
-        // Trigger barge-in - stop TTS
-        this.triggerBargeIn(
-          session,
-          bargeInResult.reason === 'wake_word' ? 'wake word during TTS' : 'stop command'
-        );
-
-        // If wake word was detected, process as a new command
+        // TTS already stopped when speech was detected, just process the command
         if (bargeInResult.reason === 'wake_word') {
           this.triggerWakeWordDetection(session, bargeInResult.matchedKeyword || 'Lucas', text, 0);
         }
+        // For stop commands, TTS is already stopped - nothing more to do
       } else {
         // No barge-in keyword - check for pending approvals
-        // This allows users to say "approve" or "reject" during TTS playback
+        // This allows users to say "approve" or "reject" to interrupt TTS
         const chatSessionId = session.config.sessionId;
         if (chatSessionId) {
           const { PausedToolService: PTS } = require('../agent/paused-tool-service');
@@ -2607,12 +2749,13 @@ class VoiceWebSocketService {
             console.log(
               `🛑 [BargeIn] Session has ${pendingApprovals.length} pending approval(s) - checking for approval command: "${text}"`
             );
-            // Stop TTS so user can give approval
-            this.triggerBargeIn(session, 'potential approval command');
             // Route to intent classification
             void this.handlePendingApprovalUtterance(session, text, chatSessionId);
           } else {
-            console.log(`🛑 [BargeIn] No barge-in action for: "${text}" (no pending approvals)`);
+            // No wake word or approval command found - user interrupted but we don't know why
+            // Start conversation grace period so they can continue speaking
+            console.log(`🛑 [BargeIn] Unknown intent: "${text}" - starting grace period`);
+            this.startConversationGracePeriod(session);
           }
         }
       }
@@ -2793,9 +2936,10 @@ class VoiceWebSocketService {
         const filler = fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
         console.log(`🗣️ [WakeWord] FILLER: Sending "${filler}"`);
 
-        // Send filler to dialog
+        // Send filler to dialog (strip action markers for display)
+        const fillerDisplay = stripNamespaceMarkers(filler);
         this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-        this.sendJson(session.ws, { type: 'llm_chunk', text: filler, timestamp: Date.now() });
+        this.sendJson(session.ws, { type: 'llm_chunk', text: fillerDisplay, timestamp: Date.now() });
 
         // Speak filler in background (don't await)
         const lang = session.config.language || 'en';
@@ -2896,15 +3040,28 @@ class VoiceWebSocketService {
         }
 
         console.log(`✅ [VoiceWS] Voice approval handled: ${intentResult.intent}`);
+        // Clear the flag so we can prompt again if a new approval comes in later
+        session.approvalPromptSpoken = false;
       } else {
         // Not an approval command - notify user there's a pending approval
-        console.log(`ℹ️ [VoiceWS] Not an approval command, notifying user of pending approval`);
-        // Parenthetical instructions are shown in dialog but stripped from TTS
-        const message = 'I need your approval first. (Say approve, reject, or approve all)';
-        this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-        this.sendJson(session.ws, { type: 'llm_chunk', text: message, timestamp: Date.now() });
-        this.sendJson(session.ws, { type: 'llm_end', text: message, timestamp: Date.now() });
-        void this.speakFiller(session, message, session.config.language || 'en');
+        // Only speak the prompt if we haven't already done so
+        if (!session.approvalPromptSpoken) {
+          console.log(`ℹ️ [VoiceWS] Not an approval command, notifying user of pending approval`);
+          // Parenthetical instructions are shown in dialog but stripped from TTS
+          const message =
+            'I need your approval first. (You can say approve, approve all, reject, or details)';
+          // Prepend typing animation for avatar (only for TTS, strip for display)
+          const messageWithAnimation = `\${action:typing} ${message}`;
+          const messageDisplay = stripNamespaceMarkers(messageWithAnimation);
+          this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+          this.sendJson(session.ws, { type: 'llm_chunk', text: messageDisplay, timestamp: Date.now() });
+          this.sendJson(session.ws, { type: 'llm_end', text: messageDisplay, timestamp: Date.now() });
+          void this.speakFiller(session, messageWithAnimation, session.config.language || 'en');
+          // Mark that we've now prompted for approval
+          session.approvalPromptSpoken = true;
+        } else {
+          console.log(`ℹ️ [VoiceWS] Not an approval command, but already prompted user - silently ignoring`);
+        }
       }
     } catch (error) {
       console.error(`❌ [VoiceWS] Error handling approval intent:`, error);

@@ -16,55 +16,55 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
   const isCancelling = Boolean(cancelledType);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       <div
-        className={`flex items-center gap-2 ${isCancelling ? 'text-rose-300' : 'text-emerald-300'}`}
+        className={`flex items-center gap-1.5 ${isCancelling ? 'text-rose-300' : 'text-emerald-300'}`}
       >
-        {isCancelling ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
-        <span className="font-medium">{isCancelling ? 'Cancel Todo' : 'Mark Todo Done'}</span>
+        {isCancelling ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+        <span className="font-medium text-xs">{isCancelling ? 'Cancel Todo' : 'Mark Todo Done'}</span>
       </div>
-      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        <div className="flex items-center gap-2 text-sm">
+      {reason && <div className="text-[10px] text-slate-400 italic">{reason}</div>}
+      <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 space-y-1">
+        <div className="flex items-center gap-1.5 text-[10px]">
           <span className="text-slate-500">Todo ID:</span>
-          <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
+          <code className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[9px]">
             {todoId}
           </code>
         </div>
         {args.toolExecutionId && (
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex items-center gap-1.5 text-[10px]">
             <span className="text-slate-500">Tool execution:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">
+            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-[9px]">
               {String(args.toolExecutionId)}
             </code>
           </div>
         )}
         {proofViaTool && !args.toolExecutionId && (
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex items-center gap-1.5 text-[10px]">
             <span className="text-slate-500">Proof tool:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">
+            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-[9px]">
               {proofViaTool.toolName || proofViaTool.id || 'Tool execution'}
             </code>
           </div>
         )}
         {cancelledType && (
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex items-center gap-1.5 text-[10px]">
             <span className="text-slate-500">Cancel type:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-rose-300 font-mono text-xs">
+            <code className="px-1.5 py-0.5 rounded bg-slate-800 text-rose-300 font-mono text-[9px]">
               {cancelledType}
             </code>
           </div>
         )}
         {cancelledReason && (
-          <div className="flex items-start gap-2 text-sm">
+          <div className="flex items-start gap-1.5 text-[10px]">
             <span className="text-slate-500 shrink-0">Reason:</span>
-            <span className="text-rose-300/80 text-xs">{cancelledReason}</span>
+            <span className="text-rose-300/80 text-[9px]">{cancelledReason}</span>
           </div>
         )}
         {notes && (
-          <div className="flex items-start gap-2 text-sm">
+          <div className="flex items-start gap-1.5 text-[10px]">
             <span className="text-slate-500 shrink-0">Notes:</span>
-            <span className="text-slate-300 text-xs">{notes}</span>
+            <span className="text-slate-300 text-[9px]">{notes}</span>
           </div>
         )}
       </div>

@@ -53,8 +53,6 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
   fitPreviewToContent = false,
   showControls = true,
   onClose,
-  onMinimize,
-  onExpand,
   className,
   zIndex,
   compact,
@@ -162,10 +160,7 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
             status={status}
             showControls={showControls}
             onClose={onClose}
-            onMinimize={onMinimize}
-            onExpand={onExpand}
             stream={event}
-            supportsInteract={false}
           />
         )}
         <div className="flex flex-1 items-center justify-center px-4 text-xs text-slate-400">
@@ -185,10 +180,7 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
             status={status}
             showControls={showControls}
             onClose={onClose}
-            onMinimize={onMinimize}
-            onExpand={onExpand}
             stream={event}
-            supportsInteract={false}
           />
         )}
         <div className="flex min-h-0 flex-1">
@@ -203,7 +195,6 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
             inlineModeOverride
             useCardChrome={false}
             useOverlayChrome={false}
-            showInlineLiveStreamDock={false}
             streamPreferencesOverride={{
               app: false,
               browser: false,
@@ -226,10 +217,7 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
           status={status}
           showControls={showControls}
           onClose={onClose}
-          onMinimize={onMinimize}
-          onExpand={onExpand}
           stream={event}
-          supportsInteract={false}
         />
       )}
       <div

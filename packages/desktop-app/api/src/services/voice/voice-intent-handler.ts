@@ -156,7 +156,50 @@ export class VoiceIntentHandler {
       };
     }
 
+    // Fast path: simple keyword approvals to avoid LLM latency/flakiness
     const hasPending = this.hasPendingApprovals(chatSessionId);
+    const lower = transcription.trim().toLowerCase();
+    const isApproveAll =
+      /\b(approve (all|everything)|yes to all|do it all|go ahead with everything)\b/.test(lower);
+    const isApprove =
+      !isApproveAll &&
+      (/\b(approve|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(lower) ||
+        // Common STT errors: "prove", "the prove", "a prove"
+        /\b(prove|the prove|a prove)\b/.test(lower));
+    const isReject =
+      /\b(no|nah|nope|stop|cancel|reject|don['’]t do (it|that)|avoid)\b/.test(lower);
+
+    if (isApproveAll || isApprove || isReject) {
+      const intent: VoiceIntent = isApproveAll ? 'approve_all' : isApprove ? 'approve' : 'reject';
+      // Extract a brief reason for reject if present
+      let reason: string | undefined;
+      if (intent === 'reject') {
+        const becauseMatch = lower.match(/\b(because|since|as|cause)\s+(.+)/);
+        reason = becauseMatch ? becauseMatch[2].trim() : undefined;
+      }
+
+      const result: VoiceIntentResult = {
+        intent,
+        confidence: 'high',
+        handled: false, // will be set by executeIntent
+        transcription,
+        reason,
+      };
+
+      // If no pending approvals, respond gracefully but still mark handled so UI advances
+      if (!hasPending) {
+        return {
+          ...result,
+          handled: true,
+          spokenResponse: 'No pending approvals right now.',
+        };
+      }
+
+      if (execute) {
+        return this.executeIntent(result, chatSessionId, agentId);
+      }
+      return result;
+    }
 
     // Use LLM to classify intent with timeout
     return this.classifyWithLLM(transcription, chatSessionId, agentId, {
@@ -246,11 +289,12 @@ export class VoiceIntentHandler {
 
     return {
       ...result,
-      handled: success,
+      // Mark as handled even on errors so the client gets the response and can clear prompts
+      handled: true,
       result: toolResult,
       spokenResponse: success
         ? this.getApprovalSpokenResponse(action, responseText)
-        : `Failed to ${action}.`,
+        : responseText || `Failed to ${action}.`,
     };
   }
 
@@ -356,7 +400,8 @@ export class VoiceIntentHandler {
       id: intentClassifierId,
       name: 'Voice Intent Classifier',
       hidden: true,
-      toolIds: hasPendingApprovals ? ['p1_approvals'] : [],
+      // Always include approvals tool so the LLM can execute immediately.
+      toolIds: ['p1_approvals'],
       systemPrompt: `You are a voice intent classifier. Analyze the user's voice input and determine their intent.
 ${contextInfo}
 POSSIBLE INTENTS:
@@ -368,10 +413,8 @@ POSSIBLE INTENTS:
 - "message": Real user speech that should be sent to the agent (complete sentences, questions, or statements)
 
 ${
-  hasPendingApprovals
-    ? `If the intent is approve/reject/approve_all, call the p1_approvals tool with the appropriate action.
+  `If the intent is approve/reject/approve_all, call the p1_approvals tool with the appropriate action.
 The sessionId for approvals is: ${chatSessionId}`
-    : ''
 }
 
 Respond with ONLY a JSON object:

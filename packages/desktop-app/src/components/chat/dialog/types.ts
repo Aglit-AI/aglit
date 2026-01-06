@@ -71,7 +71,6 @@ export type ChatDialogProps = {
   onBack?: (() => void) | null;
   sessionApiConfig?: ChatDialogApiConfig;
   forkSessionId?: string | null;
-  showInlineLiveStreamDock?: boolean;
   sessionContext?: string | null;
   examplePhraseTagFilter?: string | string[] | null;
   providerArgs?: string[];

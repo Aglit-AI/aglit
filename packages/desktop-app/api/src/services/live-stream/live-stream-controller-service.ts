@@ -635,18 +635,25 @@ export class LiveStreamControllerService implements LiveStreamController {
 
         const hasSubscribers = entry?.subscribers && entry.subscribers.size > 0;
 
-        if (eventStreamType === 'terminal') {
-          console.log(`[LiveStreamControllerService] Emitting terminal event:`, {
-            streamId: session.streamId,
-            subscriberCount: entry?.subscribers?.size ?? 0,
-            hasWriteEvent: !!entry?.writeEvent,
-            willBroadcast: hasSubscribers
+        // Debug: Log ALL live stream events being emitted
+        console.log(`[LiveStreamControllerService] Emitting live_stream_event:`, {
+          streamType: eventStreamType,
+          appId: finalEvent.appId,
+          streamId: session.streamId,
+          eventStreamId: finalEvent.streamId,
+          sessionId,
+          subscriberCount: entry?.subscribers?.size ?? 0,
+          hasWriteEvent: !!entry?.writeEvent,
+          frameCount: finalEvent.frames?.length ?? 0,
+          canBroadcast: canBroadcastFrame,
+          willBroadcast: canBroadcastFrame
+            ? hasSubscribers
               ? 'subscribers'
               : entry?.writeEvent
                 ? 'writeEvent'
-                : 'none',
-          });
-        }
+                : 'none'
+            : 'blocked',
+        });
 
         if (canBroadcastFrame) {
           if (entry?.writeEvent) {
@@ -659,6 +666,15 @@ export class LiveStreamControllerService implements LiveStreamController {
             this.lastFrameBroadcastTime.set(key, timestamp);
           }
         }
+      } else {
+        // Debug: No session found for non-terminal events
+        console.log(`[LiveStreamControllerService] No session for live_stream_event:`, {
+          streamType: eventStreamType,
+          appId: finalEvent.appId,
+          eventStreamId: finalEvent.streamId,
+          sessionId,
+          activeSessionIds: getActiveProviderInvocations().map(s => s.sessionId),
+        });
       }
     } catch (error) {
       console.warn(

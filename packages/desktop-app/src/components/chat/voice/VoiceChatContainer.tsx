@@ -26,7 +26,6 @@ import {
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 import MarkdownRenderer from '../../MarkdownRenderer';
-import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { stripPhonemeSyntax } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
@@ -278,7 +277,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const storeState = useVoiceSession(voiceSessionId ?? '');
 
   // Store actions for triggering callbacks (replaces callback props)
-  const triggerStreamClick = useVoiceSessionStore(s => s.triggerStreamClick);
   const triggerSuggestion = useVoiceSessionStore(s => s.triggerSuggestion);
   const setShowReasoningDialog = useVoiceSessionStore(s => s.setShowReasoningDialog);
   const setPhonemeSchedule = useVoiceSessionStore(s => s.setPhonemeSchedule);
@@ -324,10 +322,23 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Read liveStreams from liveStreamStore
   const getSessionStreams = useLiveStreamStore(state => state.getSessionStreams);
+  const allStreams = useLiveStreamStore(state => state.streams);
   const liveStreams = useMemo(
     () => (sessionId ? getSessionStreams(sessionId) : []),
     [sessionId, getSessionStreams]
   );
+
+  // Debug logging for live streams
+  useEffect(() => {
+    console.log('[VoiceChat] Live streams debug:', {
+      sessionId,
+      voiceSessionId,
+      liveStreamsCount: liveStreams.length,
+      liveStreamIds: liveStreams.map(s => s.streamId),
+      allSessionIds: Object.keys(allStreams),
+      allStreamsForSession: sessionId ? allStreams[sessionId] : null,
+    });
+  }, [sessionId, voiceSessionId, liveStreams, allStreams]);
 
   const playedSpeakAudioRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -1359,21 +1370,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           />
         )} */}
 
-        {/* Live streams - top left corner */}
-        {sessionId && liveStreams.length > 0 && (
-          <div className="absolute left-3 top-3 max-w-[200px] z-10 pointer-events-auto space-y-2">
-            {liveStreams.slice(0, 3).map(stream => (
-              <CollapsedStreamPreview
-                key={stream.streamId}
-                sessionId={sessionId}
-                streamId={stream.streamId}
-                onExpand={() =>
-                  voiceSessionId && triggerStreamClick(voiceSessionId, stream.streamId)
-                }
-              />
-            ))}
-          </div>
-        )}
+        {/* Live streams moved to ChatDialog for consistent overlay across voice/text modes */}
 
         {/* Loading indicator - 0-100% progress bar */}
         {!isLoaded && (
@@ -1394,8 +1391,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         )}
 
         {/* User messages - queue of messages that fade away (right side) */}
+        {/* z-20 ensures messages appear above live stream previews */}
         {(userMessageQueue.length > 0 || hasMultipleSpeakers(effectiveSpeakerSegments)) && (
-          <div className="absolute right-3 top-3 max-w-[320px] max-h-[250px] overflow-y-auto pointer-events-none space-y-2 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
+          <div className="absolute right-3 top-3 max-w-[320px] max-h-[250px] overflow-y-auto pointer-events-none space-y-2 z-20 scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
             {hasMultipleSpeakers(effectiveSpeakerSegments)
               ? // Multiple speakers detected - show each with User 1, User 2 labels
                 effectiveSpeakerSegments.map((segment, index) => {

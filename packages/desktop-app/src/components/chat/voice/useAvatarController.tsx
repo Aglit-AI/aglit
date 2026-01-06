@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { P1AvatarInput, P1SystemInput } from '@aglit-ai/types';
 
 type AvatarAction =
   | 'emotion'
@@ -593,7 +594,25 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           }
           // Extract tool reason - prefer explicit reason, fall back to displayName or generated
           const args = detail.data?.arguments || {};
-          let reason = args.x_aglit_tool_reason || detail.data?.x_aglit_tool_reason;
+
+          // For speech tools, show the actual spoken content instead of tool_reason
+          // This ensures the chatbox shows what's actually spoken
+          let reason: string | undefined;
+          if (toolName === 'p1_system') {
+            const systemArgs = args as Partial<P1SystemInput>;
+            if (systemArgs.action === 'finalize' && 'finalMessage' in systemArgs) {
+              reason = systemArgs.finalMessage;
+            }
+          } else if (toolName === 'p1_avatar') {
+            const avatarArgs = args as Partial<P1AvatarInput>;
+            if (avatarArgs.action === 'speak' && avatarArgs.text) {
+              reason = avatarArgs.text;
+            }
+          }
+          // Fall back to tool_reason for other tools
+          if (!reason) {
+            reason = args.x_aglit_tool_reason || detail.data?.x_aglit_tool_reason;
+          }
 
           // Generate a natural-sounding default reason if none provided
           if (!reason || typeof reason !== 'string') {

@@ -37,25 +37,25 @@ export const TodoListSnapshot = memo(({ todos, maxItems = 10 }: TodoListSnapshot
 
   if (todos.length === 0) {
     return (
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 text-center text-sm text-slate-400">
+      <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 text-center text-[10px] text-slate-400">
         {t('toolResponse.noTodosInList')}
       </div>
     );
   }
 
   return (
-    <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 overflow-hidden">
+    <div className="rounded border border-slate-700/60 bg-slate-900/60 overflow-hidden">
       <div className="divide-y divide-slate-700/40">
         {displayTodos.map(todo => (
           <TodoItemRow key={todo.id} item={todo} />
         ))}
       </div>
       {hasMore && (
-        <div className="px-4 py-2 text-xs text-slate-500 border-t border-slate-700/40 bg-slate-800/30">
+        <div className="px-2 py-1 text-[10px] text-slate-500 border-t border-slate-700/40 bg-slate-800/30">
           {t('toolResponse.moreItems', { count: todos.length - maxItems })}
         </div>
       )}
-      <div className="px-4 py-2 text-xs text-slate-400 border-t border-slate-700/40 bg-slate-800/30 flex gap-4">
+      <div className="px-2 py-1 text-[10px] text-slate-400 border-t border-slate-700/40 bg-slate-800/30 flex gap-2">
         <span className="text-emerald-400">
           {t('toolResponse.countDone', { count: counts.completed })}
         </span>
@@ -88,15 +88,15 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
   const StatusIcon = () => {
     switch (item.status) {
       case 'completed':
-        return <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />;
+        return <CheckCircle2 size={12} className="text-emerald-400 shrink-0" />;
       case 'cancelled':
-        return <XCircle size={14} className="text-rose-400 shrink-0" />;
+        return <XCircle size={12} className="text-rose-400 shrink-0" />;
       case 'in_progress':
       case 'processing':
-        return <CircleDot size={14} className="text-sky-400 shrink-0 animate-pulse" />;
+        return <CircleDot size={12} className="text-sky-400 shrink-0 animate-pulse" />;
       case 'pending':
       default:
-        return <Circle size={14} className="text-slate-400 shrink-0" />;
+        return <Circle size={12} className="text-slate-400 shrink-0" />;
     }
   };
 
@@ -147,13 +147,13 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
   };
 
   return (
-    <div className={`px-4 py-3 flex items-start gap-3 ${getStatusColor()}`}>
+    <div className={`px-2 py-1.5 flex items-start gap-1.5 ${getStatusColor()}`}>
       <div className="pt-0.5">
         <StatusIcon />
       </div>
       <div className="flex-1 min-w-0">
         <p
-          className={`text-sm leading-relaxed break-words ${
+          className={`text-[10px] leading-relaxed break-words ${
             item.status === 'completed' || item.status === 'cancelled'
               ? 'text-slate-300/80'
               : 'text-slate-200'
@@ -164,13 +164,13 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
           )}
         </p>
         {item.status === 'cancelled' && item.cancelledReason && (
-          <p className="mt-1 text-xs text-rose-300/80 italic">
+          <p className="mt-0.5 text-[9px] text-rose-300/80 italic">
             {t('toolResponse.reason')}: {item.cancelledReason}
           </p>
         )}
       </div>
       <span
-        className={`shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${getStatusBadgeColor()}`}
+        className={`shrink-0 inline-flex items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium ${getStatusBadgeColor()}`}
       >
         {getStatusLabel()}
       </span>

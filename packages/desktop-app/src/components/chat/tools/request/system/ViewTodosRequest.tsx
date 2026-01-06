@@ -11,24 +11,24 @@ export const ViewTodosRequest = memo(({ args }: ToolRequestProps) => {
   const reason = args.x_aglit_tool_reason;
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-violet-300">
-        <ListChecks size={16} />
-        <span className="font-medium">View Todo List</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-violet-300">
+        <ListChecks size={12} />
+        <span className="font-medium text-xs">View Todo List</span>
       </div>
-      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-400 italic">{reason}</div>}
       {(statusFilter || includeProofs !== undefined) && (
-        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+        <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 space-y-1">
           {statusFilter && (
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex items-center gap-1.5 text-[10px]">
               <span className="text-slate-500">Filter:</span>
-              <code className="px-2 py-0.5 rounded bg-slate-800 text-violet-300 font-mono text-xs">
+              <code className="px-1.5 py-0.5 rounded bg-slate-800 text-violet-300 font-mono text-[9px]">
                 {statusFilter}
               </code>
             </div>
           )}
           {includeProofs !== undefined && (
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex items-center gap-1.5 text-[10px]">
               <span className="text-slate-500">Include proofs:</span>
               <span className="text-slate-300">{includeProofs ? 'Yes' : 'No'}</span>
             </div>

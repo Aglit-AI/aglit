@@ -20,14 +20,14 @@ export const CloseTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const closeAll = args.close_all_for_session as boolean | undefined;
   const terminalProfileId = args.terminalProfileId as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-rose-300">
-        <XCircle size={14} />
-        <span className="font-medium text-sm">{t('toolRequest.closeTerminal')}</span>
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-rose-300">
+        <XCircle size={12} />
+        <span className="font-medium text-xs">{t('toolRequest.closeTerminal')}</span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {windowId && (
-        <div className="text-xs text-slate-400">
+        <div className="text-[10px] text-slate-400">
           {t('toolRequest.labels.window')}: {windowId}
         </div>
       )}
@@ -57,16 +57,16 @@ export const ViewTerminalRequest = memo(({ args }: ToolRequestProps) => {
   const closeAll = args.close_all_for_session as boolean | undefined;
   const terminalProfileId = args.terminalProfileId as string | undefined;
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-slate-300">
-        <Eye size={14} className="text-emerald-400" />
-        <span className="font-medium text-sm">
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-slate-300">
+        <Eye size={12} className="text-emerald-400" />
+        <span className="font-medium text-xs">
           {listSessions ? t('toolRequest.listTerminalSessions') : t('toolRequest.viewTerminal')}
         </span>
       </div>
-      {reason && <div className="text-xs text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {windowId && !listSessions && (
-        <div className="text-xs text-slate-400">
+        <div className="text-[10px] text-slate-400">
           {t('toolRequest.labels.window')}: {windowId}
         </div>
       )}

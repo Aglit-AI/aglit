@@ -302,6 +302,22 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
   return null;
 };
 
+const normalizeToolTimestamp = (tool: ToolExecutionRecord | undefined): number => {
+  if (!tool) {
+    return 0;
+  }
+  const { timestamp } = tool;
+  if (timestamp instanceof Date) {
+    return timestamp.getTime();
+  }
+  if (typeof timestamp === 'string' || typeof timestamp === 'number') {
+    const parsed = new Date(timestamp);
+    const value = parsed.getTime();
+    return Number.isFinite(value) ? value : 0;
+  }
+  return 0;
+};
+
 const isSameAssistantMessage = (
   candidate: AssistantChainMessage | null,
   latest: AssistantChainMessage | null
@@ -328,11 +344,143 @@ const isSameAssistantMessage = (
   return false;
 };
 
+/**
+ * Assigns tool executions to assistant messages based on timestamp windows.
+ * Each assistant message gets tools that executed between its timestamp and the next message's timestamp.
+ */
+const sanitizeAssistantToolAssignments = (
+  timelineItems: TextChatTimelineItem[],
+  toolExecutions: ToolExecutionRecord[]
+): void => {
+  type AssistantEntry = {
+    message: AssistantChainMessage;
+    timestamp: number;
+    timelineIndex: number;
+    assistantIndex: number;
+    rawTools: ToolExecutionRecord[];
+  };
+
+  const assistantEntries: AssistantEntry[] = [];
+  timelineItems.forEach((item, timelineIndex) => {
+    if (item.type !== 'message' || item.data?.role !== 'assistant') {
+      return;
+    }
+    const timestamp = toTimestampValue(item.timestamp) ?? Number.NEGATIVE_INFINITY;
+    const rawTools = Array.isArray(item.data?.tools)
+      ? (item.data!.tools as ToolExecutionRecord[]).filter(
+          (tool): tool is ToolExecutionRecord => Boolean(tool)
+        )
+      : [];
+    assistantEntries.push({
+      message: item.data as AssistantChainMessage,
+      timestamp,
+      timelineIndex,
+      assistantIndex: -1,
+      rawTools: rawTools.map(tool => tool),
+    });
+  });
+
+  if (assistantEntries.length === 0) {
+    return;
+  }
+
+  assistantEntries.forEach((entry, index) => {
+    entry.assistantIndex = index;
+  });
+
+  // Group consecutive assistant entries
+  const groups: AssistantEntry[][] = [];
+  let currentGroup: AssistantEntry[] = [];
+  assistantEntries.forEach((entry, index) => {
+    const previous = assistantEntries[index - 1];
+    const continuesChain =
+      previous && entry.timelineIndex === previous.timelineIndex + 1 ? true : false;
+    if (!continuesChain && currentGroup.length > 0) {
+      groups.push(currentGroup);
+      currentGroup = [];
+    }
+    currentGroup.push(entry);
+  });
+  if (currentGroup.length > 0) {
+    groups.push(currentGroup);
+  }
+
+  const filterToolsForWindow = (
+    tools: ToolExecutionRecord[],
+    startTime: number,
+    endTime: number
+  ): ToolExecutionRecord[] => {
+    const filtered = tools.filter(tool => {
+      const hasExplicitTimestamp =
+        tool?.timestamp instanceof Date ||
+        typeof tool?.timestamp === 'string' ||
+        typeof tool?.timestamp === 'number';
+      if (!hasExplicitTimestamp) {
+        return true;
+      }
+      const toolTime = normalizeToolTimestamp(tool);
+      if (Number.isFinite(startTime) && Number.isFinite(toolTime) && toolTime < startTime) {
+        return false;
+      }
+      if (Number.isFinite(endTime) && Number.isFinite(toolTime) && toolTime >= endTime) {
+        return false;
+      }
+      return true;
+    });
+    return filtered.sort((a, b) => normalizeToolTimestamp(a) - normalizeToolTimestamp(b));
+  };
+
+  groups.forEach(groupEntries => {
+    const seenKeys = new Set<string>();
+    const aggregatedTools: ToolExecutionRecord[] = [];
+    groupEntries.forEach(entry => {
+      entry.rawTools.forEach((tool, toolIndex) => {
+        const key = resolveToolExecutionKey(
+          tool,
+          `assistant-chain-${entry.timelineIndex}-${toolIndex}`
+        );
+        if (seenKeys.has(key)) {
+          return;
+        }
+        seenKeys.add(key);
+        aggregatedTools.push(tool);
+      });
+    });
+
+    // If no tools were found on messages, use standalone tools from session.toolExecutions
+    const effectiveAggregatedTools =
+      aggregatedTools.length > 0 ? aggregatedTools : toolExecutions || [];
+
+    groupEntries.forEach((entry, entryIndex) => {
+      const nextEntry = assistantEntries[entry.assistantIndex + 1];
+      // For the first entry in a group, use -Infinity as startTime to include tools that precede it
+      const isFirstInGroup = entryIndex === 0;
+      const startTime = isFirstInGroup ? Number.NEGATIVE_INFINITY : entry.timestamp;
+      const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
+      const sourceTools =
+        entry.rawTools.length > 0 ? entry.rawTools : effectiveAggregatedTools;
+
+      if (!sourceTools.length) {
+        entry.message.tools = [];
+        return;
+      }
+
+      entry.message.tools = filterToolsForWindow(sourceTools, startTime, endTime);
+    });
+  });
+};
+
 export const collapseAssistantTimelineItems = (
-  timelineItems: TextChatTimelineItem[]
+  timelineItems: TextChatTimelineItem[],
+  toolExecutions?: ToolExecutionRecord[]
 ): TextChatTimelineItem[] => {
   if (!timelineItems || timelineItems.length === 0) {
     return timelineItems;
+  }
+
+  // Assign tools to assistant messages based on timestamps
+  if (toolExecutions && toolExecutions.length > 0) {
+    sanitizeAssistantToolAssignments(timelineItems, toolExecutions);
   }
 
   const collapsed: TextChatTimelineItem[] = [];
@@ -541,7 +689,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   } = controller;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
-  const displayItems = useMemo(() => collapseAssistantTimelineItems(items), [items]);
+  const displayItems = useMemo(
+    () => collapseAssistantTimelineItems(items, session.toolExecutions ?? []),
+    [items, session.toolExecutions]
+  );
   const previousItemCountRef = useRef(displayItems.length);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
