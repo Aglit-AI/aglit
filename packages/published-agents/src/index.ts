@@ -40,6 +40,7 @@ export {
   serializeRecord,
   generateArchiveFilename,
   updateArchiveMetadata,
+  extractPublishableInfo,
   type AgentArchive,
   type AgentArchiveMetadata,
   type AgentArchiveInput,

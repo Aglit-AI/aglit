@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PUBLISHED_AGENTS } from '../dist/index.js';
-import { buildAgentArchive } from '../dist/index.js';
+import { buildAgentArchive, extractPublishableInfo } from '../dist/index.js';
+import AdmZip from 'adm-zip';
 
 /**
  * Build ZIP archives for all published agents.
- * Archives are written to dist/archives/{agentId}.zip for manual upload.
- *
- * Note: Upload to KV/store still requires credentials and is not automated here.
+ * Archives are written to dist/archives/{agentId}.zip and uploaded to the
+ * agent-store KV so the store can serve them without fallbacks.
  */
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,6 +17,12 @@ const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
 const distRoot = path.join(projectRoot, 'dist');
 const archivesRoot = path.join(distRoot, 'archives');
+const SYSTEM_OWNER_ID = '00000000-0000-0000-0000-000000000000';
+const AGENT_ARCHIVE_PREFIX = 'agent-archive:';
+const AGENT_INFO_PREFIX = 'agent-info:';
+const AGENT_INDEX_PREFIX = 'agent-index:';
+const AGENT_SCENARIOS_PREFIX = 'agent-scenarios:';
+const AGENT_SCENARIOS_ZIP_PREFIX = 'agent-scenarios-zip:';
 
 function ensureDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
@@ -32,10 +38,99 @@ function resolveScenariosDir(): string | undefined {
   return fs.existsSync(dir) ? dir : undefined;
 }
 
+function readAgentStoreNamespaceId(): string {
+  const explicit =
+    process.env.AGENT_STORE_NAMESPACE_ID ||
+    process.env.AGLIT_AGENT_STORE_NAMESPACE_ID ||
+    process.env.AGENT_STORE_KV_NAMESPACE_ID;
+  if (explicit) return explicit;
+
+  const wranglerPath = path.resolve(projectRoot, '../public-api/wrangler.toml');
+  if (!fs.existsSync(wranglerPath)) {
+    throw new Error('AGENT_STORE namespace id not provided and wrangler.toml not found');
+  }
+  const toml = fs.readFileSync(wranglerPath, 'utf8');
+  const match = toml.match(/\\[\\[kv_namespaces\\]\\][^[]*?binding\\s*=\\s*\"AGENT_STORE\"[^[]*?id\\s*=\\s*\"([^\"]+)\"/s);
+  if (!match) {
+    throw new Error('Unable to find AGENT_STORE namespace id in wrangler.toml');
+  }
+  return match[1];
+}
+
+const uploadKv = async (namespaceId: string, key: string, value: Buffer | string) => {
+  const accountId =
+    process.env.CLOUDFLARE_ACCOUNT_ID ||
+    process.env.AGLIT_CLOUDFLARE_ACCOUNT_ID ||
+    process.env.CF_ACCOUNT_ID;
+  const token =
+    process.env.CLOUDFLARE_API_TOKEN ||
+    process.env.AGLIT_CLOUDFLARE_API_TOKEN ||
+    process.env.CF_API_TOKEN;
+
+  if (!accountId) {
+    throw new Error('Missing Cloudflare account id (CLOUDFLARE_ACCOUNT_ID)');
+  }
+  if (!token) {
+    throw new Error('Missing Cloudflare API token (CLOUDFLARE_API_TOKEN)');
+  }
+
+  const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${namespaceId}/values/${encodeURIComponent(
+    key
+  )}`;
+
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': typeof value === 'string' ? 'text/plain' : 'application/octet-stream',
+    },
+    body: value,
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`KV put failed for ${key}: ${res.status} ${text?.slice?.(0, 200)}`);
+  }
+};
+
+const extractScenarioArtifacts = (
+  archiveBuffer: Buffer
+): { manifest: any[]; zipBuffer: Buffer } | null => {
+  const zip = new AdmZip(archiveBuffer);
+  const entries = zip.getEntries();
+  const scenarioZip = new AdmZip();
+  let manifest: any[] | null = null;
+
+  for (const entry of entries) {
+    if (entry.entryName === 'defaults/scenarios/manifest.json') {
+      try {
+        manifest = JSON.parse(entry.getData().toString('utf8'));
+      } catch {
+        manifest = [];
+      }
+      scenarioZip.addFile(entry.entryName, entry.getData());
+      continue;
+    }
+    if (entry.entryName.startsWith('defaults/scenarios/')) {
+      scenarioZip.addFile(entry.entryName, entry.getData());
+    }
+  }
+
+  if (!manifest && scenarioZip.getEntries().length === 0) {
+    return null;
+  }
+
+  return {
+    manifest: Array.isArray(manifest) ? manifest : [],
+    zipBuffer: scenarioZip.toBuffer(),
+  };
+};
+
 async function main() {
   ensureDir(archivesRoot);
   const toolsDir = resolveToolsDir();
   const scenariosDir = resolveScenariosDir();
+  const namespaceId = readAgentStoreNamespaceId();
 
   const entries = Object.entries(PUBLISHED_AGENTS);
   if (entries.length === 0) {
@@ -48,9 +143,39 @@ async function main() {
     const outPath = path.join(archivesRoot, `${key}.zip`);
     fs.writeFileSync(outPath, archive.buffer);
     console.log(`📦 Built archive for ${key}: ${outPath}`);
+
+    // Upload archive
+    const archiveKey = `${AGENT_ARCHIVE_PREFIX}${SYSTEM_OWNER_ID}:${key}`;
+    await uploadKv(namespaceId, archiveKey, archive.buffer);
+
+    // Upload index entry
+    const indexKey = `${AGENT_INDEX_PREFIX}${key}`;
+    const publishedAt = new Date().toISOString();
+    await uploadKv(
+      namespaceId,
+      indexKey,
+      JSON.stringify({ userId: SYSTEM_OWNER_ID, localAgentId: key, publishedAt })
+    );
+
+    // Upload agent info (publishable metadata)
+    const info = extractPublishableInfo(published, SYSTEM_OWNER_ID);
+    info.agentId = key;
+    info.ownerId = SYSTEM_OWNER_ID;
+    info.uploadedAt = publishedAt;
+    const infoKey = `${AGENT_INFO_PREFIX}${SYSTEM_OWNER_ID}:${key}`;
+    await uploadKv(namespaceId, infoKey, JSON.stringify(info));
+
+    // Upload scenarios (manifest + zip) if present
+    const scenarioArtifacts = extractScenarioArtifacts(Buffer.from(archive.buffer));
+    if (scenarioArtifacts) {
+      const scenariosKey = `${AGENT_SCENARIOS_PREFIX}${SYSTEM_OWNER_ID}:${key}`;
+      const scenariosZipKey = `${AGENT_SCENARIOS_ZIP_PREFIX}${SYSTEM_OWNER_ID}:${key}`;
+      await uploadKv(namespaceId, scenariosKey, JSON.stringify(scenarioArtifacts.manifest));
+      await uploadKv(namespaceId, scenariosZipKey, scenarioArtifacts.zipBuffer);
+    }
   }
 
-  console.log('[published-agents] Archives built. Upload to KV/store as needed.');
+  console.log('[published-agents] Archives built and uploaded to AGENT_STORE KV.');
 }
 
 main().catch(err => {

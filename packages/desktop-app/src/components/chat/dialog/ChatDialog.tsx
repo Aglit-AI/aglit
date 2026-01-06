@@ -798,7 +798,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [pendingToolApproval]);
 
   const effectivePendingApproval = pendingToolApproval ?? stickyPendingApproval;
-  const hasPendingApproval = effectivePendingApproval?.status === 'pending';
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
 
   // Reject reason dialog hook - compute loading state and provide handlers
@@ -838,25 +837,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setDismissedApprovalId(null);
     }
   }, [dismissedApprovalId, effectivePendingApprovalId, showAvatarApprovalDialog]);
-
-  // Auto-open the approval dialog in voice mode so users don't have to click "Details"
-  useEffect(() => {
-    if (
-      !isVoiceMode ||
-      !hasPendingApproval ||
-      dismissedApprovalId === effectivePendingApprovalId ||
-      showAvatarApprovalDialog
-    ) {
-      return;
-    }
-    setShowAvatarApprovalDialog(true);
-  }, [
-    dismissedApprovalId,
-    effectivePendingApprovalId,
-    hasPendingApproval,
-    isVoiceMode,
-    showAvatarApprovalDialog,
-  ]);
 
   const timelineStreamResolver = useMemo(() => {
     if (!sessionIdForStreams) {
@@ -3123,7 +3103,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const shouldShowApprovalDialog = Boolean(
-    hasPendingApproval &&
+    effectivePendingApproval &&
     !autoApproveTools &&
     dismissedApprovalId !== effectivePendingApprovalId &&
     (!isVoiceMode || showAvatarApprovalDialog) &&

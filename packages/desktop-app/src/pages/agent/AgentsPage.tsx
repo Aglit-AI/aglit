@@ -41,7 +41,7 @@ import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
-import type { ChatUIMode } from '../../components/chat/dialog/types';
+import type { ChatDialogMode, ChatUIMode } from '../../components/chat/dialog/types';
 import { DocsExamples } from '../../components/docs/DocsExamples';
 import { VoiceBarsIcon } from '../../components/icons/VoiceBarsIcon';
 import {
@@ -94,6 +94,7 @@ import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
 import { MemoriesTab } from './components/tabs/MemoriesTab';
 import { PublishingTab } from './components/tabs/PublishingTab';
+import { ScenariosTab } from './components/tabs/ScenariosTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 
@@ -495,8 +496,6 @@ interface PublishingTabContentProps {
   // Connectors props
   item: Agent;
   onLaunchAgent: (agentId: string, message?: string, mode?: ChatUIMode, windowed?: boolean) => void;
-  onLaunchScenario: (agentId: string, scenario: AgentScenario, context?: string | null) => void;
-  scenarioLaunchInFlight: boolean;
 }
 
 const PublishingTabContent = ({
@@ -515,8 +514,6 @@ const PublishingTabContent = ({
   localPublishState,
   item,
   onLaunchAgent,
-  onLaunchScenario,
-  scenarioLaunchInFlight,
 }: PublishingTabContentProps) => (
   <PublishingTab
     onOpenPublishDialog={onOpenPublishDialog}
@@ -533,6 +530,39 @@ const PublishingTabContent = ({
     agentId={agentId}
     localPublishState={localPublishState}
     agent={item as any}
+    onLaunchAgent={onLaunchAgent}
+  />
+);
+
+interface ScenariosTabContentProps {
+  item: Agent;
+  agentId?: string | null;
+  publicChatUrl?: string;
+  isPublicChatPublished?: boolean;
+  onLaunchAgent?: (
+    agentId: string,
+    message?: string,
+    mode?: ChatDialogMode,
+    windowed?: boolean
+  ) => void;
+  onLaunchScenario?: (agentId: string, scenario: AgentScenario, context?: string | null) => void;
+  scenarioLaunchInFlight: boolean;
+}
+
+const ScenariosTabContent = ({
+  item,
+  agentId,
+  publicChatUrl,
+  isPublicChatPublished,
+  onLaunchAgent,
+  onLaunchScenario,
+  scenarioLaunchInFlight,
+}: ScenariosTabContentProps) => (
+  <ScenariosTab
+    agent={item as any}
+    agentId={agentId}
+    publicChatUrl={publicChatUrl}
+    isPublicChatPublished={isPublicChatPublished}
     onLaunchAgent={onLaunchAgent}
     onLaunchScenario={onLaunchScenario}
     disableScenarioLaunch={scenarioLaunchInFlight}
@@ -3325,6 +3355,21 @@ export function AgentsPage() {
         },
       },
       {
+        id: 'scenarios',
+        label: 'Scenarios',
+        icon: <Sparkles size={16} />,
+        component: ScenariosTabContent,
+        additionalProps: {
+          agentId: current?.id ?? null,
+          item: current as any,
+          publicChatUrl,
+          isPublicChatPublished: isRemoteChatPublished,
+          onLaunchAgent: handleLaunchAgent,
+          onLaunchScenario: handleLaunchScenario,
+          scenarioLaunchInFlight,
+        },
+      },
+      {
         id: 'publishing',
         label: 'Publishing',
         icon: <Share2 size={16} />,
@@ -3348,8 +3393,6 @@ export function AgentsPage() {
           agentId: current?.id ?? null,
           localPublishState: current?.id ? localPublishStates[current.id] : null,
           onLaunchAgent: handleLaunchAgent,
-          onLaunchScenario: handleLaunchScenario,
-          scenarioLaunchInFlight,
         },
       },
       {
