@@ -115,6 +115,11 @@ function intentLog(intent: string, transcription: string, confidence?: string, e
   fs.appendFile(VOICE_LOG_PATH, message, () => {});
 }
 
+function isReplayRequest(text: string): boolean {
+  const lower = text.trim().toLowerCase();
+  return /\b(replay|play\s*back|playback|repeat)\b/.test(lower) && /\b(audio|recording|voice|what i (just )?said)\b/.test(lower);
+}
+
 // ─── VAD Constants (from voice-stt-service) ───────────────────────────────────
 // These are re-exported aliases for backward compatibility within this file
 const VAD_SILENCE_THRESHOLD = VAD_CONFIG.silenceThreshold;
@@ -131,6 +136,31 @@ const VOICE_WHISPER_MODEL = WHISPER_MODEL;
 // E2E encryption constants (must match client)
 const AES_GCM_NONCE_LENGTH = 12;
 const AES_GCM_TAG_LENGTH = 16;
+
+function buildWavFromPCM(pcm: Buffer, sampleRate: number): Buffer {
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const dataSize = pcm.length;
+  const buffer = Buffer.alloc(44 + dataSize);
+
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write('WAVE', 8);
+  buffer.write('fmt ', 12);
+  buffer.writeUInt32LE(16, 16); // PCM chunk size
+  buffer.writeUInt16LE(1, 20); // audio format PCM
+  buffer.writeUInt16LE(numChannels, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(byteRate, 28);
+  buffer.writeUInt16LE(blockAlign, 32);
+  buffer.writeUInt16LE(bitsPerSample, 34);
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(dataSize, 40);
+  pcm.copy(buffer, 44);
+  return buffer;
+}
 
 export interface VoiceWebSocketConfig {
   /** Chat session ID - REQUIRED for voice approval and context */
@@ -218,6 +248,16 @@ interface VoiceSession {
   micMuted?: boolean;
   /** TTS is playing - suppress interrupt detection */
   ttsPlaying?: boolean;
+  /** Last user audio buffer (PCM 16-bit mono) for replay */
+  lastUserAudio?: Buffer;
+  /** Sample rate for last user audio */
+  lastUserAudioSampleRate?: number;
+  /** Timestamp when last user audio was captured */
+  lastUserAudioTimestamp?: number;
+  /** Last user transcription text */
+  lastUserTranscription?: string;
+  /** Timestamp when last transcription was captured */
+  lastUserTranscriptionTimestamp?: number;
   /** Utterance buffer - accumulates transcription segments across pauses */
   utteranceBuffer: string[];
   /** When the first segment of the current utterance arrived */
@@ -276,7 +316,7 @@ interface VoiceSession {
   bargeInSpeechStart?: number | null;
   /** Flag to prevent duplicate barge-in checks */
   bargeInChecking?: boolean;
-  /** Flag to prevent repeating "I need your approval" prompt */
+  /** Flag to prevent repeating the approval prompt */
   approvalPromptSpoken?: boolean;
   // NOTE: Speech queue management has been moved to voice-tts-service.ts
   // The voiceTTSService singleton manages queue state per chat session ID
@@ -786,10 +826,7 @@ class VoiceWebSocketService {
               | undefined;
             const toolName = pausedData?.tool?.displayName || pausedData?.tool?.name || 'a tool';
             const toolReason = pausedData?.tool?.arguments?.x_aglit_tool_reason;
-            const approvalHint = '(You can say approve, approve all, reject, or details)';
-            const approvalMessage = toolReason
-              ? `${toolReason}. I need your approval. ${approvalHint}`
-              : `I need your approval to use ${toolName}. ${approvalHint}`;
+            const approvalMessage = this.buildApprovalPrompt(toolName, toolReason);
             // Prepend typing animation for avatar
             const approvalMessageWithAnimation = `\${action:typing} ${approvalMessage}`;
 
@@ -1407,6 +1444,44 @@ class VoiceWebSocketService {
     this.clearSpeechQueue(session);
   }
 
+  /**
+   * Replay the last captured user audio (or last transcription if audio unavailable).
+   */
+  private async handleReplayLastAudio(session: VoiceSession): Promise<void> {
+    const chatSessionId = session.config.sessionId;
+    const lang = session.config.language || 'en';
+
+    if (chatSessionId && session.lastUserAudio && session.lastUserAudio.length > 0) {
+      const sampleRate = session.lastUserAudioSampleRate || SAMPLE_RATE;
+      const wav = buildWavFromPCM(session.lastUserAudio, sampleRate);
+      const message = 'Replaying your last message.';
+      this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+      this.sendJson(session.ws, { type: 'llm_chunk', text: message, timestamp: Date.now() });
+      this.sendJson(session.ws, { type: 'llm_end', text: message, timestamp: Date.now() });
+      this.streamTTSAudio(chatSessionId, wav, 'wav');
+      return;
+    }
+
+    if (session.lastUserTranscription) {
+      const message = `I don't have the raw audio, but you said: "${session.lastUserTranscription}".`;
+      this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+      this.sendJson(session.ws, { type: 'llm_chunk', text: message, timestamp: Date.now() });
+      this.sendJson(session.ws, { type: 'llm_end', text: message, timestamp: Date.now() });
+      void this.speakFiller(session, message, lang).catch(err =>
+        console.error(`🗣️ [VoiceWS] Failed to speak replay fallback:`, err)
+      );
+      return;
+    }
+
+    const message = "I don't have a previous recording to replay yet.";
+    this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+    this.sendJson(session.ws, { type: 'llm_chunk', text: message, timestamp: Date.now() });
+    this.sendJson(session.ws, { type: 'llm_end', text: message, timestamp: Date.now() });
+    void this.speakFiller(session, message, lang).catch(err =>
+      console.error(`🗣️ [VoiceWS] Failed to speak replay unavailable message:`, err)
+    );
+  }
+
   // ============================================================
   // UTTERANCE BUFFERING: Accumulate transcription segments across pauses
   // ============================================================
@@ -1525,6 +1600,9 @@ class VoiceWebSocketService {
         session.isProcessing = false;
         return;
       }
+      // Remember last transcription for replay fallbacks
+      session.lastUserTranscription = trimmed;
+      session.lastUserTranscriptionTimestamp = Date.now();
 
       // If TTS is playing and the transcription already contains a wake word or agent name,
       // treat it as barge-in immediately to stop audio even if the VAD barge-in path missed it.
@@ -1775,6 +1853,11 @@ class VoiceWebSocketService {
         `🎤 [VoiceWS] Audio energy: ${audioEnergy.toFixed(6)} (threshold: ${MIN_AUDIO_ENERGY})`
       );
 
+      // Store last user audio for replay (PCM buffer)
+      session.lastUserAudio = Buffer.from(combinedAudio);
+      session.lastUserAudioSampleRate = session.config.sampleRate || SAMPLE_RATE;
+      session.lastUserAudioTimestamp = Date.now();
+
       // Trim leading and trailing silence for better transcription
       const trimmedAudio = trimSilence(combinedAudio, {
         silenceThreshold: 0.01,
@@ -1805,9 +1888,14 @@ class VoiceWebSocketService {
       // Transcribe with Whisper (with or without diarization)
       this.sendJson(session.ws, { type: 'processing', stage: 'stt' });
 
+      const isWakeWordCheck =
+        session.wakeWordPendingCheck === true || session.awaitingWakeWord === true;
+
       const transcribeOptions: TranscribeOptions = {
         model: VOICE_WHISPER_MODEL,
         language: session.config.language,
+        // Wake word detection should be permissive; confidence filtering can drop short utterances.
+        skipConfidenceFilter: isWakeWordCheck,
       };
 
       console.log(
@@ -2279,6 +2367,43 @@ class VoiceWebSocketService {
     // Use the consolidated speech queue - filler has highest priority
     // This prevents race conditions with tool_reason and speech TTS
     void this.queueSpeech(chatSessionId, text);
+  }
+
+  private buildApprovalPrompt(toolName: string, toolReason?: string): string {
+    const approvalHint = '(You can say approve, approve all, reject, or details)';
+    if (toolReason) {
+      const reasonText = toolReason.trim().replace(/[.!?]+$/, '');
+      const variants = [
+        'I need your approval.',
+        'Can I get your approval to continue?',
+        'Please approve before I continue.',
+        'I need the OK to proceed.',
+      ];
+      return `${reasonText}. ${this.pickRandom(variants)} ${approvalHint}`;
+    }
+
+    const variants = [
+      `I need your approval to use ${toolName}.`,
+      `Can I use ${toolName}?`,
+      `Please approve ${toolName} before I proceed.`,
+      `I need the OK to run ${toolName}.`,
+    ];
+    return `${this.pickRandom(variants)} ${approvalHint}`;
+  }
+
+  private buildApprovalReminder(): string {
+    const approvalHint = '(You can say approve, approve all, reject, or details)';
+    const variants = [
+      'I need your approval first.',
+      'Please approve or reject before we continue.',
+      'Waiting on your approval.',
+      'I need the OK to continue.',
+    ];
+    return `${this.pickRandom(variants)} ${approvalHint}`;
+  }
+
+  private pickRandom<T>(options: T[]): T {
+    return options[Math.floor(Math.random() * options.length)];
   }
 
   private async startServerSideInvocation(
@@ -2982,6 +3107,12 @@ class VoiceWebSocketService {
       fromWakeWord: true, // Flag to indicate this came from wake word detection
     });
 
+    // Replay request handling - do not invoke LLM, just replay last audio/transcription
+    if (isReplayRequest(cleanText)) {
+      await this.handleReplayLastAudio(session);
+      return;
+    }
+
     // If server loop is enabled, invoke the session
     if (session.config.serverLoop) {
       try {
@@ -3159,8 +3290,7 @@ class VoiceWebSocketService {
         if (!session.approvalPromptSpoken) {
           console.log(`ℹ️ [VoiceWS] Not an approval command, notifying user of pending approval`);
           // Parenthetical instructions are shown in dialog but stripped from TTS
-          const message =
-            'I need your approval first. (You can say approve, approve all, reject, or details)';
+          const message = this.buildApprovalReminder();
           // Prepend typing animation for avatar (only for TTS, strip for display)
           const messageWithAnimation = `\${action:typing} ${message}`;
           const messageDisplay = stripNamespaceMarkers(messageWithAnimation);

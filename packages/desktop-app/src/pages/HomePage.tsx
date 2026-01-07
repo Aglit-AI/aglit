@@ -1,6 +1,5 @@
 import analyticsService from '@/analytics';
 import { ScenarioLaunchButton } from '@/components/ScenarioLaunchButton';
-import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
 import { VoiceBarsIcon } from '@/components/icons/VoiceBarsIcon';
@@ -10,12 +9,10 @@ import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
-import { useSessionStreamingStore } from '@/stores/sessionStreamingStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
-import { runAgentScenario } from '@/utils/scenarios';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -38,8 +35,6 @@ import {
   Sparkles,
   Wrench,
 } from 'lucide-react';
-
-import { useToast } from '../hooks/useToast';
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
 
@@ -142,7 +137,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('HomePage');
   useWhyDidYouUpdate('HomePage', { onNavigateToAgents });
-  const toast = useToast();
 
   const agentBuilderDefaultPhrase = useMemo(() => {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
@@ -187,24 +181,22 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       };
     }
   }, []);
-  const [showChatDialog, setShowChatDialog] = useState(false);
-  const [sessionAgentId, setSessionAgentId] = useState('');
-  const [_sessionProvider, setSessionProvider] = useState<Provider>('codex');
-  const [_sessionModel, setSessionModel] = useState<string | undefined>(undefined);
+  const [, setShowChatDialog] = useState(false);
+  const [, setSessionAgentId] = useState('');
+  const [, setSessionProvider] = useState<Provider>('codex');
+  const [, setSessionModel] = useState<string | undefined>(undefined);
   const preferredProviderRef = useRef<Provider>('codex');
   const preferredModelRef = useRef<string | undefined>(undefined);
-  const [sessionInitialMessage, setSessionInitialMessage] = useState('');
-  const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
-  const [sessionMode, setSessionMode] = useState<ChatUIMode>('text');
-  const [chatDialogKey, setChatDialogKey] = useState(0);
-  const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(
-    null
-  );
+  const [, setSessionInitialMessage] = useState('');
+  const [, setSessionAutoLaunch] = useState(false);
+  const [, setSessionMode] = useState<ChatUIMode>('text');
+  const [, setChatDialogKey] = useState(0);
+  const [, setSessionInitialSession] = useState<SessionConversation | null>(null);
   const [sessionContext, setSessionContext] = useState<string | null>(null);
   const [sessionExampleTagFilter, setSessionExampleTagFilter] = useState<string | string[] | null>(
     null
   );
-  const [pendingScenarioLaunch, setPendingScenarioLaunch] = useState<{
+  const [, setPendingScenarioLaunch] = useState<{
     scenario: AgentScenario;
     agentId: string;
     mode: ChatUIMode;
@@ -213,7 +205,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const preferredUIMode = useProviderSettingsStore(state => state.preferredUIMode);
-  const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
 
   const applyRootAgentContext = useCallback(
     (
@@ -298,22 +289,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }
   }, [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, toolBuilderDefaultPhrase]);
 
-  // Memoized callbacks for ChatDialog to prevent unnecessary re-renders
-  const handleSessionClose = useCallback(() => {
-    setShowChatDialog(false);
-    setSessionInitialMessage('');
-    setSessionAutoLaunch(false);
-    setSessionInitialSession(null);
-    setSessionMode('text');
-    setPendingScenarioLaunch(null);
-    applyRootAgentContext(null);
-  }, [applyRootAgentContext]);
-
-  const handleAutoLaunchComplete = useCallback(() => {
-    setSessionAutoLaunch(false);
-    setSessionInitialMessage('');
-  }, []);
-
   const enableWindowedVoice = useCallback(
     (
       agentId: string,
@@ -355,40 +330,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       }
     },
     []
-  );
-
-  const handleSessionIdChange = useCallback(
-    async (nextSessionId: string | null) => {
-      if (!nextSessionId || !pendingScenarioLaunch) {
-        return;
-      }
-      const { agentId, scenario, context } = pendingScenarioLaunch;
-      try {
-        enableWindowedVoice(agentId, nextSessionId, {
-          agentName: scenario.name,
-          examplePhraseTagFilter: sessionExampleTagFilter,
-          skipMinimize: true,
-        });
-        markSessionActive(nextSessionId, {
-          agentId,
-          agentName: scenario.name,
-          title: scenario.name,
-        });
-        await runAgentScenario({
-          scenario,
-          agentId,
-          sessionId: nextSessionId,
-          context: context ?? sessionContext,
-        });
-        toast.success(`Scenario "${scenario.name}" started`);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        toast.error(`Failed to start scenario: ${message}`);
-      } finally {
-        setPendingScenarioLaunch(null);
-      }
-    },
-    [enableWindowedVoice, markSessionActive, pendingScenarioLaunch, sessionContext, sessionExampleTagFilter, toast]
   );
 
   // Check remote configuration status for all agents using individual status endpoints

@@ -9,6 +9,7 @@ interface VoiceMicControlProps {
   isMicMuted: boolean;
   recordingState: RecordingLikeState;
   micAudioLevel: number;
+  isWakeWordListening?: boolean;
   selectedAudioDeviceId?: string;
   onSelectDevice: (deviceId: string) => void;
   onToggle: () => void;
@@ -22,6 +23,7 @@ export function VoiceMicControl({
   isMicMuted,
   recordingState,
   micAudioLevel,
+  isWakeWordListening = false,
   selectedAudioDeviceId,
   onSelectDevice,
   onToggle,
@@ -91,9 +93,10 @@ export function VoiceMicControl({
         : 'Unmute microphone';
   const tooltip = selectedDeviceLabel ? `${micStatus}\n🎤 ${selectedDeviceLabel}` : micStatus;
   const isRecording = recordingState === 'recording' && !isMicMuted;
+  const isActiveListening = isRecording && !isWakeWordListening;
   const audioIntensity = Math.min(1, micAudioLevel * 3); // Amplify for visibility
-  const glowOpacity = isRecording ? 0.2 + audioIntensity * 0.4 : 0;
-  const iconScale = isRecording ? 1 + audioIntensity * 0.2 : 1;
+  const glowOpacity = isActiveListening ? 0.2 + audioIntensity * 0.4 : 0;
+  const iconScale = isActiveListening ? 1 + audioIntensity * 0.2 : 1;
   const MicIcon = isMicMuted ? MicOff : Mic;
 
   return (
@@ -104,20 +107,20 @@ export function VoiceMicControl({
         className={`p-1.5 rounded-lg transition-colors flex items-center gap-1 ${
           isMicMuted
             ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
-            : recordingState === 'recording'
+            : recordingState === 'connecting'
+              ? 'bg-yellow-500/20 text-yellow-400 animate-pulse'
+              : isActiveListening
               ? 'text-green-400 hover:bg-green-500/30'
-              : recordingState === 'connecting'
-                ? 'bg-yellow-500/20 text-yellow-400 animate-pulse'
-                : 'bg-slate-700/50 text-slate-300 hover:bg-green-500/20 hover:text-green-300'
+                : 'bg-slate-700/50 text-slate-300 hover:bg-sky-500/20 hover:text-sky-200'
         }`}
         style={{
           backgroundColor: isMicMuted
             ? 'rgba(239, 68, 68, 0.2)'
-            : isRecording
+            : isActiveListening
               ? `rgba(34, 197, 94, ${glowOpacity})`
               : undefined,
           boxShadow:
-            isRecording && audioIntensity > 0.1
+            isActiveListening && audioIntensity > 0.1
               ? `0 0 ${8 + audioIntensity * 12}px rgba(34, 197, 94, ${audioIntensity * 0.6})`
               : undefined,
         }}

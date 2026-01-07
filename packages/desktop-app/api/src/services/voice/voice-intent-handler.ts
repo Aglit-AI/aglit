@@ -232,7 +232,7 @@ export class VoiceIntentHandler {
         case 'approve':
         case 'reject':
         case 'approve_all':
-          return this.executeApprovalAction(result, chatSessionId);
+          return this.executeApprovalAction(result, chatSessionId, agentId);
 
         case 'stop':
           // Stop is handled by the caller (voice-websocket-service)
@@ -262,7 +262,8 @@ export class VoiceIntentHandler {
    */
   private async executeApprovalAction(
     result: VoiceIntentResult,
-    chatSessionId: string
+    chatSessionId: string,
+    agentId: string
   ): Promise<VoiceIntentResult> {
     const action = result.intent as 'approve' | 'reject' | 'approve_all';
 
@@ -287,7 +288,7 @@ export class VoiceIntentHandler {
 
     const toolResult = await this.approvalsTool.execute(input, {
       id: `voice-intent:${chatSessionId}`,
-      agentId: 'voice-intent-handler',
+      agentId,
       sessionId: chatSessionId,
     });
 
@@ -306,14 +307,34 @@ export class VoiceIntentHandler {
     };
   }
 
-  private getApprovalSpokenResponse(action: string, _responseText: string): string {
+  private getApprovalSpokenResponse(action: string, responseText: string): string {
+    const normalized = (responseText ?? '').toLowerCase();
+    const agentModeNote =
+      action === 'approve_all' && normalized.includes('agent mode enabled')
+        ? ' Agent mode enabled.'
+        : '';
+
     switch (action) {
       case 'approve':
-        return 'Tool approved.';
+        return (
+          this.pickRandom([
+            'Tool approved.',
+            'Approved.',
+            'All set, approved.',
+            'Approved and ready to proceed.',
+          ]) + agentModeNote
+        );
       case 'reject':
         return 'Tool rejected.';
       case 'approve_all':
-        return 'All tools approved.';
+        return (
+          this.pickRandom([
+            'All tools approved.',
+            'Approved them all.',
+            'Everything approved.',
+            'Approved all pending tools.',
+          ]) + agentModeNote
+        );
       default:
         return 'Done.';
     }
@@ -580,16 +601,20 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
   private getSpokenResponse(intent: VoiceIntent, reason?: string): string {
     switch (intent) {
       case 'approve':
-        return 'Tool approved.';
+        return this.getApprovalSpokenResponse('approve', '');
       case 'reject':
         return reason ? `Tool rejected: ${reason}` : 'Tool rejected.';
       case 'approve_all':
-        return 'All tools approved.';
+        return this.getApprovalSpokenResponse('approve_all', '');
       case 'stop':
         return 'Stopping.';
       default:
         return '';
     }
+  }
+
+  private pickRandom<T>(options: T[]): T {
+    return options[Math.floor(Math.random() * options.length)];
   }
 
   /**

@@ -27,6 +27,7 @@ type ChatDialogHeaderBarProps = {
   onExpand?: () => void;
   isMicMuted?: boolean;
   onMicClick?: () => void;
+  isMicActive?: boolean;
   voiceVolume?: number;
   onVoiceVolumeChange?: (value: number) => void;
 };
@@ -47,6 +48,7 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
   onExpand,
   isMicMuted = false,
   onMicClick,
+  isMicActive,
   voiceVolume = 1,
   onVoiceVolumeChange,
 }: ChatDialogHeaderBarProps) {
@@ -96,6 +98,7 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
   const stackSpacing = isPublicChat ? 'space-y-0' : 'space-y-1';
   const showBackButton = isPublicChat && typeof onBack === 'function';
   const headerContentGap = isPublicChat ? (showBackButton ? 'gap-2' : 'gap-2') : 'gap-3';
+  const micActive = !isMicMuted && (isMicActive ?? true);
 
   const headerHeightClass = isPublicChat || isWindowed ? 'flex items-center' : '';
   // Add safe area padding for phone island/notch on public chat
@@ -232,7 +235,9 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
                   className={`flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                     isMicMuted
                       ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/40'
-                      : 'bg-green-500/20 text-green-400 hover:bg-green-500/30 border border-green-500/40'
+                      : micActive
+                        ? 'bg-green-500/20 text-green-400 hover:bg-green-500/30 border border-green-500/40'
+                        : 'bg-slate-900/60 text-slate-300 hover:border-sky-400/40 hover:text-white border border-slate-700/60'
                   }`}
                   title={isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
                   aria-label={isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
@@ -295,6 +300,7 @@ export function ChatDialogHeader({
   onExpand,
   isMicMuted = false,
   onMicClick,
+  isMicActive,
   onAgentClick,
   loadPublishAgent,
   docsBaseUrl,
@@ -345,6 +351,7 @@ export function ChatDialogHeader({
         onExpand={onExpand}
         isMicMuted={isMicMuted}
         onMicClick={onMicClick}
+        isMicActive={isMicActive}
       />
 
       <ChatPublishDialog

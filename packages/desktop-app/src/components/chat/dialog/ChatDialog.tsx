@@ -540,9 +540,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => (sessionTitle ? `Chat settings for ${sessionTitle}` : 'Chat settings'),
     [sessionTitle]
   );
+  // Settings should target an actual session; avoid falling back to agentId to prevent "root-agent" IDs
   const settingsSessionId = useMemo(
-    () => currentSession?.id ?? sessionId ?? initialSession?.id ?? agentId ?? null,
-    [agentId, currentSession?.id, initialSession?.id, sessionId]
+    () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
+    [currentSession?.id, initialSession?.id, sessionId]
   );
   const updateSettingsSession = useChatSettingsStore(state => state.updateSession);
   const clearSettingsSession = useChatSettingsStore(state => state.clearSession);
@@ -1203,6 +1204,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Combined TTS state: true if either file-based TTS or WebSocket TTS is playing
   // This is critical for avatar animations, thinking state, and filler phrase timing
   const effectiveTTSPlaying = isTTSPlaying || isWebSocketTTSPlaying;
+  const isMicActiveListening =
+    isVoiceMode && !isMicMuted && recordingState === 'recording' && !isWakeWordListening;
 
   // ============================================================================
   // SYNC STATE TO voiceSessionStore
@@ -2817,6 +2820,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           chatTitle={sessionTitle}
           onExpand={!windowed && hasElectronOverlay ? handlePopOutToOverlay : undefined}
           isMicMuted={isMicMuted}
+          isMicActive={isMicActiveListening}
           onMicClick={handleHeaderMicToggle}
           voiceVolume={ttsVolume}
           onVoiceVolumeChange={setTTSVolume}
@@ -3469,6 +3473,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 isMicMuted={isMicMuted}
                 recordingState={recordingState}
                 micAudioLevel={micAudioLevel}
+                isWakeWordListening={isWakeWordListening}
                 selectedAudioDeviceId={selectedAudioDeviceId}
                 onSelectDevice={handleAudioDeviceSelect}
                 onToggle={handleHeaderMicToggle}
