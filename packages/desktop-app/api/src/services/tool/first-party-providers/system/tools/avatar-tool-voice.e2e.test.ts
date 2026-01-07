@@ -206,7 +206,19 @@ async function testAvatarEmotions(): Promise<void> {
 async function testAvatarAnimations(): Promise<void> {
   console.log('\n💃 AVATAR ANIMATION TESTS\n');
 
-  const animations = ['idle', 'wave', 'nod', 'shake_head', 'thinking', 'celebrate', 'listening'];
+  const animations = [
+    'idle',
+    'wave',
+    'nod',
+    'head_nod_yes',
+    'shake_head',
+    'shake_head_no',
+    'arm_stretching',
+    'neck_stretching',
+    'thinking',
+    'celebrate',
+    'listening',
+  ];
 
   for (const animation of animations) {
     await test(`Avatar animation: ${animation}`, async () => {

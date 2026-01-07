@@ -246,12 +246,21 @@ type FacingMode = 'user' | 'environment';
 type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
 type AvatarAnimation =
   | 'idle'
+  | 'walk'
+  | 'walking'
   | 'wave'
+  | 'greeting'
   | 'nod'
+  | 'head_nod_yes'
   | 'shake_head'
+  | 'shake_head_no'
+  | 'arm_stretching'
+  | 'neck_stretching'
   | 'thinking'
   | 'celebrate'
-  | 'listening';
+  | 'listening'
+  | 'typing'
+  | 'running';
 
 interface BackgroundConfig {
   type: 'color' | 'image';

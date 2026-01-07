@@ -42,6 +42,7 @@ export const LUCAS_FUZZY_PATTERNS = [
   'look us',
   'look as',
   'lucas,',
+  'can you kiss',
   'dukka',
   'duka',
   'nuka',
@@ -66,6 +67,16 @@ export interface BargeInDetectionResult {
   reason?: 'wake_word';
   matchedKeyword?: string;
   fullText: string;
+}
+
+/** Normalized wake word result for rendering */
+export interface WakeWordNormalizationResult {
+  text: string;
+  replaced: boolean;
+  canonicalWord?: string;
+  matchedWord?: string;
+  matchIndex?: number;
+  isFuzzyMatch?: boolean;
 }
 
 /** Wake word session state */
@@ -188,16 +199,16 @@ class VoiceWakeWordService {
    * Uses case-insensitive match with fuzzy phonetic matching for common mistranscriptions.
    */
   checkForWakeWord(wakeWords: string[], text: string): WakeWordDetectionResult {
-    if (!wakeWords || wakeWords.length === 0) {
+    const normalizedWakeWords = this.normalizeWakeWordsForMatch(wakeWords);
+    if (!normalizedWakeWords.length) {
       return { detected: false, fullText: text };
     }
 
     const searchText = text.toLowerCase();
 
     // Check each wake word variation (exact match first)
-    for (const wakeWord of wakeWords) {
-      const wakeWordLower = wakeWord.toLowerCase();
-      const wakeWordIndex = searchText.indexOf(wakeWordLower);
+    for (const wakeWord of normalizedWakeWords) {
+      const wakeWordIndex = searchText.indexOf(wakeWord);
 
       if (wakeWordIndex !== -1) {
         wakeWordLog(`👂 [WakeWord] Exact match: "${wakeWord}" in "${text}"`);
@@ -212,7 +223,7 @@ class VoiceWakeWordService {
     }
 
     // Fuzzy match for Lucas variations if any wake word contains "lucas"
-    const hasLucasWakeWord = wakeWords.some(w => w.toLowerCase().includes('lucas'));
+    const hasLucasWakeWord = normalizedWakeWords.some(w => w.includes('lucas'));
     if (hasLucasWakeWord) {
       for (const pattern of LUCAS_FUZZY_PATTERNS) {
         const patternIndex = searchText.indexOf(pattern);
@@ -230,6 +241,38 @@ class VoiceWakeWordService {
     }
 
     return { detected: false, fullText: text };
+  }
+
+  /**
+   * Normalize a wake word match in text to the agent's canonical name for display.
+   */
+  normalizeWakeWordTranscription(
+    text: string,
+    wakeWords: string[],
+    agentName?: string
+  ): WakeWordNormalizationResult {
+    const result = this.checkForWakeWord(wakeWords, text);
+    if (!result.detected || result.matchIndex === undefined || !result.matchedWord) {
+      return { text, replaced: false };
+    }
+
+    const canonicalWord = this.getCanonicalWakeWord(wakeWords, agentName);
+    if (!canonicalWord) {
+      return { text, replaced: false };
+    }
+
+    const start = result.matchIndex;
+    const end = start + result.matchedWord.length;
+    const normalizedText = text.slice(0, start) + canonicalWord + text.slice(end);
+
+    return {
+      text: normalizedText,
+      replaced: true,
+      canonicalWord,
+      matchedWord: result.matchedWord,
+      matchIndex: result.matchIndex,
+      isFuzzyMatch: result.isFuzzyMatch,
+    };
   }
 
   /**
@@ -322,6 +365,27 @@ class VoiceWakeWordService {
       return model as (typeof allowed)[number];
     }
     return 'small';
+  }
+
+  private getCanonicalWakeWord(wakeWords: string[], agentName?: string): string {
+    const fromAgent = agentName?.trim();
+    if (fromAgent) {
+      const first = fromAgent.split(/\s+/)[0];
+      if (first) {
+        return first;
+      }
+    }
+    return wakeWords[0] ?? '';
+  }
+
+  private normalizeWakeWordsForMatch(wakeWords: string[]): string[] {
+    if (!wakeWords || wakeWords.length === 0) {
+      return [];
+    }
+    const normalized = wakeWords
+      .map(word => word.trim().toLowerCase())
+      .filter(word => word.length > 0);
+    return Array.from(new Set(normalized));
   }
 
   /**

@@ -10,6 +10,7 @@ interface VoiceMicControlProps {
   recordingState: RecordingLikeState;
   micAudioLevel: number;
   isWakeWordListening?: boolean;
+  isApprovalListening?: boolean;
   selectedAudioDeviceId?: string;
   onSelectDevice: (deviceId: string) => void;
   onToggle: () => void;
@@ -24,6 +25,7 @@ export function VoiceMicControl({
   recordingState,
   micAudioLevel,
   isWakeWordListening = false,
+  isApprovalListening = false,
   selectedAudioDeviceId,
   onSelectDevice,
   onToggle,
@@ -93,7 +95,7 @@ export function VoiceMicControl({
         : 'Unmute microphone';
   const tooltip = selectedDeviceLabel ? `${micStatus}\n🎤 ${selectedDeviceLabel}` : micStatus;
   const isRecording = recordingState === 'recording' && !isMicMuted;
-  const isActiveListening = isRecording && !isWakeWordListening;
+  const isActiveListening = isRecording && (!isWakeWordListening || isApprovalListening);
   const audioIntensity = Math.min(1, micAudioLevel * 3); // Amplify for visibility
   const glowOpacity = isActiveListening ? 0.2 + audioIntensity * 0.4 : 0;
   const iconScale = isActiveListening ? 1 + audioIntensity * 0.2 : 1;

@@ -3,8 +3,6 @@
  *
  * Manages the UI state for live streams in the chat dialog:
  * - Active/expanded stream selection
- * - Minimized streams tracking
- * - Layout persistence
  * - Event listeners for tool-triggered expand/collapse
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -27,28 +25,16 @@ interface UseLiveStreamUIOptions {
 interface UseLiveStreamUIResult {
   /** Currently expanded/active stream ID */
   activeStreamId: string | null;
-  /** Set of minimized stream IDs */
-  minimizedStreamIds: Set<string>;
   /** Start frame timestamp for expanded stream (for timeline navigation) */
   expandedStreamStartFrame: number | null;
-  /** Whether layout has been hydrated from storage */
-  layoutHydrated: boolean;
   /** Ref for pending expanded stream (when waiting for stream to become available) */
   pendingExpandedStreamRef: React.MutableRefObject<string | null>;
   /** Open/expand a stream */
   handleOpenLiveStream: (sessionId: string, streamId: string) => void;
   /** Close the active stream view */
   handleCloseLiveStream: () => void;
-  /** Minimize a stream (move to dock) */
-  handleMinimizeStream: (streamId: string) => void;
-  /** Close a stream (add to minimized) */
-  handleCloseStream: (streamId: string) => void;
-  /** Restore a minimized stream */
-  handleRestoreStream: (streamId: string) => void;
   /** Set active stream ID directly */
   setActiveStreamId: React.Dispatch<React.SetStateAction<string | null>>;
-  /** Set minimized stream IDs directly */
-  setMinimizedStreamIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   /** Set expanded stream start frame */
   setExpandedStreamStartFrame: React.Dispatch<React.SetStateAction<number | null>>;
 }
@@ -61,12 +47,9 @@ export function useLiveStreamUI({
   liveStreams,
 }: UseLiveStreamUIOptions): UseLiveStreamUIResult {
   const [activeStreamId, setActiveStreamId] = useState<string | null>(initialActiveStreamId);
-  const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(() => new Set());
   const [expandedStreamStartFrame, setExpandedStreamStartFrame] = useState<number | null>(null);
-  const [layoutHydrated, setLayoutHydrated] = useState(false);
 
   const pendingExpandedStreamRef = useRef<string | null>(null);
-  const lastPersistedLayoutRef = useRef<string>('');
 
   // Set active stream ID from prop when opening from overlay stream click
   useEffect(() => {
@@ -77,18 +60,12 @@ export function useLiveStreamUI({
 
   // Reset layout state when session changes
   useEffect(() => {
-    setLayoutHydrated(false);
-    lastPersistedLayoutRef.current = '';
     if (!sessionId || !agentId) {
-      setMinimizedStreamIds(new Set());
       pendingExpandedStreamRef.current = null;
       return;
     }
 
-    // Layout state persistence removed; start with defaults.
-    setMinimizedStreamIds(new Set());
     pendingExpandedStreamRef.current = null;
-    setLayoutHydrated(true);
   }, [sessionId, agentId]);
 
   // Clear activeStreamId if the stream is no longer available
@@ -112,15 +89,6 @@ export function useLiveStreamUI({
     const handleEvent = (e: CustomEvent<{ type: string; streamId?: string | null }>) => {
       if (e.detail?.type === 'live_stream_expand' && e.detail.streamId) {
         setActiveStreamId(e.detail.streamId);
-        // Also remove from minimized if present
-        setMinimizedStreamIds(prev => {
-          if (!prev.has(e.detail.streamId!)) {
-            return prev;
-          }
-          const next = new Set(prev);
-          next.delete(e.detail.streamId!);
-          return next;
-        });
       } else if (e.detail?.type === 'live_stream_collapse') {
         setActiveStreamId(null);
         setExpandedStreamStartFrame(null);
@@ -137,14 +105,6 @@ export function useLiveStreamUI({
 
   const handleOpenLiveStream = useCallback((_sessionIdArg: string, streamId: string) => {
     setActiveStreamId(streamId);
-    setMinimizedStreamIds(prev => {
-      if (!prev.has(streamId)) {
-        return prev;
-      }
-      const next = new Set(prev);
-      next.delete(streamId);
-      return next;
-    });
   }, []);
 
   const handleCloseLiveStream = useCallback(() => {
@@ -152,51 +112,13 @@ export function useLiveStreamUI({
     setExpandedStreamStartFrame(null);
   }, []);
 
-  const handleMinimizeStream = useCallback((streamId: string) => {
-    setActiveStreamId(prev => (prev === streamId ? null : prev));
-    setMinimizedStreamIds(prev => {
-      if (!prev.has(streamId)) {
-        return prev;
-      }
-      const next = new Set(prev);
-      next.delete(streamId);
-      return next;
-    });
-  }, []);
-
-  const handleCloseStream = useCallback((streamId: string) => {
-    setActiveStreamId(prev => (prev === streamId ? null : prev));
-    setMinimizedStreamIds(prev => {
-      if (prev.has(streamId)) {
-        return prev;
-      }
-      const next = new Set(prev);
-      next.add(streamId);
-      return next;
-    });
-  }, []);
-
-  const handleRestoreStream = useCallback((streamId: string) => {
-    setMinimizedStreamIds(prev => {
-      const next = new Set(prev);
-      next.delete(streamId);
-      return next;
-    });
-  }, []);
-
   return {
     activeStreamId,
-    minimizedStreamIds,
     expandedStreamStartFrame,
-    layoutHydrated,
     pendingExpandedStreamRef,
     handleOpenLiveStream,
     handleCloseLiveStream,
-    handleMinimizeStream,
-    handleCloseStream,
-    handleRestoreStream,
     setActiveStreamId,
-    setMinimizedStreamIds,
     setExpandedStreamStartFrame,
   };
 }

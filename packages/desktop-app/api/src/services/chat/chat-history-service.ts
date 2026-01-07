@@ -429,8 +429,8 @@ export class ChatHistoryService {
         .then(() => true)
         .catch(() => false),
       fsPromises
-        .access(toolUsePath)
-        .then(() => true)
+        .readdir(toolUsePath, { withFileTypes: true })
+        .then(entries => entries.some(entry => entry.isFile()))
         .catch(() => false),
       fsPromises
         .access(conversationLogPath)

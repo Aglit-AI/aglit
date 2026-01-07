@@ -67,7 +67,11 @@ const ANIMATION_PRIORITY: Record<AvatarAnimation, number> = {
   thinking: 40,
   listening: 30,
   nod: 20,
+  head_nod_yes: 20,
   shake_head: 20,
+  shake_head_no: 20,
+  arm_stretching: 15,
+  neck_stretching: 15,
   idle: 10, // Lowest - default fallback
 };
 
@@ -105,9 +109,18 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
   const pendingAnimationRef = useRef<AvatarAnimation | null>(null);
   const animationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const currentAnimationRef = useRef<AvatarAnimation>(currentAnimation);
+  const idleStretchTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isSpeakingRef = useRef(isSpeaking);
+  const toolExecutionActiveRef = useRef(toolExecutionState.isActive);
+  const isMimickingRef = useRef(isMimicking);
 
   // Keep ref in sync with state
   currentAnimationRef.current = currentAnimation;
+  useEffect(() => {
+    isSpeakingRef.current = isSpeaking;
+    toolExecutionActiveRef.current = toolExecutionState.isActive;
+    isMimickingRef.current = isMimicking;
+  }, [isSpeaking, toolExecutionState.isActive, isMimicking]);
 
   // Queued animation setter that respects priorities and minimum duration
   const setCurrentAnimation = useCallback((newAnimation: AvatarAnimation) => {
@@ -164,6 +177,49 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
     animationStartTimeRef.current = now;
     setCurrentAnimationInternal(newAnimation);
   }, []); // No dependencies - uses refs for current values
+
+  const scheduleIdleStretch = useCallback(() => {
+    if (idleStretchTimerRef.current) return;
+    const delayMs = 12000 + Math.random() * 18000;
+    idleStretchTimerRef.current = setTimeout(() => {
+      idleStretchTimerRef.current = null;
+      if (
+        currentAnimationRef.current !== 'idle' ||
+        isSpeakingRef.current ||
+        toolExecutionActiveRef.current ||
+        isMimickingRef.current
+      ) {
+        return;
+      }
+
+      const stretch: AvatarAnimation =
+        Math.random() < 0.5 ? 'arm_stretching' : 'neck_stretching';
+      setCurrentAnimation(stretch);
+    }, delayMs);
+  }, [setCurrentAnimation]);
+
+  useEffect(() => {
+    if (
+      currentAnimation === 'idle' &&
+      !isSpeaking &&
+      !toolExecutionState.isActive &&
+      !isMimicking
+    ) {
+      scheduleIdleStretch();
+      return;
+    }
+
+    if (idleStretchTimerRef.current) {
+      clearTimeout(idleStretchTimerRef.current);
+      idleStretchTimerRef.current = null;
+    }
+  }, [
+    currentAnimation,
+    isSpeaking,
+    toolExecutionState.isActive,
+    isMimicking,
+    scheduleIdleStretch,
+  ]);
 
   // Scene modification functions
   const setBackground = useCallback((config: BackgroundConfig) => {
@@ -542,7 +598,17 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
   const onAnimationComplete = useCallback(
     (animation: AvatarAnimation) => {
       // One-time animations (greeting, wave, etc.) should return to idle
-      const oneTimeAnimations = ['greeting', 'wave', 'nod', 'shake_head', 'celebrate'];
+      const oneTimeAnimations = [
+        'greeting',
+        'wave',
+        'nod',
+        'head_nod_yes',
+        'shake_head',
+        'shake_head_no',
+        'celebrate',
+        'arm_stretching',
+        'neck_stretching',
+      ];
       if (oneTimeAnimations.includes(animation)) {
         setCurrentAnimation('idle');
       }
@@ -555,6 +621,9 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
     return () => {
       if (animationTimeoutRef.current) {
         clearTimeout(animationTimeoutRef.current);
+      }
+      if (idleStretchTimerRef.current) {
+        clearTimeout(idleStretchTimerRef.current);
       }
     };
   }, []);

@@ -24,6 +24,10 @@ interface AvatarWindowState {
   size: { width: number; height: number };
   mode: OverlayMode;
   streamDockWindow?: BrowserWindow | null; // Companion window for live streams (right side)
+  streamDockPayload?: {
+    streams: Array<{ streamId: string; type: string; title?: string }>;
+    streamData?: Record<string, unknown>;
+  } | null;
   dialogPanelWindow?: BrowserWindow | null; // Companion window for expanded dialogs (left side)
 }
 
@@ -163,6 +167,14 @@ function createAvatarWindow(
 
   avatarWindow.setAlwaysOnTop(true, 'floating');
 
+  // Forward console messages from overlay to main process logs
+  avatarWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    const prefix = `[Renderer:session-overlay]`;
+    if (level >= 1 || message.includes('[') || message.includes('🎤')) {
+      console.log(`${prefix} ${message} (${sourceId}:${line})`);
+    }
+  });
+
   // Track focus changes for microphone routing
   // Send events to renderer so it can pause/resume voice recording
   avatarWindow.on('focus', () => {
@@ -194,6 +206,13 @@ function createAvatarWindow(
       console.log('[SessionOverlay] Raising stream dock to top');
       dock.setAlwaysOnTop(false);
       dock.setAlwaysOnTop(true, 'floating');
+    } else if (windowState?.streamDockPayload?.streams?.length) {
+      console.log('[SessionOverlay] No stream dock found - recreating');
+      showStreamDock(
+        windowState.windowKey,
+        windowState.streamDockPayload.streams,
+        windowState.streamDockPayload.streamData
+      );
     } else {
       console.log('[SessionOverlay] No stream dock found for this window');
     }
@@ -765,6 +784,8 @@ export function showStreamDock(
     return { success: false };
   }
 
+  windowState.streamDockPayload = { streams, streamData };
+
   const mainWindow = windowState.window;
   const [mainX, mainY] = mainWindow.getPosition();
   const mainBounds = mainWindow.getBounds();
@@ -912,6 +933,7 @@ export function hideStreamDock(sessionIdOrKey: string): { success: boolean } {
     windowState.streamDockWindow.hide();
     console.log('[SessionOverlay] Hidden stream dock');
   }
+  windowState.streamDockPayload = null;
 
   return { success: true };
 }
@@ -930,6 +952,7 @@ export function closeStreamDock(sessionIdOrKey: string): { success: boolean } {
     windowState.streamDockWindow = null;
     console.log('[SessionOverlay] Closed stream dock');
   }
+  windowState.streamDockPayload = null;
 
   return { success: true };
 }

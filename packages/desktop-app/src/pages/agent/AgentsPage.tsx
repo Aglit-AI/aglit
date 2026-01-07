@@ -119,6 +119,107 @@ const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'What should I focus on today?', tags: ['create'] },
 ];
 
+type AvatarTraitSource = 'system' | 'custom';
+
+type AvatarTraitItem = {
+  name: string;
+  enabled: boolean;
+  source: AvatarTraitSource;
+};
+
+const SYSTEM_AVATAR_EMOTIONS = [
+  'neutral',
+  'happy',
+  'sad',
+  'angry',
+  'surprised',
+  'thinking',
+  'confused',
+] as const;
+
+const SYSTEM_AVATAR_ACTIONS = [
+  'idle',
+  'greeting',
+  'wave',
+  'nod',
+  'head_nod_yes',
+  'shake_head',
+  'shake_head_no',
+  'arm_stretching',
+  'neck_stretching',
+  'thinking',
+  'celebrate',
+  'listening',
+  'typing',
+  'walk',
+  'walking',
+  'running',
+] as const;
+
+const buildDefaultAvatarTraits = (systemDefaults: readonly string[]): AvatarTraitItem[] => {
+  return systemDefaults.map(name => ({
+    name,
+    enabled: true,
+    source: 'system',
+  }));
+};
+
+const normalizeAvatarTraitItems = (
+  value: unknown,
+  systemDefaults: readonly string[]
+): AvatarTraitItem[] => {
+  const defaultLookup = new Map(systemDefaults.map(name => [name.toLowerCase(), name]));
+  const systemItems = new Map<string, AvatarTraitItem>();
+  const customItems: AvatarTraitItem[] = [];
+  const customSeen = new Set<string>();
+
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+      const rawName = typeof entry.name === 'string' ? entry.name.trim() : '';
+      if (!rawName) {
+        continue;
+      }
+
+      const key = rawName.toLowerCase();
+      const isSystemDefault = defaultLookup.has(key);
+      const enabled = typeof entry.enabled === 'boolean' ? entry.enabled : true;
+
+      if (isSystemDefault) {
+        const canonicalName = defaultLookup.get(key) as string;
+        systemItems.set(canonicalName, {
+          name: canonicalName,
+          enabled,
+          source: 'system',
+        });
+      } else if (!customSeen.has(key)) {
+        customSeen.add(key);
+        customItems.push({
+          name: rawName,
+          enabled,
+          source: 'custom',
+        });
+      }
+    }
+  }
+
+  const orderedSystemItems = systemDefaults.map(name => {
+    return (
+      systemItems.get(name) ?? {
+        name,
+        enabled: true,
+        source: 'system',
+      }
+    );
+  });
+
+  customItems.sort((a, b) => a.name.localeCompare(b.name));
+
+  return [...orderedSystemItems, ...customItems];
+};
+
 const isEvaluationToolId = (toolId: string): toolId is (typeof EVALUATION_TOOL_IDS)[number] =>
   (EVALUATION_TOOL_IDS as readonly string[]).includes(toolId);
 
@@ -249,6 +350,8 @@ type AgentDetailsFormData = {
   introductionPhrases: string[];
   fillerPhrases: string[];
   wakeWords: string[];
+  avatarEmotions: AvatarTraitItem[];
+  avatarActions: AvatarTraitItem[];
   assets: AgentAsset[];
   chatProvider: Provider | 'system';
   chatModel: string;
@@ -258,7 +361,12 @@ type AgentDetailsFormData = {
 };
 
 type AgentDetailsFormField = keyof AgentDetailsFormData;
-type AgentDetailsFormValue = string | string[] | AgentExamplePhrase[] | AgentAsset[];
+type AgentDetailsFormValue =
+  | string
+  | string[]
+  | AgentExamplePhrase[]
+  | AgentAsset[]
+  | AvatarTraitItem[];
 type AgentDetailsChangeHandler = (
   field: AgentDetailsFormField,
   value: AgentDetailsFormValue
@@ -274,6 +382,8 @@ interface DetailsTabContentProps {
   onSystemPromptChange: (systemPrompt: string) => void;
   systemChatProvider: Provider;
   systemVisionProvider: Provider;
+  systemAvatarEmotions: readonly string[];
+  systemAvatarActions: readonly string[];
   onSecurityConfigChange: (config: AgentSecurityConfig) => void;
   onSecuritySave: () => void;
   onSecurityRevert: () => void;
@@ -291,6 +401,8 @@ const DetailsTabContent = ({
   onSystemPromptChange,
   systemChatProvider,
   systemVisionProvider,
+  systemAvatarEmotions,
+  systemAvatarActions,
   onSecurityConfigChange,
   onSecuritySave,
   onSecurityRevert,
@@ -309,6 +421,8 @@ const DetailsTabContent = ({
     onSystemPromptChange={onSystemPromptChange}
     systemChatProvider={systemChatProvider}
     systemVisionProvider={systemVisionProvider}
+    systemAvatarEmotions={systemAvatarEmotions}
+    systemAvatarActions={systemAvatarActions}
     onSecurityConfigChange={onSecurityConfigChange}
     onSecuritySave={onSecuritySave}
     onSecurityRevert={onSecurityRevert}
@@ -1150,6 +1264,8 @@ export function AgentsPage() {
     introductionPhrases: [] as string[],
     fillerPhrases: [] as string[],
     wakeWords: [] as string[],
+    avatarEmotions: buildDefaultAvatarTraits(SYSTEM_AVATAR_EMOTIONS),
+    avatarActions: buildDefaultAvatarTraits(SYSTEM_AVATAR_ACTIONS),
     assets: [] as AgentAsset[],
     chatProvider: 'system',
     chatModel: '',
@@ -1201,6 +1317,22 @@ export function AgentsPage() {
           .map(p => p.trim())
           .filter(Boolean)
       : [];
+    const normalizedCurrentAvatarEmotions = normalizeAvatarTraitItems(
+      detailsFormData.avatarEmotions,
+      SYSTEM_AVATAR_EMOTIONS
+    );
+    const normalizedCurrentAvatarActions = normalizeAvatarTraitItems(
+      detailsFormData.avatarActions,
+      SYSTEM_AVATAR_ACTIONS
+    );
+    const normalizedSavedAvatarEmotions = normalizeAvatarTraitItems(
+      detailsComparisonSource.avatarEmotions,
+      SYSTEM_AVATAR_EMOTIONS
+    );
+    const normalizedSavedAvatarActions = normalizeAvatarTraitItems(
+      detailsComparisonSource.avatarActions,
+      SYSTEM_AVATAR_ACTIONS
+    );
 
     const currentSnapshot = {
       name: detailsFormData.name || '',
@@ -1217,6 +1349,8 @@ export function AgentsPage() {
         .map(p => (typeof p === 'string' ? p.trim() : ''))
         .filter(Boolean),
       wakeWords: sanitizedCurrentWakeWords,
+      avatarEmotions: normalizedCurrentAvatarEmotions,
+      avatarActions: normalizedCurrentAvatarActions,
       assets: sanitizedCurrentAssets,
       chatProvider: detailsFormData.chatProvider || 'system',
       chatModel: (detailsFormData.chatModel || '').trim(),
@@ -1254,6 +1388,8 @@ export function AgentsPage() {
             .filter(Boolean)
         : [],
       wakeWords: sanitizedSavedWakeWords,
+      avatarEmotions: normalizedSavedAvatarEmotions,
+      avatarActions: normalizedSavedAvatarActions,
       assets: sanitizedSavedAssets,
       chatProvider: savedChatProvider || 'system',
       chatModel: (detailsComparisonSource.providerSettings?.chatModel || '').trim(),
@@ -1952,6 +2088,8 @@ export function AgentsPage() {
         wakeWords: Array.isArray(source.wakeWords)
           ? source.wakeWords.filter((p): p is string => typeof p === 'string')
           : [],
+        avatarEmotions: normalizeAvatarTraitItems(source.avatarEmotions, SYSTEM_AVATAR_EMOTIONS),
+        avatarActions: normalizeAvatarTraitItems(source.avatarActions, SYSTEM_AVATAR_ACTIONS),
         assets: sanitizeAgentAssets(source.assets as AgentAsset[] | undefined),
         chatProvider: chatProviderSelection,
         chatModel:
@@ -2637,6 +2775,8 @@ export function AgentsPage() {
           wakeWords: Array.isArray(current.wakeWords)
             ? current.wakeWords.filter((p): p is string => typeof p === 'string')
             : [],
+          avatarEmotions: normalizeAvatarTraitItems(current.avatarEmotions, SYSTEM_AVATAR_EMOTIONS),
+          avatarActions: normalizeAvatarTraitItems(current.avatarActions, SYSTEM_AVATAR_ACTIONS),
           assets: sanitizeAgentAssets(current.assets),
           chatProvider:
             normalizeProviderInput(
@@ -2699,6 +2839,14 @@ export function AgentsPage() {
       const sanitizedWakeWords = (detailsFormData.wakeWords || [])
         .map(p => (typeof p === 'string' ? p.trim() : ''))
         .filter(Boolean);
+      const sanitizedAvatarEmotions = normalizeAvatarTraitItems(
+        detailsFormData.avatarEmotions,
+        SYSTEM_AVATAR_EMOTIONS
+      );
+      const sanitizedAvatarActions = normalizeAvatarTraitItems(
+        detailsFormData.avatarActions,
+        SYSTEM_AVATAR_ACTIONS
+      );
       const sanitizedAssets = sanitizeAgentAssets(detailsFormData.assets);
       const updates: ApiUpdateAgentRequest = {
         name: detailsFormData.name.trim() || current.name,
@@ -2710,6 +2858,8 @@ export function AgentsPage() {
         examplePhrases: sanitizedExamplePhrases as ApiUpdateAgentRequest['examplePhrases'],
         introductionPhrases: sanitizedIntroductionPhrases,
         fillerPhrases: sanitizedFillerPhrases,
+        avatarEmotions: sanitizedAvatarEmotions,
+        avatarActions: sanitizedAvatarActions,
         assets: sanitizedAssets as ApiUpdateAgentRequest['assets'],
         providerSettings: {
           chatProvider: chatProviderSelection,
@@ -2739,6 +2889,14 @@ export function AgentsPage() {
       const persistedWakeWords = Array.isArray(updatedAgent.wakeWords)
         ? updatedAgent.wakeWords.filter((p): p is string => typeof p === 'string')
         : sanitizedWakeWords;
+      const persistedAvatarEmotions = normalizeAvatarTraitItems(
+        updatedAgent.avatarEmotions || updates.avatarEmotions,
+        SYSTEM_AVATAR_EMOTIONS
+      );
+      const persistedAvatarActions = normalizeAvatarTraitItems(
+        updatedAgent.avatarActions || updates.avatarActions,
+        SYSTEM_AVATAR_ACTIONS
+      );
       const persistedAssets = sanitizeAgentAssets(updatedAgent.assets || updates.assets || []);
       setAgentExamplePhrases(current.id, persistedExamplePhrases);
       setAgentStartDirectory(current.id, updatedAgent.startDirectory ?? updates.startDirectory);
@@ -2772,6 +2930,8 @@ export function AgentsPage() {
           ? updatedAgent.fillerPhrases.filter((p): p is string => typeof p === 'string')
           : sanitizedFillerPhrases,
         wakeWords: persistedWakeWords,
+        avatarEmotions: persistedAvatarEmotions,
+        avatarActions: persistedAvatarActions,
         assets: persistedAssets,
         chatProvider: updatedChatProviderNormalized ?? 'system',
         chatModel:
@@ -2833,6 +2993,14 @@ export function AgentsPage() {
       wakeWords: Array.isArray(agentConfig.wakeWords)
         ? agentConfig.wakeWords.filter((p): p is string => typeof p === 'string')
         : [],
+      avatarEmotions: normalizeAvatarTraitItems(
+        agentConfig.avatarEmotions,
+        SYSTEM_AVATAR_EMOTIONS
+      ),
+      avatarActions: normalizeAvatarTraitItems(
+        agentConfig.avatarActions,
+        SYSTEM_AVATAR_ACTIONS
+      ),
       assets: sanitizeAgentAssets(agentConfig.assets),
       chatProvider:
         normalizeProviderInput(
@@ -3323,6 +3491,8 @@ export function AgentsPage() {
           onSystemPromptChange: handleDetailsSystemPromptChange,
           systemChatProvider: systemDefaultProvider,
           systemVisionProvider: systemDefaultVisionProvider,
+          systemAvatarEmotions: SYSTEM_AVATAR_EMOTIONS,
+          systemAvatarActions: SYSTEM_AVATAR_ACTIONS,
           onSecurityConfigChange,
           onSecuritySave: handleSecuritySave,
           onSecurityRevert: handleSecurityRevert,

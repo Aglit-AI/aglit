@@ -197,6 +197,35 @@ class SessionEventsManager {
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+
+    const overlayAPI =
+      typeof window !== 'undefined' ? (window as any).avatarOverlayAPI : undefined;
+    if (overlayAPI?.onSessionEvent) {
+      overlayAPI.onSessionEvent((incoming: { type: string; payload: unknown }) => {
+        const { type, payload } = incoming;
+        if (!payload || typeof payload !== 'object') {
+          return;
+        }
+
+        const payloadRecord = payload as Record<string, unknown>;
+        const forwardedEvent = payloadRecord.event as SessionEvent | undefined;
+        const forwardedSessionId =
+          (payloadRecord.sessionId as string | undefined) ||
+          (forwardedEvent as { sessionId?: string } | undefined)?.sessionId;
+        const eventToInject: SessionEvent | undefined =
+          forwardedEvent ?? ((payloadRecord as unknown) as SessionEvent);
+
+        if (!forwardedSessionId || !eventToInject) {
+          return;
+        }
+
+        const normalizedEvent =
+          typeof (eventToInject as any).type === 'string'
+            ? eventToInject
+            : ({ ...eventToInject, type } as SessionEvent);
+        this.injectEvent(forwardedSessionId, normalizedEvent);
+      });
+    }
   }
 
   /**
@@ -343,6 +372,16 @@ class SessionEventsManager {
         existingStore.retryAttempt = 0;
         existingStore.connectionState = 'connecting';
       }
+    }
+
+    const isOverlay =
+      typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
+    if (isOverlay) {
+      console.log('[SessionEventsManager] Overlay subscribing', {
+        sessionId,
+        agentId,
+        transport: this.isElectron ? 'electron' : 'http',
+      });
     }
 
     sessionEventsDebugLog(`🔌 [SessionEventsManager] Subscribing to session: ${sessionId}`);
@@ -673,6 +712,28 @@ class SessionEventsManager {
       event && typeof event === 'object'
         ? ((event as Record<string, unknown>).type as string | undefined)
         : undefined;
+    const isOverlay =
+      typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
+    if (
+      isOverlay &&
+      (normalizedType === 'live_stream_event' || normalizedType === 'live_stream_snapshot')
+    ) {
+      const payload = (event as Record<string, unknown>).event;
+      const streamId =
+        payload && typeof payload === 'object'
+          ? ((payload as Record<string, unknown>).streamId as string | undefined)
+          : undefined;
+      const frameCount =
+        payload && typeof payload === 'object'
+          ? ((payload as Record<string, unknown>).frames as unknown[])
+          : undefined;
+      console.log('[SessionEventsManager] Overlay event', {
+        sessionId,
+        type: normalizedType,
+        streamId,
+        frames: Array.isArray(frameCount) ? frameCount.length : undefined,
+      });
+    }
 
     // Handle completion or explicit stop - unsubscribe but keep events for replay
     if (normalizedType === 'session_stop' || normalizedType === 'stopped') {
@@ -818,6 +879,14 @@ class SessionEventsManager {
     store.events.push(event);
     this.trimEvents(store);
     store.lastEventTime = Date.now();
+
+    const avatarMode = typeof window !== 'undefined' ? (window as any).electronAPI?.avatarMode : null;
+    if (avatarMode?.forwardSessionEvent && !(window as any).avatarOverlayAPI) {
+      const eventType =
+        (event as { type?: string } | undefined)?.type ??
+        (typeof event === 'object' && event ? 'event' : 'event');
+      avatarMode.forwardSessionEvent(sessionId, String(eventType), { sessionId, event });
+    }
 
     // Notify listeners - use immediate notification for critical events that require user action
     // paused_action_created requires immediate UI update to show approval dialog

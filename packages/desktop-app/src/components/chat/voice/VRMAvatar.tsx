@@ -27,7 +27,11 @@ type AvatarAnimation =
   | 'wave'
   | 'greeting'
   | 'nod'
+  | 'head_nod_yes'
   | 'shake_head'
+  | 'shake_head_no'
+  | 'arm_stretching'
+  | 'neck_stretching'
   | 'thinking'
   | 'celebrate'
   | 'listening'
@@ -289,6 +293,12 @@ const ANIMATION_FILES: Record<string, string> = {
   walking: 'models/walking.fbx',
   greeting: 'models/greeting.fbx',
   wave: 'models/greeting.fbx',
+  nod: 'models/head_nod_yes.fbx',
+  head_nod_yes: 'models/head_nod_yes.fbx',
+  shake_head: 'models/shake_head_no.fbx',
+  shake_head_no: 'models/shake_head_no.fbx',
+  arm_stretching: 'models/arm_stretching.fbx',
+  neck_stretching: 'models/neck_stretching.fbx',
   running: 'models/running.fbx',
   typing: 'models/typing.fbx',
   thinking: 'models/thinking.fbx',
@@ -1322,7 +1332,17 @@ export const VRMAvatar = memo(function VRMAvatar({
       action.reset();
 
       // Some animations should play once (not loop)
-      const oneTimeAnimations = ['greeting', 'wave', 'nod', 'shake_head', 'celebrate'];
+      const oneTimeAnimations = [
+        'greeting',
+        'wave',
+        'nod',
+        'head_nod_yes',
+        'shake_head',
+        'shake_head_no',
+        'celebrate',
+        'arm_stretching',
+        'neck_stretching',
+      ];
       // Hold animations play once and hold at the final pose (don't return to idle)
       // Used for poses that should persist while a condition is true (e.g., thinking while waiting)
       const holdAnimations = ['thinking', 'listening'];

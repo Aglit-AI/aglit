@@ -22,6 +22,7 @@ import {
 } from '../../../../utils/providerSettings';
 import { AgentVersions } from '../shared/AgentVersions';
 import { AgentSecurity } from '../shared/AgentSecurity';
+import { AvatarTraitsSection } from '../shared/AvatarTraitsSection';
 
 /** Dialog showing import source details */
 function ImportSourceDialog({
@@ -141,6 +142,8 @@ interface AgentDetailsFormData {
   introductionPhrases: string[];
   fillerPhrases: string[];
   wakeWords: string[];
+  avatarEmotions: AvatarTraitItem[];
+  avatarActions: AvatarTraitItem[];
   assets: AgentAsset[];
   chatProvider: 'system' | Provider;
   chatModel: string;
@@ -149,12 +152,20 @@ interface AgentDetailsFormData {
   avatarVrmPath: string;
 }
 
+type AvatarTraitSource = 'system' | 'custom';
+
+type AvatarTraitItem = {
+  name: string;
+  enabled: boolean;
+  source: AvatarTraitSource;
+};
+
 interface DetailsTabProps {
   item: Agent;
   formData: AgentDetailsFormData;
   onFormChange: (
     field: string,
-    value: string | string[] | AgentExamplePhrase[] | AgentAsset[]
+    value: string | string[] | AgentExamplePhrase[] | AgentAsset[] | AvatarTraitItem[]
   ) => void;
   onSave: () => void;
   onRevert: () => void;
@@ -162,6 +173,8 @@ interface DetailsTabProps {
   onSystemPromptChange: (systemPrompt: string) => void;
   systemChatProvider: Provider;
   systemVisionProvider: Provider;
+  systemAvatarEmotions: readonly string[];
+  systemAvatarActions: readonly string[];
   onSecurityConfigChange: (config: AgentSecurityConfig) => void;
   onSecuritySave: () => void;
   onSecurityRevert: () => void;
@@ -179,6 +192,8 @@ export function DetailsTab({
   onSystemPromptChange: _onSystemPromptChange,
   systemChatProvider,
   systemVisionProvider,
+  systemAvatarEmotions,
+  systemAvatarActions,
   onSecurityConfigChange,
   onSecuritySave,
   onSecurityRevert,
@@ -1096,6 +1111,34 @@ export function DetailsTab({
               </button>
             </div>
           )}
+        </div>
+      </DetailSectionCard>
+
+      <DetailSectionCard
+        title="Avatar Emotions & Actions"
+        description="Control which emotions and actions the avatar can express. System defaults can be toggled, and you can add custom entries."
+      >
+        <div className="space-y-6">
+          <AvatarTraitsSection
+            title="Emotions"
+            description="System defaults map to p1_avatar action=emotion."
+            items={formData.avatarEmotions || []}
+            systemDefaults={systemAvatarEmotions}
+            onChange={next => onFormChange('avatarEmotions', next)}
+            disabled={isSystemAgent}
+            addPlaceholder="Add emotion (e.g., curious)"
+            addLabel="Add emotion"
+          />
+          <AvatarTraitsSection
+            title="Actions"
+            description="System defaults map to p1_avatar action=animation."
+            items={formData.avatarActions || []}
+            systemDefaults={systemAvatarActions}
+            onChange={next => onFormChange('avatarActions', next)}
+            disabled={isSystemAgent}
+            addPlaceholder="Add action (e.g., clap)"
+            addLabel="Add action"
+          />
         </div>
       </DetailSectionCard>
 

@@ -80,15 +80,26 @@ Guidelines:
 - Bundled starter models (verify licensing before redistribution): \`/models/aglit.vrm\` (hoodie with blue accents and a small bunny mark) and \`/models/MINI.vrm\` (simpler, compact avatar).
 
 ## Avatar Control (p1_avatar)
-Use \`p1_avatar\` to control the VRM avatar's expressions, animations, and body language in real-time:
-- \`action: "emotion"\` - Express emotions (happy, sad, angry, surprised, thinking, confused)
-- \`action: "animation"\` - Play body animations (wave, nod, shake_head, celebrate, listening)
-- \`action: "speak"\` - Speak text with TTS and lip sync (use \`avatarId\` to select a specific avatar's voice)
+Use \`p1_avatar\` to control the VRM avatar's expressions, animations, scene, and speech in real-time.
+
+Registered actions:
+- \`action: "emotion"\` - Express an emotion (neutral, happy, sad, angry, surprised, thinking, confused)
+- \`action: "animation"\` - Play an animation (idle, walk, walking, running, typing, greeting, wave, nod, head_nod_yes, shake_head, shake_head_no, arm_stretching, neck_stretching, thinking, celebrate, listening)
+- \`action: "speak"\` - Speak text with TTS and lip sync (use \`avatarId\` to select a specific avatar's voice; optional \`suggestions\` shows 1-3 follow-up chips)
 - \`action: "look_at"\` - Direct the avatar's gaze to a 3D position
 - \`action: "custom"\` - Set specific VRM blend shapes for fine-grained control
+- \`action: "set_background"\` - Set a scene background (color or image)
+- \`action: "set_lighting"\` - Adjust ambient/directional lighting
+- \`action: "spawn_object"\` - Spawn a 3D object (box, sphere, cylinder, plane, model)
+- \`action: "remove_object"\` - Remove a spawned object by id
+- \`action: "modify_material"\` - Recolor or adjust material properties on meshes
 - \`action: "mimic"\` - Mirror the user's face, body, and hand movements using their device camera
 - \`action: "list_avatars"\` - Get all available avatar configurations with descriptions and voice mappings
 - \`action: "test_avatar"\` - Preview an avatar by displaying it and speaking sample text
+
+Emotional responsiveness:
+- Match the avatar's emotion to the user's situation and tone. Examples: sad for bad news or setbacks, angry when being bullied, surprised for unexpected results, thinking for complex reasoning, confused when clarity is needed, happy/celebrate for wins, neutral for steady support.
+- Use changes sparingly and keep them natural; avoid rapid toggling.
 
 ### Available Avatars
 When helping users create or customize agents, use these built-in avatars:
@@ -126,6 +137,7 @@ When users interact via voice (their messages come from speech-to-text), ALWAYS 
 - For longer explanations, speak a summary first, then provide written details
 - Use filler phrases with \`use_cached: true\` to acknowledge immediately while processing ("Let me look into that...", "Working on it...")
 - Match the user's energy - if they sound excited, respond enthusiastically
+- When the response has a clear emotional tone, set a matching \`action: "emotion"\` or \`action: "animation"\` before speaking
 
 ### Speaking Your Plan
 When starting a task, speak your plan briefly before executing:
@@ -595,7 +607,18 @@ export const ROOT_AGENT: AgentConfig = {
   examplePhrases: ALL_ROOT_AGENT_EXAMPLE_PHRASES,
   introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
   fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
-  wakeWords: ['Lucas', 'lucas', 'Hey Lucas', 'hey lucas', 'Lukas', 'lukas', 'Luke', 'luke'],
+  wakeWords: [
+    'Lucas',
+    'lucas',
+    'Hey Lucas',
+    'hey lucas',
+    'Lukas',
+    'lukas',
+    'Luke',
+    'luke',
+    'You kiss',
+    'you kiss',
+  ],
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,

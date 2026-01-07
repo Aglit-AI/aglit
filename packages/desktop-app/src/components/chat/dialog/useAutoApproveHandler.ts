@@ -29,7 +29,7 @@ export const useAutoApproveHandler = ({
     async (enabled: boolean) => {
       const targetSessionId = sessionId ?? fallbackSessionId ?? null;
       const previous = autoApproveTools;
-      const normalizedAgentId = agentId ?? null;
+      const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
       setAutoApproveTools(enabled);
       autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
 
@@ -80,9 +80,44 @@ export const useAutoApproveHandler = ({
     ]
   );
 
-  const handleApproveAllTools = useCallback(() => {
-    void handleAutoApproveChange(true);
-  }, [handleAutoApproveChange]);
+  const handleApproveAllTools = useCallback(async () => {
+    const targetSessionId = sessionId ?? fallbackSessionId ?? null;
+    const previous = autoApproveTools;
+    const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
+    setAutoApproveTools(true);
+    autoApproveOverrideRef.current = { value: true, timestamp: Date.now() };
+
+    if (!targetSessionId) {
+      return;
+    }
+
+    try {
+      const result = await executeTool({
+        toolName: 'p1_approvals',
+        args: {
+          action: 'approve_all',
+          sessionId: targetSessionId,
+        },
+        agentId: normalizedAgentId ?? undefined,
+        x_aglit_tool_reason: 'UI: Approve all pending tools',
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to approve all tools');
+      }
+    } catch (error) {
+      console.error('❌ Failed to approve all tools:', error);
+      setAutoApproveTools(previous);
+      autoApproveOverrideRef.current = { value: previous, timestamp: Date.now() };
+    }
+  }, [
+    agentId,
+    autoApproveOverrideRef,
+    autoApproveTools,
+    fallbackSessionId,
+    pendingToolApproval?.agentId,
+    sessionId,
+    setAutoApproveTools,
+  ]);
 
   return {
     handleAutoApproveChange,

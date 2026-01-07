@@ -59,6 +59,21 @@ p1_agent:
         description: Agent picture URL or session asset URI
         pattern: '^(https?://|aglit-ai://session/|aglit-ai-dev://session/)'
 
+      AvatarTraitItem:
+        type: object
+        required: [name]
+        properties:
+          name:
+            type: string
+            description: Emotion or action name.
+          enabled:
+            type: boolean
+            description: Whether the trait is enabled for the agent.
+          source:
+            type: string
+            enum: [system, custom]
+            description: Origin of the trait (system default or custom).
+
       AgentMutableFieldsDef:
         type: object
         properties:
@@ -101,6 +116,16 @@ p1_agent:
             items:
               type: string
             description: Introduction phrases for voice mode
+          avatarEmotions:
+            type: array
+            items:
+              $ref: '#/$defs/AvatarTraitItem'
+            description: Emotions the agent can express via the avatar.
+          avatarActions:
+            type: array
+            items:
+              $ref: '#/$defs/AvatarTraitItem'
+            description: Avatar actions/animations the agent can perform.
           toolTimeoutSeconds:
             type: [number, 'null']
             description: Tool timeout in seconds
@@ -152,6 +177,14 @@ p1_agent:
             type: array
             items:
               type: string
+          avatarEmotions:
+            type: array
+            items:
+              $ref: '#/$defs/AvatarTraitItem'
+          avatarActions:
+            type: array
+            items:
+              $ref: '#/$defs/AvatarTraitItem'
           toolTimeoutSeconds:
             type: [number, 'null']
           scenarios:
@@ -195,6 +228,14 @@ p1_agent:
             type: array
             items:
               type: string
+          avatarEmotions:
+            type: array
+            items:
+              $ref: '#/$defs/AvatarTraitItem'
+          avatarActions:
+            type: array
+            items:
+              $ref: '#/$defs/AvatarTraitItem'
           toolTimeoutSeconds:
             type: [number, 'null']
           remoteMcpEnabled:
@@ -1256,6 +1297,14 @@ p1_agent:
             type: array
             items:
               $ref: '#/$defs/P1AgentExamplePhrase'
+          avatarEmotions:
+            type: array
+            items:
+              $ref: '#/$defs/AvatarTraitItem'
+          avatarActions:
+            type: array
+            items:
+              $ref: '#/$defs/AvatarTraitItem'
           assets:
             type: array
             items:

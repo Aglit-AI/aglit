@@ -165,8 +165,22 @@ export class VoiceIntentHandler {
     // - "a prove all", "prove all" (STT mishearing "approve")
     // - "approve them all", "approve it all"
     // - "approve all of them/it" (extra filler words)
+    const normalized = lower.replace(/[^a-z0-9\s]/g, ' ');
+    const tokens = normalized.split(/\s+/).filter(Boolean);
+    const approveTokens = new Set(['approve', 'approved', 'approval', 'prove']);
+    const allTokens = new Set(['all', 'everything', 'ball']);
+    const approveIndex = tokens.findIndex(token => approveTokens.has(token));
+    const allIndex = tokens.findIndex(token => allTokens.has(token));
+    const isApproveAllTokens =
+      approveIndex !== -1 && allIndex !== -1 && Math.abs(allIndex - approveIndex) <= 3;
+    const isApproveAllExplicit =
+      isApproveAllTokens ||
+      /\bapprove(?:d)?\s+(all|everything)\b/.test(lower) ||
+      /\bapprove(?:d)?\s+(them|it)\s+all\b/.test(lower) ||
+      /\bapprove(?:d)?\s+all\s+of\s+(them|it)\b/.test(lower);
     const isApproveAll =
-      /\b(approv(e|ed?)\b.{0,20}?(all|everything|ball)|approv(e|ed?) (them|it|em) all|approv(e|ed?) all( of (them|it))?|yes to all|do (it|them) all|go ahead with (all|everything)|prove (all|everything))\b/.test(
+      isApproveAllExplicit ||
+      /\b(approv(e|ed?)\b.{0,20}?(all|everything|ball)|approv(e|ed?) (them|it|em) all|approv(e|ed?) all( of (them|it))?|yes to all|do (it|them) all|go ahead with (all|everything)|prove (all|everything)|approve (everything|all of them|all of it|them all|it all))\b/.test(
         lower
       );
     const isApprove =
@@ -194,12 +208,15 @@ export class VoiceIntentHandler {
         reason,
       };
 
-      // If no pending approvals, respond gracefully but still mark handled so UI advances
       if (!hasPending) {
+        if (intent === 'approve_all' && execute) {
+          return this.executeIntent(result, chatSessionId, agentId);
+        }
         return {
-          ...result,
-          handled: true,
-          spokenResponse: 'No pending approvals right now.',
+          intent: 'message',
+          confidence: 'high',
+          handled: false,
+          transcription,
         };
       }
 
@@ -307,36 +324,67 @@ export class VoiceIntentHandler {
     };
   }
 
-  private getApprovalSpokenResponse(action: string, responseText: string): string {
-    const normalized = (responseText ?? '').toLowerCase();
-    const agentModeNote =
-      action === 'approve_all' && normalized.includes('agent mode enabled')
-        ? ' Agent mode enabled.'
-        : '';
+  private getApprovalSpokenResponse(action: string, _responseText: string): string {
+    const responseText = _responseText?.trim();
+    const condensedResponse = responseText ? responseText.replace(/\s+/g, ' ').trim() : '';
+    const actionPrefix =
+      action === 'approve' || action === 'approve_all'
+        ? '${action:head_nod_yes}'
+        : action === 'reject'
+          ? '${action:shake_head_no}'
+          : '';
+    const withPrefix = (message: string) => (actionPrefix ? `${actionPrefix} ${message}` : message);
+    const allowToolResponse =
+      condensedResponse.length > 0 &&
+      condensedResponse.length <= 120 &&
+      action !== 'approve' &&
+      action !== 'approve_all';
+    if (allowToolResponse) {
+      return withPrefix(condensedResponse);
+    }
 
     switch (action) {
       case 'approve':
-        return (
+        return withPrefix(
           this.pickRandom([
-            'Tool approved.',
-            'Approved.',
-            'All set, approved.',
-            'Approved and ready to proceed.',
-          ]) + agentModeNote
+            "Thanks for approving. I'll continue.",
+            "Got it, approved. I'll keep going.",
+            "Approved. Thanks. Continuing now.",
+            "All set. I'll proceed.",
+            "Thanks, approved. Carrying on.",
+            "All right, approved. Continuing.",
+            "Approved on my end. I'll proceed.",
+            "Great, approved. Moving ahead.",
+          ])
         );
       case 'reject':
-        return 'Tool rejected.';
-      case 'approve_all':
-        return (
+        return withPrefix(
           this.pickRandom([
-            'All tools approved.',
-            'Approved them all.',
-            'Everything approved.',
-            'Approved all pending tools.',
-          ]) + agentModeNote
+            "Got it. I won't do that.",
+            "Understood. I'll skip that.",
+            "Okay, I'll hold off on that.",
+            "No problem. I won't proceed with that tool.",
+            "Thanks. I will not run that.",
+            "Understood. I will stop that.",
+            "Okay, I will not do that.",
+            "Got it. I'll leave that as is.",
+          ])
+        );
+      case 'approve_all':
+        return withPrefix(
+          this.pickRandom([
+            "Approved all. I'll auto-approve the rest this session.",
+            "All approved. Agent mode is on for this session.",
+            "Approved everything. I'll keep going without asking again this session.",
+            "Approved all pending tools. I'll auto-approve the remainder this session.",
+            "Approved all. I will auto-approve the rest in this session.",
+            "All approved. I will not ask again this session.",
+            "Approved everything. Auto-approvals are on for this session.",
+            "Approved all. I'll keep going without more approvals this session.",
+          ])
         );
       default:
-        return 'Done.';
+        return withPrefix('Done.');
     }
   }
 
@@ -603,7 +651,10 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
       case 'approve':
         return this.getApprovalSpokenResponse('approve', '');
       case 'reject':
-        return reason ? `Tool rejected: ${reason}` : 'Tool rejected.';
+        return this.getApprovalSpokenResponse(
+          'reject',
+          reason ? `Tool rejected: ${reason}` : 'Tool rejected.'
+        );
       case 'approve_all':
         return this.getApprovalSpokenResponse('approve_all', '');
       case 'stop':
@@ -628,9 +679,20 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
   ): Promise<VoiceIntentResult | null> {
     const lower = transcription.trim().toLowerCase();
 
+    const normalized = lower.replace(/[^a-z0-9\s]/g, ' ');
+    const tokens = normalized.split(/\s+/).filter(Boolean);
+    const approveTokens = new Set(['approve', 'approved', 'approval', 'prove']);
+    const allTokens = new Set(['all', 'everything', 'ball']);
+    const approveIndex = tokens.findIndex(token => approveTokens.has(token));
+    const allIndex = tokens.findIndex(token => allTokens.has(token));
     const approveAllMatch =
+      (approveIndex !== -1 && allIndex !== -1 && Math.abs(allIndex - approveIndex) <= 3) ||
+      /\bapprove(?:d)?\s+(all|everything)\b/.test(lower) ||
+      /\bapprove(?:d)?\s+(them|it)\s+all\b/.test(lower) ||
+      /\bapprove(?:d)?\s+all\s+of\s+(them|it)\b/.test(lower) ||
       /\b(approve|approved|approval)\b.{0,15}\ball\b/.test(lower) ||
       /\bapprove (everything|all of (them|it))\b/.test(lower) ||
+      /\bapprove (all of them|all of it|them all|it all)\b/.test(lower) ||
       /\byes to all\b/.test(lower);
     const approveMatch =
       approveAllMatch ||

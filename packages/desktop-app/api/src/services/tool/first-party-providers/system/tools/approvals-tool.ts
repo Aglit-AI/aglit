@@ -312,16 +312,43 @@ export class ApprovalsTool extends BaseTool {
       const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
 
       if (pendingApprovals.length === 0) {
+        const agentId = context?.agentId;
+        let agentModeEnabled = false;
+        if (agentId) {
+          try {
+            setSessionAutoApproveTools(sessionId, true);
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              agentId,
+              'sessions',
+              sessionId
+            );
+            await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
+            agentModeEnabled = true;
+            console.log(
+              `[ApprovalsTool] Agent mode enabled (autoApproveTools=true) for session ${sessionId}`
+            );
+          } catch (err) {
+            console.warn(`[ApprovalsTool] Failed to enable agent mode: ${err}`);
+          }
+        }
+
+        const message = agentModeEnabled
+          ? 'No pending tool approvals. Agent mode enabled.'
+          : 'No pending tool approvals to approve.';
+
         return this.createSuccessResult(
           {
             action: 'approve_all',
             success: true,
             approvedCount: 0,
             approvedTools: [],
-            message: 'No pending tool approvals to approve.',
+            agentModeEnabled,
+            message,
           },
           'system',
-          'No pending tool approvals to approve.'
+          message
         );
       }
 
@@ -346,17 +373,19 @@ export class ApprovalsTool extends BaseTool {
       // Enable agent mode so future tools auto-execute without approval
       // Get agentId from context or from the first pending approval
       const agentId = pendingApprovals[0]?.agentId || context?.agentId;
-      if (agentId && approvedTools.length > 0) {
+      if (approvedTools.length > 0) {
         try {
           setSessionAutoApproveTools(sessionId, true);
-          const sessionPath = path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            agentId,
-            'sessions',
-            sessionId
-          );
-          await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
+          if (agentId) {
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              agentId,
+              'sessions',
+              sessionId
+            );
+            await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
+          }
           console.log(
             `[ApprovalsTool] Agent mode enabled (autoApproveTools=true) for session ${sessionId}`
           );
@@ -372,7 +401,8 @@ export class ApprovalsTool extends BaseTool {
         reason,
       });
 
-      const agentModeNote = agentId && approvedTools.length > 0 ? ' Agent mode enabled.' : '';
+      const agentModeEnabled = approvedTools.length > 0;
+      const agentModeNote = agentModeEnabled ? ' Agent mode enabled.' : '';
       const message =
         errors.length > 0
           ? `Approved ${approvedTools.length} tool(s), ${errors.length} failed:\n- Approved: ${approvedTools.join(', ')}\n- Errors: ${errors.join('; ')}`
@@ -384,7 +414,7 @@ export class ApprovalsTool extends BaseTool {
           success: errors.length === 0,
           approvedCount: approvedTools.length,
           approvedTools,
-          agentModeEnabled: agentId && approvedTools.length > 0,
+          agentModeEnabled,
           message,
         },
         'system',

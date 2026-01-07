@@ -3084,10 +3084,8 @@ export function useChatDialogController({
   ]);
 
   useEffect(() => {
-    const wasOpen = streamHydrationOpenRef.current;
-    streamHydrationOpenRef.current = isOpen;
-
-    if (!isOpen || wasOpen) {
+    if (!isOpen) {
+      streamHydrationOpenRef.current = false;
       return;
     }
 
@@ -3098,6 +3096,12 @@ export function useChatDialogController({
     if (!targetSessionId || !targetAgentId) {
       return;
     }
+
+    if (streamHydrationOpenRef.current) {
+      return;
+    }
+
+    streamHydrationOpenRef.current = true;
 
     // Skip hydration if initialSession already has live stream snapshots
     // Snapshots will be applied via applySnapshotsToLiveStreamStore in another useEffect
@@ -3573,6 +3577,13 @@ export function useChatDialogController({
           agentId?: string | null;
         };
         const liveEvent = envelope?.event;
+        console.log('[ChatDialogController] live_stream_event', {
+          trackedSessionId,
+          envelopeSessionId: envelope?.sessionId,
+          streamId: liveEvent?.streamId,
+          appId: liveEvent?.appId,
+          frames: liveEvent?.frames?.length ?? 0,
+        });
         debugLogToMain('live_stream_event received', {
           hasEvent: !!liveEvent,
           streamId: liveEvent?.streamId,

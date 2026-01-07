@@ -273,16 +273,27 @@ export class ChatHistoryTool extends BaseTool {
       normalizeSummary(summary as ConversationSummary, activeSessionMap.get(summary.id))
     );
 
+    const filteredSummaries = summaries.filter(summary => {
+      const idSuffix = summary.id.split('-').pop();
+      const placeholderTitle =
+        idSuffix && summary.title.trim() === `Session ${idSuffix}` && summary.title.length > 8;
+      const isEmpty = summary.messageCount === 0 && summary.toolExecutionCount === 0;
+      const isCompleted = summary.status === 'completed';
+      const hasPendingApproval = summary.hasPendingApproval === true;
+
+      return !(placeholderTitle && isEmpty && isCompleted && !hasPendingApproval);
+    });
+
     return this.createSuccessResult(
       {
         success: true,
         action: 'list',
-        summaries,
+        summaries: filteredSummaries,
         totalCount: result.totalCount,
         lastScanTime: toIsoString(result.lastScanTime),
       },
       'system',
-      `Loaded ${summaries.length} conversation summaries.`
+      `Loaded ${filteredSummaries.length} conversation summaries.`
     );
   }
 

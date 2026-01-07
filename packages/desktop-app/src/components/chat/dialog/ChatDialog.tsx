@@ -25,7 +25,7 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { GripVertical, Monitor, Settings, Terminal as TerminalIcon, Volume2, X } from 'lucide-react';
+import { GripVertical, Settings, Volume2, X } from 'lucide-react';
 
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -118,6 +118,7 @@ const toIdentifierString = (value: unknown): string | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   return undefined;
 };
+
 const isClickToolIdentifier = (id: string): boolean =>
   id?.includes('_click') || id?.endsWith('click') || id?.includes('pointer');
 
@@ -186,11 +187,6 @@ const resolveStreamEntryRecency = (entry: LiveStream): number => {
 
   // Final fallback: session start time (use 0 as placeholder - session start time not available here)
   return 0;
-};
-
-type StoredStreamLayoutState = {
-  minimized?: string[];
-  expanded?: string | null;
 };
 
 const formatToolReasonText = (value?: string | null): string | null => {
@@ -485,8 +481,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedMessages,
     queuedPendingCount,
     queueing,
+    ensureSessionForVoice,
   } = useChatDialogController({ ...props, providerArgs });
 
+  const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
   // Access the liveStreamStore for expanded stream lookup
   const getStreamFromStore = useLiveStreamStore(state => state.getStream);
 
@@ -1079,6 +1077,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           return;
         }
       }
+      if (voiceServerLoopEnabled) {
+        const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
+        if (activeSessionId) {
+          markSessionActive(activeSessionId, {
+            agentId,
+            agentName: agent?.name ?? agentId,
+            lastActivity: Date.now(),
+            isStreaming: true,
+          });
+        }
+      }
       // Send transcription to chat API (same as typing and pressing Enter)
       if (!voiceServerLoopEnabled) {
         void sendVoiceMessage(trimmed);
@@ -1204,8 +1213,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Combined TTS state: true if either file-based TTS or WebSocket TTS is playing
   // This is critical for avatar animations, thinking state, and filler phrase timing
   const effectiveTTSPlaying = isTTSPlaying || isWebSocketTTSPlaying;
+  const isApprovalListening = effectivePendingApproval?.status === 'pending';
   const isMicActiveListening =
-    isVoiceMode && !isMicMuted && recordingState === 'recording' && !isWakeWordListening;
+    isVoiceMode &&
+    !isMicMuted &&
+    recordingState === 'recording' &&
+    (!isWakeWordListening || isApprovalListening);
 
   // ============================================================================
   // SYNC STATE TO voiceSessionStore
@@ -1653,17 +1666,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const autoSpeakStartRef = useRef(false);
 
-  // Live stream UI state (active/minimized streams, handlers)
+  // Live stream UI state (active streams, handlers)
   const {
     activeStreamId,
-    minimizedStreamIds,
-    layoutHydrated,
     pendingExpandedStreamRef,
     handleOpenLiveStream,
     handleCloseLiveStream,
-    handleRestoreStream,
     setActiveStreamId,
-    setMinimizedStreamIds,
   } = useLiveStreamUI({
     initialActiveStreamId,
     sessionId,
@@ -1673,7 +1682,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
 
   // Ref for tracking last persisted layout (used below for layout persistence effect)
-  const lastPersistedLayoutRef = useRef<string>('');
 
   const [todoDialogSignal, setTodoDialogSignal] = useState(0);
   const [todoSelectedExecution, setTodoSelectedExecution] = useState<ToolExecutionRecord | null>(
@@ -2096,16 +2104,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       setActiveStreamId(streamId);
-      setMinimizedStreamIds(prev => {
-        if (!prev.has(streamId)) {
-          return prev;
-        }
-        const next = new Set(prev);
-        next.delete(streamId);
-        return next;
-      });
     },
-    [setActiveStreamId, setMinimizedStreamIds]
+    [setActiveStreamId]
   );
 
   const findAssistantReasoningTarget = useCallback(
@@ -2412,6 +2412,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     try {
+      const ensuredSessionId = await ensureSessionForVoice();
+      if (!ensuredSessionId) {
+        showError('Cannot start voice chat: session init failed');
+        return;
+      }
       setIsVoiceMode(true);
       setPreferredUIMode('voice').catch(err => {
         console.warn('[ChatDialog] Failed to persist UI mode preference:', err);
@@ -2432,6 +2437,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     agentId,
     recordingState,
+    ensureSessionForVoice,
     setPreferredUIMode,
     setIsVoiceMode,
     setVoiceTranscription,
@@ -2665,44 +2671,31 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [orderedStreams]);
 
-  // Filter out minimized streams for the dock
   const visibleStreams = useMemo(() => {
-    const streams = deferredOrderedStreams.filter(s => !minimizedStreamIds.has(s.streamId));
     chatDialogStreamLog('[ChatDialog] visibleStreams', {
       total: orderedStreams.length,
-      visible: streams.length,
-      minimizedIds: Array.from(minimizedStreamIds.values()),
+      visible: deferredOrderedStreams.length,
     });
-    return streams;
-  }, [deferredOrderedStreams, minimizedStreamIds, orderedStreams.length]);
-
-  const minimizedStreams = useMemo(
-    () => deferredOrderedStreams.filter(s => minimizedStreamIds.has(s.streamId)),
-    [deferredOrderedStreams, minimizedStreamIds]
-  );
-
-  // Persist layout state
-  useEffect(() => {
-    if (!layoutHydrated || !sessionId || !layoutAgentId) {
-      return;
-    }
-    const minimizedIds = Array.from(minimizedStreamIds.values());
-    const payload: StoredStreamLayoutState = {
-      minimized: minimizedIds.length > 0 ? minimizedIds : undefined,
-      expanded: activeStreamId,
-    };
-    const serialized = JSON.stringify({
-      minimized: payload.minimized ?? [],
-      expanded: payload.expanded ?? null,
-    });
-    if (lastPersistedLayoutRef.current === serialized) {
-      return;
-    }
-    lastPersistedLayoutRef.current = serialized;
-  }, [layoutHydrated, sessionId, layoutAgentId, minimizedStreamIds, activeStreamId]);
+    return deferredOrderedStreams;
+  }, [deferredOrderedStreams, orderedStreams.length]);
 
   const dockStreamsAvailable = visibleStreams.length > 0;
-  const hasMinimizedStreams = minimizedStreams.length > 0;
+
+  useEffect(() => {
+    if (!windowed || !isOpen) {
+      return;
+    }
+
+    const api = (
+      window as {
+        avatarOverlayAPI?: { closeStreamDock?: () => Promise<{ success: boolean }> };
+      }
+    ).avatarOverlayAPI;
+
+    if (api?.closeStreamDock) {
+      void api.closeStreamDock();
+    }
+  }, [isOpen, windowed]);
 
   // Stop button: show when session is active or loading
   const stopAvailable = !sessionEnded && (isChatActive || loading || Boolean(pendingToolApproval));
@@ -2718,7 +2711,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         sessionId: activeSessionId,
         totalStreams: orderedStreams.length,
         visibleStreams: visibleStreams.length,
-        minimizedStreams: minimizedStreams.length,
         dockStreamsAvailable,
         streams: orderedStreams.map(s => ({
           streamId: s.streamId,
@@ -2731,7 +2723,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     activeSessionId,
     orderedStreams.length,
     visibleStreams.length,
-    minimizedStreams.length,
     dockStreamsAvailable,
     orderedStreams,
   ]);
@@ -2909,7 +2900,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         <div
           className={`flex flex-1 min-h-0 min-w-0 flex-col ${
             windowed
-              ? 'px-1 pb-2'
+              ? 'px-1 pt-1 pb-1'
               : isPublicLayout
                 ? 'px-1 pt-2 pb-4 sm:px-3 sm:pb-4'
                 : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
@@ -3012,38 +3003,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               : 'px-3 sm:px-5 py-3 sm:py-4'
         }`}
       >
-        {hasMinimizedStreams ? (
-          <div className="flex flex-shrink-0 overflow-x-auto pb-2">
-            <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
-              {minimizedStreams.map(stream => {
-                const isTerminal = stream.appId === 'terminal';
-                // Use appName which is set for all streams (browsers use their app name like "Chrome")
-                const streamLabel =
-                  stream.windowName ||
-                  stream.appName ||
-                  (isTerminal
-                    ? 'Terminal'
-                    : stream.appId === 'desktop'
-                      ? 'Desktop'
-                      : stream.appId === 'file'
-                        ? 'File'
-                        : 'Stream');
-                const StreamIcon = isTerminal ? TerminalIcon : Monitor;
-                return (
-                  <button
-                    key={stream.streamId}
-                    type="button"
-                    onClick={() => handleRestoreStream(stream.streamId)}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
-                  >
-                    <StreamIcon className="h-3 w-3" />
-                    Open {streamLabel}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
         <ChatInputPanel
           sessionId={voiceSessionId}
           showUnsafeWarning={false}
@@ -3474,6 +3433,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 recordingState={recordingState}
                 micAudioLevel={micAudioLevel}
                 isWakeWordListening={isWakeWordListening}
+                isApprovalListening={isApprovalListening}
                 selectedAudioDeviceId={selectedAudioDeviceId}
                 onSelectDevice={handleAudioDeviceSelect}
                 onToggle={handleHeaderMicToggle}

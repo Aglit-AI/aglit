@@ -236,8 +236,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     onTranscriptionFiltered,
     onTTSAudio,
     onLLMResponse,
-    onEvent,
     onBargeIn,
+    onEvent,
   } = options;
 
   const [recordingState, setRecordingState] = useState<RecordingState>('idle');
@@ -261,13 +261,15 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   // Track TTS playing state to pause audio capture (avoid echo)
   const isTTSPlayingRef = useRef<boolean>(false);
   const bargeInSentRef = useRef<boolean>(false);
+  const bargeInSpeechStartRef = useRef<number | null>(null);
   // Track when TTS started to add a grace period before barge-in detection
   const ttsStartTimeRef = useRef<number>(0);
   // Track when TTS ended to add a post-TTS silence period (echo tail)
   const ttsEndTimeRef = useRef<number>(0);
   // Grace period in ms before barge-in detection is enabled after TTS starts
   const BARGE_IN_GRACE_PERIOD_MS = 300;
-  const BARGE_IN_MIN_ENERGY = 0.005;
+  const BARGE_IN_MIN_ENERGY = 0.012;
+  const BARGE_IN_MIN_SUSTAIN_MS = 250;
   // Silence period in ms after TTS ends to filter echo tail
   const POST_TTS_SILENCE_MS = 400;
 
@@ -322,16 +324,19 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     }
 
     if (!isTTSPlaying) {
-      bargeInSentRef.current = false;
       ttsStartTimeRef.current = 0;
       // Track when TTS ended for post-TTS silence period
       if (wasTTSPlaying) {
         ttsEndTimeRef.current = Date.now();
       }
+      bargeInSentRef.current = false;
+      bargeInSpeechStartRef.current = null;
     } else if (!wasTTSPlaying && isTTSPlaying) {
       // TTS just started - record the start time for grace period
       ttsStartTimeRef.current = Date.now();
       ttsEndTimeRef.current = 0; // Clear end time when TTS starts
+      bargeInSentRef.current = false;
+      bargeInSpeechStartRef.current = null;
     }
   }, [isTTSPlaying]);
 
@@ -522,6 +527,35 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     }
     return Math.sqrt(sumSquares / pcmData.length);
   }, []);
+
+  const maybeTriggerBargeIn = useCallback(
+    (energy: number, now: number = Date.now()) => {
+      if (!onBargeIn || bargeInSentRef.current || !isTTSPlayingRef.current) {
+        return;
+      }
+      if (energy < BARGE_IN_MIN_ENERGY) {
+        bargeInSpeechStartRef.current = null;
+        return;
+      }
+      const timeSinceTTSStart = now - ttsStartTimeRef.current;
+      if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
+        return;
+      }
+      if (bargeInSpeechStartRef.current === null) {
+        bargeInSpeechStartRef.current = now;
+        return;
+      }
+      const sustainedMs = now - bargeInSpeechStartRef.current;
+      if (sustainedMs < BARGE_IN_MIN_SUSTAIN_MS) {
+        return;
+      }
+      bargeInSentRef.current = true;
+      bargeInSpeechStartRef.current = null;
+      log('🎤 [AudioRecorder] Barge-in detected (speech during TTS)');
+      onBargeIn();
+    },
+    [onBargeIn, log]
+  );
 
   // Handle WebSocket message
   const handleWebSocketMessage = useCallback(
@@ -981,12 +1015,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
             return;
           }
-          // Client-side barge-in: stop TTS immediately when speech detected
-          if (energy >= BARGE_IN_MIN_ENERGY && !bargeInSentRef.current) {
-            console.log(`🛑 [AudioRecorder] Barge-in: speech during TTS (energy=${energy.toFixed(4)})`);
-            bargeInSentRef.current = true;
-            onBargeIn?.();
-          }
+          maybeTriggerBargeIn(energy, now);
         }
 
         // Filter echo tail after TTS ends - speakers may still be reverberating
@@ -1028,7 +1057,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       setRecordingState('recording');
       updateAudioLevel();
     },
-    [computePcmEnergy, log, onEvent, updateAudioLevel]
+    [computePcmEnergy, log, maybeTriggerBargeIn, onEvent, updateAudioLevel]
   );
 
   // Start recording (mic capture)
@@ -1186,6 +1215,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
                 // Still in grace period - don't process yet
                 return;
               }
+              maybeTriggerBargeIn(energy, now);
               // Don't send client-side interrupt events - let the server validate intent
               // Server will send 'interrupt' or 'session_stop_command' after validating
               // that the user's speech is a real command and not noise/echo
@@ -1246,6 +1276,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     cleanupMic,
     connectWebSocket,
     computePcmEnergy,
+    maybeTriggerBargeIn,
     updateAudioLevel,
     onEvent,
     requestedDeviceId,

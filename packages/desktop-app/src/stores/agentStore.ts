@@ -19,6 +19,14 @@ import type { ApiAgent, ApiKey } from '../types/api';
 
 type AgentScope = 'local' | 'personal' | 'team' | 'organization';
 
+export type AvatarTraitSource = 'system' | 'custom';
+
+export interface AvatarTraitItem {
+  name: string;
+  enabled?: boolean;
+  source?: AvatarTraitSource;
+}
+
 // UI Agent type with proper types - standalone to avoid ApiAgent's index signature contamination
 export interface Agent {
   // Required field
@@ -68,6 +76,8 @@ export interface Agent {
   fillerPhrases?: string[];
   wakeWords?: string[];
   assets?: AgentAsset[];
+  avatarEmotions?: AvatarTraitItem[];
+  avatarActions?: AvatarTraitItem[];
   importSource?: {
     agentId?: string;
     externalAgentId?: string;
@@ -140,6 +150,40 @@ const normalizeIntroductionPhrases = (phrases: unknown): string[] => {
     return [];
   }
   return phrases.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
+};
+
+const normalizeAvatarTraits = (traits: unknown): AvatarTraitItem[] => {
+  if (!Array.isArray(traits)) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const normalized: AvatarTraitItem[] = [];
+
+  for (const entry of traits) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    if (!name) {
+      continue;
+    }
+
+    const key = name.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+
+    const enabled = typeof entry.enabled === 'boolean' ? entry.enabled : true;
+    const source =
+      entry.source === 'system' || entry.source === 'custom' ? entry.source : undefined;
+
+    normalized.push({ name, enabled, source });
+  }
+
+  return normalized;
 };
 
 const normalizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAsset[] => {
@@ -418,6 +462,8 @@ const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
     ),
     wakeWords: normalizeIntroductionPhrases((agent as { wakeWords?: unknown }).wakeWords),
     assets: normalizeAgentAssets(agent.assets as AgentAsset[] | undefined),
+    avatarEmotions: normalizeAvatarTraits((agent as { avatarEmotions?: unknown }).avatarEmotions),
+    avatarActions: normalizeAvatarTraits((agent as { avatarActions?: unknown }).avatarActions),
     scenarios: normalizeAgentScenarios(agent.scenarios as AgentScenario[] | undefined),
     importSource: agent.importSource,
   };
@@ -463,6 +509,8 @@ export const useAgentStore = create<AgentState>()(
         introductionPhrases: [],
         fillerPhrases: [],
         assets: [],
+        avatarEmotions: [],
+        avatarActions: [],
         scenarios: [],
         scope,
       };

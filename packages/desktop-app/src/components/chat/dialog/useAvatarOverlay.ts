@@ -210,7 +210,7 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
 
   // When sessionId becomes available, update the overlay window
   useEffect(() => {
-    if (!sessionId || !avatarOverlayActive) return;
+    if (!sessionId) return;
 
     const electronAPI = getElectronAPI();
     if (electronAPI?.avatarMode?.updateSession) {
@@ -219,7 +219,7 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
         console.warn('[useAvatarOverlay] Failed to update overlay session:', err);
       });
     }
-  }, [sessionId, agentId, avatarOverlayActive]);
+  }, [sessionId, agentId]);
 
   // Reset avatar overlay state when dialog closes/opens
   useEffect(() => {

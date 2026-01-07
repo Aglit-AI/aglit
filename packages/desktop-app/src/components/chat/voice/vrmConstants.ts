@@ -21,7 +21,11 @@ export type AvatarAnimation =
   | 'wave'
   | 'greeting'
   | 'nod'
+  | 'head_nod_yes'
   | 'shake_head'
+  | 'shake_head_no'
+  | 'arm_stretching'
+  | 'neck_stretching'
   | 'thinking'
   | 'celebrate'
   | 'listening'
@@ -109,6 +113,12 @@ export const ANIMATION_FILES: Record<string, string> = {
   walking: 'models/walking.fbx',
   greeting: 'models/greeting.fbx',
   wave: 'models/greeting.fbx',
+  nod: 'models/head_nod_yes.fbx',
+  head_nod_yes: 'models/head_nod_yes.fbx',
+  shake_head: 'models/shake_head_no.fbx',
+  shake_head_no: 'models/shake_head_no.fbx',
+  arm_stretching: 'models/arm_stretching.fbx',
+  neck_stretching: 'models/neck_stretching.fbx',
   running: 'models/running.fbx',
   typing: 'models/typing.fbx',
   thinking: 'models/thinking.fbx',
@@ -122,8 +132,12 @@ export const ONE_TIME_ANIMATIONS = [
   'greeting',
   'wave',
   'nod',
+  'head_nod_yes',
   'shake_head',
+  'shake_head_no',
   'celebrate',
+  'arm_stretching',
+  'neck_stretching',
 ] as const;
 
 /**

@@ -24,7 +24,7 @@ p1_avatar:
         description: Emotion to express (for action=emotion)
       animation:
         type: string
-        enum: [idle, wave, nod, shake_head, thinking, celebrate, listening]
+        enum: [idle, walk, walking, running, typing, greeting, wave, nod, head_nod_yes, shake_head, shake_head_no, arm_stretching, neck_stretching, thinking, celebrate, listening]
         description: Animation to play (for action=animation)
       text:
         type: string
