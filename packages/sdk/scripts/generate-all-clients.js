@@ -44,22 +44,8 @@ const SPEC_PATHS = {
 
 // Curated list of popular/openapi-generator-supported targets.
 // You can override via `--langs ...`.
-const DEFAULT_LANGS = [
-  'typescript-fetch',
-  'typescript-axios',
-  'javascript',
-  'javascript-axios',
-  'python',
-  'java',
-  'kotlin',
-  'go',
-  'csharp',
-  'ruby',
-  'php',
-  'swift5',
-  'dart',
-  'rust',
-];
+// Default to JS/TS only; override with --langs if you need more.
+const DEFAULT_LANGS = ['typescript-fetch', 'typescript-axios', 'javascript', 'javascript-axios'];
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });

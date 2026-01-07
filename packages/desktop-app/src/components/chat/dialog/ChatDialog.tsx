@@ -25,7 +25,7 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { GripVertical, Monitor, Settings, Terminal as TerminalIcon, X } from 'lucide-react';
+import { GripVertical, Monitor, Settings, Terminal as TerminalIcon, Volume2, X } from 'lucide-react';
 
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -502,6 +502,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     deleteDialogOpen,
     setDeleteDialogOpen,
   } = dialogState;
+  const [windowedVolumeOpen, setWindowedVolumeOpen] = useState(false);
   // Only enable voice mode when explicitly opened in voice mode
   // Don't auto-enable based on session's stored voiceMode - that's just for persistence
   const [isVoiceMode, setIsVoiceMode] = useState(() => mode === 'voice');
@@ -540,8 +541,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [sessionTitle]
   );
   const settingsSessionId = useMemo(
-    () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
-    [currentSession?.id, initialSession?.id, sessionId]
+    () => currentSession?.id ?? sessionId ?? initialSession?.id ?? agentId ?? null,
+    [agentId, currentSession?.id, initialSession?.id, sessionId]
   );
   const updateSettingsSession = useChatSettingsStore(state => state.updateSession);
   const clearSettingsSession = useChatSettingsStore(state => state.clearSession);
@@ -737,10 +738,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const id = typeof tool.id === 'string' && tool.id ? tool.id : tool.name;
       if (typeof id === 'string' && id.trim().length > 0) {
         map.set(id, tool);
-        // Add legacy alias for list_tools → list_tool_names
-        if (id === 'p1_system_list_tools') {
-          map.set('p1_system_list_tool_names', tool);
-        }
       }
     });
     return map;
@@ -961,6 +958,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     stopPlayback: stopTTSPlayback,
     isPlaying: isTTSPlaying,
     audioLevel: ttsAudioLevel,
+    setVolume: setTTSVolume,
+    volume: ttsVolume,
   } = useVoicePlayback({
     debug: true,
     // In overlay window (windowed=true): always play audio
@@ -1190,6 +1189,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Handle wake word detected - stop wake word listening, start processing
       if (event.type === 'wake_word_detected') {
         setIsWakeWordListening(false);
+        // Barge-in: stop any local TTS playback immediately when wake word is spoken
+        stopTTSPlayback();
       }
     },
     // Client-side barge-in: stop TTS immediately when user speaks during playback
@@ -2805,26 +2806,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const mainPanel = (
     <div className={mainPanelClasses}>
-      {/* Draggable header bar for windowed mode */}
-      {windowed && (
-        <div
-          className="h-2 w-full shrink-0"
-          style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-        />
-      )}
-      {!hideHeader && !windowed ? (
+      {!hideHeader ? (
         <ChatDialogHeader
           agent={agent}
           agentId={agentId}
           allowSessionActions={allowSessionActions}
           metadataTooltip={metadataTooltip}
-          variant={headerVariant}
-          onBack={isPublicLayout ? (onBack ?? undefined) : undefined}
+          variant={windowed ? 'windowed' : headerVariant}
+          onBack={!windowed && isPublicLayout ? (onBack ?? undefined) : undefined}
           chatTitle={sessionTitle}
-          onExpand={hasElectronOverlay ? handlePopOutToOverlay : undefined}
-          isVoiceMode={isVoiceMode}
+          onExpand={!windowed && hasElectronOverlay ? handlePopOutToOverlay : undefined}
           isMicMuted={isMicMuted}
           onMicClick={handleHeaderMicToggle}
+          voiceVolume={ttsVolume}
+          onVoiceVolumeChange={setTTSVolume}
           onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
           loadPublishAgent={loadPublishAgent}
           docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
@@ -2856,7 +2851,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             className={
               isVoiceMode
                 ? 'absolute top-2 right-2 z-20 left-2 pointer-events-auto'
-                : 'flex justify-end pl-2 pr-2 pt-2 pb-2'
+                : 'flex justify-start pl-2 pr-2 pt-2 pb-2'
             }
           >
             <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
@@ -2869,7 +2864,37 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     key={stream.streamId}
                     sessionId={previewSessionId}
                     streamId={stream.streamId}
-                    onExpand={() => handleOpenLiveStream(previewSessionId, stream.streamId)}
+                    onExpand={() => {
+                      const electronAPI = (
+                        window as {
+                          electronAPI?: {
+                            avatarMode?: {
+                              enable: (
+                                agent: string,
+                                session: string | null,
+                                mode: 'text' | 'voice',
+                                options?: { skipMinimize?: boolean }
+                              ) => Promise<{ success: boolean }>;
+                            };
+                          };
+                        }
+                      ).electronAPI;
+                      if (windowed) {
+                        handleOpenLiveStream(previewSessionId, stream.streamId);
+                        return;
+                      }
+                      if (electronAPI?.avatarMode?.enable) {
+                        electronAPI.avatarMode
+                          .enable(agentId, previewSessionId, mode, {
+                            skipMinimize: true,
+                          })
+                          .catch(() => {
+                            handleOpenLiveStream(previewSessionId, stream.streamId);
+                          });
+                      } else {
+                        handleOpenLiveStream(previewSessionId, stream.streamId);
+                      }
+                    }}
                   />
                 );
               })}
@@ -3438,17 +3463,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             className="no-drag flex items-center gap-2 shrink-0"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            {allowSessionActions && settingsSessionId ? (
-              <button
-                type="button"
-                onClick={handleOpenSettings}
-                className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
-                title={settingsLabel}
-                aria-label={settingsLabel}
-              >
-                <Settings size={14} />
-              </button>
-            ) : null}
             {isVoiceMode ? (
               <VoiceMicControl
                 isVoiceMode={isVoiceMode}
@@ -3460,6 +3474,45 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 onToggle={handleHeaderMicToggle}
                 enableDeviceMenu
               />
+            ) : null}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setWindowedVolumeOpen(open => !open)}
+                className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white border border-slate-600/60 transition-colors"
+                title="Avatar volume"
+                aria-label="Avatar volume"
+              >
+                <Volume2 size={14} />
+              </button>
+              {windowedVolumeOpen ? (
+                <div className="absolute right-0 mt-2 w-48 rounded-lg border border-slate-700 bg-slate-900/95 px-3 py-2 shadow-xl z-50">
+                  <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-200">
+                    <span>Avatar volume</span>
+                    <span>{Math.round(ttsVolume * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={Math.round(ttsVolume * 100)}
+                    onChange={event => setTTSVolume(Number(event.target.value) / 100)}
+                    className="w-full accent-sky-400"
+                  />
+                </div>
+              ) : null}
+            </div>
+            {allowSessionActions ? (
+              <button
+                type="button"
+                onClick={handleOpenSettings}
+                className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
+                title={settingsLabel}
+                aria-label={settingsLabel}
+              >
+                <Settings size={14} />
+              </button>
             ) : null}
             <button
               onClick={() => {
@@ -3518,7 +3571,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // The overlay window handles all UI, this component just manages the session
   return (
     <>
-      {!avatarOverlayActive && (
+      {!avatarOverlayActive && !windowed && (
         <Dialog
           isOpen={isOpen}
           onClose={resetAndClose}

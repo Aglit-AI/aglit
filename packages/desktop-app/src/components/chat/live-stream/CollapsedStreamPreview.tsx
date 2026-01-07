@@ -11,7 +11,7 @@ interface CollapsedStreamPreviewProps {
 }
 
 // Preview dimensions - derived from inner size + scale
-const SCALE = 0.6;
+const SCALE = 0.5;
 const INNER_WIDTH = PREVIEW_MAX_WIDTH_COMPACT;
 const INNER_HEIGHT = PREVIEW_COMPACT_HEIGHT;
 const PREVIEW_WIDTH = Math.ceil(INNER_WIDTH * SCALE);
@@ -71,11 +71,11 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         <span className="truncate w-full text-left text-[12px] text-slate-300 group-hover:text-white">
           {displayAppName}
         </span>
-        {displayWindowName && (
+        {displayWindowName ? (
           <span className="truncate w-full text-left text-[11px] text-slate-500 group-hover:text-slate-400">
             {displayWindowName}
           </span>
-        )}
+        ) : null}
       </div>
     </button>
   );

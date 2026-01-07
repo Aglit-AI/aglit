@@ -2646,6 +2646,41 @@ export function useChatDialogController({
     [resolvedApiAgent]
   );
 
+  // Proactively hydrate live streams when an active session has no frames yet.
+  // This helps recover when SSE/live_stream events are missed while a session is running.
+  useEffect(() => {
+    const targetSessionId = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
+    const targetAgentId = agentId ?? currentSession?.agentId ?? resolvedAgent?.id ?? null;
+    if (!targetSessionId || !targetAgentId) {
+      return;
+    }
+
+    const maybeHydrate = () => {
+      const streams = useLiveStreamStore.getState().getSessionStreams(targetSessionId);
+      const hasFrames = streams.some(stream => (stream.frames?.length ?? 0) > 0);
+      const hasRunning = streams.some(stream => stream.status === 'running');
+      if (!hasFrames || !hasRunning) {
+        void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
+      }
+    };
+
+    // Run once immediately and then periodically while the dialog is mounted
+    maybeHydrate();
+    const interval = window.setInterval(maybeHydrate, 15_000);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [
+    agentId,
+    currentSession?.agentId,
+    currentSession?.id,
+    hydrateSessionLiveStreams,
+    initialSession?.id,
+    resolvedAgent?.id,
+    sessionId,
+  ]);
+
   // Voice WebSocket can create a session before the UI has started streaming.
   // Adopt that ID immediately so history is hydrated and SSE subscription is established.
   const syncSessionId = useCallback(

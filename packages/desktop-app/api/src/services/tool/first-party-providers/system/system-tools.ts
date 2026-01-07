@@ -229,9 +229,6 @@ export class SystemToolsProvider {
 
   getTools(): ProviderTool[] {
     // System runtime tools (only those with schemas)
-    // NOTE: p1_system_list_tools, p1_system_execute_tools, p1_system_speak, p1_system_wait,
-    //       p1_system_view_live_streams, p1_system_chat_history are NOT in schema - they're
-    //       routed via p1_system_core or kept for backwards compatibility in executeTool()
     const systemRuntimeTools = [
       this.updateSystemTool,
       this.cameraTool,
@@ -239,8 +236,6 @@ export class SystemToolsProvider {
       this.transcribeSpeechTool,
       this.avatarTool,
     ].map(tool => this.toProviderTool(tool));
-
-    // NOTE: Finalize is now handled by p1_system_core with action: finalize
 
     // Consolidated tools (Builder category)
     // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
@@ -260,8 +255,6 @@ export class SystemToolsProvider {
 
     // Entity memory tools (consolidated action-based tool)
     // p1_memory is the unified tool with type: 'app' | 'website'
-    // NOTE: p1_system_app_memory and p1_system_website_memory are REMOVED from schema
-    //       They are handled via executeTool() for backwards compatibility but NOT exposed
     const memoryTools: ProviderTool[] = [this.schemaTool('p1_memory')];
 
     // Core consolidated tool (speak, wait, finalize, approve, reject, stop_session, update)
@@ -304,7 +297,6 @@ export class SystemToolsProvider {
       // SYSTEM RUNTIME TOOLS
       // ────────────────────────────────────────────
       case 'p1_system_list_tools':
-      case 'p1_system_list_tool_names': // Legacy alias
         return this.listToolsTool.execute(args, context);
 
       case 'p1_system_execute_tools':
@@ -312,9 +304,6 @@ export class SystemToolsProvider {
 
       case 'p1_system_get_system_prompt':
         return this.getSystemPrompt(args, context);
-
-      // NOTE: p1_system_finalize_message removed - use p1_system_core with action: finalize
-      // NOTE: p1_system_speak removed - use p1_avatar with action: speak
 
       case 'p1_system_wait':
         return this.waitTool.execute(args, context);
@@ -340,8 +329,7 @@ export class SystemToolsProvider {
       // Routes based on action: wait, finalize, approve, reject, stop_session, update
       // Note: speak action removed - use p1_avatar with action: speak instead
       // ────────────────────────────────────────────
-      case 'p1_system':
-      case 'p1_system_core': {
+      case 'p1_system': {
         const action = args.action as string;
         switch (action) {
           case 'wait':
@@ -448,7 +436,6 @@ export class SystemToolsProvider {
         return this.approvalsTool.execute(args as any, context);
 
       case 'p1_task':
-      case 'p1_system_task':
         return this.taskTool.execute(args, context);
 
       case 'p1_system_task_webhook':
@@ -473,15 +460,12 @@ export class SystemToolsProvider {
         return this.previewAgentTool.execute(args as P1SystemPreviewAgentInput, context);
 
       case 'p1_browser_profile':
-      case 'p1_system_browser_profile':
         return this.browserProfileTool.execute(args, context);
 
       case 'p1_terminal_profile':
-      case 'p1_system_terminal_profile':
         return this.terminalProfileTool.execute(args, context);
 
       case 'p1_desktop_profile':
-      case 'p1_system_desktop_app_profile':
         return this.desktopAppProfileTool.execute(args, context);
 
       case 'p1_system_desktop_session':
@@ -490,8 +474,7 @@ export class SystemToolsProvider {
       // ────────────────────────────────────────────
       // ENTITY MEMORY TOOLS
       // ────────────────────────────────────────────
-      case 'p1_memory':
-      case 'p1_system_memory': {
+      case 'p1_memory': {
         // Unified memory tool - routes based on type
         const memType = args.type as 'app' | 'website';
         if (memType === 'app') {
@@ -506,42 +489,6 @@ export class SystemToolsProvider {
           isError: true,
         };
       }
-
-      case 'p1_system_app_memory':
-        return this.handleAppMemoryAction(args);
-
-      case 'p1_system_website_memory':
-        return this.handleWebsiteMemoryAction(args);
-
-      case 'p1_system_list_app_memories':
-        return this.listAppMemories(args);
-
-      case 'p1_system_get_app_memories':
-        return this.getAppMemories(args);
-
-      case 'p1_system_create_app_memory':
-        return this.createAppMemory(args);
-
-      case 'p1_system_update_app_memory':
-        return this.updateAppMemory(args);
-
-      case 'p1_system_delete_app_memory':
-        return this.deleteAppMemory(args);
-
-      case 'p1_system_list_website_memories':
-        return this.listWebsiteMemories(args);
-
-      case 'p1_system_get_website_memories':
-        return this.getWebsiteMemories(args);
-
-      case 'p1_system_create_website_memory':
-        return this.createWebsiteMemory(args);
-
-      case 'p1_system_update_website_memory':
-        return this.updateWebsiteMemory(args);
-
-      case 'p1_system_delete_website_memory':
-        return this.deleteWebsiteMemory(args);
 
       // ────────────────────────────────────────────
       // REMOTE MCP ONLY TOOLS
@@ -769,7 +716,7 @@ export class SystemToolsProvider {
         .filter(Boolean)[0] || '';
 
     // p1_system and p1_todo should auto-execute - they're internal system operations
-    const autoExecuteTools = ['p1_system', 'p1_system_core', 'p1_todo'];
+    const autoExecuteTools = ['p1_system', 'p1_todo'];
     const shouldAutoExecute = autoExecuteTools.includes(toolId);
 
     return {

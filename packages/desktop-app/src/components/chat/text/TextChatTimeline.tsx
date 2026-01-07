@@ -1364,8 +1364,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const useSwipeableCarousel = isNarrowWidth || isCompactExampleCarousel;
 
     return (
-      <div className="flex w-full h-full flex-col items-center justify-start px-4 py-3 text-center text-slate-300 sm:px-6 sm:py-6 overflow-y-auto">
-        <div className="flex flex-col items-center gap-2 sm:gap-4 my-auto w-full">
+      <div className="flex w-full h-full flex-col items-start justify-start px-4 py-3 text-left text-slate-300 sm:px-6 sm:py-6 overflow-y-auto">
+        <div className="flex flex-col items-start gap-2 sm:gap-4 my-auto w-full">
           {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
             <div
               ref={exampleCarouselContainerRef}

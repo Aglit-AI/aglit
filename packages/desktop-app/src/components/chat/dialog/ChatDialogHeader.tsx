@@ -1,6 +1,6 @@
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
-import { Bot, Maximize2, Mic, MicOff, Settings } from 'lucide-react';
+import { Bot, Maximize2, Mic, MicOff, Settings, Volume2 } from 'lucide-react';
 
 import type { ApiAgent } from '../../../types/api';
 import { DocsButton } from '../../DocsButton';
@@ -20,15 +20,15 @@ type ChatDialogHeaderBarProps = {
   onDocsClick?: () => void;
   onAgentClick?: () => void;
   metadataTooltip?: string | null;
-  variant?: 'default' | 'publicChat';
+  variant?: 'default' | 'publicChat' | 'windowed';
   onBack?: (() => void) | null;
   chatTitle?: string;
   onOpenSettings?: () => void;
   onExpand?: () => void;
-  // Mic button props for public chat voice mode
-  isVoiceMode?: boolean;
   isMicMuted?: boolean;
   onMicClick?: () => void;
+  voiceVolume?: number;
+  onVoiceVolumeChange?: (value: number) => void;
 };
 
 const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
@@ -45,10 +45,34 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
   chatTitle,
   onOpenSettings,
   onExpand,
-  isVoiceMode = false,
   isMicMuted = false,
   onMicClick,
+  voiceVolume = 1,
+  onVoiceVolumeChange,
 }: ChatDialogHeaderBarProps) {
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const volumeRef = useRef<HTMLDivElement | null>(null);
+  const resolvedVolume = typeof voiceVolume === 'number' ? voiceVolume : 1;
+  const handleVolumeChange = useCallback(
+    (value: number) => {
+      if (!onVoiceVolumeChange) return;
+      const clamped = Math.min(1, Math.max(0, value));
+      onVoiceVolumeChange(clamped);
+    },
+    [onVoiceVolumeChange]
+  );
+  useEffect(() => {
+    if (!volumeOpen) return;
+    const onClick = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (volumeRef.current?.contains(target)) return;
+      setVolumeOpen(false);
+    };
+    document.addEventListener('mousedown', onClick);
+    return () => document.removeEventListener('mousedown', onClick);
+  }, [volumeOpen]);
+
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
   const subtitleText = agent?.shortDescription || agent?.description || 'Interactive session';
@@ -56,28 +80,36 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
   const settingsLabel = chatTitle ? `Chat settings for ${chatTitle}` : 'Chat settings';
 
   const isPublicChat = variant === 'publicChat';
+  const isWindowed = variant === 'windowed';
   const showDocsButton = !isPublicChat && typeof onDocsClick === 'function';
   const showPublishButton = !isPublicChat;
   const publishDisabled = publishLoading || !allowSessionActions;
-  const iconSize = isPublicChat ? 'h-8 w-8' : 'h-12 w-12';
+  const iconSize = isPublicChat ? 'h-8 w-8' : isWindowed ? 'h-9 w-9' : 'h-12 w-12';
   const iconInnerSize = isPublicChat ? 'h-4 w-4' : 'h-5 w-5';
   const iconRounding = 'rounded-xl';
-  const headerPadding = isPublicChat ? 'px-3 sm:px-5 py-2 sm:py-3' : 'px-6 py-4';
-  const textSize = isPublicChat ? 'text-base' : 'text-xl';
+  const headerPadding = isPublicChat
+    ? 'px-3 sm:px-5 py-2 sm:py-3'
+    : isWindowed
+      ? 'px-3 py-2'
+      : 'px-6 py-4';
+  const textSize = isPublicChat ? 'text-base' : isWindowed ? 'text-sm' : 'text-xl';
   const stackSpacing = isPublicChat ? 'space-y-0' : 'space-y-1';
   const showBackButton = isPublicChat && typeof onBack === 'function';
   const headerContentGap = isPublicChat ? (showBackButton ? 'gap-2' : 'gap-2') : 'gap-3';
 
-  const headerHeightClass = isPublicChat ? 'flex items-center' : '';
+  const headerHeightClass = isPublicChat || isWindowed ? 'flex items-center' : '';
   // Add safe area padding for phone island/notch on public chat
   const safeAreaClass = isPublicChat
     ? 'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)]'
     : '';
+  const dragStyle = isWindowed ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined;
+  const noDrag = isWindowed ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined;
 
   return (
     <header
       className={`flex-none border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding} ${headerHeightClass} ${safeAreaClass}`.trim()}
       data-chat-dialog-header="true"
+      style={dragStyle}
     >
       <div className="flex items-center justify-between gap-4">
         <div className={`flex items-center ${headerContentGap} min-w-0`}>
@@ -87,6 +119,7 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
               onClick={onBack!}
               className="inline-flex items-center justify-center text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 text-xl leading-none px-3 py-1"
               aria-label="Go back"
+              style={noDrag}
             >
               ‹
             </button>
@@ -131,6 +164,7 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
                     className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                     title={settingsLabel}
                     aria-label={settingsLabel}
+                    style={noDrag}
                   >
                     <Settings className="h-3.5 w-3.5" />
                   </button>
@@ -142,28 +176,9 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
                     className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                     title="Pop out to overlay"
                     aria-label="Pop out to overlay"
+                    style={noDrag}
                   >
                     <Maximize2 className="h-3.5 w-3.5" />
-                  </button>
-                ) : null}
-                {/* Mic button for public chat voice mode - green when listening, red when muted */}
-                {isPublicChat && isVoiceMode && onMicClick ? (
-                  <button
-                    type="button"
-                    onClick={onMicClick}
-                    className={`flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
-                      isMicMuted
-                        ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/40'
-                        : 'bg-green-500/20 text-green-400 hover:bg-green-500/30 border border-green-500/40'
-                    }`}
-                    title={isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
-                    aria-label={isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
-                  >
-                    {isMicMuted ? (
-                      <MicOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Mic className="h-3.5 w-3.5" />
-                    )}
                   </button>
                 ) : null}
               </div>
@@ -177,21 +192,73 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
           </div>
         </div>
 
-        {showDocsButton || showPublishButton ? (
-          <div className="flex items-center gap-2">
-            {showDocsButton ? <DocsButton onClick={onDocsClick} variant="header" /> : null}
-            {showPublishButton ? (
-              <GradientButton
-                onClick={onPublish}
-                disabled={publishDisabled}
-                size="md"
-                className="px-3 py-2 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
-              >
-                {publishLoading ? 'Preparing…' : 'Publish'}
-              </GradientButton>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="flex items-center gap-2">
+          {(onVoiceVolumeChange || onMicClick) ? (
+            <div className="flex items-center gap-1">
+              {onVoiceVolumeChange ? (
+                <div className="relative" ref={volumeRef}>
+                  <button
+                    type="button"
+                    onClick={() => setVolumeOpen(open => !open)}
+                    className="inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-200 transition hover:border-sky-400/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                    title="Avatar volume"
+                    aria-label="Avatar volume"
+                  >
+                    <Volume2 className="h-3.5 w-3.5" />
+                  </button>
+                  {volumeOpen ? (
+                    <div className="absolute right-0 mt-2 w-44 rounded-lg border border-slate-700 bg-slate-900/95 px-3 py-2 shadow-xl">
+                      <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-200">
+                        <span>Avatar volume</span>
+                        <span>{Math.round(resolvedVolume * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={Math.round(resolvedVolume * 100)}
+                        onChange={event => handleVolumeChange(Number(event.target.value) / 100)}
+                        className="w-full accent-sky-400"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {onMicClick ? (
+                <button
+                  type="button"
+                  onClick={onMicClick}
+                  className={`flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                    isMicMuted
+                      ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/40'
+                      : 'bg-green-500/20 text-green-400 hover:bg-green-500/30 border border-green-500/40'
+                  }`}
+                  title={isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
+                  aria-label={isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
+                >
+                  {isMicMuted ? (
+                    <MicOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {showDocsButton ? <DocsButton onClick={onDocsClick} variant="header" /> : null}
+          {showPublishButton ? (
+            <GradientButton
+              onClick={onPublish}
+              disabled={publishDisabled}
+              size="md"
+              className="px-3 py-2 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
+            >
+              {publishLoading ? 'Preparing…' : 'Publish'}
+            </GradientButton>
+          ) : null}
+        </div>
       </div>
     </header>
   );
@@ -226,7 +293,6 @@ export function ChatDialogHeader({
   onBack,
   chatTitle,
   onExpand,
-  isVoiceMode = false,
   isMicMuted = false,
   onMicClick,
   onAgentClick,
@@ -277,7 +343,6 @@ export function ChatDialogHeader({
         chatTitle={chatTitle}
         onOpenSettings={allowSessionActions && sessionId ? handleOpenSettings : undefined}
         onExpand={onExpand}
-        isVoiceMode={isVoiceMode}
         isMicMuted={isMicMuted}
         onMicClick={onMicClick}
       />

@@ -130,8 +130,9 @@ export const Sidebar = memo(function Sidebar({
         return;
       }
 
-      const sessionId = conversation?.id ?? crypto.randomUUID();
+      // Match ChatDialog behavior: use null for brand-new sessions so the overlay can create one
       const isExistingSession = Boolean(conversation?.messages && conversation.messages.length > 0);
+      const sessionId = isExistingSession ? conversation?.id ?? null : null;
 
       // Open directly in windowed overlay only (no in-app dialog fallback)
       const electronAPI = (

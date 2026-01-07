@@ -5,7 +5,7 @@
 p1_avatar:
   displayName: Avatar
   categories: [System, Avatar]
-  description: Control avatar expressions, animations, speech, scene, and motion capture.
+  description: Control avatar expressions, animations, speech, scene, and motion capture. FINAL MESSAGE and tool reasons are already spoken; avoid extra speak calls if you plan to use those.
   inputSchema:
     type: object
     additionalProperties: false

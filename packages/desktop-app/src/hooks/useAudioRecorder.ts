@@ -266,7 +266,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   // Track when TTS ended to add a post-TTS silence period (echo tail)
   const ttsEndTimeRef = useRef<number>(0);
   // Grace period in ms before barge-in detection is enabled after TTS starts
-  const BARGE_IN_GRACE_PERIOD_MS = 800;
+  const BARGE_IN_GRACE_PERIOD_MS = 300;
+  const BARGE_IN_MIN_ENERGY = 0.005;
   // Silence period in ms after TTS ends to filter echo tail
   const POST_TTS_SILENCE_MS = 400;
 
@@ -972,9 +973,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
         // Filter audio during TTS playback to avoid echo
         if (isTTSPlayingRef.current) {
-          // During TTS playback, filter very quiet audio to reduce processing of echo/bleedthrough
-          // But still send louder audio to the server for intent validation
-          if (energy < 0.02) {
+          // During TTS playback, filter only very faint echo; let quiet speech through
+          if (energy < BARGE_IN_MIN_ENERGY) {
             return;
           }
           const timeSinceTTSStart = now - ttsStartTimeRef.current;
@@ -982,8 +982,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             return;
           }
           // Client-side barge-in: stop TTS immediately when speech detected
-          // This provides instant feedback - server will still validate intent
-          if (energy >= 0.02 && !bargeInSentRef.current) {
+          if (energy >= BARGE_IN_MIN_ENERGY && !bargeInSentRef.current) {
             console.log(`🛑 [AudioRecorder] Barge-in: speech during TTS (energy=${energy.toFixed(4)})`);
             bargeInSentRef.current = true;
             onBargeIn?.();
@@ -1176,10 +1175,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             const energy = computePcmEnergy(pcmData);
 
             if (isTTSPlayingRef.current) {
-              // During TTS playback, filter very quiet audio to reduce processing of echo/bleedthrough
-              // But still send louder audio to the server for intent validation
-              // The server's voice-intent-handler will determine if user wants to interrupt
-              if (energy < 0.02) {
+              // During TTS playback, filter only faint echo; let quiet speech through
+              if (energy < BARGE_IN_MIN_ENERGY) {
                 return;
               }
               // Check if we're still in the grace period after TTS started

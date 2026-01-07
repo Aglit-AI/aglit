@@ -1396,14 +1396,15 @@ class VoiceWebSocketService {
    * Used when user interrupts via wake word or valid speech.
    */
   private triggerBargeIn(session: VoiceSession, reason: string): void {
-    if (!session.ttsPlaying) return;
-
     voiceLog(`🎤 [VoiceWS] Barge-in: ${reason}`);
+    // Always notify client to stop playback, even if our ttsPlaying flag is stale
     this.sendJson(session.ws, { type: 'interrupt', timestamp: Date.now() });
+    this.sendJson(session.ws, { type: 'tts_stop', timestamp: Date.now() });
     session.ttsPlaying = false;
     session.ttsDisabled = true;
     session.ttsBuffer = '';
     session.ttsQueue = [];
+    this.clearSpeechQueue(session);
   }
 
   // ============================================================
@@ -1523,6 +1524,20 @@ class VoiceWebSocketService {
         voiceLog(`🎤 [VoiceWS] Filtered (too short): "${transcription}"`);
         session.isProcessing = false;
         return;
+      }
+
+      // If TTS is playing and the transcription already contains a wake word or agent name,
+      // treat it as barge-in immediately to stop audio even if the VAD barge-in path missed it.
+      if (session.ttsPlaying) {
+        const bargeResult = voiceWakeWordService.checkForBargeIn(session.wakeWords, trimmed);
+        const agentName = session.config.agentName?.toLowerCase()?.trim() || '';
+        const containsAgentName = agentName.length > 0 && trimmed.toLowerCase().includes(agentName);
+        if (bargeResult.shouldBargeIn || containsAgentName) {
+          this.triggerBargeIn(
+            session,
+            `barge keyword "${bargeResult.matchedKeyword || agentName || 'wake word'}" detected in transcription`
+          );
+        }
       }
 
       // The main LLM handles transcription interpretation with full context.
@@ -2688,7 +2703,7 @@ class VoiceWebSocketService {
 
   /**
    * Check for barge-in during TTS playback.
-   * Transcribes audio captured during TTS and looks for wake words or "stop" keywords.
+   * Transcribes audio captured during TTS and looks for wake words.
    */
   private async checkBargeIn(session: VoiceSession): Promise<void> {
     // Prevent duplicate checks
@@ -2739,14 +2754,24 @@ class VoiceWebSocketService {
       // Check for barge-in keywords using service
       const bargeInResult = voiceWakeWordService.checkForBargeIn(session.wakeWords, text);
 
-      if (bargeInResult.shouldBargeIn) {
+      // Fallback: if no explicit match, treat saying the agent's name as barge-in
+      const agentName = session.config.agentName?.toLowerCase()?.trim() || '';
+      const agentNameMatch =
+        !bargeInResult.shouldBargeIn && agentName.length > 0 && text.toLowerCase().includes(agentName);
+
+      if (bargeInResult.shouldBargeIn || agentNameMatch) {
         console.log(
-          `🛑 [BargeIn] Detected ${bargeInResult.reason}: "${bargeInResult.matchedKeyword}"`
+          `🛑 [BargeIn] Detected ${bargeInResult.reason || 'agent_name'}: "${bargeInResult.matchedKeyword || agentName}"`
         );
 
         // TTS already stopped when speech was detected, just process the command
-        if (bargeInResult.reason === 'wake_word') {
-          this.triggerWakeWordDetection(session, bargeInResult.matchedKeyword || 'Lucas', text, 0);
+        if (bargeInResult.reason === 'wake_word' || agentNameMatch) {
+          this.triggerWakeWordDetection(
+            session,
+            bargeInResult.matchedKeyword || agentName || 'wake word',
+            text,
+            0
+          );
         }
         // For stop commands, TTS is already stopped - nothing more to do
       } else {
@@ -2870,6 +2895,60 @@ class VoiceWebSocketService {
       wakeWord: matchedWord,
       timestamp: Date.now(),
     });
+
+    // Try to handle intents immediately (stop/approve/etc.) on wake word phrases
+    const chatSessionId = session.config.sessionId;
+    const agentId = session.config.agentId;
+    if (chatSessionId && agentId) {
+      const intentHandler = this.getVoiceIntentHandler();
+      if (intentHandler) {
+        void (async () => {
+          try {
+            const intentResult = await intentHandler.classifyIntent(fullText, chatSessionId, agentId, {
+              execute: true,
+              fromInterrupt: true,
+              voiceSessionId: session.id,
+              isTTSPlaying: session.ttsPlaying,
+            });
+
+            // If intent was handled as approval/stop, emit and return early
+            if (intentResult.handled) {
+              if (
+                intentResult.intent === 'approve' ||
+                intentResult.intent === 'reject' ||
+                intentResult.intent === 'approve_all'
+              ) {
+                this.sendJson(session.ws, {
+                  type: 'voice_approval_result',
+                  action: intentResult.intent,
+                  spokenResponse: intentResult.spokenResponse,
+                  result: intentResult.result,
+                  originalTranscription: fullText,
+                  timestamp: Date.now(),
+                });
+                return;
+              }
+              if (intentResult.intent === 'stop') {
+                this.sendJson(session.ws, {
+                  type: 'session_stop_command',
+                  transcription: fullText,
+                  intent: intentResult.intent,
+                  spokenResponse: intentResult.spokenResponse,
+                  timestamp: Date.now(),
+                });
+                return;
+              }
+            }
+          } catch (err) {
+            console.warn(`⚠️ [VoiceWS] Wake word intent handling failed:`, err);
+          }
+
+          // Fall back to normal processing
+          void this.processWakeWordUtterance(session, fullText.trim());
+        })();
+        return;
+      }
+    }
 
     // Process immediately - the transcription already has the complete query
     void this.processWakeWordUtterance(session, fullText.trim());

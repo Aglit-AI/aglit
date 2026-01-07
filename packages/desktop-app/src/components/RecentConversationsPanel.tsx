@@ -147,6 +147,57 @@ const sanitizeTitle = (title?: string | null, fallback?: string): string => {
   return cleanedFallback || fallback || '';
 };
 
+const HIGHLIGHT_START = '__AGLIT_HIGHLIGHT_START__';
+const HIGHLIGHT_END = '__AGLIT_HIGHLIGHT_END__';
+
+const buildSearchSnippetSegments = (
+  snippet?: string | null
+): Array<{ text: string; highlighted: boolean }> => {
+  if (!snippet) {
+    return [];
+  }
+  // Preserve search highlight markers while removing any other HTML that could be embedded
+  const withPlaceholders = stripPastedTags(snippet)
+    .replace(/<mark>/gi, HIGHLIGHT_START)
+    .replace(/<\/mark>/gi, HIGHLIGHT_END);
+  const withoutTags = withPlaceholders.replace(/<\/?[^>]+>/g, '');
+  const segments: Array<{ text: string; highlighted: boolean }> = [];
+  let cursor = 0;
+
+  while (cursor < withoutTags.length) {
+    const start = withoutTags.indexOf(HIGHLIGHT_START, cursor);
+    if (start === -1) {
+      const text = withoutTags.slice(cursor);
+      if (text) {
+        segments.push({ text, highlighted: false });
+      }
+      break;
+    }
+
+    if (start > cursor) {
+      segments.push({ text: withoutTags.slice(cursor, start), highlighted: false });
+    }
+
+    const end = withoutTags.indexOf(HIGHLIGHT_END, start + HIGHLIGHT_START.length);
+    if (end === -1) {
+      const remaining = withoutTags.slice(start + HIGHLIGHT_START.length);
+      if (remaining) {
+        segments.push({ text: remaining, highlighted: false });
+      }
+      break;
+    }
+
+    const highlightedText = withoutTags.slice(start + HIGHLIGHT_START.length, end);
+    if (highlightedText) {
+      segments.push({ text: highlightedText, highlighted: true });
+    }
+
+    cursor = end + HIGHLIGHT_END.length;
+  }
+
+  return segments;
+};
+
 
 const renderChannelIcon = (channel: ConversationChannel, className: string): React.ReactElement => {
   switch (channel) {
@@ -874,15 +925,20 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   </div>
                   <div
                     className="text-[10px] text-slate-400/80 line-clamp-2 pl-5"
-                    dangerouslySetInnerHTML={{
-                      __html: stripPastedTags(result.snippet)
-                        .replace(
-                          /<mark>/g,
-                          '<span class="bg-yellow-500/30 text-yellow-200 rounded px-0.5">'
-                        )
-                        .replace(/<\/mark>/g, '</span>'),
-                    }}
-                  />
+                  >
+                    {buildSearchSnippetSegments(result.snippet).map((segment, index) =>
+                      segment.highlighted ? (
+                        <span
+                          key={`highlight-${index}`}
+                          className="bg-yellow-500/30 text-yellow-200 rounded px-0.5"
+                        >
+                          {segment.text}
+                        </span>
+                      ) : (
+                        <React.Fragment key={`text-${index}`}>{segment.text}</React.Fragment>
+                      )
+                    )}
+                  </div>
                   <div className="flex items-center gap-2 text-[10px] text-slate-500 pl-5">
                     <span>{result.agentId}</span>
                     <span>•</span>

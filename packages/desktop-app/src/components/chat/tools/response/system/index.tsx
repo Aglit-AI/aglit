@@ -977,7 +977,6 @@ export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseP
 });
 ListToolsResponse.displayName = 'ListToolsResponse';
 
-// p1_system_list_tool_names
 export const ListToolNamesResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const output = extractTypedOutput<{ tools?: string[]; count?: number }>(result, _meta);

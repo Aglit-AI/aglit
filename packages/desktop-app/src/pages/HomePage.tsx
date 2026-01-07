@@ -314,25 +314,48 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionInitialMessage('');
   }, []);
 
-  const enableWindowedVoice = useCallback((agentId: string, sessionId: string) => {
-    const electronAPI = (
-      window as {
-        electronAPI?: {
-          avatarMode?: {
-            enable: (
-              agent: string,
-              session: string | null,
-              mode: 'text' | 'voice',
-              options?: { skipMinimize?: boolean }
-            ) => Promise<{ success: boolean }>;
-          };
-        };
+  const enableWindowedVoice = useCallback(
+    (
+      agentId: string,
+      sessionId: string | null,
+      options?: {
+        agentName?: string;
+        introductionPhrases?: string[];
+        examplePhraseTagFilter?: string | string[] | null;
+        skipMinimize?: boolean;
       }
-    ).electronAPI;
-    if (electronAPI?.avatarMode?.enable) {
-      void electronAPI.avatarMode.enable(agentId, sessionId, 'voice', { skipMinimize: true });
-    }
-  }, []);
+    ) => {
+      const electronAPI = (
+        window as {
+          electronAPI?: {
+            avatarMode?: {
+              enable: (
+                agent: string,
+                session: string | null,
+                mode: 'text' | 'voice',
+                options?: {
+                  agentName?: string;
+                  introductionPhrases?: string[];
+                  examplePhrases?: string[];
+                  examplePhraseTagFilter?: string | string[];
+                  skipMinimize?: boolean;
+                }
+              ) => Promise<{ success: boolean }>;
+            };
+          };
+        }
+      ).electronAPI;
+      if (electronAPI?.avatarMode?.enable) {
+        void electronAPI.avatarMode.enable(agentId, sessionId, 'voice', {
+          agentName: options?.agentName,
+          introductionPhrases: options?.introductionPhrases,
+          examplePhraseTagFilter: options?.examplePhraseTagFilter ?? undefined,
+          skipMinimize: options?.skipMinimize,
+        });
+      }
+    },
+    []
+  );
 
   const handleSessionIdChange = useCallback(
     async (nextSessionId: string | null) => {
@@ -341,7 +364,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       }
       const { agentId, scenario, context } = pendingScenarioLaunch;
       try {
-        enableWindowedVoice(agentId, nextSessionId);
+        enableWindowedVoice(agentId, nextSessionId, {
+          agentName: scenario.name,
+          examplePhraseTagFilter: sessionExampleTagFilter,
+          skipMinimize: true,
+        });
         markSessionActive(nextSessionId, {
           agentId,
           agentName: scenario.name,
@@ -361,7 +388,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setPendingScenarioLaunch(null);
       }
     },
-    [enableWindowedVoice, pendingScenarioLaunch, sessionContext, toast]
+    [enableWindowedVoice, markSessionActive, pendingScenarioLaunch, sessionContext, sessionExampleTagFilter, toast]
   );
 
   // Check remote configuration status for all agents using individual status endpoints
@@ -488,11 +515,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       const starterMessage = phraseObject?.phrase || '';
       const shouldAutoLaunch = Boolean(starterMessage);
 
-      if (options && 'examplePhraseTagFilter' in options) {
-        setSessionExampleTagFilter(options.examplePhraseTagFilter ?? null);
-      } else if (agentId !== AGLIT_ASSISTANT_ID) {
-        setSessionExampleTagFilter(null);
-      }
+      const selectedAgent = agents.find(agent => agent.id === agentId);
+      const nextExampleTagFilter =
+        options && 'examplePhraseTagFilter' in options
+          ? options.examplePhraseTagFilter ?? null
+          : agentId !== AGLIT_ASSISTANT_ID
+            ? null
+            : sessionExampleTagFilter;
+
+      setSessionExampleTagFilter(nextExampleTagFilter ?? null);
 
       try {
         // Fetch provider BEFORE opening dialog to ensure correct provider is used
@@ -507,6 +538,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           timestamp: Date.now(),
           mode: 'session_dialog',
         });
+
+        if (effectiveMode === 'voice') {
+          enableWindowedVoice(agentId, null, {
+            agentName: selectedAgent?.name,
+            introductionPhrases: selectedAgent?.introductionPhrases,
+            examplePhraseTagFilter: nextExampleTagFilter,
+            skipMinimize: true,
+          });
+        }
 
         if (agentId !== AGLIT_ASSISTANT_ID) {
           applyRootAgentContext(null);
@@ -535,23 +575,66 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setShowChatDialog(true);
       }
     },
-    [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, preferredUIMode]
+    [
+      AGLIT_ASSISTANT_ID,
+      agents,
+      applyRootAgentContext,
+      enableWindowedVoice,
+      fetchPreferredProvider,
+      preferredUIMode,
+      sessionExampleTagFilter,
+    ]
   );
 
   const handleLaunchScenario = useCallback(
-    (agentId: string, scenario: AgentScenario, options?: LaunchOptions, _mode?: ChatUIMode) => {
-      const voiceMode: ChatUIMode = 'voice';
+    async (
+      agentId: string,
+      scenario: AgentScenario,
+      _options?: LaunchOptions,
+      mode: ChatUIMode = 'voice'
+    ) => {
+      try {
+        const { provider, model } = await fetchPreferredProvider();
+        setSessionProvider(provider);
+        setSessionModel(model);
+      } catch (error) {
+        console.error('❌ [HomePage] Failed to resolve preferred provider for scenario:', error);
+        setSessionProvider(preferredProviderRef.current);
+        setSessionModel(preferredModelRef.current);
+      }
+
       setPendingScenarioLaunch({
-        agentId,
         scenario,
-        mode: voiceMode,
+        agentId,
+        mode,
         context: sessionContext,
       });
-      // Force voice mode and auto-launch for the scenario
-      const launchMessage = scenario.description || '';
-      void handleLaunchAgent(agentId, launchMessage, options, voiceMode);
+      if (mode === 'voice') {
+        const selectedAgent = agents.find(a => a.id === agentId);
+        enableWindowedVoice(agentId, null, {
+          agentName: selectedAgent?.name,
+          introductionPhrases: selectedAgent?.introductionPhrases,
+          examplePhraseTagFilter: sessionExampleTagFilter,
+          skipMinimize: true,
+        });
+      }
+      setSessionAgentId(agentId);
+      setSessionMode(mode);
+      setSessionInitialSession(null);
+      setSessionAutoLaunch(true);
+      setSessionInitialMessage(`Run the "${scenario.name}" scenario`);
+      setChatDialogKey(prev => prev + 1);
+      setShowChatDialog(true);
     },
-    [handleLaunchAgent, sessionContext]
+    [
+      agents,
+      enableWindowedVoice,
+      fetchPreferredProvider,
+      preferredModelRef,
+      preferredProviderRef,
+      sessionContext,
+      sessionExampleTagFilter,
+    ]
   );
 
   const handleNavigateToAgent = useCallback(
@@ -765,23 +848,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         </section>
       </div>
 
-      {/* Session Dialog */}
-      {showChatDialog && Boolean(sessionAgentId) && (
-        <ChatDialog
-          key={chatDialogKey}
-          isOpen={showChatDialog && Boolean(sessionAgentId)}
-          onClose={handleSessionClose}
-          agentId={sessionAgentId}
-          initialMessage={sessionInitialMessage}
-          autoLaunch={sessionAutoLaunch}
-          onAutoLaunchComplete={handleAutoLaunchComplete}
-          initialSession={sessionInitialSession}
-          mode={sessionMode}
-          sessionContext={sessionContext}
-          examplePhraseTagFilter={sessionExampleTagFilter || undefined}
-          onSessionIdChange={handleSessionIdChange}
-        />
-      )}
+      {/* ChatDialog intentionally not rendered in main app; windowed overlay handles chat UI */}
     </div>
   );
 }

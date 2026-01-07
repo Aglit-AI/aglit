@@ -24,6 +24,8 @@ import { ChatAttachmentControls, type AttachmentProps } from './ChatAttachmentCo
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { TodoListDialog, type TodoListDialogProps } from './TodoListDialog';
 
+export type { AttachmentProps } from './ChatAttachmentControls';
+
 interface ProviderOption {
   value: Provider;
   label: string;
@@ -317,58 +319,23 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         {/* Messenger-style input bar */}
         <div className={`flex items-end ${isInlineLayout ? 'gap-1' : 'gap-2'}`}>
           {/* Left buttons */}
-          <div className="flex items-center gap-1">
-            <div ref={attachmentMenuRef} className="relative">
-              <button
-                onClick={handleAttachmentButtonClick}
-                disabled={isSending || isStreaming}
-                className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-                  hasAttachment || attachmentMenuOpen
-                    ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.35)] hover:bg-sky-500/30 hover:text-white'
-                    : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
-                }`}
-                type="button"
-                aria-label={t('chat.attachContent')}
-                title={t('chat.attachContent')}
-              >
-                <Paperclip size={14} />
-                {hasAttachment ? (
-                  <span className="absolute -right-1 -top-1 inline-flex h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.55)]" />
-                ) : null}
-              </button>
-
-              {/* Attachment dropdown menu */}
-              {attachmentMenuOpen && resolvedAttachment.onSelectAppClick && (
-                <div className="absolute bottom-full left-0 mb-2 w-48 rounded-lg border border-slate-600/60 bg-slate-800/95 shadow-[0_0_20px_rgba(0,0,0,0.4)] backdrop-blur-sm overflow-hidden z-50">
-                  <button
-                    type="button"
-                    onClick={handleUploadFileClick}
-                    className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
-                  >
-                    <Upload size={16} className="text-sky-300" />
-                    {t('chat.uploadFile')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSelectAppClick}
-                    className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
-                  >
-                    <Monitor size={16} className="text-sky-300" />
-                    {t('chat.captureApp')}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <VoiceWaveButton
-              onClick={handleMicrophoneClick}
-              disabled={(isSending || isStreaming) && recordingState === 'idle'}
-              recordingState={recordingState}
-              audioLevel={audioLevel}
-              size={32}
-              isVoiceMode={isVoiceMode}
-            />
-          </div>
+          <ChatAttachmentControls
+            sessionId={sessionId}
+            isInlineLayout={isInlineLayout}
+            isSending={isSending}
+            isStreaming={isStreaming}
+            attachmentOverride={attachment as AttachmentProps | undefined}
+            renderTrailing={
+              <VoiceWaveButton
+                onClick={handleMicrophoneClick}
+                disabled={(isSending || isStreaming) && recordingState === 'idle'}
+                recordingState={recordingState}
+                audioLevel={audioLevel}
+                size={32}
+                isVoiceMode={isVoiceMode}
+              />
+            }
+          />
 
           {/* Input */}
           <PastedContentInput
@@ -377,13 +344,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             className={`${textareaBaseClasses} ${textareaSizeClasses}`}
-          />
-          <input
-            ref={resolvedAttachment.fileInputRef}
-            type="file"
-            onChange={resolvedAttachment.onFileSelect}
-            className="hidden"
-            accept="*/*"
           />
 
           {/* Right buttons */}

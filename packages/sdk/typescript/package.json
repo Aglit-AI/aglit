@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/sdk-typescript",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "description": "Generated TypeScript client for the Aglit AI APIs",
   "license": "MIT",
   "main": "dist/desktop/index.js",

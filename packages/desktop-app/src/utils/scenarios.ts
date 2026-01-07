@@ -110,6 +110,9 @@ export async function runAgentScenario({
     args.env = env;
   }
 
+  // Mark scenario executions as user-initiated to bypass tool approval flow
+  (args as any).__userInitiated = true;
+
   // Ensure the session is marked active immediately so the UI shows Stop even
   // before SSE or provider messages arrive (prevents stuck Send-only state).
   if (sessionId) {

@@ -6,25 +6,17 @@ import { AlertTriangle, Loader2, Wrench } from 'lucide-react';
 import { canonicalizeToolIdentifier } from '../toolIdentifiers';
 import { flattenStructuredData } from '../utils/flattenStructuredData';
 import { doesExecutionMatchPendingApproval } from '../utils/toolDisplay';
-import {
+import type {
   GetToolExpandedPlainText,
   GetToolResultAnnotation,
   GetToolResultContentItems,
   GetToolResultImages,
   GetToolResultText,
   RenderToolContentBlocks,
-  getToolExpandedPlainTextDefault,
-  getToolResultAnnotationDefault,
-  getToolResultContentItemsDefault,
-  getToolResultImagesDefault,
-  getToolResultTextDefault,
-  isBrowserToolExecution,
-  renderToolContentBlocksDefault,
-  resolveFormattedToolReason,
-  resolveStreamForExecution,
-  resolveToolId,
-  summarizeUserAction,
 } from './textToolHelpers';
+import { isBrowserToolExecution, resolveFormattedToolReason, resolveToolId } from './textToolHelpers';
+import { computeNormalizedAnnotationBox, extractAnnotationMetadata } from '../../../utils/annotationMetadata';
+import { SecureImage } from '../../shared/SecureMedia';
 
 interface ToolItemProps {
   execution: ToolExecutionRecord;

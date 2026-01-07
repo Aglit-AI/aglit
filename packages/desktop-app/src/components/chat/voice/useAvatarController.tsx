@@ -5,7 +5,6 @@ import type {
   AvatarActionEvent,
   AvatarAnimation,
   AvatarEmotion,
-  AvatarToolInput,
   BackgroundConfig,
   ComputerToolCategory,
   LightingConfig,
@@ -17,7 +16,20 @@ import type {
   SpawnedObject,
   ToolExecutionAnimationState,
   UseAvatarControllerResult,
-} from './avatarTypes';
+} from '@aglit-ai/types';
+
+export type {
+  AvatarAnimation,
+  AvatarEmotion,
+  BackgroundConfig,
+  LightingConfig,
+  SpawnedObject,
+  MaterialModification,
+  MotionFrame,
+  MotionRecording,
+  MimicRequest,
+  SceneState,
+} from '@aglit-ai/types';
 
 const DEFAULT_SCENE_STATE: SceneState = {
   background: null,

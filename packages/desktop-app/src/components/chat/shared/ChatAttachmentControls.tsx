@@ -8,12 +8,7 @@ import { Monitor, Paperclip, Upload, X } from 'lucide-react';
 import { useToast } from '../../../hooks/useToast';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
-import {
-  MAX_ATTACHMENT_BYTES,
-  buildAttachmentFromFile,
-  buildAttachmentFromScreenshot,
-  formatFileSize,
-} from './chatInputAttachmentUtils';
+import { buildAttachmentFromFile, buildAttachmentFromScreenshot } from './chatInputAttachmentUtils';
 
 /** Attachment related props - callbacks only; summary is read from the store */
 export interface AttachmentProps {
@@ -241,7 +236,6 @@ export function ChatAttachmentControls({
         isOpen={appPickerOpen}
         onClose={() => setAppPickerOpen(false)}
         onScreenshotCaptured={handleAttachmentCapturedInternal}
-        helperText={t('chat.captureSizeLimit', { size: formatFileSize(MAX_ATTACHMENT_BYTES) })}
       />
     </>
   );

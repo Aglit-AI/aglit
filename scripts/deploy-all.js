@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync, execSync } = require('child_process');
 
 const root = path.resolve(__dirname, '..');
 const packagesDir = path.join(root, 'packages');
@@ -29,6 +29,15 @@ function findDeployablePackages() {
     .map(entry => entry.name);
 
   const deployable = [];
+  // Temporary allowlist: only publish SDK (which itself publishes JS + TS clients).
+  const allowedNames = new Set([
+    '@aglit-ai/sdk',
+    '@aglit-ai/desktop-app',
+    '@aglit-ai/web-app',
+    '@aglit-ai/mobile-app',
+    '@aglit-ai/public-api',
+    '@aglit-ai/published-agents',
+  ]);
 
   dirs.forEach(dir => {
     const packageJsonPath = path.join(packagesDir, dir, 'package.json');
@@ -37,7 +46,7 @@ function findDeployablePackages() {
     }
     try {
       const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-      if (pkg.scripts && pkg.scripts.deploy) {
+      if (pkg.scripts && pkg.scripts.deploy && allowedNames.has(pkg.name || dir)) {
         deployable.push({ name: pkg.name || dir, dir });
       }
     } catch (error) {
@@ -52,6 +61,64 @@ function getShortLabel(packageName) {
   // Convert @aglit-ai/desktop-app to DESKTOP, etc.
   const name = packageName.replace('@aglit-ai/', '').replace(/-app$/, '');
   return name.toUpperCase();
+}
+
+function tmuxAvailable() {
+  const probe = spawnSync('tmux', ['-V'], { stdio: 'ignore' });
+  return probe.status === 0;
+}
+
+function buildDeployCommand(pkgName) {
+  const cd = `cd '${root}'`;
+  return `${cd} && npm run deploy --workspace ${pkgName}`;
+}
+
+function runDeployTmux(packages) {
+  if (packages.length === 0) {
+    console.log('ℹ️  No packages to deploy.');
+    return;
+  }
+
+  const sessionName =
+    process.env.AGLIT_DEPLOY_SESSION ||
+    `aglit-deploy-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+
+  console.log(
+    `${colors.bright}🚀 Launching tmux session "${sessionName}" with ${packages.length} pane(s)...${colors.reset}`
+  );
+
+  const firstCmd = buildDeployCommand(packages[0].name);
+  execSync(`tmux new-session -d -s ${sessionName} -n deploy "${firstCmd}"`);
+
+  packages.slice(1).forEach((pkg, index) => {
+    const splitArg = index % 2 === 0 ? '-v' : '-h';
+    execSync(`tmux split-window ${splitArg} -t ${sessionName}:0`);
+    execSync(`tmux select-layout -t ${sessionName}:0 tiled`);
+    const paneTarget = `${sessionName}:0.${index + 1}`;
+    const cmd = buildDeployCommand(pkg.name);
+    execSync(`tmux send-keys -t ${paneTarget} "${cmd}" C-m`);
+  });
+
+  execSync(`tmux select-layout -t ${sessionName}:0 tiled`);
+  execSync(`tmux set-option -t ${sessionName}:0 remain-on-exit on`);
+
+  console.log(
+    `${colors.green}✔️  Deploys started in tmux. Attach with:${colors.reset} tmux attach -t ${sessionName}`
+  );
+
+  const shouldAutoAttach =
+    !process.env.TMUX &&
+    process.stdout.isTTY &&
+    process.env.AGLIT_DEPLOY_ATTACH !== '0';
+
+  if (shouldAutoAttach) {
+    try {
+      console.log(`${colors.bright}📺 Attaching to ${sessionName} (Ctrl+B then D to detach)...${colors.reset}`);
+      execSync(`tmux attach -t ${sessionName}`, { stdio: 'inherit' });
+    } catch (error) {
+      console.error(`${colors.red}⚠️  Failed to auto-attach to tmux session: ${error.message}${colors.reset}`);
+    }
+  }
 }
 
 function runDeployParallel(packageName, label, color) {
@@ -111,7 +178,12 @@ function runDeployParallel(packageName, label, color) {
 
     console.log(`${colors.bright}🚀 Starting parallel deployment for ${deployable.length} packages...${colors.reset}\n`);
 
-    // Run all deployments in parallel
+    if (tmuxAvailable() && process.env.AGLIT_DEPLOY_TMUX !== '0') {
+      runDeployTmux(deployable);
+      return;
+    }
+
+    // Fallback: run in-process parallel if tmux is not available
     const deployPromises = deployable.map((pkg, index) => {
       const label = getShortLabel(pkg.name);
       const color = labelColors[index % labelColors.length];

@@ -216,7 +216,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   // Register routes
   // NOTE: All agent management is now via p1_system_agent tool.
-  // Tool approval is now via p1_system_core tool (approve/reject actions).
+  // Tool approval is now via p1_system tool (approve/reject actions).
   // Only tool execution and session init routes remain here.
   baseRouter.registerRoutes([
     // Tool execution endpoints

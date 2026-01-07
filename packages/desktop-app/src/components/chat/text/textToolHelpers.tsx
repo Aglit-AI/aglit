@@ -10,8 +10,6 @@ import {
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
 import { canonicalizeToolIdentifier, normalizeToolIdentifier } from '../toolIdentifiers';
-import { flattenStructuredData } from '../utils/flattenStructuredData';
-import { doesExecutionMatchPendingApproval } from '../utils/toolDisplay';
 import { resolveToolPreviewFrame } from '../utils/toolPreview';
 import {
   formatToolReasonText,

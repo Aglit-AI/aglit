@@ -2273,9 +2273,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       `🔄 [RemoteAccess] Tool ${action} for ${agentId}: toolExecutionId=${toolExecutionId}`
     );
 
-    // Execute p1_system_core tool with approve/reject action
     const toolBody = {
-      toolName: 'p1_system_core',
+      toolName: 'p1_system',
       args: {
         action,
         toolExecutionId: String(toolExecutionId),

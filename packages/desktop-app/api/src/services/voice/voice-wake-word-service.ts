@@ -49,17 +49,6 @@ export const LUCAS_FUZZY_PATTERNS = [
   'lookas',
 ] as const;
 
-/** Stop keywords for barge-in detection */
-export const STOP_KEYWORDS = [
-  'stop',
-  'shut up',
-  'be quiet',
-  'quiet',
-  'enough',
-  'okay stop',
-  'cancel',
-] as const;
-
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 /** Wake word detection result */
@@ -74,7 +63,7 @@ export interface WakeWordDetectionResult {
 /** Barge-in detection result */
 export interface BargeInDetectionResult {
   shouldBargeIn: boolean;
-  reason?: 'stop_keyword' | 'wake_word';
+  reason?: 'wake_word';
   matchedKeyword?: string;
   fullText: string;
 }
@@ -247,21 +236,6 @@ class VoiceWakeWordService {
    * Check for barge-in keywords (stop commands or wake words).
    */
   checkForBargeIn(wakeWords: string[], text: string): BargeInDetectionResult {
-    const textLower = text.toLowerCase();
-
-    // Check stop keywords first
-    for (const keyword of STOP_KEYWORDS) {
-      if (textLower.includes(keyword)) {
-        wakeWordLog(`🛑 [BargeIn] Stop keyword detected: "${keyword}"`);
-        return {
-          shouldBargeIn: true,
-          reason: 'stop_keyword',
-          matchedKeyword: keyword,
-          fullText: text,
-        };
-      }
-    }
-
     // Check wake words
     const wakeWordResult = this.checkForWakeWord(wakeWords, text);
     if (wakeWordResult.detected) {

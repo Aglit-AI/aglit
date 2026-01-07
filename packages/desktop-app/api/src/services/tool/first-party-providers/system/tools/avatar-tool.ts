@@ -350,14 +350,6 @@ export class AvatarTool extends BaseTool {
     return 'p1_avatar';
   }
 
-  get description(): string {
-    return "Control the 3D VRM avatar's expressions, emotions, animations, and body language. Use this to make the avatar express emotions, play animations, speak text aloud, or mirror the user's movements in real-time via their device camera.";
-  }
-
-  get shortDescription(): string {
-    return 'Control avatar expressions and animations';
-  }
-
   get categories(): string[] {
     return ['System', 'Avatar'];
   }

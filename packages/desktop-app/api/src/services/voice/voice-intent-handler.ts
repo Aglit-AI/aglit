@@ -20,7 +20,7 @@ import { ApprovalsTool } from '../tool/first-party-providers/system/tools/approv
 
 const INTENT_CLASSIFIER_AGENT_PREFIX = 'voice-intent-classifier';
 const INTENT_CLASSIFIER_TTL_MS = 30_000; // 30 seconds TTL
-const INTENT_CLASSIFICATION_TIMEOUT_MS = 10_000; // 10 second timeout to avoid false timeouts
+const INTENT_CLASSIFICATION_TIMEOUT_MS = 6_000; // Keep classification snappy to avoid long stalls
 
 /**
  * Known Whisper hallucination patterns that should be ignored without LLM classification.

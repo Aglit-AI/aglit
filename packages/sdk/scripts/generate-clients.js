@@ -78,7 +78,8 @@ function parseArgs(argv) {
     run: false,
     runner: 'openapi-generator', // openapi-generator | docker
     specs: ['desktop', 'tools', 'provider-spi'],
-    langs: Object.keys(TARGETS),
+    // Default to only JS/TS for now; other languages can be requested via --langs
+    langs: ['typescript', 'javascript'],
   };
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];

@@ -320,7 +320,6 @@ export const ListToolsRequest = memo(({ args }: ToolRequestProps) => {
 });
 ListToolsRequest.displayName = 'ListToolsRequest';
 
-// p1_system_list_tool_names
 export const ListToolNamesRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const reason = args.x_aglit_tool_reason as string | undefined;
