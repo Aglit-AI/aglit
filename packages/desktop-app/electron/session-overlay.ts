@@ -50,9 +50,7 @@ const state: SessionOverlayManagerState = {
 
 // Target pool size - keep this many windows preloaded
 // Each window uses ~50MB. Set to 0 to disable preloading.
-// Preloading disabled: hidden windows were causing duplicate audio playback
-// and startup is fast enough without preloading now.
-const PRELOAD_POOL_SIZE = 0;
+const PRELOAD_POOL_SIZE = 1;
 
 // Note: Dialog panels are now per-window (stored in AvatarWindowState.dialogPanelWindow)
 

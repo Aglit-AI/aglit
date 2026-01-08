@@ -374,8 +374,8 @@ export class SystemToolsProvider {
             return this.handlePlayAudio(args, context);
           case 'play_video':
             return this.handlePlayVideo(args, context);
-          case 'manual_intervention':
-            return this.handleManualIntervention(args, context);
+          case 'request_user_input':
+            return this.handleRequestUserInput(args, context);
           default:
             return {
               content: [{ type: 'text', text: `Unknown p1_system action: ${action}` }],
@@ -2216,7 +2216,7 @@ export class SystemToolsProvider {
     return normalized.length > 0 ? normalized : DEFAULT_ACTIONS;
   }
 
-  private async handleManualIntervention(
+  private async handleRequestUserInput(
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
@@ -2227,7 +2227,7 @@ export class SystemToolsProvider {
 
     if (!sessionId) {
       return {
-        content: [{ type: 'text', text: 'manual_intervention requires an active sessionId' }],
+        content: [{ type: 'text', text: 'request_user_input requires an active sessionId' }],
         isError: true,
       };
     }
@@ -2241,7 +2241,7 @@ export class SystemToolsProvider {
 
     if (!summary) {
       return {
-        content: [{ type: 'text', text: 'manual_intervention requires a summary description' }],
+        content: [{ type: 'text', text: 'request_user_input requires a summary description' }],
         isError: true,
       };
     }
@@ -2254,12 +2254,12 @@ export class SystemToolsProvider {
     const manualEntry: PendingApprovalEntry = {
       id: randomUUID(),
       agentId: context?.agentId || 'root-agent',
-      toolName: 'p1_system_manual_intervention',
-      displayName: 'Manual intervention',
-      resolvedToolId: 'p1_system_manual_intervention',
+      toolName: 'p1_system_request_user_input',
+      displayName: 'Request user input',
+      resolvedToolId: 'p1_system_request_user_input',
       arguments: {
         ...args,
-        action: 'manual_intervention',
+        action: 'request_user_input',
         summary,
         ...(detectCutoff ? { detect_cutoff: true } : {}),
         ...(details ? { details } : {}),
@@ -2276,7 +2276,7 @@ export class SystemToolsProvider {
     };
 
     setSessionPendingApproval(sessionId, true);
-    this.toolApprovalService.registerManualIntervention(manualEntry);
+    this.toolApprovalService.registerUserInputRequest(manualEntry);
 
     const pausedAction = toSessionPausedAction(manualEntry);
     emitEventToSession(sessionId, {
@@ -2293,9 +2293,9 @@ export class SystemToolsProvider {
 
     if (approvalResult.status === 'aborted') {
       return {
-        content: [{ type: 'text', text: 'Manual intervention aborted' }],
+        content: [{ type: 'text', text: 'User input request aborted' }],
         isError: true,
-        _meta: { result: { action: 'manual_intervention', success: false } },
+        _meta: { result: { action: 'request_user_input', success: false } },
       };
     }
 
@@ -2304,11 +2304,11 @@ export class SystemToolsProvider {
         content: [
           {
             type: 'text',
-            text: approvalResult.entry?.message || 'Manual intervention was rejected',
+            text: approvalResult.entry?.message || 'User input request was rejected',
           },
         ],
         isError: true,
-        _meta: { result: { action: 'manual_intervention', success: false } },
+        _meta: { result: { action: 'request_user_input', success: false } },
       };
     }
 
@@ -2320,15 +2320,15 @@ export class SystemToolsProvider {
       null;
 
     const successResult = {
-      action: 'manual_intervention',
+      action: 'request_user_input',
       success: true,
-      manualActionId: chosenId,
-      manualActionLabel: chosenLabel,
+      selectedActionId: chosenId,
+      selectedActionLabel: chosenLabel,
       cutoffSuspected: cutoffSignal.suspected,
       cutoffSnippets: cutoffSignal.entries,
       message: chosenLabel
-        ? `Manual action completed: ${chosenLabel}`
-        : 'Manual intervention completed.',
+        ? `User selected: ${chosenLabel}`
+        : 'User input received.',
     };
 
     return {

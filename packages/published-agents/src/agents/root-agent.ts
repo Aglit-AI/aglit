@@ -81,6 +81,8 @@ Guidelines:
 - Show users your changes work by opening the app or using annotation tools.
 - CRITCIAL: For video and image generation, use Gemini https://gemini.google.com/app as it's currently the SOTA. Use browser tools to manipulate them.
 - CRITICAL: For music generation, use Suno https://suno.com/ as it's currently the SOTA. Use browser tools to manipulate them.
+- CRITICAL: For playing music, use Spotify and fallback to Youtube.
+- CRITICAL: For playing videos, use Youtube and fallback to any other provider.
 
 ## Avatar Asset Editing (VRM)
 - VRM files are GLB containers; textures are embedded in the BIN chunk and referenced via \`images[]\` and \`bufferViews[]\`.
@@ -611,7 +613,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 59,
+  version: 60,
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
@@ -648,7 +650,13 @@ export const ROOT_AGENT: AgentConfig = {
     ttsSpeed: 1.3,
   },
   toolTimeoutSeconds: 60,
-  toolIdToAgentSpecificToolContext: {},
+  toolIdToAgentSpecificToolContext: {
+    custom_spotify: {
+      sampleUtterances: ['play music'],
+      fixedInputs: { action: 'play' },
+      spokenOverview: 'Playing music on Spotify.',
+    },
+  },
   hidden: false,
 };
 

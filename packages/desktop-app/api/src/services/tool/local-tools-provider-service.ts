@@ -1,9 +1,13 @@
 import * as crypto from 'crypto';
+import { exec } from 'child_process';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { promisify } from 'util';
 import { container, inject, singleton } from 'tsyringe';
+
+const execAsync = promisify(exec);
 
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 
@@ -232,10 +236,30 @@ const ensureObjectSchema = (
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
 
+/** Metadata structure for action tools from web-and-app-tools package */
+interface ActionToolMetadata {
+  name: string;
+  description: string;
+  categories: string[];
+  type: string;
+  sessionId: string;
+  storagePath: string;
+  inputSchema: ExtendedJSONSchema;
+  outputSchema: ExtendedJSONSchema;
+  entryPoint: string;
+  language: string;
+  website?: string;
+  appId?: string;
+}
+
 @singleton()
 export class LocalToolsProviderService implements ToolProviderAdapter {
   private userData: string;
   private toolStorageRoot: string;
+  private actionToolsRoot: string | null = null;
+  private actionToolsCache: Map<string, ActionToolMetadata> = new Map();
+  private actionToolsInitialized = false;
+
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
     @inject('StorageManager') private storageManager: FileStorageManager,
@@ -245,6 +269,180 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     this.userData = this.storageManager.userDataPath;
     this.toolStorageRoot = path.join(this.userData, CUSTOM_TOOL_STORAGE_DIR);
     this.ensureDirectory(this.toolStorageRoot);
+    this.initializeActionToolsPath();
+  }
+
+  /**
+   * Find the web-and-app-tools/src/tools directory
+   */
+  private initializeActionToolsPath(): void {
+    // Get the project root by finding package.json in the monorepo
+    const findProjectRoot = (): string | null => {
+      let dir = __dirname;
+      for (let i = 0; i < 10; i++) {
+        const pkgPath = path.join(dir, 'package.json');
+        if (fs.existsSync(pkgPath)) {
+          try {
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+            if (pkg.name === 'aglit-ai-monorepo' || pkg.workspaces) {
+              return dir;
+            }
+          } catch {
+            // Continue searching
+          }
+        }
+        const parent = path.dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
+      }
+      return null;
+    };
+
+    const projectRoot = findProjectRoot();
+
+    const possiblePaths = [
+      // From discovered project root
+      projectRoot ? path.join(projectRoot, 'packages', 'web-and-app-tools', 'src', 'tools') : null,
+      // Development: relative to desktop-app/api/src/services/tool
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'web-and-app-tools', 'src', 'tools'),
+      // Development: from process.cwd() (might be project root)
+      path.resolve(process.cwd(), 'packages', 'web-and-app-tools', 'src', 'tools'),
+      // Development: relative to desktop-app package
+      path.resolve(__dirname, '..', '..', '..', '..', '..', '..', 'packages', 'web-and-app-tools', 'src', 'tools'),
+    ].filter(Boolean) as string[];
+
+    console.log(`[ACTION-TOOLS] __dirname: ${__dirname}`);
+    console.log(`[ACTION-TOOLS] cwd: ${process.cwd()}`);
+    console.log(`[ACTION-TOOLS] projectRoot: ${projectRoot}`);
+
+    for (const toolsPath of possiblePaths) {
+      console.log(`[ACTION-TOOLS] Checking: ${toolsPath}`);
+      if (fs.existsSync(toolsPath)) {
+        this.actionToolsRoot = toolsPath;
+        console.log(`[ACTION-TOOLS] Found action tools at: ${toolsPath}`);
+        break;
+      }
+    }
+
+    if (!this.actionToolsRoot) {
+      console.warn('[ACTION-TOOLS] Could not find web-and-app-tools package');
+    }
+  }
+
+  /**
+   * Load action tools from web-and-app-tools package
+   */
+  private async loadActionTools(): Promise<void> {
+    if (this.actionToolsInitialized || !this.actionToolsRoot) {
+      return;
+    }
+
+    this.actionToolsInitialized = true;
+    const toolDirs = fs.readdirSync(this.actionToolsRoot, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => entry.name);
+
+    for (const toolDir of toolDirs) {
+      const metadataPath = path.join(this.actionToolsRoot, toolDir, 'metadata.json');
+      if (!fs.existsSync(metadataPath)) {
+        continue;
+      }
+
+      try {
+        const metadata: ActionToolMetadata = JSON.parse(
+          fs.readFileSync(metadataPath, 'utf-8')
+        );
+        this.actionToolsCache.set(toolDir, metadata);
+      } catch (error) {
+        console.warn(`[ACTION-TOOLS] Failed to load metadata for ${toolDir}:`, error);
+      }
+    }
+
+    console.log(`[ACTION-TOOLS] Loaded ${this.actionToolsCache.size} action tools`);
+  }
+
+  /**
+   * Check if an app is installed (macOS only)
+   */
+  private async isAppInstalled(appId: string): Promise<boolean> {
+    if (process.platform !== 'darwin') {
+      return true; // Can't check on non-macOS, assume installed
+    }
+
+    try {
+      const { stdout } = await execAsync(
+        `mdfind "kMDItemCFBundleIdentifier == '${appId}'" | head -1`
+      );
+      return stdout.trim().length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Get action tools as CustomToolApiModel objects
+   */
+  private async getActionToolsAsCustomTools(): Promise<CustomToolApiModel[]> {
+    await this.loadActionTools();
+    const tools: CustomToolApiModel[] = [];
+
+    for (const [toolId, metadata] of this.actionToolsCache.entries()) {
+      // Skip app tools if the app isn't installed
+      if (metadata.appId) {
+        const installed = await this.isAppInstalled(metadata.appId);
+        if (!installed) {
+          console.log(`[ACTION-TOOLS] Skipping ${toolId} - app not installed: ${metadata.appId}`);
+          continue;
+        }
+      }
+
+      const now = new Date().toISOString();
+      tools.push({
+        id: toolId,
+        tool: {
+          id: toolId,
+          name: metadata.name,
+          normalizedName: normalizeToolName(metadata.name),
+          description: metadata.description,
+          categories: metadata.categories || ['Web'],
+          inputSchema: metadata.inputSchema,
+          outputSchema: metadata.outputSchema,
+          type: 'script',
+          appId: metadata.appId,
+          website: metadata.website,
+        },
+        createdAt: now,
+        updatedAt: now,
+        testCases: [],
+        version: 1,
+        isLatest: true,
+        storage: {
+          sessionId: metadata.sessionId,
+          relativePath: metadata.storagePath,
+        },
+      });
+    }
+
+    return tools;
+  }
+
+  /**
+   * Get action tool directory path
+   */
+  public getActionToolDirectory(toolId: string): string | null {
+    if (!this.actionToolsRoot) {
+      return null;
+    }
+    const toolDir = path.join(this.actionToolsRoot, toolId);
+    return fs.existsSync(toolDir) ? toolDir : null;
+  }
+
+  /**
+   * Get action tool metadata
+   */
+  public async getActionToolMetadata(toolId: string): Promise<ActionToolMetadata | null> {
+    await this.loadActionTools();
+    return this.actionToolsCache.get(toolId) || null;
   }
 
   private getToolsProvider(): ToolsProviderService {
@@ -526,6 +724,28 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       );
     }
 
+    // Check if this is an action tool from web-and-app-tools
+    const actionToolDir = this.getActionToolDirectory(customTool.id);
+    if (actionToolDir) {
+      const metadataPath = path.join(actionToolDir, 'metadata.json');
+      let toolMetadata: Record<string, any> = {};
+      if (fs.existsSync(metadataPath)) {
+        try {
+          toolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) || {};
+        } catch (e) {
+          console.warn(`[ACTION-TOOLS] Failed to parse metadata for ${customTool.id}:`, e);
+        }
+      }
+      return this.executeCodeCustomTool(
+        customTool,
+        execution,
+        actionToolDir,
+        path.normalize(actionToolDir),
+        toolMetadata
+      );
+    }
+
+    // Otherwise, use the standard custom tool directory
     const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
     const resolvedDirectory = resolveToolDirectory(customTool.id, context?.sessionId);
     const toolDirectory = resolvedDirectory || path.join(storageRoot, 'tools', customTool.id);
@@ -1523,6 +1743,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const directories = await this.listToolDirectories();
     const tools: CustomToolApiModel[] = [];
 
+    // Load user-created custom tools
     for (const dirName of directories) {
       let toolId: string;
       try {
@@ -1538,6 +1759,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
     }
 
+    // Load action tools from web-and-app-tools package
+    const actionTools = await this.getActionToolsAsCustomTools();
+    tools.push(...actionTools);
+
     return tools.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
@@ -1547,13 +1772,23 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       return null;
     }
 
+    // Check user-created tools first
     if (version !== undefined) {
       const record = await this.loadToolVersion(toolId, version);
-      return record ? this.toApiModel(record) : null;
+      if (record) return this.toApiModel(record);
+    } else {
+      const record = await this.getLatestToolVersion(toolId);
+      if (record) return this.toApiModel(record);
     }
 
-    const record = await this.getLatestToolVersion(toolId);
-    return record ? this.toApiModel(record) : null;
+    // Check action tools from web-and-app-tools
+    const actionTools = await this.getActionToolsAsCustomTools();
+    const actionTool = actionTools.find(t => t.id === toolId);
+    if (actionTool) {
+      return actionTool;
+    }
+
+    return null;
   }
 
   async deleteCustomTool(toolId: string, version?: number): Promise<boolean> {

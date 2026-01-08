@@ -48,7 +48,7 @@ interface ApprovalResolver {
  *
  * Manages paused agent flows that require explicit user input:
  * - Tool approvals (standard allow/deny)
- * - Manual interventions (custom user actions like entering passwords or approving risky steps)
+ * - User input requests (custom user actions like entering passwords, making choices, or approving risky steps)
  *
  * Entries are persisted on disk so they survive restarts, and resolution is signaled
  * to waiting callers via resolver callbacks.
@@ -186,7 +186,7 @@ export class PausedToolService {
     this.saveToStorage(approvalEntry);
   }
 
-  registerManualIntervention(entry: PendingApprovalEntry): void {
+  registerUserInputRequest(entry: PendingApprovalEntry): void {
     this.registerPendingApproval({
       ...entry,
       pausedType: 'manual',

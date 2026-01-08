@@ -1,0 +1,111 @@
+{
+  "name": "Amazon",
+  "description": "Action-based automation for amazon.com using Aglit browser + desktop tools.",
+  "categories": [
+    "Web",
+    "Commerce"
+  ],
+  "type": "script",
+  "sessionId": "web-and-app-tools",
+  "storagePath": "web-and-app-tools/custom_amazon",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "open",
+          "search"
+        ],
+        "description": "Action to perform on Amazon."
+      },
+      "query": {
+        "type": "string",
+        "description": "Query string for search actions."
+      },
+      "windowId": {
+        "type": "string",
+        "description": "Reuse an existing browser window ID."
+      },
+      "browserType": {
+        "type": "string",
+        "enum": [
+          "chrome",
+          "safari",
+          "firefox",
+          "edge"
+        ],
+        "description": "Browser type override."
+      },
+      "displayNumber": {
+        "type": "number",
+        "description": "Display number to open the browser on (0 = primary)."
+      },
+      "waitMs": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "Wait time after navigation."
+      },
+      "returnView": {
+        "type": "boolean",
+        "description": "Include desktop view index metadata in output."
+      }
+    },
+    "required": [
+      "action"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "success": {
+        "type": "boolean"
+      },
+      "action": {
+        "type": "string"
+      },
+      "query": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "windowId": {
+        "type": "string"
+      },
+      "appId": {
+        "type": "string"
+      },
+      "capturePath": {
+        "type": "string"
+      },
+      "screenshotPath": {
+        "type": "string"
+      },
+      "view": {
+        "type": "object",
+        "properties": {
+          "indexPath": {
+            "type": "string"
+          },
+          "indexUri": {
+            "type": "string"
+          },
+          "windowId": {
+            "type": "string"
+          }
+        }
+      },
+      "error": {
+        "type": "string"
+      }
+    }
+  },
+  "entryPoint": "main.js",
+  "language": "javascript",
+  "website": "amazon.com"
+}

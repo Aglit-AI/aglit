@@ -116,13 +116,8 @@ export class DesktopClickTool extends BaseDesktopTool {
       // Validate arguments
       this.validateArgs(args);
 
-      if (!context?.agentId || !context?.sessionId) {
-        return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
-          appId: args.appId,
-          x: args.x,
-          y: args.y,
-        });
-      }
+      // Auto-generate session context if not provided
+      const normalizedContext = this.normalizeContext(context);
 
       const appId: string = args.appId;
       const normalizedBundleId = appId.trim().toLowerCase();
@@ -140,8 +135,8 @@ export class DesktopClickTool extends BaseDesktopTool {
           y: args.y,
           clickType,
           context,
-          agentId: context.agentId,
-          sessionId: context.sessionId,
+          agentId: normalizedContext.agentId,
+          sessionId: normalizedContext.sessionId,
         });
       }
 

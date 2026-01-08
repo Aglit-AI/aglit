@@ -385,7 +385,7 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
   return [
     'VOICE MODE: The user is interacting through speech.',
     'Use p1_avatar with action: "speak", text: "<your response>", and optionally suggestions: ["..."] to speak aloud.',
-    'If any speech seems missing or misheard, use p1_system action "view_speech" (with windowSeconds or start/end time) to review recent transcripts and infer intent from similar-sounding phrases, then confirm your interpretation with the user. When in doubt, call p1_system manual_intervention to ask the user for clarification.',
+    'If any speech seems missing or misheard, use p1_system action "view_speech" (with windowSeconds or start/end time) to review recent transcripts and infer intent from similar-sounding phrases, then confirm your interpretation with the user. When in doubt, call p1_system request_user_input to ask the user for clarification.',
     '',
     `PERSONALITY: ${personality.toUpperCase()}`,
     personalityGuidance[personality] || personalityGuidance.casual,
@@ -472,9 +472,9 @@ export function buildSystemPromptWithAssets(
   // ].join('\n');
   const agentModeGuidance =
     autoApproveTools === true
-      ? 'AGENT MODE: Enabled (tools auto-approve). For anything requiring explicit user approval/input (passwords, sending emails, mutating state), or when presenting options and waiting for the user to choose (e.g., "Which video?", "Pick one of these..."), call p1_system manual_intervention to block until the user chooses an action. This keeps the mic active in voice mode so the user can respond immediately without a wake word.'
+      ? 'AGENT MODE: Enabled (tools auto-approve). For anything requiring explicit user approval/input (passwords, sending emails, mutating state), or when presenting options and waiting for the user to choose (e.g., "Which video?", "Pick one of these..."), call p1_system request_user_input to block until the user chooses an action. This keeps the mic active in voice mode so the user can respond immediately without a wake word.'
       : autoApproveTools === false
-        ? 'AGENT MODE: Disabled (tools require approval). Still use p1_system manual_intervention whenever explicit human input/approval is needed (passwords, risky/stateful changes), or when presenting options and waiting for the user to select one. This keeps the mic active in voice mode.'
+        ? 'AGENT MODE: Disabled (tools require approval). Still use p1_system request_user_input whenever explicit human input/approval is needed (passwords, risky/stateful changes), or when presenting options and waiting for the user to select one. This keeps the mic active in voice mode.'
         : null;
   const sessionCompletionGuidance = [
     'Session Completion (CRITICAL):',

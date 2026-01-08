@@ -121,16 +121,13 @@ export class DesktopViewTool extends BaseDesktopTool {
     this.checkMacOS();
     this.validateArgs(args);
 
-    if (!context?.agentId || !context?.sessionId) {
-      return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
-        appId: args.appId,
-      });
-    }
+    // Auto-generate session context if not provided
+    const normalizedContext = this.normalizeContext(context);
 
     const appId: string = args.appId;
     const normalizedBundleId = appId.trim().toLowerCase();
     if (normalizedBundleId === 'desktop') {
-      return this.executeDesktopView(args, context);
+      return this.executeDesktopView(args, normalizedContext);
     }
 
     let appName: string | null = null;
@@ -322,7 +319,7 @@ export class DesktopViewTool extends BaseDesktopTool {
           return null;
         }),
         // Fetch app memories for this agent
-        appMemoryService.getAppMemories(context.agentId, appId).catch(err => {
+        appMemoryService.getAppMemories(normalizedContext.agentId, appId).catch(err => {
           console.warn(`⚠️ [DesktopView] Failed to fetch app memories:`, err?.message || err);
           return [] as EntityMemory[];
         }),
@@ -356,7 +353,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       };
 
       // Annotate live streams
-      await this.annotateLiveStreams(context, appId, captures, prioritizedWindows, result);
+      await this.annotateLiveStreams(normalizedContext, appId, captures, prioritizedWindows, result);
 
       const totalTime = performance.now() - totalStart;
 

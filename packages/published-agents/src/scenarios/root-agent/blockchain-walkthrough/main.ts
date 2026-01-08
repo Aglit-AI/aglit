@@ -55,7 +55,7 @@ const explorerUrl =
 const address =
   process.env.ADDRESS ||
   context.address ||
-  // Public high-activity wallet from the crypto-accountant example
+  // Public high-activity wallet (Vitalik's address)
   '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
 const sheetUrl =
   process.env.SHEET_URL ||
@@ -196,9 +196,49 @@ function extractWindowId(result: any): string | undefined {
   return resultBlock?.windowId || resultBlock?.browserId || resultBlock?.id;
 }
 
-async function main() {
-  // Five recent transactions (public wallet: 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045)
-  const onChainTransactions: TxRow[] = [
+function extractToolResult(result: any): any {
+  const root = result?.data || result;
+  return root?.result || root?.results || root?.content || root;
+}
+
+async function fetchTransactionsFromBlockchainExplorer(walletAddress: string, limit = 5): Promise<TxRow[]> {
+  try {
+    console.log(`Fetching transactions for ${walletAddress} from blockchain explorer (etherscan.io for ETH)...`);
+    const result = await runTool(
+      'custom_blockchain_explorer',
+      {
+        action: 'get_transactions',
+        address: walletAddress,
+        chain: 'eth',
+        limit,
+        keepOpen: true, // Keep browser open for the demo
+      },
+      'Fetching wallet transactions from blockchain explorer'
+    );
+
+    const data = extractToolResult(result);
+    if (!data?.success || !Array.isArray(data.transactions)) {
+      console.warn('Blockchain explorer fetch failed or returned no transactions:', data?.error || 'unknown error');
+      return [];
+    }
+
+    return data.transactions.map((tx: any) => ({
+      Hash: tx.hash || '',
+      From: tx.from || '',
+      To: tx.to || '',
+      Value: tx.value || '0 ETH',
+      Status: tx.status || 'confirmed',
+      Time: tx.time || '',
+    }));
+  } catch (error) {
+    console.warn('Failed to fetch from blockchain explorer:', (error as Error)?.message || error);
+    return [];
+  }
+}
+
+// Fallback hardcoded transactions in case Etherscan API fails
+function getHardcodedTransactions(): TxRow[] {
+  return [
     {
       Hash: '0x4c1ab77680da82cc24d2d17f3ad6e8653ac17a1e8c5c2e5df7ca0f0b1e5c1c0a',
       From: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
@@ -240,6 +280,25 @@ async function main() {
       Time: '2024-12-01 09:30 UTC',
     },
   ];
+}
+
+async function main() {
+  // Fetch real transactions from blockchain.com explorer, fall back to hardcoded if scraping fails
+  let onChainTransactions = await fetchTransactionsFromBlockchainExplorer(address, 5);
+  const usedLiveData = onChainTransactions.length > 0;
+
+  if (!usedLiveData) {
+    console.log('Using fallback hardcoded transactions (blockchain explorer scrape unavailable)');
+    onChainTransactions = getHardcodedTransactions();
+  } else {
+    console.log(`Fetched ${onChainTransactions.length} live transactions from blockchain explorer`);
+  }
+
+  // Ensure we have at least 2 transactions for the demo
+  if (onChainTransactions.length < 2) {
+    console.log('Not enough transactions, using fallback data');
+    onChainTransactions = getHardcodedTransactions();
+  }
 
   const removedTx = onChainTransactions[onChainTransactions.length - 1];
   const sheetTransactions = onChainTransactions.filter(tx => tx.Hash !== removedTx.Hash);
@@ -414,12 +473,15 @@ async function main() {
     }
   }
 
-  // Step 2: open blockchain explorer in a new window and search the address
+  // Step 2: open blockchain explorer directly to the address page
+  // Use etherscan.io for ETH addresses (better scraping support)
+  const addressExplorerUrl = `https://etherscan.io/address/${address}`;
+
   let explorerWindowId: string | undefined;
   try {
     const nav = await runTool(
       'p1_browser',
-      { action: 'navigate', url: explorerUrl, browserType: 'chrome' },
+      { action: 'navigate', url: addressExplorerUrl, browserType: 'chrome' },
       'Opening the blockchain explorer to compare against the sheet'
     );
     explorerWindowId = extractWindowId(nav) || explorerWindowId;
@@ -427,51 +489,48 @@ async function main() {
     console.warn('Blockchain explorer navigate failed:', (error as Error)?.message || error);
   }
 
-  await sleep(800);
+  await sleep(2000); // Wait for etherscan.io to load transaction data
 
   if (explorerWindowId) {
-    const js = `(() => {
-      const addr = ${JSON.stringify(address)};
-      const input = document.querySelector('input[type="search"], input[type="text"], input[aria-label*="search" i]');
-      if (input) {
-        input.focus();
-        (input as HTMLInputElement).value = addr;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        const form = (input as HTMLInputElement).form;
-        if (form) form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-        (input as HTMLInputElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        (input as HTMLInputElement).dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
-      }
-      return { filled: !!input, addr };
-    })();`;
-    try {
-      await runTool(
-        'p1_browser',
-        { action: 'execute_javascript', code: js, windowId: explorerWindowId },
-        'Typing the wallet into the explorer'
-      );
-    } catch (error) {
-      console.warn('Browser fill failed:', (error as Error)?.message || error);
-    }
-
-    // Scrape the explorer table (best-effort: hashes, statuses, values)
+    // Scrape etherscan.io transaction table
     const scrapeJs = `(() => {
-      const rows = Array.from(document.querySelectorAll('table tr')).map(tr => {
-        const cells = Array.from(tr.querySelectorAll('td')).map(td => td.textContent?.trim() || '');
-        return {
-          hash: cells[0] || '',
-          status: cells[1] || '',
-          value: cells[2] || '',
-          time: cells[3] || '',
-        };
-      }).filter(r => r.hash);
+      const rows = [];
+      const seen = new Set();
+      // Find all transaction links on etherscan
+      const txLinks = document.querySelectorAll('a[href*="/tx/"]');
+      for (const link of txLinks) {
+        const href = link.getAttribute('href') || '';
+        const hashMatch = href.match(/\\/tx\\/([a-fA-F0-9]{64})/);
+        if (!hashMatch) continue;
+        const hash = hashMatch[1];
+        if (seen.has(hash)) continue;
+        seen.add(hash);
+
+        // Get the row this link is in
+        const row = link.closest('tr') || link.closest('div');
+        const rowText = row ? row.textContent || '' : '';
+
+        // Extract value and time from row text
+        const valueMatch = rowText.match(/([\\d,.]+)\\s*ETH/i);
+        const timeMatch = rowText.match(/(\\d+)\\s*(second|minute|hour|day|week|month|year)s?\\s*ago/i);
+
+        rows.push({
+          hash,
+          from: '',
+          to: '',
+          value: valueMatch ? valueMatch[0] : '',
+          status: 'confirmed',
+          time: timeMatch ? timeMatch[0] : ''
+        });
+        if (rows.length >= 10) break;
+      }
       return { rows };
     })();`;
     try {
       const scraped = await runTool(
         'p1_browser',
         { action: 'execute_javascript', code: scrapeJs, windowId: explorerWindowId },
-        'Scraping explorer table for comparison'
+        'Scraping etherscan.io transaction table for comparison'
       );
       explorerScraped = normalizeScrapedRows(scraped?.result || scraped?.data || scraped);
     } catch (error) {
@@ -482,13 +541,16 @@ async function main() {
   await sleep(600);
 
   try {
+    const dataSourceNote = usedLiveData
+      ? 'I fetched live transactions from the blockchain explorer'
+      : 'I used sample transaction data';
     await runTool(
       'p1_avatar',
       {
         action: 'speak',
-        text: `Let's assume five transactions are missing from the sheet. I removed ${shortHash(
+        text: `${dataSourceNote}. I removed ${shortHash(
           removedTx.Hash
-        )} so we can compare the explorer with the spreadsheet.`,
+        )} from the sheet so we can compare and find the missing transaction.`,
       },
       'Calling out the removed transaction for the sheet demo (on-screen)'
     );

@@ -7,7 +7,6 @@
   "types": "dist/src/index.d.ts",
   "scripts": {
     "build": "tsc",
-    "generate:tools": "node --experimental-strip-types scripts/generate-tools.ts",
     "sync:action-tools": "node --experimental-strip-types scripts/sync-action-tools.ts",
     "generate:action-types": "node --experimental-strip-types scripts/generate-action-tool-types.ts"
   },

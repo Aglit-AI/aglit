@@ -34,6 +34,13 @@ import {
 } from '../tool/first-party-providers/system/tools/custom-stt-bridge';
 import { filterGibberish, GibberishFilterResult } from './gibberish-filter';
 import { checkCompleteness } from './voice-intent-classifier';
+import {
+  enhanceAudio,
+  isNoiseSuppressionEnabled,
+  prewarmNoiseSuppression,
+  isNoiseSuppressionAvailable,
+  stopNoiseSuppression,
+} from '../noise-suppression-bridge';
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
@@ -433,8 +440,21 @@ class VoiceSTTService {
       return { text: '', error: 'audio_too_quiet' };
     }
 
+    // Apply noise suppression if enabled (DeepFilterNet)
+    let processedAudio = audioBuffer;
+    if (isNoiseSuppressionEnabled()) {
+      try {
+        const { audio: enhancedAudio, timeMs } = await enhanceAudio(audioBuffer);
+        processedAudio = enhancedAudio;
+        sttLog(`🔇 [STT] Noise suppression applied in ${timeMs.toFixed(0)}ms`);
+      } catch (error) {
+        sttLog(`⚠️ [STT] Noise suppression failed, using original audio: ${error}`);
+        // Continue with original audio
+      }
+    }
+
     // Trim silence
-    const trimmedAudio = trimSilence(audioBuffer);
+    const trimmedAudio = trimSilence(processedAudio);
 
     // Get settings to determine routing
     const settings = await this.getSTTSettings();
@@ -694,6 +714,11 @@ class VoiceSTTService {
         await prewarmStreamingSTT();
         sttLog('✅ [STT] Streaming STT prewarmed');
       }
+
+      if (isNoiseSuppressionEnabled()) {
+        await prewarmNoiseSuppression();
+        sttLog('✅ [STT] Noise suppression prewarmed');
+      }
     } catch (error) {
       sttLog(`⚠️ [STT] Prewarm error: ${error}`);
     }
@@ -798,3 +823,12 @@ export {
   isStreamingAvailable,
 } from '../streaming-stt-bridge';
 export type { StreamingSession, STTStreamEvent } from '../streaming-stt-bridge';
+
+// Re-export noise suppression functions
+export {
+  enhanceAudio,
+  isNoiseSuppressionEnabled,
+  prewarmNoiseSuppression,
+  isNoiseSuppressionAvailable,
+  stopNoiseSuppression,
+} from '../noise-suppression-bridge';

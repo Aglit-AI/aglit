@@ -86,11 +86,8 @@ export class DesktopTypeTool extends BaseDesktopTool {
       // Validate arguments
       this.validateArgs(args);
 
-      if (!context?.agentId || !context?.sessionId) {
-        return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
-          appId: args.appId,
-        });
-      }
+      // Auto-generate session context if not provided
+      const normalizedContext = this.normalizeContext(context);
 
       const appId: string = args.appId;
       const submitCommand = args.submit_command === true;
@@ -287,14 +284,14 @@ export class DesktopTypeTool extends BaseDesktopTool {
             }
           }
 
-          const appStreamId = deriveDesktopStreamId(context.sessionId, {
+          const appStreamId = deriveDesktopStreamId(normalizedContext.sessionId, {
             appId,
             windowId,
             metadata: successResult._meta,
           });
           await streamControllerService.annotateStreamAction({
-            agentId: context.agentId,
-            sessionId: context.sessionId,
+            agentId: normalizedContext.agentId,
+            sessionId: normalizedContext.sessionId,
             streamId: appStreamId,
             streamType: 'app',
             toolResult: successResult,
@@ -325,13 +322,13 @@ export class DesktopTypeTool extends BaseDesktopTool {
               }
 
               if (targetDisplay) {
-                const desktopStreamId = deriveDesktopStreamId(context.sessionId, {
+                const desktopStreamId = deriveDesktopStreamId(normalizedContext.sessionId, {
                   displayId: targetDisplay.id,
                   metadata: successResult._meta,
                 });
                 await streamControllerService.annotateStreamAction({
-                  agentId: context.agentId,
-                  sessionId: context.sessionId,
+                  agentId: normalizedContext.agentId,
+                  sessionId: normalizedContext.sessionId,
                   streamId: desktopStreamId,
                   streamType: 'desktop',
                   toolResult: successResult,

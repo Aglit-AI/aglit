@@ -28,6 +28,15 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? console.log.bind(console)
   : () => undefined;
 
+/**
+ * Generate a unique session ID for tools that need one but weren't provided one.
+ * Format: desktop-tool-{timestamp}-{entropy}
+ */
+function generateSessionId(): string {
+  const entropy = Math.random().toString(36).slice(2, 10);
+  return `desktop-tool-${Date.now().toString(36)}-${entropy}`;
+}
+
 const execAsync = promisify(exec);
 
 const normalizeExecOutput = (value: unknown): string => {
@@ -105,6 +114,25 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
   constructor(protected desktopService: DesktopService) {
     super();
+  }
+
+  /**
+   * Normalize the execution context, auto-generating sessionId and agentId if not provided.
+   * This allows desktop tools to work even when called without a full session context.
+   */
+  protected normalizeContext(context?: ToolExecutionContext): ToolExecutionContext & { agentId: string; sessionId: string } {
+    const agentId = context?.agentId || 'root-agent';
+    const sessionId = context?.sessionId || generateSessionId();
+
+    if (!context?.sessionId) {
+      verboseLog(`[DesktopTool] Auto-generated sessionId: ${sessionId}`);
+    }
+
+    return {
+      ...context,
+      agentId,
+      sessionId,
+    } as ToolExecutionContext & { agentId: string; sessionId: string };
   }
 
   private imageDimensionCache = new Map<string, { width: number; height: number }>();

@@ -15,7 +15,7 @@ p1_system:
     Core session and system utilities. Actions:
     - wait: Pause execution for a specified duration
     - finalize: Finalize the session with summary and feedback
-    - manual_intervention: Block and wait for user input, choice, or approval (keeps mic active in voice mode so user can respond without wake word). Use this when presenting options (e.g., "Which video?") or needing explicit user decision.
+    - request_user_input: Block and wait for user input, choice, or approval (keeps mic active in voice mode so user can respond without wake word). Use this when presenting options (e.g., "Which video?") or needing explicit user decision.
     - approve: Approve a pending tool execution
     - reject: Reject a pending tool execution
     - stop_session: Stop a running chat session
@@ -144,7 +144,7 @@ p1_system:
             description: The ID of the tool execution to approve
           manualActionId:
             type: string
-            description: Optional manual action identifier when resolving a manual intervention
+            description: Optional action identifier when resolving a request_user_input
           tool:
             type: object
             description: Tool info as fallback (for cases where pending approval is not found)
@@ -170,18 +170,18 @@ p1_system:
           targetSessionId:
             type: string
             description: Session ID where the tool is pending
-      # Manual intervention action
+      # Request user input action
       - type: object
         additionalProperties: false
         required: [action, summary]
         properties:
           action:
             type: string
-            const: manual_intervention
+            const: request_user_input
           summary:
             type: string
             description: |
-              Short description of the manual step needed (also set as x_aglit_tool_reason).
+              Short description of what input is needed (also set as x_aglit_tool_reason).
               Use this when:
               - Presenting options and waiting for user to choose (e.g., "Which video would you like?")
               - Explicit human input or approval is required (passwords, confirmations)
@@ -406,20 +406,20 @@ p1_system:
           message:
             type: string
         required: [action, success]
-      # Manual intervention action output
+      # Request user input action output
       - type: object
         properties:
           action:
             type: string
-            const: manual_intervention
+            const: request_user_input
           success:
             type: boolean
-          manualActionId:
+          selectedActionId:
             type: string
-            description: The selected manual action identifier (if resolved)
-          manualActionLabel:
+            description: The selected action identifier (if resolved)
+          selectedActionLabel:
             type: string
-            description: The selected manual action label (if resolved)
+            description: The selected action label (if resolved)
           message:
             type: string
             description: Status or confirmation message

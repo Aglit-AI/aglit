@@ -252,6 +252,7 @@ unified_exec = true
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
 args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}", "--use-desktop-approvals"]
+tool_timeout_sec = ${toolTimeoutSec}
 
 [tools]
 command = false
@@ -295,6 +296,11 @@ trust_level = "trusted"
     // This is critical because the server may run on different ports in dev vs production.
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
 
+    // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
+    // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
+    // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
+    const mcpTimeoutMs = String(2147483647);
+
     const env: Record<string, string> = {
       CODEX_SESSION_PATH: context.sessionPath,
       CODEX_SESSION_ID: context.sessionId,
@@ -305,6 +311,10 @@ trust_level = "trusted"
       AGLIT_SUPPRESS_STDIO_LOGS: '1',
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
+      // Set MCP timeouts to effectively infinite to allow long-running operations
+      // (e.g., tools waiting for user approval)
+      MCP_TIMEOUT: mcpTimeoutMs,
+      MCP_TOOL_TIMEOUT: mcpTimeoutMs,
     };
 
     // Pass AGLIT_USER_DATA_PATH so MCP stdio server uses correct dev/prod path.

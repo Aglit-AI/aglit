@@ -513,3 +513,74 @@ class VoiceTTSService {
 
 // Singleton instance
 export const voiceTTSService = new VoiceTTSService();
+
+// ─── TTS Cache Prewarming ─────────────────────────────────────────────────────
+
+/**
+ * Default TTS config for prewarming - matches default voice settings.
+ * Uses the same config that will be used during actual TTS playback.
+ */
+const DEFAULT_PREWARM_CONFIG = {
+  voice: 'af_nicole:0.8+am_adam:0.2',
+  speed: 1.3,
+  lang: 'en-us' as const,
+};
+
+/**
+ * Prewarm TTS cache by pre-generating audio for filler phrases.
+ * Call this at startup after warmupKokoroEnvironment() to ensure
+ * filler phrases play instantly when windowed chat opens.
+ *
+ * @param phrases - Phrases to prewarm (defaults to ROOT_AGENT_FILLER_PHRASES)
+ * @param config - TTS config (defaults to standard voice settings)
+ */
+export async function prewarmTTSCache(
+  phrases?: string[],
+  config?: { voice?: string; speed?: number; lang?: string }
+): Promise<void> {
+  const phrasesToCache = phrases ?? ROOT_AGENT_FILLER_PHRASES;
+  const voice = config?.voice ?? DEFAULT_PREWARM_CONFIG.voice;
+  const speed = config?.speed ?? DEFAULT_PREWARM_CONFIG.speed;
+  const lang = config?.lang ?? DEFAULT_PREWARM_CONFIG.lang;
+
+  ttsLog(`🔥 [TTS] Prewarming ${phrasesToCache.length} phrases...`);
+
+  let cached = 0;
+  let generated = 0;
+
+  for (const phrase of phrasesToCache) {
+    // Strip parentheticals and action markers for caching consistency
+    const cleanedPhrase = stripParentheticals(phrase);
+    if (!cleanedPhrase) continue;
+
+    const cacheKey = getTTSCacheKey(cleanedPhrase, { voice, speed, lang });
+    const cachePath = getTTSCachePath(cacheKey);
+
+    // Skip if already cached
+    if (fs.existsSync(cachePath)) {
+      cached++;
+      continue;
+    }
+
+    try {
+      // Generate and cache the audio
+      const result = await synthesizeToFile(cleanedPhrase, cachePath, {
+        voice,
+        speed,
+        lang: lang as KokoroLangCode,
+      });
+
+      if (result.success) {
+        generated++;
+        ttsLog(`📦 [TTS] Cached: "${cleanedPhrase.slice(0, 30)}..."`);
+      } else {
+        ttsLog(`⚠️ [TTS] Failed to cache "${cleanedPhrase.slice(0, 30)}...": ${result.error}`);
+      }
+    } catch (error) {
+      ttsLog(`⚠️ [TTS] Error caching "${cleanedPhrase.slice(0, 30)}...": ${error}`);
+    }
+  }
+
+  ttsLog(`✅ [TTS] Prewarm complete: ${generated} generated, ${cached} already cached`);
+  console.log(`🔥 [TTS] Prewarm complete: ${generated} new, ${cached} cached`);
+}

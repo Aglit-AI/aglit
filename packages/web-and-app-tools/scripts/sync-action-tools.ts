@@ -8,7 +8,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const projectRoot = path.resolve(__dirname, '..');
-const specsRoot = path.join(projectRoot, 'specs');
 const toolsRoot = path.join(projectRoot, 'src', 'tools');
 const sharedRoot = path.join(projectRoot, 'src', 'shared');
 const generatedTypesPath = path.join(projectRoot, 'src', 'generated', 'action-tool-types.ts');
@@ -106,6 +105,7 @@ const buildMetadata = (params: {
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   website?: string;
+  appId?: string;
   entryPoint: string;
   language: string;
 }) => ({
@@ -120,6 +120,7 @@ const buildMetadata = (params: {
   entryPoint: params.entryPoint,
   language: params.language,
   ...(params.website ? { website: params.website } : {}),
+  ...(params.appId ? { appId: params.appId } : {}),
 });
 
 const transpileTsToJs = (inputPath: string, outputPath: string) => {
@@ -131,14 +132,35 @@ const transpileTsToJs = (inputPath: string, outputPath: string) => {
   const result = ts.transpileModule(sourceBody, {
     compilerOptions: {
       target: ts.ScriptTarget.ES2020,
-      module: ts.ModuleKind.CommonJS,
+      module: ts.ModuleKind.ES2020,
       esModuleInterop: true,
-      moduleResolution: ts.ModuleResolutionKind.NodeJs,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
       skipLibCheck: true,
     },
   });
 
-  const output = hasShebang ? `${shebang}\n${result.outputText}` : result.outputText;
+  // Add .js extensions to relative imports for ESM compatibility
+  let outputText = result.outputText;
+  outputText = outputText.replace(
+    /from\s+['"](\.[^'"]+)['"]/g,
+    (match, importPath) => {
+      if (!importPath.endsWith('.js') && !importPath.endsWith('.json')) {
+        return `from '${importPath}.js'`;
+      }
+      return match;
+    }
+  );
+  outputText = outputText.replace(
+    /require\(['"](\.[^'"]+)['"]\)/g,
+    (match, importPath) => {
+      if (!importPath.endsWith('.js') && !importPath.endsWith('.json')) {
+        return `require('${importPath}.js')`;
+      }
+      return match;
+    }
+  );
+
+  const output = hasShebang ? `${shebang}\n${outputText}` : outputText;
   fs.writeFileSync(outputPath, output, 'utf-8');
 };
 
@@ -160,6 +182,12 @@ const copySdkDist = (targetDir: string) => {
   }
   const sdkTarget = path.join(targetDir, 'sdk');
   copyDir(sdkDistRoot, sdkTarget);
+  // Add package.json to mark SDK as CommonJS (parent package has "type": "module")
+  fs.writeFileSync(
+    path.join(sdkTarget, 'package.json'),
+    JSON.stringify({ type: 'commonjs' }, null, 2) + '\n',
+    'utf-8'
+  );
 };
 
 const syncSpec = (specPath: string): string => {
@@ -186,6 +214,11 @@ const syncSpec = (specPath: string): string => {
   const website =
     typeof spec['x-tool-website'] === 'string' && spec['x-tool-website'].trim()
       ? spec['x-tool-website'].trim()
+      : undefined;
+
+  const appId =
+    typeof spec['x-tool-app-id'] === 'string' && spec['x-tool-app-id'].trim()
+      ? spec['x-tool-app-id'].trim()
       : undefined;
 
   const inputPointer =
@@ -235,6 +268,7 @@ const syncSpec = (specPath: string): string => {
     entryPoint,
     language,
     ...(website ? { website } : {}),
+    ...(appId ? { appId } : {}),
   });
 
   fs.writeFileSync(path.join(toolDir, 'metadata.json'), `${JSON.stringify(metadata, null, 2)}\n`, 'utf-8');
@@ -248,18 +282,27 @@ const syncSpec = (specPath: string): string => {
 };
 
 const run = () => {
-  if (!fs.existsSync(specsRoot)) {
-    console.warn(`No specs directory found at ${specsRoot}`);
+  if (!fs.existsSync(toolsRoot)) {
+    console.warn(`No tools directory found at ${toolsRoot}`);
     return;
   }
 
-  const specFiles = fs
-    .readdirSync(specsRoot)
-    .filter(file => file.endsWith('.openapi.json'))
-    .map(file => path.join(specsRoot, file));
+  // Scan each tool directory for spec.openapi.json
+  const toolDirs = fs
+    .readdirSync(toolsRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name);
+
+  const specFiles: string[] = [];
+  for (const toolDir of toolDirs) {
+    const specPath = path.join(toolsRoot, toolDir, 'spec.openapi.json');
+    if (fs.existsSync(specPath)) {
+      specFiles.push(specPath);
+    }
+  }
 
   if (specFiles.length === 0) {
-    console.warn('No action tool specs found.');
+    console.warn('No action tool specs found (looking for spec.openapi.json in each tool folder).');
     return;
   }
 

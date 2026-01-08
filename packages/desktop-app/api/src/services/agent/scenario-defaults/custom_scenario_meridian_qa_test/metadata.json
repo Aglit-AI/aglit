@@ -1,0 +1,14 @@
+{
+  "toolId": "custom_scenario_meridian_qa_test",
+  "latestVersion": 0,
+  "versions": {
+    "0": {
+      "createdAt": "2026-01-08T00:00:00.000Z",
+      "description": "Bundled Meridian AI QA test scenario script"
+    }
+  },
+  "entryPoint": "main.ts",
+  "language": "typescript",
+  "categories": ["Demo", "QA", "Testing"],
+  "description": "Automated QA testing scenario that demonstrates testing Meridian AI's download flow and desktop app integration. Shows how to program agents as automated QA testers."
+}

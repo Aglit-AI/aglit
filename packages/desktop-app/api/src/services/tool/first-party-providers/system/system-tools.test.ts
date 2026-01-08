@@ -8,7 +8,7 @@ import { SystemToolsProvider } from './system-tools';
 function createProviderWithStubs(): SystemToolsProvider {
   const noop = () => {};
   const pausedToolService = {
-    registerManualIntervention: jest.fn(),
+    registerUserInputRequest: jest.fn(),
     waitForApprovalResolution: jest.fn(),
     listPendingApprovalsForSession: jest.fn().mockReturnValue([]),
     getPendingApprovalsForSession: jest.fn().mockReturnValue([]),
@@ -68,11 +68,11 @@ describe('SystemToolsProvider voice helpers', () => {
     expect(entries?.some(e => e.text.includes('approve all'))).toBe(true);
   });
 
-  it('propagates cutoff hints through manual_intervention when speech looked empty', async () => {
+  it('propagates cutoff hints through request_user_input when speech looked empty', async () => {
     const provider = createProviderWithStubs();
     const pausedToolService = (provider as any).toolApprovalService as {
       waitForApprovalResolution: jest.Mock;
-      registerManualIntervention: jest.Mock;
+      registerUserInputRequest: jest.Mock;
     };
 
     (provider as any).detectRecentSpeechCutoff = jest.fn(() => ({
@@ -88,12 +88,12 @@ describe('SystemToolsProvider voice helpers', () => {
       },
     });
 
-    const result = await (provider as any).handleManualIntervention(
-      { action: 'manual_intervention', summary: 'Need confirmation', details: 'say ok' },
+    const result = await (provider as any).handleRequestUserInput(
+      { action: 'request_user_input', summary: 'Need confirmation', details: 'say ok' },
       { sessionId: 's1', agentId: 'a1' }
     );
 
-    expect(pausedToolService.registerManualIntervention).toHaveBeenCalled();
+    expect(pausedToolService.registerUserInputRequest).toHaveBeenCalled();
     expect(result.isError).toBe(false);
     expect(result._meta?.result?.cutoffSuspected).toBe(true);
     expect(result._meta?.result?.cutoffSnippets?.length).toBeGreaterThan(0);

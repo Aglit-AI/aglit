@@ -57,7 +57,7 @@ import { checkCompleteness } from './voice-intent-classifier';
 import { ROOT_AGENT_FILLER_PHRASES } from '../agent/system/root-agent';
 import { AgentManagementService } from '../agent/agent-management-service';
 // ─── Modular Services ─────────────────────────────────────────────────────────
-import { voiceTTSService, SpeechQueueItem } from './voice-tts-service';
+import { voiceTTSService, SpeechQueueItem, prewarmTTSCache } from './voice-tts-service';
 import {
   voiceSTTService,
   VAD_CONFIG,
@@ -444,6 +444,14 @@ class VoiceWebSocketService {
     // Prewarm TTS and STT environments in background (installs if needed)
     warmupKokoroEnvironment();
     void prewarmWhisper();
+
+    // Prewarm TTS cache for filler phrases after Kokoro is ready (reduces first-speak latency)
+    // Delay slightly to let Kokoro server start
+    setTimeout(() => {
+      prewarmTTSCache().catch(err => {
+        console.warn('⚠️ [VoiceWS] Failed to prewarm TTS cache:', err.message);
+      });
+    }, 5000);
 
     console.log('🎤 [VoiceWS] WebSocket service initialized');
   }
@@ -884,11 +892,11 @@ class VoiceWebSocketService {
               return false;
             })();
 
-            // Check for manual_intervention - keeps mic active for user response
-            const isManualIntervention = (() => {
+            // Check for request_user_input - keeps mic active for user response
+            const isRequestUserInput = (() => {
               if (toolName === 'p1_system') {
                 const systemArgs = args as Partial<P1SystemInput> | undefined;
-                return systemArgs?.action === 'manual_intervention';
+                return systemArgs?.action === 'request_user_input';
               }
               return false;
             })();
@@ -903,7 +911,7 @@ class VoiceWebSocketService {
 
             // Skip tool_reason for tools that have their own speech content or were pending approval
             const skipToolReason =
-              isAvatarSpeak || isFinalizeMessage || isManualIntervention || wasPendingApproval;
+              isAvatarSpeak || isFinalizeMessage || isRequestUserInput || wasPendingApproval;
 
             // Queue tool reason for tools that don't have their own speech content
             // Prefix with typing animation so avatar types while speaking the reason
@@ -961,12 +969,12 @@ class VoiceWebSocketService {
               }
             }
 
-            // Handle manual_intervention - speak the summary and keep mic active
-            if (isManualIntervention && chatSessionId) {
+            // Handle request_user_input - speak the summary and keep mic active
+            if (isRequestUserInput && chatSessionId) {
               const summary = (args as Record<string, unknown>)?.summary;
               if (typeof summary === 'string' && summary.trim().length > 0) {
                 voiceLog(
-                  `🗣️ [VoiceWS] Manual intervention: "${summary.slice(0, 50)}..." - keeping mic active`
+                  `🗣️ [VoiceWS] Request user input: "${summary.slice(0, 50)}..." - keeping mic active`
                 );
                 void this.queueSpeech(chatSessionId, summary);
 
